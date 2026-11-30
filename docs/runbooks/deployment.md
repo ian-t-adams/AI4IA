@@ -2986,6 +2986,79 @@ The lane depends on these controls and limitations:
 The lane never changes schedules, recovery or worker flags, roles, the network,
 or secrets. A 403 is a stop, never a reason to broaden a grant.
 
+### C3 dedicated-to-shared proxy transition (source only)
+
+This transition covers only the four existing C3 `gpt-5.4-mini` chat deployments,
+not wave 2, GPT-6.2, C4, Claude, media, voice or the legacy fleet proxy.
+`scripts/regenerate-c3-shared-proxy.py` derives private inputs for
+`ca-pegw-eus2-s7p` from the original manifest and uncompressed binding sidecar:
+
+```powershell
+python scripts\regenerate-c3-shared-proxy.py `
+  --manifest "$private\original-manifest.json" `
+  --sidecar "$private\original-binding-sidecar.json" `
+  --output-directory "$private\shared-c3"
+```
+
+Use restricted ephemeral storage outside the repository. The operator must
+supply `$private`; the helper does not establish restrictive ACLs or secure
+erasure. It reads no cloud resources or secrets. Both original raw hashes must
+match the existing C3 pins before parsing. It changes only `gateway.baseUrl`,
+`gateway.allowedHosts` and the sidecar's top-level `baseUrl`, adding historical
+input hash/scope metadata to the sidecar. The verified shared host is
+`ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io`; the path
+remains `/ai4ia-prod/v1`. Audience and caller identity remain unchanged.
+The qualified 2.2.0 loader checks the derived manifest offline; its disabled
+capabilities and every model/operation/SKU binding remain unchanged.
+Output is canonical ASCII JSON plus a deterministic gzip/base64 sidecar transport,
+with only output SHA-256 hashes printed. Existing output directories refuse.
+Retained sidecar evidence describes the original gateway, **not shared-path
+readiness**, and `activationReady=false` remains false.
+
+No new digest is admitted by this source change. The original manifest and
+sidecar pins remain valid for the dedicated rollback; no synthetic digest,
+wildcard host or arbitrary second pin is accepted. Original bytes must first be
+available inside an approved protected release lane, then the resulting exact
+manifest/sidecar/transport hashes need review. Generated inputs still refuse in
+the current constructor/release lane. Its `c3-api` requires serving R1-OFF, its
+stream probe requires the pinned original C3 at 100%, and it does not implement
+stepped shifts or a gateway-on C3 rollback. A separately reviewed shared-path
+staging/probe/promotion/rollback lane is therefore mandatory; do not repurpose C4
+or weaken v2.3/catalog guards to bypass those constraints. The current stream
+probe records a bounded SHA-256 of `x-S7P-ID` for correlation only, never backend
+identity or untrusted raw header text.
+
+After separate execution approval, the canary sequence is:
+
+1. Gateway owner c2 proves the shared caller allowlist, header/status parity and
+   negative cross-app/path isolation tests. **Only then** add the APIM caller
+   overlap, retaining the dedicated caller.
+2. Capture exact C3 and C2 rollback templates, manifests and active/healthy
+   revision evidence. Before creating a 0%-traffic API revision, clear the
+   established mixed-worker/recovery safety review: production startup runs DTS
+   workers and document recovery even at 0%. Preserve worker/recovery/scheduling
+   flags; never flip them as a shortcut. Fresh, complete zero DTS metrics remain
+   required before creation, promotion and rollback, but do not prove sleeping
+   schedules, approvals, timers or document recovery are drained. If that broader
+   gate is unresolved, stop before startup or exec.
+3. Under the reviewed new lane, keep the exact dedicated C3 serving at 100% and
+   create the shared-path revision at 0%, preserving its image and protected
+   template. Run the bounded four-route chat/stream probe in that revision via
+   approved exec, not a public revision label. Correlate hashed `x-S7P-ID` with
+   gateway-side evidence; prove egress reachability, not merely advertisement.
+4. Shift traffic in separately reviewed steps with fresh worker/state gates,
+   health and four-route evidence at each step. Unknown write outcomes stop for
+   reconciliation, never replay. Preserve both active rollback targets:
+   `--c3-d6f03ff-82642864` keeps the selector on and the original dedicated
+   manifest/path; `--c2-019c61c-53282221` turns the selector off and uses its
+   unchanged legacy gateway behavior, not the shared C3 path. Existing
+   `rollback-api` supports only the latter. Gateway-on C3 restoration needs the
+   new reviewed lane and intact original binding evidence.
+5. Remove the dedicated APIM caller **last**, only after the rollback window is
+   explicitly closed. A later dedicated C3 rollback must restore that overlap
+   before sending traffic. Keep the dedicated proxy running; never delete it or
+   remove the legacy proxy as part of this four-route transition.
+
 ### Release freeze sequence
 
 This is an operator procedure, not an automated control. No freeze is active

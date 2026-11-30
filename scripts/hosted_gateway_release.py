@@ -1178,6 +1178,9 @@ async def probe(http, gateway, GatewayRequest, deployment, base, row):
         row["status"] = response.status_code
         row["host"] = response.url.host == base
         row["sse"] = response.headers.get("content-type", "").split(";")[0].strip() == "text/event-stream"
+        correlation = response.headers.get("x-S7P-ID")
+        if isinstance(correlation, str) and 0 < len(correlation) <= 128 and correlation.isascii():
+            row["s7p_id_sha256"] = hashlib.sha256(correlation.encode("ascii")).hexdigest()
         if response.status_code != 200 or not row["host"] or not row["sse"]:
             return
         usage = []
@@ -1239,6 +1242,7 @@ async def run():
                 for deployment in sorted(EXPECTED):
                     row = {"deployment": deployment, "posted": False, "status": None,
                            "host": False, "sse": False, "done": False, "events": 0,
+                           "s7p_id_sha256": None,
                            "finish": None, "usage": "unknown", "prompt": None,
                            "completion": None, "total": None, "reasoning": None}
                     out["calls"].append(row)
@@ -1290,6 +1294,10 @@ def sanitize_stream_probe(result: Any) -> dict:
             "sse": call.get("sse") is True,
             "done": call.get("done") is True,
             "events": _count(call.get("events")),
+            "s7p_id_sha256": (
+                call["s7p_id_sha256"] if isinstance(call.get("s7p_id_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", call["s7p_id_sha256"]) else None
+            ),
             "finish": call.get("finish") if call.get("finish") in PROBE_FINISH else None,
             "usage": call.get("usage") if call.get("usage") in PROBE_USAGE else "unknown",
             **{k: _count(call.get(k)) for k in ("prompt", "completion", "total", "reasoning")},

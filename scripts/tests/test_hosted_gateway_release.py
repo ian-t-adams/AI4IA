@@ -1288,7 +1288,7 @@ class StreamProbeProgramTests(unittest.TestCase):
         self.assertEqual(len(clean["calls"]), 4)
         self.assertEqual((clean["calls"][0]["usage"], clean["base"]), ("unknown", None))
 
-    def run_program(self, streams, *, streaming_enabled=True, manifest=None):
+    def run_program(self, streams, *, streaming_enabled=True, manifest=None, correlation=None):
         posts = []
         settings = types.SimpleNamespace(
             shared_gateway_enabled=True, chat_pilot_isolation_enabled=False,
@@ -1304,6 +1304,8 @@ class StreamProbeProgramTests(unittest.TestCase):
                 self.status_code, self.lines = status, lines
                 self.url = types.SimpleNamespace(host=host)
                 self.headers = {"content-type": ctype}
+                if correlation is not None:
+                    self.headers["x-S7P-ID"] = correlation
 
             async def aiter_lines(self):
                 for line in self.lines:
@@ -1390,6 +1392,20 @@ class StreamProbeProgramTests(unittest.TestCase):
         self.assertEqual(release.PROBE_BODY["max_completion_tokens"], 16)
         self.assertEqual(release.PROBE_BODY["reasoning_effort"], "none")
         self.assertNotIn("OK", json.dumps(result))
+
+    def test_correlation_is_bounded_hashed_and_not_backend_identity(self):
+        for value in ("correlation-only", None, "x" * 129, "\u00e9"):
+            with self.subTest(value=value):
+                result, _ = self.run_program([self.good() for _ in range(4)], correlation=value)
+                expected = hashlib.sha256(value.encode()).hexdigest() if value == "correlation-only" else None
+                self.assertEqual(result["calls"][0]["s7p_id_sha256"], expected)
+                clean = release.sanitize_stream_probe(result)
+                self.assertEqual(clean["calls"][0]["s7p_id_sha256"], expected)
+                self.assertTrue(release.stream_probe_passed(clean))
+                if value:
+                    self.assertNotIn(value, json.dumps(clean))
+        result["calls"][0]["s7p_id_sha256"] = "raw-untrusted-header"
+        self.assertIsNone(release.sanitize_stream_probe(result)["calls"][0]["s7p_id_sha256"])
 
     def test_stops_at_first_failure_and_reports_unknown(self):
         no_usage = (200, ['data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}',

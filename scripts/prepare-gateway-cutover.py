@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import re
@@ -22,6 +23,14 @@ C3_CLASSIFIED_MANIFESTS = {
         "nonconfidential-operational",
 }
 C3_SIDECAR_SHA256 = "f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4"
+C3_DEDICATED_BASE_URL = (
+    "https://ca-ai4ia-prod-s7p.calmglacier-4f900afa.eastus2.azurecontainerapps.io"
+    "/ai4ia-prod/v1"
+)
+C3_SHARED_BASE_URL = (
+    "https://ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io"
+    "/ai4ia-prod/v1"
+)
 C3_QUALIFIED_LOADER_SHA256 = "cd89beaffe81acb0dd344ddd8a81d1a0c78e890e"
 C3_MANIFEST_SECRET = "shared-gateway-activation-manifest"
 C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
@@ -357,6 +366,59 @@ def load_c3_deployments(deployments_bytes: bytes, expected_sha256: str) -> str:
     if len({name.casefold() for name in names}) != len(names):
         raise ValueError("C3 deployment opt-in list is ambiguous")
     return value
+
+
+def regenerate_shared_proxy_inputs(
+    manifest_bytes: bytes, sidecar_bytes: bytes,
+) -> tuple[bytes, bytes]:
+    """Offline derivation only; the generated digests are not release admission pins."""
+    from urllib.parse import urlsplit
+
+    # Pin both inputs before parsing even the caller identity.
+    if (
+        C3_CLASSIFIED_MANIFESTS.get(hashlib.sha256(manifest_bytes).hexdigest())
+        != "nonconfidential-operational"
+        or hashlib.sha256(sidecar_bytes).hexdigest() != C3_SIDECAR_SHA256
+    ):
+        raise ValueError("shared proxy regeneration requires the pinned original inputs")
+    original = json.loads(manifest_bytes)
+    caller = original["auth"]["callerClientId"]
+    _, manifest, contract_module = _load_c3_contract(
+        manifest_bytes, sidecar_bytes, caller,
+    )
+    if manifest.base_url != C3_DEDICATED_BASE_URL:
+        raise ValueError("shared proxy regeneration requires the dedicated C3 base URL")
+    updated = copy.deepcopy(original)
+    updated["gateway"]["baseUrl"] = C3_SHARED_BASE_URL
+    updated["gateway"]["allowedHosts"] = [urlsplit(C3_SHARED_BASE_URL).hostname]
+    sidecar = json.loads(sidecar_bytes)
+    if "sharedProxyTransition" in sidecar:
+        raise ValueError("shared proxy transition metadata already exists")
+    sidecar["baseUrl"] = C3_SHARED_BASE_URL
+    sidecar["sharedProxyTransition"] = {
+        "sourceManifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "sourceSidecarSha256": hashlib.sha256(sidecar_bytes).hexdigest(),
+        "evidenceScope": "historical-input-not-shared-proxy-readiness",
+    }
+
+    def encode(value: Any) -> bytes:
+        return (json.dumps(value, ensure_ascii=True, sort_keys=True,
+                           separators=(",", ":")) + "\n").encode("ascii")
+
+    updated_manifest = encode(updated)
+    # Reuse the checked loader bytes; no changed SDK/schema or dynamic import.
+    qualified = contract_module.load_shared_gateway_manifest(
+        updated_manifest.decode("ascii"), api_identity_client_id=caller,
+        require_api_identity=True, pilot_mode=False,
+    )
+    if (
+        qualified.contract_version != "2.2.0" or qualified.status != "resolved"
+        or any(capability.enabled for capability in qualified.capabilities.values())
+        or qualified.base_url != C3_SHARED_BASE_URL
+        or qualified.caller_client_id != manifest.caller_client_id
+    ):
+        raise ValueError("shared proxy regenerated contract is not qualified")
+    return updated_manifest, encode(sidecar)
 
 
 def validate_c3_runtime(env: list[dict[str, Any]], contract_module: ModuleType) -> None:

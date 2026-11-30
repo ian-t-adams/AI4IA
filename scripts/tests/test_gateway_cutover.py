@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import copy
+import gzip
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -21,6 +24,7 @@ from scripts.tests.test_hosted_gateway_release import passing_c4_smoke, release
 
 ROOT = Path(__file__).resolve().parents[2]
 CUTOVER = load_script("gateway_cutover", ROOT / "scripts" / "prepare-gateway-cutover.py")
+REGEN = load_script("regenerate_c3", ROOT / "scripts" / "regenerate-c3-shared-proxy.py")
 if str(ROOT / "app" / "api" / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "app" / "api" / "src"))
 from ai4ia_api import catalog as runtime_catalog  # noqa: E402
@@ -82,6 +86,126 @@ def pin_synthetic_c3_inputs(manifest_bytes, sidecar_bytes):
             CUTOVER, "C3_SIDECAR_SHA256", hashlib.sha256(sidecar_bytes).hexdigest(),
         ),
     )
+
+
+class SharedProxyRegenerationTests(unittest.TestCase):
+    def inputs(self):
+        manifest_bytes, sidecar_bytes = synthetic_c3_inputs()
+        manifest, sidecar = json.loads(manifest_bytes), json.loads(sidecar_bytes)
+        manifest["gateway"].update(
+            baseUrl=CUTOVER.C3_DEDICATED_BASE_URL,
+            allowedHosts=[CUTOVER.C3_DEDICATED_BASE_URL.split("/")[2]],
+            pathPrefix="/ai4ia-prod/v1",
+        )
+        sidecar["baseUrl"] = CUTOVER.C3_DEDICATED_BASE_URL
+        return json.dumps(manifest).encode(), json.dumps(sidecar).encode()
+
+    def test_exact_derivation_preserves_original_contract_and_rollback(self):
+        original, evidence = self.inputs()
+        pins = pin_synthetic_c3_inputs(original, evidence)
+        with pins[0], pins[1]:
+            generated, sidecar = CUTOVER.regenerate_shared_proxy_inputs(original, evidence)
+            self.assertEqual(
+                (generated, sidecar),
+                CUTOVER.regenerate_shared_proxy_inputs(original, evidence),
+            )
+            updated, bound = json.loads(generated), json.loads(sidecar)
+            self.assertEqual(updated["gateway"]["baseUrl"], CUTOVER.C3_SHARED_BASE_URL)
+            self.assertEqual(updated["gateway"]["allowedHosts"],
+                             [CUTOVER.C3_SHARED_BASE_URL.split("/")[2]])
+            updated["gateway"]["baseUrl"] = CUTOVER.C3_DEDICATED_BASE_URL
+            updated["gateway"]["allowedHosts"] = [CUTOVER.C3_DEDICATED_BASE_URL.split("/")[2]]
+            self.assertEqual(updated, json.loads(original))
+            self.assertEqual(bound["baseUrl"], CUTOVER.C3_SHARED_BASE_URL)
+            transition = bound.pop("sharedProxyTransition")
+            self.assertEqual(transition, {
+                "sourceManifestSha256": hashlib.sha256(original).hexdigest(),
+                "sourceSidecarSha256": hashlib.sha256(evidence).hexdigest(),
+                "evidenceScope": "historical-input-not-shared-proxy-readiness",
+            })
+            bound["baseUrl"] = CUTOVER.C3_DEDICATED_BASE_URL
+            self.assertEqual(bound, json.loads(evidence))
+            # A derived input is not a new source classification or release pin.
+            with self.assertRaisesRegex(ValueError, "exact offline classification"):
+                CUTOVER.load_c3_contract(generated, sidecar, API_CLIENT_ID)
+            _, rollback = CUTOVER.load_c3_contract(original, evidence, API_CLIENT_ID)
+            self.assertEqual(rollback.base_url, CUTOVER.C3_DEDICATED_BASE_URL)
+            with patch.multiple(
+                release, MANIFEST_SHA256=hashlib.sha256(original).hexdigest(),
+                MANIFEST_SIZE=len(original), SIDECAR_SHA256=hashlib.sha256(evidence).hexdigest(),
+                SIDECAR_SIZE=len(evidence),
+            ):
+                def environment(manifest_bytes, sidecar_bytes):
+                    return {
+                        "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": manifest_bytes.decode(),
+                        "AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64":
+                            base64.b64encode(gzip.compress(sidecar_bytes)).decode(),
+                    }
+
+                rollback_env = environment(original, evidence)
+                self.assertEqual(release.load_manifest(rollback_env), original)
+                self.assertEqual(release.load_sidecar(rollback_env), evidence)
+                generated_env = environment(generated, sidecar)
+                with self.assertRaises(release.Refused):
+                    release.load_manifest(generated_env)
+                with self.assertRaises(release.Refused):
+                    release.load_sidecar(generated_env)
+
+    def test_derivation_refuses_another_source_host_even_if_classified(self):
+        original, evidence = synthetic_c3_inputs()
+        pins = pin_synthetic_c3_inputs(original, evidence)
+        with pins[0], pins[1], self.assertRaisesRegex(ValueError, "dedicated C3 base URL"):
+            CUTOVER.regenerate_shared_proxy_inputs(original, evidence)
+
+    def test_tampered_inputs_refuse_before_parsing(self):
+        original, evidence = self.inputs()
+        pins = pin_synthetic_c3_inputs(original, evidence)
+        with pins[0], pins[1], patch.object(CUTOVER, "_load_c3_contract") as loader:
+            for manifest, sidecar in ((b"{", evidence), (original, b"{")):
+                with self.subTest(manifest=manifest == original), self.assertRaisesRegex(
+                    ValueError, "pinned original inputs",
+                ):
+                    CUTOVER.regenerate_shared_proxy_inputs(manifest, sidecar)
+            loader.assert_not_called()
+
+    def test_cli_private_outputs_reproducible_hashes_only_and_no_overwrite(self):
+        original, evidence = self.inputs()
+        pins = pin_synthetic_c3_inputs(original, evidence)
+        with tempfile.TemporaryDirectory() as directory, pins[0], pins[1]:
+            root = Path(directory)
+            (root / "original.json").write_bytes(original)
+            (root / "evidence.json").write_bytes(evidence)
+
+            def invoke(target):
+                argv = ["regenerate", "--manifest", str(root / "original.json"),
+                        "--sidecar", str(root / "evidence.json"),
+                        "--output-directory", str(target)]
+                with patch.object(REGEN, "cutover", return_value=CUTOVER), patch.object(
+                    sys, "argv", argv,
+                ), patch("sys.stdout", new_callable=io.StringIO) as out, patch(
+                    "sys.stderr", new_callable=io.StringIO,
+                ) as err:
+                    result = REGEN.main()
+                return result, out.getvalue(), err.getvalue()
+
+            result, stdout, stderr = invoke(root / "first")
+            self.assertEqual((result, stderr), (0, ""))
+            hashes = json.loads(stdout)
+            self.assertEqual(set(hashes), {
+                "manifest.json", "binding-sidecar.json", "binding-sidecar.gzip.b64",
+            })
+            for name, digest in hashes.items():
+                self.assertEqual(digest, hashlib.sha256((root / "first" / name).read_bytes()).hexdigest())
+            packed = base64.b64decode((root / "first" / "binding-sidecar.gzip.b64").read_bytes())
+            self.assertEqual(gzip.decompress(packed), (root / "first" / "binding-sidecar.json").read_bytes())
+            self.assertEqual(packed[4:8], b"\0\0\0\0")
+            self.assertEqual(invoke(root / "second"), (0, stdout, ""))
+            for target in (root / "first", ROOT / "__blocked_regeneration"):
+                self.assertEqual(invoke(target), (1, "", "C3 shared proxy regeneration refused\n"))
+            (root / "original.json").write_bytes(b"{")
+            self.assertEqual(invoke(root / "tampered"), (1, "", "C3 shared proxy regeneration refused\n"))
+            self.assertFalse((root / "tampered").exists())
+            self.assertEqual((root / "evidence.json").read_bytes(), evidence)
 
 
 C3_DEPLOYMENTS = b"example-chat-deployment"

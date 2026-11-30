@@ -784,6 +784,13 @@ validation alone is not classification. It starts from C2's R1-OFF baseline,
 adds the selector, a hash-bound reviewed `--deployments` list and the manifest
 literal, and must pass the API shared-gateway validators; never hardcode the
 deployment list.
+`scripts/regenerate-c3-shared-proxy.py` is an offline, original-hash-anchored
+derivation only. Its new hashes do not update classification or release pins;
+retained sidecar evidence is historical, not shared-proxy readiness. Keep the
+original dedicated C3 binding and C2 rollback. A separately reviewed shared-path
+lane and mixed-worker/recovery gate are required before any 0%-traffic startup;
+cross-app isolation must pass before APIM caller overlap. See the deployment
+runbook's C3 dedicated-to-shared transition.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
 the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
 smoke is not per-request backend-identity proof: promotion unconditionally
