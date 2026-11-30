@@ -3078,7 +3078,11 @@ require these fresh, production-wide signals:
 - no document created or updated in the last 15 minutes.
 
 The exact production-wide predicate is not established. Even complete counts
-would not prove that a new schedule or admission cannot race a gate. No
+would not prove that a new schedule or admission cannot race a gate: an upload
+schedules enrichment (`app/api/src/ai4ia_api/routers/library.py`), and a due
+scheduler tick can claim a slot and launch a run
+(`app/api/src/ai4ia_api/workflows/schedule_service.py`). No production-wide
+admission fence has been established. No
 authorized source has been established that proves these signals and their
 freshness without exposing records, and production-replica exec is vetoed:
 
