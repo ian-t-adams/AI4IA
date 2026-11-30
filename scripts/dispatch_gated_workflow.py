@@ -87,7 +87,8 @@ def default_gh(args: Sequence[str], *, timeout: float = GH_TIMEOUT_SECONDS) -> s
 
 def dispatch_inputs(workflow: str, reviewed_sha: str, stage: str | None,
                     rollback_revision: str | None, read_kind: str | None = None,
-                    probe_revision: str | None = None, c4_exclude_deployments: str | None = None) -> list[str]:
+                    probe_revision: str | None = None, c4_exclude_deployments: str | None = None,
+                    c3s_attestation_issue: str | None = None) -> list[str]:
     if workflow not in WORKFLOWS:
         raise DispatchError("workflow is not an allowlisted gated workflow")
     if not re.fullmatch(r"[0-9a-f]{40}", reviewed_sha):
@@ -121,7 +122,13 @@ def dispatch_inputs(workflow: str, reviewed_sha: str, stage: str | None,
             fields += ["-f", f"probe_revision={probe_revision}"]
         elif probe_revision:
             raise DispatchError("probe revision is accepted only for stream-probe-api")
-    elif stage or rollback_revision or probe_revision:
+        if stage == "c3s-api":
+            if not c3s_attestation_issue or not re.fullmatch(r"[1-9][0-9]{0,9}", c3s_attestation_issue):
+                raise DispatchError("c3s-api requires the attestation issue number")
+            fields += ["-f", f"c3s_attestation_issue={c3s_attestation_issue}"]
+        elif c3s_attestation_issue:
+            raise DispatchError("attestation issue is accepted only for c3s-api")
+    elif stage or rollback_revision or probe_revision or c3s_attestation_issue:
         raise DispatchError("the one-read workflow accepts no stage inputs")
     return fields
 
@@ -173,12 +180,13 @@ def runs(gh: Gh, repo: str, workflow: str) -> list[dict]:
 def dispatch(workflow: str, reviewed_sha: str, stage: str | None = None,
              rollback_revision: str | None = None, *, read_kind: str | None = None,
              probe_revision: str | None = None, c4_exclude_deployments: str | None = None,
+             c3s_attestation_issue: str | None = None,
              repo: str = REPOSITORY, gh: Gh = default_gh,
              sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
              bind_seconds: float = 120, timeout_seconds: float | None = None, poll_seconds: float = 15,
              log: Callable[[str], None] = lambda message: print(message, file=sys.stderr)) -> dict:
     fields = dispatch_inputs(workflow, reviewed_sha, stage, rollback_revision, read_kind,
-                             probe_revision, c4_exclude_deployments)
+                             probe_revision, c4_exclude_deployments, c3s_attestation_issue)
     c4 = workflow == "hosted-gateway-release.yml" and stage == "c4-api"
     if timeout_seconds is None:
         timeout_seconds = C4_TIMEOUT_SECONDS if c4 else 3600
@@ -276,6 +284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--rollback-revision")
     parser.add_argument("--probe-revision")
     parser.add_argument("--c4-exclude-deployments")
+    parser.add_argument("--c3s-attestation-issue")
     parser.add_argument("--read-kind", choices=READ_KINDS)
     parser.add_argument("--repo", default=REPOSITORY)
     parser.add_argument("--timeout", type=float, default=None,
@@ -288,6 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         result = dispatch(args.workflow, args.reviewed_sha, args.stage, args.rollback_revision,
                           c4_exclude_deployments=args.c4_exclude_deployments,
+                          c3s_attestation_issue=args.c3s_attestation_issue,
                           read_kind=args.read_kind, probe_revision=args.probe_revision, repo=args.repo, timeout_seconds=args.timeout,
                           gh=lambda gh_args: default_gh(gh_args, timeout=args.gh_timeout))
     except DispatchError as error:

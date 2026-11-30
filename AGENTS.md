@@ -793,19 +793,20 @@ lane and mixed-worker/recovery gate are required before any 0%-traffic startup;
 cross-app isolation must pass before APIM caller overlap. See the deployment
 runbook's C3 dedicated-to-shared transition.
 The release workflow offers `c3s-api` and `rollback-c3s-api` for C3's four minis.
-`c3s-api` reads the baseline and verifies each Option C target deployment
-(plain name = GlobalStandard, `-dz` = DataZone) through read-only GETs, refusing
-any that is missing. It records unverified recovery inputs and derives the
-shared pair inline from the pinned secret inputs, refusing anything but the
-reviewed pins. Its candidate must use C3's exact image and template, with only
-the manifest env and suffix differing in the realized readback. C3, C2, its
-secrets and `deploy.yml` stay untouched. Both quiet-window gates always refuse
-`quiet-window-unavailable` until an authorized production-wide signal/freshness
-source is reviewed. Required signals include nonterminal runs, active owner
-handles and outstanding or unknown effects, including on terminal runs. Never
-add a bypass, manual override, production-replica exec, exec token or grant to
-make it pass. Admin or manual attestation is unproven, and the stage is not a
-migration.
+`c3s-api` reads the baseline and verifies each hyphenated Option C target
+(`gpt-5-4-mini` = GlobalStandard, `gpt-5-4-mini-dz` = DataZone) through read-only
+GETs, refusing any that is missing. It records unverified recovery inputs and
+derives the shared pair inline from the pinned secret inputs, refusing anything
+but the reviewed pins. Its candidate must use C3's exact image and template, with
+only the manifest env and suffix differing in the realized readback. C3, C2, its
+secrets and `deploy.yml` stay untouched. Both quiet-window checkpoints are
+attended, human-attested gates: Ian's own fresh, unedited issue comment naming the
+run, checkpoint and candidate, attesting no active uploads, analyses, automation
+runs, terminal-but-active handles or unresolved effects, and paused/idle
+schedules. Missing, stale, mismatched or reused attestations refuse; there is no
+default pass. Agents and coordinators never post or accept one on Ian's behalf.
+It is not an automated count and does not fence admissions. Never add a bypass,
+production-replica exec, exec token, grant or record-exposing count path.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
 the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
 smoke is not per-request backend-identity proof: promotion unconditionally

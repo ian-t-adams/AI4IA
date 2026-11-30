@@ -678,6 +678,40 @@ def open_window(_release, point):
     _release.step("c3s-quiet-window", gate=point, available=True, test_double=True)
 
 
+def closed_window(_release, point):
+    _release.step("c3s-quiet-window", gate=point, attended=True, accepted=False,
+                  reason="attestation-missing")
+    raise release.Refused("attestation-missing", detail={"gate": point})
+
+
+IAN = {"login": "ian-t-adams", "id": 106187595, "type": "User"}
+CANDIDATE = APP + "--c3s-candidate"
+
+
+def stamp(at):
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def attestation(**fields):
+    values = {"run": "43712804893", "checkpoint": "pre-create", "candidate": CANDIDATE,
+              "uploads_active": "none", "analyses_active": "none",
+              "automation_runs_active": "none",
+              "terminal_active_handles_or_unresolved_effects": "none",
+              "schedules": "paused", "checked_at": stamp(NOW - timedelta(minutes=2)),
+              "checked": "library upload/analysis views, automation runs and schedules"}
+    values.update(fields)
+    return "\n".join([release.C3S_ATTESTATION_HEADER,
+                      *(f"{k}: {values[k]}" for k in release.C3S_ATTESTATION_KEYS)])
+
+
+def comment(cid=1, created=NOW, body=None, user=None, **overrides):
+    row = {"id": cid, "user": dict(user or IAN), "author_association": "OWNER",
+           "performed_via_github_app": None, "created_at": stamp(created),
+           "updated_at": stamp(created), "body": body if body is not None else attestation()}
+    row.update(overrides)
+    return row
+
+
 class C3sLaneTests(unittest.TestCase):
     """c3s-api: exact-C3 candidate differing only in the derived shared manifest."""
 
@@ -705,7 +739,8 @@ class C3sLaneTests(unittest.TestCase):
     def runner(self, arm, stage="c3s-api", quiet_window=open_window, smoke=passing_c3s_smoke,
                probe=passing_c3s_probe, derive=None):
         receipt = {"steps": []}
-        values = env(AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+        values = env(AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                     AI4IA_C3S_ATTESTATION_ISSUE="7" if stage == "c3s-api" else "")
         runner = release.Release(arm, values, receipt, now=lambda: NOW, smoke=smoke,
                                  quiet_window=quiet_window, derive=derive or self.derive,
                                  c3s_stream_probe=probe)
@@ -723,51 +758,90 @@ class C3sLaneTests(unittest.TestCase):
 
     def test_admission_requires_c3_rollback_target(self):
         for stage in ("c3s-api", "rollback-c3s-api"):
+            issue = "7" if stage == "c3s-api" else ""
             self.assertEqual(release.validate_environment(env(
-                AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION)), stage)
+                AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                AI4IA_C3S_ATTESTATION_ISSUE=issue)), stage)
             for rollback in ("", release.R1_REVISION, APP + "--x"):
                 with self.subTest(stage=stage, rollback=rollback), self.assertRaises(release.Refused):
                     release.validate_environment(env(AI4IA_RELEASE_STAGE=stage,
-                                                     AI4IA_ROLLBACK_REVISION=rollback))
+                                                     AI4IA_ROLLBACK_REVISION=rollback,
+                                                     AI4IA_C3S_ATTESTATION_ISSUE=issue))
+
+    def test_admission_requires_attestation_issue_only_for_c3s(self):
+        base = dict(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+        self.assertEqual(release.validate_environment(env(**base, AI4IA_C3S_ATTESTATION_ISSUE="715")),
+                         "c3s-api")
+        for issue in ("", "0", "07", "abc", "12345678901", "7 "):
+            with self.subTest(issue=issue), self.assertRaises(release.Refused):
+                release.validate_environment(env(**base, AI4IA_C3S_ATTESTATION_ISSUE=issue))
+        for stage in ("rollback-c3s-api", "c2-api"):
+            rollback = release.C3_REVISION if stage == "rollback-c3s-api" else ""
+            with self.subTest(stage=stage), self.assertRaises(release.Refused):
+                release.validate_environment(env(AI4IA_RELEASE_STAGE=stage,
+                                                 AI4IA_ROLLBACK_REVISION=rollback,
+                                                 AI4IA_C3S_ATTESTATION_ISSUE="715"))
 
     def test_option_c_names(self):
-        self.assertEqual(release.option_c_name("gpt-5.4-mini", "GlobalStandard"), "gpt-5.4-mini")
-        self.assertEqual(release.option_c_name("gpt-5.4-mini", "DataZoneStandard"), "gpt-5.4-mini-dz")
-        with self.assertRaises(ValueError):
-            release.option_c_name("gpt-5.4-mini", "Standard")
+        self.assertEqual(release.C3S_DEPLOYMENT_BASE, "gpt-5-4-mini")
+        self.assertEqual(release.option_c_name("gpt-5-4-mini", "GlobalStandard"), "gpt-5-4-mini")
+        self.assertEqual(release.option_c_name("gpt-5-4-mini", "DataZoneStandard"), "gpt-5-4-mini-dz")
+        for base, sku in (("gpt-5-4-mini", "Standard"), ("gpt-5.4-mini", "GlobalStandard"),
+                          ("gpt-5-4-mini-dz", "DataZoneStandard"), ("GPT-5-4-mini", "GlobalStandard")):
+            with self.subTest(base=base, sku=sku), self.assertRaises(ValueError):
+                release.option_c_name(base, sku)
         self.assertEqual(set(release.C3S_TARGETS), set(release.DEPLOYMENTS))
         for legacy, (account, name, sku) in release.C3S_TARGETS.items():
             region = "swedencentral" if "swedencentral" in legacy else "eastus2"
             self.assertTrue(account.endswith(f"slurmfactory-{region}-vypvgrncoed2o"))
             self.assertEqual(sku, release.CANARY_SKUS[legacy])
-            self.assertEqual(name, "gpt-5.4-mini-dz" if sku == "DataZoneStandard" else "gpt-5.4-mini")
+            self.assertEqual(name, "gpt-5-4-mini-dz" if sku == "DataZoneStandard" else "gpt-5-4-mini")
         # Names are identical across accounts: one name per SKU.
         self.assertEqual(len({(n, s) for _, n, s in release.C3S_TARGETS.values()}),
                          len({s for _, _, s in release.C3S_TARGETS.values()}))
 
-    def test_shipped_quiet_window_refuses_before_any_write(self):
+    def test_shipped_quiet_window_is_attended_and_refuses_before_any_write(self):
+        default = inspect.signature(release.Release).parameters["quiet_window"].default
+        self.assertIsNone(default)
         arm = self.serving()
-        runner, receipt = self.runner(arm, quiet_window=release.unavailable_quiet_window)
+        receipt = {"steps": []}
+        values = env(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                     AI4IA_C3S_ATTESTATION_ISSUE="7")
+        calls = []
+        empty = release.AttendedQuietWindow(
+            http=lambda *a, **k: calls.append(a) or (200, {}, b"[]"), sleep=lambda _s: None)
+        with mock.patch.object(release, "AttendedQuietWindow", lambda: empty):
+            runner = release.Release(arm, values, receipt, now=lambda: NOW,
+                                     smoke=passing_c3s_smoke, derive=self.derive,
+                                     c3s_stream_probe=passing_c3s_probe)
+        self.assertIs(runner.quiet_window, empty)
         with mock.patch.object(release, "_run_exec", side_effect=AssertionError("exec")), \
                 self.assertRaises(release.Refused) as caught:
             runner.run("c3s-api")
-        self.assertEqual(caught.exception.phase, "quiet-window-unavailable")
-        self.assertEqual(caught.exception.detail, {
-            "gate": "pre-create", "missing": list(release.C3S_QUIET_WINDOW_SIGNALS)})
+        self.assertEqual(caught.exception.phase, "attestation-missing")
+        self.assertEqual(caught.exception.detail, {"gate": "pre-create"})
+        self.assertEqual(len(calls), release.C3S_ATTESTATION_POLLS)
         self.assertEqual(arm.writes, 0)
         self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
         self.assertEqual(receipt["c3s_targets"], {d: True for d in release.DEPLOYMENTS})
-        default = inspect.signature(release.Release).parameters["quiet_window"].default
-        self.assertIs(default, release.unavailable_quiet_window)
+        self.assertNotIn("c3s_attestations", receipt)
 
-    def test_unavailable_quiet_window_has_no_bypass(self):
-        source = inspect.getsource(release.unavailable_quiet_window)
-        for forbidden in ("env", "write", "_run_exec", "getAuthToken", "return"):
-            self.assertNotIn(forbidden, source.split('"""', 2)[2])
-        for point in ("pre-create", "pre-promote"):
-            with self.subTest(point=point), self.assertRaises(release.Refused) as caught:
-                release.unavailable_quiet_window(types.SimpleNamespace(step=lambda *a, **k: None), point)
-            self.assertEqual(caught.exception.detail["gate"], point)
+    def test_attended_window_passes_both_checkpoints_and_records_them(self):
+        arm = self.serving()
+        candidate = self.candidate_name()
+        rows = iter([[comment(11, body=attestation(candidate=candidate))],
+                     [comment(12, body=attestation(candidate=candidate, checkpoint="pre-promote",
+                                                   schedules="idle"))]])
+        window = release.AttendedQuietWindow(http=lambda *a, **k: (200, {}, json.dumps(next(rows)).encode()),
+                                             sleep=lambda _s: None)
+        runner, receipt = self.runner(arm, quiet_window=window)
+        runner.run("c3s-api")
+        self.assertEqual(set(receipt["c3s_attestations"]), {"pre-create", "pre-promote"})
+        first, second = receipt["c3s_attestations"]["pre-create"], receipt["c3s_attestations"]["pre-promote"]
+        self.assertEqual((first["comment_id"], first["attester"], first["attester_id"], first["schedules"]),
+                         (11, "ian-t-adams", 106187595, "paused"))
+        self.assertEqual((second["comment_id"], second["schedules"]), (12, "idle"))
+        self.assertTrue(release.traffic_is(arm.app, candidate))
 
     def test_missing_or_mismatched_target_refuses_read_only(self):
         legacy = sorted(release.DEPLOYMENTS)[0]
@@ -796,7 +870,7 @@ class C3sLaneTests(unittest.TestCase):
         for poll, (value, source, stale) in cases.items():
             with self.subTest(poll=poll):
                 _, receipt = self.refuse(self.serving(poll),
-                                         quiet_window=release.unavailable_quiet_window)
+                                         quiet_window=closed_window)
                 self.assertEqual(receipt["c3s_recovery"], {
                     "cu_max_poll_seconds": value, "source": source,
                     "runtime_verified": False, "stale_seconds": stale})
@@ -955,13 +1029,13 @@ class C3sLaneTests(unittest.TestCase):
     def test_failures_before_promote_deactivate(self):
         def closed_second(rel, point):
             if point == "pre-promote":
-                release.unavailable_quiet_window(rel, point)
+                closed_window(rel, point)
             open_window(rel, point)
 
         cases = {
             "smoke": dict(smoke=lambda *_: {**passing_c3s_smoke(), "base": "c" * 64}),
             "stream-probe": dict(probe=lambda *_: {**passing_c3s_probe(), "base": "c" * 64}),
-            "quiet-window-unavailable": dict(quiet_window=closed_second),
+            "attestation-missing": dict(quiet_window=closed_second),
         }
         for phase, kwargs in cases.items():
             with self.subTest(phase=phase):
@@ -1036,14 +1110,18 @@ class C3sLaneTests(unittest.TestCase):
 
     def test_execute_receipt_records_hashes_and_refuses(self):
         arm = self.serving()
-        values = env(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+        values = env(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                     AI4IA_C3S_ATTESTATION_ISSUE="7")
+        empty = release.AttendedQuietWindow(http=lambda *a, **k: (200, {}, b"[]"),
+                                            sleep=lambda _s: None, polls=1)
         with mock.patch.object(release, "load_manifest", return_value=b"m"), \
                 mock.patch.object(release, "load_sidecar", return_value=b"s"), \
-                mock.patch.object(release, "derive_c3s_inputs", self.derive):
+                mock.patch.object(release, "derive_c3s_inputs", self.derive), \
+                mock.patch.object(release, "AttendedQuietWindow", lambda: empty):
             receipt = release.execute(values, token_source=lambda *_: "t",
                                       arm_class=lambda _token: arm, now=lambda: NOW)
         self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
-                         ("refused", "quiet-window-unavailable", 0))
+                         ("refused", "attestation-missing", 0))
         self.assertEqual(receipt["manifest_sha256"], hashlib.sha256(b"m").hexdigest())
         self.assertNotIn(SHARED_MANIFEST, json.dumps(receipt))
 
@@ -1053,6 +1131,163 @@ class C3sLaneTests(unittest.TestCase):
         self.assertIn("stream-probe-api, c3s-api, rollback-c3s-api]", workflow)
         self.assertEqual(workflow.count("inputs.stage == 'c3s-api') && secrets."), 2)
         self.assertNotIn("rollback-c3s-api') && secrets", workflow)
+
+
+class AttendedQuietWindowTests(unittest.TestCase):
+    """Ian's attended attestation: every refusal paired with a passing control."""
+
+    def release_ns(self, attestations=None):
+        steps = []
+        ns = types.SimpleNamespace(
+            env={"GITHUB_RUN_ID": "43712804893", "AI4IA_C3S_ATTESTATION_ISSUE": "7"},
+            receipt={"candidate": CANDIDATE, **({"c3s_attestations": attestations}
+                                                if attestations else {})},
+            now=lambda: NOW, steps=steps,
+            step=lambda name, **kw: steps.append((name, kw)))
+        return ns
+
+    def gate(self, rows, *, opened=NOW, status=200, raw=None, polls=1, ns=None):
+        ns = ns or self.release_ns()
+        ns.now = lambda: opened
+        urls = []
+
+        def http(method, url, **kw):
+            urls.append((method, url, kw["hosts"]))
+            return status, {}, raw if raw is not None else json.dumps(rows).encode()
+
+        window = release.AttendedQuietWindow(http=http, sleep=lambda _s: None, polls=polls)
+        return window, ns, urls
+
+    def run_gate(self, rows, point="pre-create", **kw):
+        window, ns, urls = self.gate(rows, **kw)
+        window(ns, point)
+        return ns, urls
+
+    def refused(self, rows, point="pre-create", **kw):
+        window, ns, _ = self.gate(rows, **kw)
+        with self.assertRaises(release.Refused) as caught:
+            window(ns, point)
+        self.assertEqual(caught.exception.detail, {"gate": point})
+        self.assertNotIn(point, ns.receipt.get("c3s_attestations", {}))
+        self.assertFalse(ns.steps[-1][1]["accepted"])
+        return caught.exception.phase
+
+    def test_control_passes_and_records_attester_and_time(self):
+        ns, urls = self.run_gate([comment(5)])
+        record = ns.receipt["c3s_attestations"]["pre-create"]
+        self.assertEqual((record["attester"], record["attester_id"], record["comment_id"],
+                          record["created_at"], record["checked_at"]),
+                         ("ian-t-adams", 106187595, 5, stamp(NOW), stamp(NOW - timedelta(minutes=2))))
+        self.assertEqual(record["body_sha256"], hashlib.sha256(attestation().encode()).hexdigest())
+        method, url, hosts = urls[0]
+        self.assertEqual((method, hosts), ("GET", {"api.github.com"}))
+        self.assertIn(f"/repos/{release.REPOSITORY}/issues/7/comments?per_page=100&since=", url)
+
+    def test_others_and_earlier_comments_are_ignored(self):
+        decoy = comment(1, user={"login": "agent-bot", "id": 1, "type": "Bot"})
+        early = comment(2, created=NOW - timedelta(seconds=1))
+        prose = comment(3, body="looks quiet to me")
+        self.assertEqual(self.refused([decoy, early, prose]), "attestation-missing")
+        self.run_gate([decoy, early, prose, comment(4)])
+
+    def test_identity_refusals(self):
+        cases = {
+            "login": dict(user={**IAN, "login": "ian-t-adamz"}),
+            "id": dict(user={**IAN, "id": 2}),
+            "id-type": dict(user={**IAN, "id": "106187595"}),
+            "type": dict(user={**IAN, "type": "Bot"}),
+            "association": dict(author_association="MEMBER"),
+            "app": dict(performed_via_github_app={"slug": "copilot"}),
+        }
+        for name, overrides in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.refused([comment(**overrides)]), "attestation-identity")
+        self.run_gate([comment()])
+
+    def test_edited_and_malformed_refuse(self):
+        self.assertEqual(self.refused([comment(updated_at=stamp(NOW + timedelta(seconds=5)))]),
+                         "attestation-edited")
+        self.assertEqual(self.refused([comment(created_at="2026-11-15 12:00:00")]),
+                         "attestation-edited")
+        bad = {
+            "cid": [comment(cid="5")],
+            "extra-line": [comment(body=attestation() + "\nnote: x")],
+            "order": [comment(body=attestation().replace("schedules: paused\n", "") + "\nschedules: paused")],
+            "run": [comment(body=attestation(run="abc"))],
+            "time": [comment(body=attestation(checked_at="2026-11-15T11:58:00+00:00"))],
+            "blank": [comment(body=attestation(checked=" padded"))],
+        }
+        for name, rows in bad.items():
+            with self.subTest(name):
+                self.assertEqual(self.refused(rows), "attestation-malformed")
+        self.run_gate([comment(body=attestation().replace("\n", "\r\n") + "\r\n")])
+
+    def test_mismatched_and_not_quiet_refuse(self):
+        for field, value in (("run", "1"), ("checkpoint", "pre-promote"), ("candidate", APP + "--other")):
+            with self.subTest(field=field):
+                self.assertEqual(self.refused([comment(body=attestation(**{field: value}))]),
+                                 "attestation-mismatched")
+        for key in release.C3S_ATTESTED_NONE:
+            with self.subTest(key=key):
+                self.assertEqual(self.refused([comment(body=attestation(**{key: "1"}))]),
+                                 "attestation-not-quiet")
+        self.assertEqual(self.refused([comment(body=attestation(schedules="running"))]),
+                         "attestation-not-quiet")
+        self.run_gate([comment(body=attestation(checkpoint="pre-promote", schedules="idle"))],
+                      point="pre-promote")
+
+    def test_stale_refuses(self):
+        fresh = release.C3S_ATTESTATION_FRESH_SECONDS
+        old_check = [comment(body=attestation(checked_at=stamp(NOW - timedelta(seconds=fresh + 1))))]
+        future_check = [comment(body=attestation(checked_at=stamp(NOW + timedelta(seconds=1))))]
+        for name, rows in (("old-check", old_check), ("future-check", future_check)):
+            with self.subTest(name):
+                self.assertEqual(self.refused(rows), "attestation-stale")
+        # Created inside the window, but the run then sat beyond the freshness bound.
+        window, ns, _ = self.gate([comment()])
+        times = iter([NOW, NOW + timedelta(seconds=fresh + 1)])
+        ns.now = lambda: next(times)
+        with self.assertRaises(release.Refused) as caught:
+            window(ns, "pre-create")
+        self.assertEqual(caught.exception.phase, "attestation-stale")
+        self.run_gate([comment(body=attestation(checked_at=stamp(NOW - timedelta(seconds=fresh))))])
+
+    def test_reuse_refuses(self):
+        used = {"pre-create": {"comment_id": 5}}
+        ns = self.release_ns(attestations=used)
+        self.assertEqual(self.refused([comment(5, body=attestation(checkpoint="pre-promote"))],
+                                      point="pre-promote", ns=ns), "attestation-reused")
+        self.run_gate([comment(6, body=attestation(checkpoint="pre-promote"))], point="pre-promote",
+                      ns=self.release_ns(attestations=dict(used)))
+
+    def test_missing_polls_then_refuses(self):
+        window, ns, urls = self.gate([], polls=3)
+        with self.assertRaises(release.Refused) as caught:
+            window(ns, "pre-create")
+        self.assertEqual(caught.exception.phase, "attestation-missing")
+        self.assertEqual(len(urls), 3)
+        self.assertEqual(ns.steps[-1][1]["reason"], "attestation-missing")
+
+    def test_source_failures_refuse(self):
+        self.assertEqual(self.refused([], status=403), "attestation-source-unavailable")
+        self.assertEqual(self.refused([], raw=b"{not json"), "attestation-source-unavailable")
+        self.assertEqual(self.refused([], raw=b'{"message": "x"}'), "attestation-source-unavailable")
+        self.assertEqual(self.refused([comment(i) for i in range(release.C3S_ATTESTATION_PAGE)]),
+                         "attestation-source-overflow")
+
+        def raising(*_a, **_k):
+            raise OSError("down")
+
+        window = release.AttendedQuietWindow(http=raising, sleep=lambda _s: None, polls=1)
+        with self.assertRaises(release.Refused) as caught:
+            window(self.release_ns(), "pre-create")
+        self.assertEqual(caught.exception.phase, "attestation-source-unavailable")
+        for issue in ("", "0"):
+            ns = self.release_ns()
+            ns.env["AI4IA_C3S_ATTESTATION_ISSUE"] = issue
+            with self.subTest(issue=issue), self.assertRaises(release.Refused) as caught:
+                release.AttendedQuietWindow(http=raising, sleep=lambda _s: None)(ns, "pre-create")
+            self.assertEqual(caught.exception.phase, "attestation-source-unavailable")
 
 
 class DtsGateTests(unittest.TestCase):

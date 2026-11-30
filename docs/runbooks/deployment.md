@@ -3033,13 +3033,16 @@ or weaken v2.3/catalog guards to bypass those constraints. The current stream
 probe records a bounded SHA-256 of `x-S7P-ID` for correlation only, never backend
 identity or untrusted raw header text.
 
-#### `c3s-api` shared-path lane (blocked at the quiet-window gate)
+#### `c3s-api` shared-path lane (attended quiet-window gate)
 
 `hosted-gateway-release.yml` offers `c3s-api` and `rollback-c3s-api`. They
-implement decisions 136/137 for C3's four `gpt-5.4-mini` chat routes only. The
-lane is **not executable today**: the shipped quiet-window source always refuses
-`quiet-window-unavailable` before the first ARM write, without a bypass, flag or
-manual override. Running the stage is not a migration.
+implement decisions 136/137 for C3's four `gpt-5.4-mini` chat routes only.
+Both quiet-window checkpoints are **attended, human-attested gates**: Ian's own
+fresh GitHub comment for the exact run, checkpoint and candidate. They are not
+an automated count, and a missing, stale or mismatched attestation refuses.
+The lane is **not executable today**: the Option C targets do not exist in the
+accessible scope inspected, so it refuses `c3s-target-missing` before any write.
+Dispatching the stage is not approval to migrate.
 
 `c3s-api` runs these steps in order and refuses closed at the first failure:
 
@@ -3048,10 +3051,13 @@ manual override. Running the stage is not a migration.
    untrafficked.
 2. **Option C targets (ARM GETs).** Shared naming uses the plain model name for
    GlobalStandard and `<model>-dz` for DataZoneStandard, identically in every
-   account. Each of the four routes' Option C deployment must exist with the
-   expected SKU, `Succeeded` state and `gpt-5.4-mini` `2026-03-17`; otherwise
-   `c3s-target-missing` lists the absent routes. No canonical deployment is
-   assumed to exist. The legacy deployment names, the C3 manifest and its
+   account, with hyphens in place of dots: `gpt-5-4-mini` and
+   `gpt-5-4-mini-dz`. Each of the four routes' Option C deployment must exist
+   with the expected SKU, `Succeeded` state and ARM model `gpt-5.4-mini`
+   `2026-03-17`; otherwise `c3s-target-missing` lists the absent routes. No
+   canonical deployment is assumed to exist: c2 creates them additively, and a
+   read-only inspection found them absent only within the accessible scope it
+   inspected, not across all subscriptions. The legacy deployment names, the C3 manifest and its
    dedicated rollback stay valid and unchanged. The derived shared manifest
    still carries the legacy wire names, so adopting Option C names on the wire
    needs a newly reviewed manifest and pins.
@@ -3071,8 +3077,8 @@ manual override. Running the stage is not a migration.
    outputs only hashes. `load_manifest`, `gateway_on_template` and
    `stream-probe-api` still admit only the original dedicated pins.
 5. **Pre-create gates.** A fresh, complete DTS gate, then the **pre-create
-   quiet-window gate, which always refuses today**.
-6. **0%-traffic candidate.** These steps are not reachable today. A new
+   attended quiet-window gate** (below).
+6. **0%-traffic candidate.** A new
    revision copies C3's exact template and image digest. Only the activation
    manifest env value (an inline literal; `configuration.secrets` is never sent)
    and `revisionSuffix` (`c3s-<sha7>-<run8>`) differ. The lane refuses any other
@@ -3083,7 +3089,7 @@ manual override. Running the stage is not a migration.
    and a hashed `x-S7P-ID`, then read back an unchanged projection with C3
    still at 100%.
 8. **Pre-promote gates.** It rechecks the DTS gate, then the **pre-promote
-   quiet-window gate, which also always refuses today**, then rereads the app,
+   attended quiet-window gate**, with a new attestation, then rereads the app,
    candidate, C3 and R1 to detect concurrent changes. Any failure before
    promotion deactivates the unpromoted candidate.
 9. **Promotion.** One traffic PATCH moves 100% to the candidate. It is not a
@@ -3102,47 +3108,76 @@ Rollbacks differ:
 
 Neither rollback changes C2, `deploy.yml`, the dedicated proxy, APIM or any secret.
 
-Both quiet-window gates (pre-create and pre-promote) are **unavailable**. They
-require these fresh, production-wide signals:
+##### Attended quiet-window attestation
 
-- documents in `analyzing` equal 0;
-- automation runs in any non-terminal state equal 0. Per
-  `app/api/src/ai4ia_api/workflows/automation_models.py`, those states are
-  `pending`, `acceptance_unknown`, `running`, `awaiting_approval`,
-  `reauthentication_required` and `accounting_pending`;
-- no active owner handle and no outstanding or unknown effect, including on
-  terminal runs. `workflows/automation_service.py` keeps `handle.active` true
-  after a terminal state while effects are dispatched or unknown, or usage is
-  undelivered. `workflows/run_controller.py` can record terminal
-  `outcome_unknown` while a dispatch is still unresolved. Cancellation can race
-  in-flight work (see `docs/workflow-automation.md`);
-- no document created or updated in the last 15 minutes.
+Dispatch with `c3s_attestation_issue` set to an open issue number in this
+repository; only `c3s-api` accepts it. At each checkpoint the job logs
+`c3s attestation awaited: issue #<n> run <run> checkpoint <pre-create|pre-promote>
+candidate <revision>` and polls that issue anonymously, 15 times at 60-second
+intervals. Ian checks production himself, then posts exactly this comment
+(one `key: value` per line, in this order):
 
-The exact production-wide predicate is not established. Even complete counts
-would not prove that a new schedule or admission cannot race a gate: an upload
-schedules enrichment (`app/api/src/ai4ia_api/routers/library.py`), and a due
-scheduler tick can claim a slot and launch a run
-(`app/api/src/ai4ia_api/workflows/schedule_service.py`). No production-wide
-admission fence has been established. No
-authorized source has been established that proves these signals and their
-freshness without exposing records, and production-replica exec is vetoed:
+```text
+AI4IA-C3S-ATTESTATION v1
+run: <GITHUB_RUN_ID from the log>
+checkpoint: <pre-create|pre-promote>
+candidate: <candidate revision from the log>
+uploads_active: none
+analyses_active: none
+automation_runs_active: none
+terminal_active_handles_or_unresolved_effects: none
+schedules: <paused|idle>
+checked_at: <UTC time of the check, YYYY-MM-DDTHH:MM:SSZ>
+checked: <what was checked, one line>
+```
 
-- `/api/admin/*` requires a signed-in admin user.
-- `/health/*` exposes no counts.
-- Zero DTS metrics do not prove drain.
-- A production-replica exec counts program was rejected. A separately admitted
-  replica count on 2026-11-15 returned incomplete, and its one-use permission
-  was consumed.
-- `/api/library/summary` covers only the caller's accessible documents and
-  includes recent records by default.
-- `/api/workflows/automation/runs` is per-owner, returns records and truncates
-  to 20.
-- `/api/admin/metrics/operations` reports terminal document events, not current
-  `analyzing` or run state, and treats missing telemetry as partial.
+A checkpoint is accepted only for a comment that:
 
-An admin or manual attestation is **unproven**, and it is not wired as a gate.
-Replace `unavailable_quiet_window` only with a separately reviewed, authorized
-source. Never add exec, an exec token, a grant or a record-exposing count path.
+- was created after the checkpoint opened, by the exact account `ian-t-adams`
+  (id 106187595, type `User`, association `OWNER`, not app-performed), and was
+  never edited;
+- names this run, checkpoint and candidate, attests `none` for every activity
+  field (including terminal-but-active handles and unresolved effects) and
+  `paused` or `idle` schedules;
+- has `checked_at` no later than its creation and at most 15 minutes earlier,
+  and is itself at most 15 minutes old when read;
+- has not already satisfied the other checkpoint. Each checkpoint needs its own.
+
+Otherwise the gate refuses (`attestation-missing`, `-identity`, `-edited`,
+`-malformed`, `-mismatched`, `-not-quiet`, `-stale`, `-reused`,
+`-source-unavailable` or `-source-overflow`) and never passes by default. A
+pre-create refusal writes nothing; a pre-promote refusal deactivates the
+unpromoted candidate. The receipt records, per checkpoint, the attester, comment
+ID, creation and `checked_at` UTC times, schedules state, the `checked` text and
+the comment body's SHA-256.
+
+Agents and the coordinator never post, edit or accept an attestation on Ian's
+behalf, and no attestation is reusable across runs or checkpoints.
+
+Limitations:
+
+- The gate proves only that Ian's account posted a well-formed, fresh comment.
+  It does not verify his checks and fences no admission. An upload still
+  schedules enrichment (`app/api/src/ai4ia_api/routers/library.py`), and a due
+  scheduler tick can still claim a slot and launch a run
+  (`app/api/src/ai4ia_api/workflows/schedule_service.py`) after he checks.
+- Terminal runs can remain active. `workflows/automation_service.py` keeps
+  `handle.active` true after a terminal state while effects are dispatched or
+  unknown or usage is undelivered, and `workflows/run_controller.py` can record
+  terminal `outcome_unknown` with a dispatch unresolved. A nonterminal-run
+  count alone is insufficient; the attestation covers both explicitly.
+- No automated, authorized production-wide count source is established, and
+  production-replica exec is vetoed. `/api/library/summary` and
+  `/api/workflows/automation/runs` are per-caller and truncated,
+  `/api/admin/metrics/operations` reports terminal events only, `/health/*`
+  exposes no counts, and zero DTS metrics do not prove drain.
+- The read is anonymous: GitHub's unauthenticated rate limit can return 403,
+  which refuses. Do not add an `issues: read` grant to avoid it.
+- The comment is public, and its `checked` text enters the receipt. Never put
+  record identifiers, user data or secrets in it.
+
+Never replace the attestation with exec, an exec token, a grant, a
+record-exposing count path or an agent-authored comment.
 
 Recovery context:
 
@@ -3175,8 +3210,8 @@ Execution prerequisites, all still required:
    proves the shared caller allowlist, header/status parity and negative
    cross-app/path isolation tests. **Only then** add the APIM caller overlap,
    retaining the dedicated caller.
-2. Every Option C target deployment exists.
-3. A reviewed quiet-window source replaces the unconditional refusal.
+2. c2 reads back that every hyphenated Option C target deployment exists.
+3. Ian is present to post both attestations.
 4. Explicit execution approval.
 
 Remove the dedicated APIM caller **last**, only after the rollback window is

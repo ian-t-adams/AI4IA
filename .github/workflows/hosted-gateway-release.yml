@@ -28,6 +28,10 @@ on:
         description: "c4-api only: reviewed sorted CSV exclusions from the 18 additions; never removes C3 rows"
         type: string
         default: ""
+      c3s_attestation_issue:
+        description: "c3s-api only: issue number where Ian posts each checkpoint attestation"
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -88,6 +92,7 @@ jobs:
       AI4IA_ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
       AI4IA_PROBE_REVISION: ${{ inputs.probe_revision }}
       AI4IA_C4_EXCLUDE_DEPLOYMENTS: ${{ inputs.c4_exclude_deployments }}
+      AI4IA_C3S_ATTESTATION_ISSUE: ${{ inputs.c3s_attestation_issue }}
       AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}

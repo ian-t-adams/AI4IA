@@ -23,8 +23,9 @@ One dispatch applies one stage to production through scoped ARM requests:
                     by the in-workflow, hash-pinned derived shared manifest, at 0%; smoke and
                     at most four streamed probes on the candidate; promote; qualified
                     restore to C3 only. Both quiet-window gates (pre-create, pre-promote)
-                    have no established signal source and always refuse, with no bypass,
-                    so this stage stops before any write until a reviewed source exists.
+                    are attended: each needs Ian's own fresh, run/checkpoint/candidate-
+                    bound attestation comment on the named issue; absent, stale or
+                    mismatched evidence refuses (before any write at pre-create).
   rollback-c3s-api  shift a serving c3s candidate back to exact active C3 (which still
                     carries the dedicated manifest by construction) and verify readback.
 
@@ -138,36 +139,48 @@ C3S_BASE_URL = "https://ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontain
 C3S_SHARED_HOST_SHA256 = hashlib.sha256(
     "ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io".encode("ascii")).hexdigest()
 MANIFEST_ENV = "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST"
-# Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
-# source has been established, production-replica exec is vetoed, and DTS metrics alone
-# do not prove drain. Even complete counts would not stop a new schedule or admission
-# from racing the gate; the exact production-wide predicate is not established.
-C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal",
-                            "automation_handles_active_or_effects_unresolved",
-                            "documents_changed_last_15m")
+# Both c3s quiet-window gates are attended: Ian's own GitHub issue comment, posted
+# for this run, checkpoint and candidate, attests to each condition below. No automated
+# production-wide count source is established (production exec is vetoed, DTS metrics
+# do not prove drain), and an attestation does not fence a new upload or a schedule tick.
+C3S_ATTESTER = ("ian-t-adams", 106187595)
+C3S_ATTESTATION_HEADER = "AI4IA-C3S-ATTESTATION v1"
+C3S_ATTESTED_NONE = ("uploads_active", "analyses_active", "automation_runs_active",
+                     "terminal_active_handles_or_unresolved_effects")
+C3S_ATTESTATION_KEYS = ("run", "checkpoint", "candidate", *C3S_ATTESTED_NONE, "schedules",
+                        "checked_at", "checked")
+C3S_ATTESTATION_FRESH_SECONDS = 15 * 60
+C3S_ATTESTATION_POLLS = 15
+C3S_ATTESTATION_INTERVAL_SECONDS = 60
+C3S_ATTESTATION_PAGE = 100
 CU_MAX_POLL_DEFAULT = 300
-# Option C shared naming: plain model name = GlobalStandard, "-dz" = DataZoneStandard,
-# identical in every account. The legacy wire keys/manifest stay unchanged (the dedicated
-# C3 and rollback keep working); c3s only proceeds once every Option C target exists.
+# Option C shared naming (c2-confirmed hyphenated form): plain deployment base name =
+# GlobalStandard, "<base>-dz" = DataZoneStandard, identical in every account. C3S_MODEL is
+# the ARM model identity (dotted), not the deployment name. The legacy wire keys/manifest
+# stay unchanged (the dedicated C3 and rollback keep working); c3s only proceeds once every
+# Option C target exists.
 COGNITIVE_API = "2024-10-01"
 C3S_MODEL = ("gpt-5.4-mini", "2026-03-17")
+C3S_DEPLOYMENT_BASE = "gpt-5-4-mini"
 C3S_ACCOUNTS = {
     region: RG + f"/providers/Microsoft.CognitiveServices/accounts/mf-aiforia-slurmfactory-{region}-vypvgrncoed2o"
     for region in ("eastus2", "swedencentral")
 }
 
 
-def option_c_name(model: str, sku: str) -> str:
+def option_c_name(base: str, sku: str) -> str:
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", base) or base.endswith("-dz"):
+        raise ValueError(base)
     if sku == "GlobalStandard":
-        return model
+        return base
     if sku == "DataZoneStandard":
-        return model + "-dz"
+        return base + "-dz"
     raise ValueError(sku)
 
 
 C3S_TARGETS = {
     legacy: (C3S_ACCOUNTS[legacy.split("-slurmfactory-")[1].rsplit("-", 1)[0]],
-             option_c_name(C3S_MODEL[0], CANARY_SKUS[legacy]), CANARY_SKUS[legacy])
+             option_c_name(C3S_DEPLOYMENT_BASE, CANARY_SKUS[legacy]), CANARY_SKUS[legacy])
     for legacy in DEPLOYMENTS
 }
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
@@ -401,6 +414,10 @@ def validate_environment(env: dict[str, str]) -> str:
             and rollback != C3_REVISION):
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
+        raise Refused("admission")
+    issue = env.get("AI4IA_C3S_ATTESTATION_ISSUE", "")
+    if (stage == "c3s-api") != bool(re.fullmatch(r"[1-9][0-9]{0,9}", issue)) or (
+            issue and stage != "c3s-api"):
         raise Refused("admission")
     if stage == "c4-api":
         c4_deployments(env)
@@ -853,17 +870,146 @@ def template_matches(actual: Any, expected: Any) -> bool:
 # --------------------------------------------------------------------------- c3s lane
 
 
-def unavailable_quiet_window(release: Any, point: str) -> None:
-    """The shipped c3s quiet-window source: none is reviewed, so it always refuses.
+def _github_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value):
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
 
-    Production-replica exec, exec tokens and new grants were vetoed, and zero DTS
-    metrics do not prove drain. A reviewed source must replace this function in a
-    separate change; there is deliberately no environment or input bypass.
+
+def parse_c3s_attestation(body: str) -> dict[str, str] | None:
+    """Exact v1 layout: header, then each key once, in order, as ``key: value``."""
+    lines = body.replace("\r\n", "\n").rstrip("\n").split("\n")
+    if len(lines) != 1 + len(C3S_ATTESTATION_KEYS) or lines[0] != C3S_ATTESTATION_HEADER:
+        return None
+    fields: dict[str, str] = {}
+    for key, line in zip(C3S_ATTESTATION_KEYS, lines[1:], strict=True):
+        match = re.fullmatch(re.escape(key) + r": ([!-~](?:[ -~]{0,498}[!-~])?)", line)
+        if not match:
+            return None
+        fields[key] = match.group(1)
+    if not re.fullmatch(r"[0-9]{1,20}", fields["run"]) or _github_time(fields["checked_at"]) is None:
+        return None
+    return fields
+
+
+class AttendedQuietWindow:
+    """c3s quiet-window gate: Ian's own fresh attestation comment on a named issue.
+
+    Each checkpoint opens when it is called; only comments created after that, by the
+    exact owner account (login, id, user type, OWNER association, not app-performed,
+    never edited), are considered. The comment must name this run, checkpoint and
+    candidate and attest each condition. Anything absent, stale, mismatched or
+    unavailable refuses: there is no default pass, and agents never post one. This is
+    a human attestation, not an automated count, and it does not fence admissions.
     """
-    release.step("c3s-quiet-window", gate=point, available=False,
-                 missing=list(C3S_QUIET_WINDOW_SIGNALS))
-    raise Refused("quiet-window-unavailable",
-                  detail={"gate": point, "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
+
+    def __init__(self, http=http_request, sleep=time.sleep,
+                 polls: int = C3S_ATTESTATION_POLLS,
+                 interval: float = C3S_ATTESTATION_INTERVAL_SECONDS):
+        self.http, self.sleep, self.polls, self.interval = http, sleep, polls, interval
+
+    def __call__(self, release: Any, point: str) -> None:
+        issue = release.env.get("AI4IA_C3S_ATTESTATION_ISSUE", "")
+        candidate = release.receipt.get("candidate", "")
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", issue) or not candidate:
+            self.refuse(release, point, "attestation-source-unavailable")
+        opened = release.now().replace(microsecond=0)
+        release.step("c3s-attestation-awaited", gate=point, issue=int(issue),
+                     opened=opened.isoformat(), candidate=candidate)
+        print(f"c3s attestation awaited: issue #{issue} run {release.env['GITHUB_RUN_ID']} "
+              f"checkpoint {point} candidate {candidate}", file=sys.stderr, flush=True)
+        for attempt in range(self.polls):
+            if attempt:
+                self.sleep(self.interval)
+            comment, fields = self.find(release, point, issue, candidate, opened)
+            if comment is not None:
+                self.accept(release, point, issue, comment, fields)
+                return
+        self.refuse(release, point, "attestation-missing")
+
+    def refuse(self, release: Any, point: str, phase: str, status: int | None = None) -> None:
+        release.step("c3s-quiet-window", gate=point, attended=True, accepted=False, reason=phase)
+        raise Refused(phase, status, detail={"gate": point})
+
+    def find(self, release: Any, point: str, issue: str, candidate: str,
+             opened: datetime) -> tuple[dict | None, dict[str, str]]:
+        since = opened.strftime("%Y-%m-%dT%H:%M:%SZ")
+        url = (f"https://api.github.com/repos/{REPOSITORY}/issues/{issue}/comments"
+               f"?per_page={C3S_ATTESTATION_PAGE}&since={since}")
+        try:
+            status, _, data = self.http(
+                "GET", url, hosts={"api.github.com"}, limit=262144, phase="attestation-source",
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "ai4ia-c3s-gate",
+                         "X-GitHub-Api-Version": "2022-11-28"})
+        except (OSError, http_client.HTTPException, Refused):
+            self.refuse(release, point, "attestation-source-unavailable")
+        if status != 200:
+            self.refuse(release, point, "attestation-source-unavailable", status)
+        try:
+            rows = json.loads(data)
+        except ValueError:
+            rows = None
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            self.refuse(release, point, "attestation-source-unavailable")
+        if len(rows) >= C3S_ATTESTATION_PAGE:
+            self.refuse(release, point, "attestation-source-overflow")
+        login, user_id = C3S_ATTESTER
+        for row in rows:
+            user = row.get("user") if isinstance(row.get("user"), dict) else {}
+            if user.get("login") != login and user.get("id") != user_id:
+                continue
+            created = _github_time(row.get("created_at"))
+            if created is not None and created < opened:
+                continue
+            body = row.get("body")
+            if not isinstance(body, str) or not body.startswith(C3S_ATTESTATION_HEADER):
+                continue
+            if (user.get("login") != login or type(user.get("id")) is not int
+                    or user.get("id") != user_id or user.get("type") != "User"
+                    or row.get("author_association") != "OWNER"
+                    or row.get("performed_via_github_app") is not None):
+                self.refuse(release, point, "attestation-identity")
+            if created is None or row.get("updated_at") != row.get("created_at"):
+                self.refuse(release, point, "attestation-edited")
+            if type(row.get("id")) is not int:
+                self.refuse(release, point, "attestation-malformed")
+            fields = parse_c3s_attestation(body)
+            if fields is None:
+                self.refuse(release, point, "attestation-malformed")
+            if (fields["run"] != release.env["GITHUB_RUN_ID"] or fields["checkpoint"] != point
+                    or fields["candidate"] != candidate):
+                self.refuse(release, point, "attestation-mismatched")
+            if (any(fields[k] != "none" for k in C3S_ATTESTED_NONE)
+                    or fields["schedules"] not in ("paused", "idle")):
+                self.refuse(release, point, "attestation-not-quiet")
+            checked = _github_time(fields["checked_at"])
+            age = (release.now() - created).total_seconds()
+            if (checked > created
+                    or (created - checked).total_seconds() > C3S_ATTESTATION_FRESH_SECONDS
+                    or age > C3S_ATTESTATION_FRESH_SECONDS):
+                self.refuse(release, point, "attestation-stale")
+            used = {a.get("comment_id") for a in release.receipt.get("c3s_attestations", {}).values()}
+            if row["id"] in used:
+                self.refuse(release, point, "attestation-reused")
+            return row, fields
+        return None, {}
+
+    def accept(self, release: Any, point: str, issue: str, comment: dict,
+               fields: dict[str, str]) -> None:
+        login, user_id = C3S_ATTESTER
+        record = {
+            "gate": point, "attended": True, "accepted": True, "issue": int(issue),
+            "attester": login, "attester_id": user_id, "comment_id": comment["id"],
+            "created_at": comment["created_at"], "checked_at": fields["checked_at"],
+            "schedules": fields["schedules"], "checked": fields["checked"],
+            "attested_none": list(C3S_ATTESTED_NONE),
+            "body_sha256": hashlib.sha256(comment["body"].encode("utf-8")).hexdigest(),
+        }
+        release.receipt.setdefault("c3s_attestations", {})[point] = record
+        release.step("c3s-quiet-window", **record)
 
 
 def derive_c3s_inputs(env: dict[str, str]) -> tuple[str, bytes]:
@@ -1958,14 +2104,14 @@ class Release:
     def __init__(self, arm: Arm, env: dict[str, str], receipt: dict, gate: DtsGate | None = None,
                  now=lambda: datetime.now(UTC), smoke=run_smoke, web_probe=run_web_probe,
                  stream_probe=run_stream_probe, c4_smoke=run_c4_smoke, budget: C4Budget | None = None,
-                 quiet_window=unavailable_quiet_window, derive=None,
+                 quiet_window=None, derive=None,
                  c3s_stream_probe=run_c3s_stream_probe):
         self.arm, self.env, self.receipt, self.now, self.smoke = arm, env, receipt, now, smoke
         self.web_probe = web_probe
         self.stream_probe_runner = stream_probe
         self.c4_smoke = c4_smoke
         self.budget = budget
-        self.quiet_window = quiet_window
+        self.quiet_window = quiet_window or AttendedQuietWindow()
         self.derive = derive or (lambda values: derive_c3s_inputs(values))
         self.c3s_stream_probe = c3s_stream_probe
         self.gate = gate or DtsGate(arm, now=now)
