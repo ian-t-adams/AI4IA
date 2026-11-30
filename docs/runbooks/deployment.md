@@ -3048,8 +3048,12 @@ After separate execution approval, the canary sequence is:
    gate is unresolved, stop before startup or exec.
 3. Under the reviewed new lane, keep the exact dedicated C3 serving at 100% and
    create the shared-path revision at 0%, preserving its image and protected
-   template. Run the bounded four-route chat/stream probe in that revision via
-   approved exec, not a public revision label. Correlate hashed `x-S7P-ID` with
+   template. Run a new, separately reviewed candidate-targeted four-route probe in
+   that revision via approved exec, not a public revision label. The existing
+   `stream-probe-api` stays dedicated-only and refuses a 0% candidate; do not
+   relax its 100%-traffic binding. The new probe must bind C3 at exactly 100%, the
+   untrafficked candidate and an unchanged projection before and after exec, and
+   its passed receipt gates any shift. Correlate hashed `x-S7P-ID` with
    gateway-side evidence; prove egress reachability, not merely advertisement.
 4. Shift traffic in separately reviewed steps with fresh worker/state gates,
    health and four-route evidence at each step. Unknown write outcomes stop for
