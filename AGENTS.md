@@ -792,6 +792,12 @@ original dedicated C3 binding and C2 rollback. A separately reviewed shared-path
 lane and mixed-worker/recovery gate are required before any 0%-traffic startup;
 cross-app isolation must pass before APIM caller overlap. See the deployment
 runbook's C3 dedicated-to-shared transition.
+The release script's `c3s-api` stage is a read-only baseline/recovery-input
+preflight. It always refuses `quiet-window-unavailable`, and it is not offered
+in the workflow. Both quiet-window gates stay unavailable until an authorized
+counts/freshness source is reviewed. Never add a bypass, manual override,
+production-replica exec, exec token or grant to make it pass. Admin or manual
+attestation is unproven, and the stage is not a migration.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
 the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
 smoke is not per-request backend-identity proof: promotion unconditionally

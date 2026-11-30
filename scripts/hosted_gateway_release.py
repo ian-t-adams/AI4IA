@@ -18,6 +18,9 @@ One dispatch applies one stage to production through scoped ARM requests:
                     gpt-5.4-mini calls in-revision, stopping on the first failure. Not
                     read-only: exec needs POST getAuthToken by the write-capable release
                     identity, and each call is paid inference.
+  c3s-api           shared-proxy C3 preflight ONLY: ARM reads of the C3/R1 baseline and the
+                    C3 recovery-sweep inputs, then always refuses at the first quiet-window
+                    gate. No exec, no secrets, no candidate, no write. Not a workflow choice.
 
 Never sends configuration.secrets, never deletes, never replays an uncertain
 write, and never moves traffic back to a pre-release API revision automatically.
@@ -115,7 +118,12 @@ AUDIENCE = "api://AzureADTokenExchange"
 SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
-          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api")
+          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api")
+# Both c3s quiet-window gates need these counts; no authorized source exists without a
+# production-replica exec (vetoed). DTS metrics alone do not prove drain.
+C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_active_or_stopping",
+                            "documents_changed_last_15m")
+CU_MAX_POLL_DEFAULT = 300
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
 WEB_PROBE_MARK = "AI4IA_WEB" + "_PROBE_RESULT="
 # webBuildId() (app/web/build-id.mjs) of the exact bc58f551 app/web tree that built IMAGES["web"].
@@ -341,9 +349,9 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api")) != bool(rollback):
+                  "stream-probe-api", "c3s-api")) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api") and rollback != C3_REVISION:
+    if stage in ("c4-api", "rollback-c4-api", "c3s-api") and rollback != C3_REVISION:
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
@@ -765,6 +773,19 @@ def gateway_on_template(revision: dict, deployments: str) -> bool:
             and env_value(revision, "AI4IA_CHAT_PILOT_ISOLATION_ENABLED") in (None, "false")
             and isinstance(manifest, str) and len(manifest.encode("utf-8")) == MANIFEST_SIZE
             and hashlib.sha256(manifest.encode("utf-8")).hexdigest() == MANIFEST_SHA256)
+
+
+def c3s_recovery(revision: dict) -> dict:
+    """Startup stale-document cutoff a C3-derived revision would use (library/ingest.py)."""
+    raw = env_value(revision, "AI4IA_CU_MAX_POLL_SECONDS")
+    if raw is None:
+        poll, source = CU_MAX_POLL_DEFAULT, "default"
+    elif isinstance(raw, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,3})?", raw.strip()):
+        poll, source = int(float(raw.strip())), "template"
+    else:
+        raise Refused("c3s-recovery-input")
+    return {"cu_max_poll_seconds": poll, "source": source,
+            "stale_seconds": max(3600, poll + 600)}
 
 
 def template_matches(actual: Any, expected: Any) -> bool:
@@ -2188,6 +2209,32 @@ class Release:
             raise Refused("stream-probe")
         self.step("probe-passed", revision=probe)
 
+    def c3s_preflight(self) -> None:
+        """Read-only C3 shared-proxy preflight; always refuses before any candidate.
+
+        Candidate creation, promotion and rollback-c3s are intentionally absent: the
+        quiet-window gates have no authorized count source, and there is no bypass.
+        """
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        c3 = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="read")
+        r1 = self.arm.get(f"{app_id}/revisions/{R1_REVISION}", phase="read")
+        facts = {
+            "mode": ((app.get("properties") or {}).get("configuration") or {}).get(
+                "activeRevisionsMode") == "Multiple",
+            "c3_traffic": traffic_is(app, C3_REVISION),
+            "c3_gateway_on": gateway_on_release(c3),
+            "r1_gateway_off": gateway_off_release(r1),
+        }
+        self.step("c3s-baseline", c3=C3_REVISION, r1=R1_REVISION, **facts)
+        if not all(facts.values()):
+            raise Refused("c3s-baseline")
+        self.receipt["c3s_recovery"] = c3s_recovery(c3)
+        self.step("c3s-quiet-window", gate="pre-create", available=False,
+                  missing=list(C3S_QUIET_WINDOW_SIGNALS))
+        raise Refused("quiet-window-unavailable",
+                      detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
+
     def run(self, stage: str) -> None:
         if stage in ("c1-web", "c1-api"):
             self.c1(stage[3:])
@@ -2228,6 +2275,8 @@ class Release:
             self.recover_deactivate(self.env["AI4IA_ROLLBACK_REVISION"])
         elif stage == "stream-probe-api":
             self.stream_probe(self.env["AI4IA_PROBE_REVISION"], self.env["AI4IA_ROLLBACK_REVISION"])
+        elif stage == "c3s-api":
+            self.c3s_preflight()
         else:
             raise Refused("admission")
 

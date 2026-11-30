@@ -3033,6 +3033,61 @@ or weaken v2.3/catalog guards to bypass those constraints. The current stream
 probe records a bounded SHA-256 of `x-S7P-ID` for correlation only, never backend
 identity or untrusted raw header text.
 
+#### `c3s-api` refusal-only preflight (not a migration)
+
+`scripts/hosted_gateway_release.py` adds a `c3s-api` stage that **cannot start
+or promote a candidate**. It is not offered by `hosted-gateway-release.yml`. It
+requires the C3 rollback target and performs ARM GETs only. Those reads check
+the baseline: Multiple mode, exactly `--c3-d6f03ff-82642864` at 100% and
+gateway-on, and R1 `--c2-019c61c-53282221` gateway-off and untrafficked. It
+then records the C3 recovery inputs: `AI4IA_CU_MAX_POLL_SECONDS`, which defaults
+to 300 when absent and must otherwise parse, and
+`stale_seconds = max(3600, poll + 600)`.
+
+The stage then **always** refuses with `quiet-window-unavailable` at the
+pre-create gate. There is no bypass, flag or manual override.
+
+It reads no secrets and derives no shared manifest or sidecar. It runs no exec,
+acquires no exec token, adds no grant, sends no model call and performs no ARM
+write. C3, R1/C2 and `deploy.yml` are untouched.
+
+Both quiet-window gates (pre-create and pre-promote) are **unavailable**. They
+require three counts:
+
+- documents in `analyzing` equal 0;
+- automation runs `active` or `stopping` equal 0;
+- no document created or updated in the last 15 minutes.
+
+No authorized source currently proves those counts and their freshness without
+exposing records:
+
+- `/api/admin/*` requires a signed-in admin user.
+- `/health/*` exposes no counts.
+- Zero DTS metrics do not prove drain.
+- A production-replica exec counts program was rejected.
+
+An admin or manual attestation is **unproven**. Recovery context:
+
+- `app/api/src/ai4ia_api/library/ingest.py` marks stale `analyzing` documents
+  failed and purges their retrieval chunks at startup.
+- `app/api/src/ai4ia_api/main.py` gates that sweep.
+- `app/api/src/ai4ia_api/library/cosmos_repo.py` refreshes `updatedAt` on every
+  patch.
+
+That recovery context and same-image scale-out describe design, not runtime
+proof. Mixed-worker safety and indirect tool, MCP or plugin egress remain
+unknown.
+
+Coverage would be partial: C3's four `gpt-5.4-mini` chat routes only. The
+durable/automation runner, `agents/streaming`, voice/realtime, embeddings,
+images, Decision, Claude and other chat deployments stay on their legacy paths.
+
+The safe next step is a separately reviewed, authorized counts/freshness source,
+or another approved design. Only after that can a candidate-creating lane and
+`rollback-c3s-api` be reviewed. The new revision would carry its manifest as a
+per-revision literal env value. The lane never sends `configuration.secrets`, so
+C3's template and manifest stay unchanged by construction.
+
 After separate execution approval, the canary sequence is:
 
 1. Gateway owner c2 proves the shared caller allowlist, header/status parity and
