@@ -386,30 +386,6 @@ class C4FlowTests(unittest.TestCase):
                     self.assertEqual(manifest.resolve_shared_model_key.call_count, 22)
             self.assertEqual(arm.writes, 0)
 
-    def test_c4_single_step_lane_refuses_shared_manifest_before_create(self):
-        for label, data in (("dedicated", b"m"), ("shared", b"shared-manifest")):
-            arm = self.serving()
-            runner, _ = self.runner(arm)
-            manifest = types.SimpleNamespace(resolve_shared_model_key=lambda d, *_a: d)
-            builder = release.cutover()
-            with (self.subTest(label=label),
-                  mock.patch.object(release, "SHARED_MANIFEST_SHA256",
-                                    hashlib.sha256(b"shared-manifest").hexdigest()),
-                  mock.patch.object(release, "cutover", return_value=builder),
-                  mock.patch.object(builder, "load_c3_contract", return_value=("", manifest)) as load,
-                  mock.patch.object(release, "load_manifest", return_value=data),
-                  mock.patch.object(release, "load_sidecar", return_value=b"s"),
-                  mock.patch.object(runner, "create_and_promote") as create):
-                if label == "shared":
-                    with self.assertRaisesRegex(release.Refused, "shared-transition-lane"):
-                        runner.run("c4-api")
-                    load.assert_not_called()
-                    create.assert_not_called()
-                else:
-                    runner.run("c4-api")
-                    create.assert_called_once()
-            self.assertEqual(arm.writes, 0)
-
 
 
 
@@ -629,43 +605,46 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(release.Refused):
             release.load_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": "x" * release.MANIFEST_SIZE})
 
-    def test_dedicated_and_shared_pairs_are_both_admitted_but_single_step_is_dedicated(self):
-        dedicated, shared = '{"proxy":"dedicated"}', '{"proxy":"shared"}'
-        sidecars = (b'{"s":"dedicated"}', b'{"s":"shared-proxy"}')
-        with mock.patch.multiple(
-            release, MANIFEST_SHA256=hashlib.sha256(dedicated.encode()).hexdigest(),
-            MANIFEST_SIZE=len(dedicated),
-            SHARED_MANIFEST_SHA256=hashlib.sha256(shared.encode()).hexdigest(),
-            SHARED_MANIFEST_SIZE=len(shared),
-            SIDECAR_SHA256=hashlib.sha256(sidecars[0]).hexdigest(), SIDECAR_SIZE=len(sidecars[0]),
-            SHARED_SIDECAR_SHA256=hashlib.sha256(sidecars[1]).hexdigest(),
-            SHARED_SIDECAR_SIZE=len(sidecars[1]),
-        ):
-            for manifest in (dedicated, shared):
-                self.assertEqual(release.load_manifest(
-                    {"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": manifest}), manifest.encode())
-            for sidecar in sidecars:
-                packed = base64.b64encode(gzip.compress(sidecar, mtime=0)).decode()
-                self.assertEqual(release.load_sidecar(
-                    {"AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64": packed}), sidecar)
-            self.assertEqual(release.load_dedicated_manifest(
-                {"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": dedicated}), dedicated.encode())
-            with self.assertRaisesRegex(release.Refused, "shared-transition-lane"):
-                release.load_dedicated_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": shared})
-            # A size from the other pin does not admit a digest.
-            with self.assertRaises(release.Refused):
-                release.load_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": shared + " "})
-
-    def test_real_pins_are_distinct_and_transport_fits(self):
-        self.assertNotEqual(release.MANIFEST_SHA256, release.SHARED_MANIFEST_SHA256)
-        self.assertNotEqual(release.SIDECAR_SHA256, release.SHARED_SIDECAR_SHA256)
+    def test_derived_shared_pair_is_informational_and_never_admitted(self):
         builder = release.cutover()
+        derived = (builder.C3_DERIVED_SHARED_MANIFEST_SHA256,
+                   builder.C3_DERIVED_SHARED_SIDECAR_SHA256)
+        self.assertEqual(set(builder.C3_CLASSIFIED_MANIFESTS), {release.MANIFEST_SHA256})
         self.assertEqual(builder.C3_SIDECAR_SHA256, release.SIDECAR_SHA256)
-        self.assertEqual(builder.C3_SHARED_SIDECAR_SHA256, release.SHARED_SIDECAR_SHA256)
-        self.assertEqual(set(builder.C3_CLASSIFIED_MANIFESTS),
-                         {release.MANIFEST_SHA256, release.SHARED_MANIFEST_SHA256})
-        program = release.STREAM_PROBE_PROGRAM
-        self.assertIn(repr((release.MANIFEST_SHA256, release.SHARED_MANIFEST_SHA256)), program)
+        source = Path(release.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("C3_DERIVED_SHARED", source)
+        for digest in derived:
+            self.assertNotIn(digest, source)
+            self.assertNotIn(digest, builder.C3_CLASSIFIED_MANIFESTS)
+            self.assertNotIn(digest, (builder.C3_SIDECAR_SHA256, release.MANIFEST_SHA256,
+                                      release.SIDECAR_SHA256))
+            self.assertNotIn(digest, release.STREAM_PROBE_PROGRAM)
+        self.assertIn(repr(release.MANIFEST_SHA256), release.STREAM_PROBE_PROGRAM)
+
+    def test_loaders_refuse_derived_pair_and_keep_dedicated_pair(self):
+        dedicated, shared = b'{"dedicated":1}', b'{"shared":1}'
+        sidecars = (b'{"sidecar":"dedicated"}', b'{"sidecar":"shared"}')
+
+        def packed(data):
+            return {"AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64":
+                    base64.b64encode(gzip.compress(data, mtime=0)).decode()}
+
+        builder = release.cutover()
+        with mock.patch.object(release, "cutover", return_value=builder), mock.patch.multiple(
+            release, MANIFEST_SHA256=hashlib.sha256(dedicated).hexdigest(),
+            MANIFEST_SIZE=len(dedicated), SIDECAR_SHA256=hashlib.sha256(sidecars[0]).hexdigest(),
+            SIDECAR_SIZE=len(sidecars[0]),
+        ), mock.patch.multiple(
+            builder, C3_DERIVED_SHARED_MANIFEST_SHA256=hashlib.sha256(shared).hexdigest(),
+            C3_DERIVED_SHARED_SIDECAR_SHA256=hashlib.sha256(sidecars[1]).hexdigest(),
+        ):
+            self.assertEqual(release.load_manifest(
+                {"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": dedicated.decode()}), dedicated)
+            self.assertEqual(release.load_sidecar(packed(sidecars[0])), sidecars[0])
+            with self.assertRaisesRegex(release.Refused, "manifest"):
+                release.load_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": shared.decode()})
+            with self.assertRaisesRegex(release.Refused, "sidecar"):
+                release.load_sidecar(packed(sidecars[1]))
 
 
 class DtsGateTests(unittest.TestCase):
@@ -998,17 +977,6 @@ class StageTests(ReleaseFlowBase):
             runner.run("c2-api")
         self.assertEqual([c[2] for c in arm.calls if c[0] != "GET"], ["create"])
 
-    def test_c3_single_step_lane_refuses_shared_manifest_before_any_write(self):
-        arm = FakeArm(image=release.IMAGES["api"])
-        runner, _ = self.run_stage(arm, stage="c3-api")
-        with mock.patch.object(release, "SHARED_MANIFEST_SHA256",
-                               hashlib.sha256(b"shared-manifest").hexdigest()), \
-                mock.patch.object(release, "load_manifest", return_value=b"shared-manifest"), \
-                mock.patch.object(release, "load_sidecar", return_value=b"s"), \
-                self.assertRaisesRegex(release.Refused, "shared-transition-lane"):
-            runner.run("c3-api")
-        self.assertEqual([c for c in arm.calls if c[0] != "GET"], [])
-
     def test_failed_promotion_readback_restores_still_active_previous(self):
         arm = FakeArm(image=release.IMAGES["api"])
         runner, receipt = self.run_stage(arm, stage="c3-api")
@@ -1268,6 +1236,23 @@ class StreamProbeTests(ReleaseFlowBase):
         self.assertEqual(steps["probe-exec"]["control_plane"], "POST getAuthToken")
         self.assertEqual(steps["probe-readback"]["writes"], 0)
         self.assertNotIn(self.MANIFEST, json.dumps(receipt))
+
+    def test_derived_shared_manifest_is_refused_before_exec_while_dedicated_passes(self):
+        shared = '{"fake":"shared-manifest"}'
+        builder = release.cutover()
+        with mock.patch.object(release, "cutover", return_value=builder), mock.patch.object(
+                builder, "C3_DERIVED_SHARED_MANIFEST_SHA256",
+                hashlib.sha256(shared.encode()).hexdigest()):
+            arm = self.serving(c3_env=self.c3_env(AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST=shared))
+            rel, _, seen = self.probe(arm)
+            with self.assertRaisesRegex(release.Refused, "probe-bindings"):
+                rel.run("stream-probe-api")
+            self.assertEqual((seen, arm.writes), ([], 0))
+            control = self.serving()
+            rel, receipt, seen = self.probe(control)
+            rel.run("stream-probe-api")
+            self.assertEqual((len(seen), control.writes), (1, 0))
+            self.assertTrue(release.stream_probe_passed(receipt["stream_probe"]))
 
     def test_refuses_any_binding_drift_before_exec(self):
         manifest_bad = self.c3_env(AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST=self.MANIFEST + " ")

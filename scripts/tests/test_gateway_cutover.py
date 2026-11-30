@@ -125,33 +125,23 @@ class SharedProxyRegenerationTests(unittest.TestCase):
             })
             bound["baseUrl"] = CUTOVER.C3_DEDICATED_BASE_URL
             self.assertEqual(bound, json.loads(evidence))
-            # Unpinned derived bytes are not admitted merely because they were generated.
-            with self.assertRaisesRegex(ValueError, "exact offline classification"):
-                CUTOVER.load_c3_contract(generated, sidecar, API_CLIENT_ID)
-            shared_pins = (
-                patch.dict(CUTOVER.C3_CLASSIFIED_MANIFESTS, {
-                    hashlib.sha256(generated).hexdigest(): "nonconfidential-operational",
-                }),
-                patch.object(CUTOVER, "C3_SHARED_SIDECAR_SHA256",
-                             hashlib.sha256(sidecar).hexdigest()),
+            # A derived input is not a new source classification or release pin,
+            # even when recorded as the informational derived digest.
+            derived = patch.multiple(
+                CUTOVER,
+                C3_DERIVED_SHARED_MANIFEST_SHA256=hashlib.sha256(generated).hexdigest(),
+                C3_DERIVED_SHARED_SIDECAR_SHA256=hashlib.sha256(sidecar).hexdigest(),
             )
-            with shared_pins[0], shared_pins[1]:
-                _, shared = CUTOVER.load_c3_contract(generated, sidecar, API_CLIENT_ID)
-                self.assertEqual(shared.base_url, CUTOVER.C3_SHARED_BASE_URL)
-                _, rollback = CUTOVER.load_c3_contract(original, evidence, API_CLIENT_ID)
-                self.assertEqual(rollback.base_url, CUTOVER.C3_DEDICATED_BASE_URL)
-                # Each sidecar binds its own manifest's host; pairs never cross.
-                for manifest_bytes, sidecar_bytes in ((generated, evidence), (original, sidecar)):
-                    with self.assertRaisesRegex(ValueError, "not qualified"):
-                        CUTOVER.load_c3_contract(manifest_bytes, sidecar_bytes, API_CLIENT_ID)
+            with derived, self.assertRaisesRegex(ValueError, "exact offline classification"):
+                CUTOVER.load_c3_contract(generated, sidecar, API_CLIENT_ID)
+            with derived, self.assertRaisesRegex(ValueError, "sidecar digest"):
+                CUTOVER.load_c3_contract(original, sidecar, API_CLIENT_ID)
+            _, rollback = CUTOVER.load_c3_contract(original, evidence, API_CLIENT_ID)
+            self.assertEqual(rollback.base_url, CUTOVER.C3_DEDICATED_BASE_URL)
             with patch.multiple(
                 release, MANIFEST_SHA256=hashlib.sha256(original).hexdigest(),
                 MANIFEST_SIZE=len(original), SIDECAR_SHA256=hashlib.sha256(evidence).hexdigest(),
                 SIDECAR_SIZE=len(evidence),
-                SHARED_MANIFEST_SHA256=hashlib.sha256(generated).hexdigest(),
-                SHARED_MANIFEST_SIZE=len(generated),
-                SHARED_SIDECAR_SHA256=hashlib.sha256(sidecar).hexdigest(),
-                SHARED_SIDECAR_SIZE=len(sidecar),
             ):
                 def environment(manifest_bytes, sidecar_bytes):
                     return {
@@ -163,18 +153,11 @@ class SharedProxyRegenerationTests(unittest.TestCase):
                 rollback_env = environment(original, evidence)
                 self.assertEqual(release.load_manifest(rollback_env), original)
                 self.assertEqual(release.load_sidecar(rollback_env), evidence)
-                self.assertEqual(release.load_dedicated_manifest(rollback_env), original)
                 generated_env = environment(generated, sidecar)
-                self.assertEqual(release.load_manifest(generated_env), generated)
-                self.assertEqual(release.load_sidecar(generated_env), sidecar)
-                # Single-step C3/C4 lanes jump to 100%; the shared pair needs the stepped canary.
-                with self.assertRaisesRegex(release.Refused, "shared-transition-lane"):
-                    release.load_dedicated_manifest(generated_env)
-                for tampered in (generated + b" ", generated[:-1]):
-                    with self.assertRaises(release.Refused):
-                        release.load_manifest(environment(tampered, sidecar))
                 with self.assertRaises(release.Refused):
-                    release.load_sidecar(environment(generated, sidecar + b" "))
+                    release.load_manifest(generated_env)
+                with self.assertRaises(release.Refused):
+                    release.load_sidecar(generated_env)
 
     def test_derivation_refuses_another_source_host_even_if_classified(self):
         original, evidence = synthetic_c3_inputs()

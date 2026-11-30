@@ -98,13 +98,6 @@ MANIFEST_SHA256 = "94c2edf581b40a2677f3f90fad76eb2fc957478e5969c5007132d35040e72
 MANIFEST_SIZE = 24569
 SIDECAR_SHA256 = "f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4"
 SIDECAR_SIZE = 120445
-# Shared-proxy (ca-pegw-eus2-s7p) derivation of the dedicated pair above, which stays
-# admitted as the rollback. Single-step c3-api/c4-api and C3_REVISION recovery stay
-# dedicated-only; the shared pair needs the reviewed stepped canary lane.
-SHARED_MANIFEST_SHA256 = "8dac7be40ac245d39390d14fc184c8a994c3fef554aaaa737ca82186aa6f7f41"
-SHARED_MANIFEST_SIZE = 15774
-SHARED_SIDECAR_SHA256 = "f9b9b541ed1d0d2af7a592a5b500190839cc9a6a122b63ce8de2b77ba523e83c"
-SHARED_SIDECAR_SIZE = 92926
 SIDECAR_B64_MAX = 8192
 DTS_ENDPOINT = "https://dts-ai4ia-slurm-dratcma7.eastus2.durabletask.io"
 DTS_TASK_HUB = "ai4ia"
@@ -386,22 +379,10 @@ def candidate_suffix(stage: str, sha: str, run_id: str) -> str:
 # --------------------------------------------------------------------------- inputs
 
 
-def admitted_manifests() -> dict[str, int]:
-    return {MANIFEST_SHA256: MANIFEST_SIZE, SHARED_MANIFEST_SHA256: SHARED_MANIFEST_SIZE}
-
-
-def admitted_sidecars() -> dict[str, int]:
-    return {SIDECAR_SHA256: SIDECAR_SIZE, SHARED_SIDECAR_SHA256: SHARED_SIDECAR_SIZE}
-
-
-def manifest_admitted(data: bytes) -> bool:
-    return admitted_manifests().get(hashlib.sha256(data).hexdigest()) == len(data)
-
-
 def load_manifest(env: dict[str, str]) -> bytes:
     raw = env.get("AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST", "")
     data = raw.encode("utf-8")
-    if not manifest_admitted(data):
+    if len(data) != MANIFEST_SIZE or hashlib.sha256(data).hexdigest() != MANIFEST_SHA256:
         raise Refused("manifest")
     return data
 
@@ -410,25 +391,16 @@ def load_sidecar(env: dict[str, str]) -> bytes:
     raw = env.get("AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64", "")
     if not raw or len(raw) > SIDECAR_B64_MAX or not raw.isascii():
         raise Refused("sidecar")
-    admitted = admitted_sidecars()
     try:
         packed = base64.b64decode(raw.encode("ascii"), validate=True)
         with gzip.GzipFile(fileobj=io.BytesIO(packed), mode="rb") as stream:
-            data = stream.read(max(admitted.values()) + 1)
+            data = stream.read(SIDECAR_SIZE + 1)
             trailing = stream.read(1)
     except (binascii.Error, OSError, EOFError, ValueError):
         raise Refused("sidecar") from None
-    if trailing or admitted.get(hashlib.sha256(data).hexdigest()) != len(data):
+    if (trailing or len(data) != SIDECAR_SIZE
+            or hashlib.sha256(data).hexdigest() != SIDECAR_SHA256):
         raise Refused("sidecar")
-    return data
-
-
-def load_dedicated_manifest(env: dict[str, str]) -> bytes:
-    """Single-step lanes keep the dedicated pair; the shared pair needs a stepped canary."""
-    data = load_manifest(env)
-    # load_manifest admits exactly the dedicated and shared digests.
-    if hashlib.sha256(data).hexdigest() == SHARED_MANIFEST_SHA256:
-        raise Refused("shared-transition-lane")
     return data
 
 
@@ -1175,7 +1147,7 @@ import asyncio, copy, hashlib, json, logging, sys
 logging.disable(logging.CRITICAL)
 EXPECTED_SKUS = __CANARY_SKUS__
 EXPECTED = frozenset(EXPECTED_SKUS)
-MANIFEST_SHA256S = __MANIFEST_SHA256S__
+MANIFEST_SHA256 = __MANIFEST_SHA256__
 BODY = __PROBE_BODY__
 CAP = __PROBE_CAP__
 TIMEOUT = __PROBE_TIMEOUT__
@@ -1254,7 +1226,7 @@ async def run():
         manifest = s.shared_gateway_activation_manifest
         if (not s.shared_gateway_enabled or s.chat_pilot_isolation_enabled
                 or s.shared_gateway_deployment_set != EXPECTED or not isinstance(manifest, str)
-                or hashlib.sha256(manifest.encode("utf-8")).hexdigest() not in MANIFEST_SHA256S):
+                or hashlib.sha256(manifest.encode("utf-8")).hexdigest() != MANIFEST_SHA256):
             out["phase"] = "config"
             return out
         out["phase"] = "client"
@@ -1293,7 +1265,7 @@ result = asyncio.run(run())
 sys.stdout.write("\n" + MARK + json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n")
 sys.stdout.flush()
 '''.replace("__CANARY_SKUS__", repr(CANARY_SKUS)).replace(
-    "__MANIFEST_SHA256S__", repr((MANIFEST_SHA256, SHARED_MANIFEST_SHA256))).replace(
+    "__MANIFEST_SHA256__", repr(MANIFEST_SHA256)).replace(
     "__PROBE_BODY__", repr(PROBE_BODY)).replace(
     "__PROBE_CAP__", repr(PROBE_MAX_COMPLETION_TOKENS)).replace(
     "__PROBE_TIMEOUT__", repr(PROBE_CALL_TIMEOUT)).replace(
@@ -2183,7 +2155,8 @@ class Release:
             "image": len(containers) == 1 and containers[0].get("image") == IMAGES["api"],
             "gateway": env_value(rev, "AI4IA_SHARED_GATEWAY_ENABLED") == "true",
             "deployments": env_value(rev, "AI4IA_SHARED_GATEWAY_DEPLOYMENTS") == DEPLOYMENTS_BYTES.decode(),
-            "manifest": manifest_admitted(manifest),
+            "manifest": (len(manifest) == MANIFEST_SIZE
+                         and hashlib.sha256(manifest).hexdigest() == MANIFEST_SHA256),
             "pilot_off": env_value(rev, "AI4IA_CHAT_PILOT_ISOLATION_ENABLED") in (None, "false"),
             "r1_gateway_off": gateway_off_release(back),
             "r1_active": (back.get("properties") or {}).get("active") is True,
@@ -2228,7 +2201,7 @@ class Release:
             if len(containers) != 1 or containers[0].get("image") != IMAGES["api"]:
                 raise Refused("c3-baseline")
             self.create_and_promote(
-                "api", "C3", manifest_bytes=load_dedicated_manifest(self.env),
+                "api", "C3", manifest_bytes=load_manifest(self.env),
                 classification_sidecar_bytes=load_sidecar(self.env),
                 deployments_bytes=DEPLOYMENTS_BYTES, deployments_sha256=DEPLOYMENTS_SHA256)
         elif stage == "c4-api":
@@ -2237,13 +2210,13 @@ class Release:
                 raise Refused("c4-baseline")
             identity = env_value(baseline, "AZURE_CLIENT_ID")
             _, manifest = cutover().load_c3_contract(
-                load_dedicated_manifest(self.env), load_sidecar(self.env), identity)
+                load_manifest(self.env), load_sidecar(self.env), identity)
             if any(manifest.resolve_shared_model_key(d, C4_SKUS[d], "/chat/completions") is None
                    for d in C4_DEPLOYMENTS):
                 raise Refused("c4-manifest-inventory")
             selected = ",".join(c4_deployments(self.env)).encode("ascii")
             self.create_and_promote(
-                "api", "C4", manifest_bytes=load_dedicated_manifest(self.env),
+                "api", "C4", manifest_bytes=load_manifest(self.env),
                 classification_sidecar_bytes=load_sidecar(self.env),
                 deployments_bytes=selected, deployments_sha256=hashlib.sha256(selected).hexdigest(),
                 prior_deployments_bytes=DEPLOYMENTS_BYTES, prior_deployments_sha256=DEPLOYMENTS_SHA256)
