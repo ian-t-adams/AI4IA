@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import gzip
 import hashlib
@@ -1045,6 +1046,23 @@ class C3sLaneTests(unittest.TestCase):
                 self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
                 self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
 
+    def test_work_deadline_in_attended_wait_deactivates_unpromoted_candidate(self):
+        def expiring(rel, point):
+            if point == "pre-promote":
+                raise release.C4DeadlineExpired("c3s-work-deadline")
+            open_window(rel, point)
+
+        arm = self.serving()
+        runner, _ = self.runner(arm, quiet_window=expiring)
+        runner.budget = mock.Mock()
+        with mock.patch.object(release, "_run_exec", side_effect=AssertionError("exec")), \
+                self.assertRaisesRegex(release.C4DeadlineExpired, "c3s-work-deadline"):
+            runner.run("c3s-api")
+        runner.budget.cleanup.assert_called_once_with()
+        self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
+        self.assertFalse(arm.revisions[self.candidate_name()]["properties"]["active"])
+        self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
     def test_probe_write_is_refused(self):
         arm = self.serving()
 
@@ -1117,7 +1135,8 @@ class C3sLaneTests(unittest.TestCase):
         with mock.patch.object(release, "load_manifest", return_value=b"m"), \
                 mock.patch.object(release, "load_sidecar", return_value=b"s"), \
                 mock.patch.object(release, "derive_c3s_inputs", self.derive), \
-                mock.patch.object(release, "AttendedQuietWindow", lambda: empty):
+                mock.patch.object(release, "AttendedQuietWindow", lambda: empty), \
+                mock.patch.object(release, "C4Budget", lambda _lane: contextlib.nullcontext()):
             receipt = release.execute(values, token_source=lambda *_: "t",
                                       arm_class=lambda _token: arm, now=lambda: NOW)
         self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
@@ -1451,10 +1470,41 @@ class C4BudgetTests(unittest.TestCase):
         self.assertEqual(receipt["writes"], 0)
         token.assert_not_called()
 
+    def test_c3s_budget_uses_its_own_phases(self):
+        signals = types.SimpleNamespace(
+            ITIMER_REAL=0, SIGALRM=14, getitimer=mock.Mock(return_value=(0.0, 0.0)),
+            getsignal=mock.Mock(return_value="previous"), signal=mock.Mock(), setitimer=mock.Mock())
+        with mock.patch.object(release, "signal", signals):
+            with release.C4Budget("c3s") as budget:
+                handler = signals.signal.call_args.args[1]
+                with self.assertRaisesRegex(release.C4DeadlineExpired, "c3s-work-deadline"):
+                    handler()
+                budget.cleanup()
+                with self.assertRaisesRegex(release.C4DeadlineExpired, "c3s-cleanup-deadline"):
+                    handler()
+        with mock.patch.object(release, "signal", types.SimpleNamespace()), \
+                self.assertRaisesRegex(release.Refused, "c3s-budget-unavailable"):
+            with release.C4Budget("c3s"):
+                self.fail("unsupported platform entered the c3s budget")
+
+    def test_c3s_missing_deadline_support_refuses_before_credentials_or_mutation(self):
+        token = mock.Mock()
+        with (mock.patch.object(release, "signal", types.SimpleNamespace()),
+              mock.patch.object(release, "load_manifest", return_value=b"manifest"),
+              mock.patch.object(release, "load_sidecar", return_value=b"sidecar")):
+            receipt = release.execute(env(AI4IA_RELEASE_STAGE="c3s-api",
+                                          AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                                          AI4IA_C3S_ATTESTATION_ISSUE="7"),
+                                      token_source=token)
+        self.assertEqual(receipt["phase"], "c3s-budget-unavailable")
+        self.assertEqual(receipt["writes"], 0)
+        token.assert_not_called()
+
     def test_work_cleanup_step_job_and_holder_budgets_are_ordered(self):
         text = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text()
         budgets = [int(value) for value in re.findall(
-            r"timeout-minutes: \$\{\{ inputs.stage == 'c4-api' && (\d+) \|\| 60 \}\}", text)]
+            r"timeout-minutes: \$\{\{ \(inputs.stage == 'c4-api' \|\| inputs.stage == 'c3s-api'\)"
+            r" && (\d+) \|\| 60 \}\}", text)]
         job, checkout, python, install, apply, upload = budgets
         self.assertLess(release.C4Budget.WORK_SECONDS + release.C4Budget.CLEANUP_SECONDS, apply * 60)
         self.assertLess(checkout + python + install + apply + upload, job)

@@ -3152,7 +3152,41 @@ ID, creation and `checked_at` UTC times, schedules state, the `checked` text and
 the comment body's SHA-256.
 
 Agents and the coordinator never post, edit or accept an attestation on Ian's
-behalf, and no attestation is reusable across runs or checkpoints.
+behalf, and no attestation is reusable across runs or checkpoints. Agents act
+through Ian's own `gh` token, so GitHub cannot tell an agent-posted comment from
+his: only this policy stops it. No agent may post, or draft and then post, an
+`AI4IA-C3S-ATTESTATION v1` comment, even when asked to relay one.
+
+##### Time budget and interrupted runs
+
+`c3s-api` reuses the C4 budget under its own phases: a 75-minute in-process
+work deadline (`c3s-work-deadline`), then a 15-minute cleanup reserve
+(`c3s-cleanup-deadline`). The Apply step allows 100 minutes, the job 150 and the
+dispatcher wrapper 180 from job start; queue/approval waiting is a separate
+24-hour bound. A runner without SIGALRM support refuses (`c3s-budget-unavailable`)
+before credentials or writes. The two attended waits take up to about 15 minutes
+each.
+
+A work deadline before promotion, including one during an attended wait,
+deactivates only the unpromoted candidate within the cleanup reserve. A deadline
+during an uncertain write is recorded as uncertain and never authorizes cleanup
+or replay.
+
+If the runner is killed or cancelled, the in-process cleanup may not run, and
+`rollback-c3s-api` is a no-op while C3 serves. Then:
+
+1. Read the run log and the redacted receipt artifact, if any.
+2. Read the app's traffic and revisions read-only, always with `--subscription`.
+3. If a c3s candidate is active at 0% while C3 `--c3-d6f03ff-82642864` serves
+   100%, deactivate only that exact candidate revision, with explicit operator
+   approval: `az containerapp revision deactivate --subscription <id> -g <rg>
+   -n <api app> --revision <exact candidate>`.
+4. Read back that the candidate is inactive and C3 still serves 100%.
+
+If the candidate already serves traffic, use `rollback-c3s-api` instead. Never
+touch C2 `--c2-019c61c-53282221`, the dedicated proxy or any secret, and never
+re-run the lane to "finish" an interrupted promotion without a fresh dispatch
+and new attestations.
 
 Limitations:
 

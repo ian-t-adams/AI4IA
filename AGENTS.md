@@ -805,6 +805,12 @@ run, checkpoint and candidate, attesting no active uploads, analyses, automation
 runs, terminal-but-active handles or unresolved effects, and paused/idle
 schedules. Missing, stale, mismatched or reused attestations refuse; there is no
 default pass. Agents and coordinators never post or accept one on Ian's behalf.
+Agents act through Ian's own `gh` token, so only this policy stops them: no agent
+may post, or draft and then post, an `AI4IA-C3S-ATTESTATION v1` comment.
+`c3s-api` reuses the C4 budget under `c3s-*` phases (75-minute work deadline,
+15-minute cleanup reserve, Apply 100, job 150, wrapper 180 minutes); a pre-promote
+deadline deactivates only the unpromoted candidate, and an uncertain write is
+never replayed. After a killed runner, follow the runbook's manual deactivation.
 It is not an automated count and does not fence admissions. Never add a bypass,
 production-replica exec, exec token, grant or record-exposing count path.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining

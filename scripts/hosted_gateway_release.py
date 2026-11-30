@@ -208,15 +208,22 @@ class C4DeadlineExpired(BaseException):
 
 
 class C4Budget:
+    """In-process work deadline plus a reserved cleanup window (c4-api and c3s-api).
+
+    The work deadline fires well before the workflow step/job timeouts, so a candidate
+    created at 0% is deactivated by this process rather than left active by a runner kill.
+    """
+
     WORK_SECONDS = 75 * 60
     CLEANUP_SECONDS = 15 * 60
 
-    def __init__(self):
-        self.phase = "c4-work-deadline"
+    def __init__(self, lane: str = "c4"):
+        self.lane = lane
+        self.phase = f"{lane}-work-deadline"
 
     def __enter__(self):
         if (not hasattr(signal, "setitimer") or signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0)):
-            raise Refused("c4-budget-unavailable")
+            raise Refused(f"{self.lane}-budget-unavailable")
         self.previous = signal.getsignal(signal.SIGALRM)
         signal.signal(signal.SIGALRM, self.expire)
         signal.setitimer(signal.ITIMER_REAL, self.WORK_SECONDS)
@@ -226,7 +233,7 @@ class C4Budget:
         raise C4DeadlineExpired(self.phase)
 
     def cleanup(self):
-        self.phase = "c4-cleanup-deadline"
+        self.phase = f"{self.lane}-cleanup-deadline"
         signal.setitimer(signal.ITIMER_REAL, self.CLEANUP_SECONDS)
 
     def __exit__(self, *_args):
@@ -2581,8 +2588,11 @@ class Release:
 
         Only the per-revision literal activation-manifest env value changes; C3's own
         template (and so its manifest) is never written, so rollback to C3 reads the old
-        dedicated manifest by construction. The shipped quiet-window source always
-        refuses before any write until a reviewed source replaces it.
+        dedicated manifest by construction. The shipped quiet-window source is
+        ``AttendedQuietWindow``: it admits a checkpoint only on Ian's own fresh, matching
+        attestation (separately before create and before promote) and refuses otherwise.
+        Under ``C4Budget("c3s")`` a work deadline deactivates an unpromoted candidate
+        within the reserved cleanup window; it never replays an uncertain write.
         """
         sha, run = self.env["GITHUB_SHA"], self.env["GITHUB_RUN_ID"]
         app_id = APPS["api"]
@@ -2665,8 +2675,10 @@ class Release:
                 raise Refused("concurrent-change")
         except Uncertain:
             raise
-        except Exception:  # Cleanup is guarded; re-raise the original failure.
+        except (Exception, C4DeadlineExpired):  # Cleanup is guarded; re-raise the original failure.
             try:
+                if self.budget is not None:
+                    self.budget.cleanup()
                 self.deactivate("api", candidate, "deactivate-unpromoted", C3_REVISION)
             except Uncertain:
                 raise
@@ -2868,7 +2880,8 @@ def execute(env: dict[str, str], *, token_source=acquire_arm_token, arm_class=Ar
             receipt.update(manifest_sha256=hashlib.sha256(load_manifest(env)).hexdigest(),
                            sidecar_sha256=hashlib.sha256(load_sidecar(env)).hexdigest())
         receipt["phase"] = "credential"
-        with C4Budget() if stage == "c4-api" else nullcontext() as budget:
+        budgeted = {"c4-api": "c4", "c3s-api": "c3s"}
+        with C4Budget(budgeted[stage]) if stage in budgeted else nullcontext() as budget:
             arm = arm_class(token_source(env, time.time()))
             receipt["phase"] = "stage"
             Release(arm, env, receipt, now=now, budget=budget).run(stage)

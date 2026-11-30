@@ -19,7 +19,7 @@ gate after a timeout, error or interrupt does NOT prove the dispatched run stopp
 ID is logged and reported so the operator can inspect it. There are no added retries beyond the
 bounded cleanup, no auto-cancel and no new credentials.
 
-C4 has a separate 24-hour queue/approval bound. Its execution timer starts only
+C4 and C3S have a separate 24-hour queue/approval bound. Their execution timer starts only
 when the exact release job starts, defaults to 180 minutes and refuses shorter
 values. Other stages retain their 3600-second timeout from run binding.
 
@@ -59,6 +59,7 @@ GH_TIMEOUT_SECONDS = 60.0
 C4_JOB_MINUTES = 150
 C4_TIMEOUT_SECONDS = 180 * 60
 C4_QUEUE_SECONDS = 24 * 60 * 60
+BUDGETED_STAGES = ("c4-api", "c3s-api")
 
 
 class DispatchError(RuntimeError):
@@ -187,12 +188,12 @@ def dispatch(workflow: str, reviewed_sha: str, stage: str | None = None,
              log: Callable[[str], None] = lambda message: print(message, file=sys.stderr)) -> dict:
     fields = dispatch_inputs(workflow, reviewed_sha, stage, rollback_revision, read_kind,
                              probe_revision, c4_exclude_deployments, c3s_attestation_issue)
-    c4 = workflow == "hosted-gateway-release.yml" and stage == "c4-api"
+    c4 = workflow == "hosted-gateway-release.yml" and stage in BUDGETED_STAGES
     if timeout_seconds is None:
         timeout_seconds = C4_TIMEOUT_SECONDS if c4 else 3600
     if (not math.isfinite(timeout_seconds) or timeout_seconds <= 0
             or c4 and timeout_seconds < C4_TIMEOUT_SECONDS):
-        raise DispatchError("C4 requires at least 10800 seconds; other timeouts must be positive and finite")
+        raise DispatchError("C4/C3S require at least 10800 seconds; other timeouts must be positive and finite")
     gate = WORKFLOWS[workflow]
     held = present_gates(gh, repo)
     if held:

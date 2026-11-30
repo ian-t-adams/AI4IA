@@ -262,6 +262,14 @@ class DispatchWrapperTests(unittest.TestCase):
                 run(gh, WORKFLOW, SHA, "c4-api", "ca-api--c3-reviewed", timeout_seconds=seconds)
             self.assertEqual(gh.calls, [])
 
+    def test_c3s_shares_the_budgeted_execution_timeout_floor(self):
+        for seconds in (3600, WRAPPER.C4_TIMEOUT_SECONDS - 1):
+            gh = FakeGh()
+            with self.subTest(seconds=seconds), self.assertRaises(WRAPPER.DispatchError):
+                run(gh, WORKFLOW, SHA, "c3s-api", "ca-api--c3-reviewed",
+                    c3s_attestation_issue="7", timeout_seconds=seconds)
+            self.assertEqual(gh.calls, [])
+
     def test_c4_execution_timeout_remains_bounded_without_cancel_or_replay(self):
         gh = FakeGh(polls=100)
         with self.assertRaisesRegex(WRAPPER.DispatchError, "timeout") as caught:
