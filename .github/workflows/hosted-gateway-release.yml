@@ -14,10 +14,10 @@ on:
       stage:
         description: "Exactly one release stage"
         type: choice
-        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api]
+        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api, c3s-api, rollback-c3s-api]
         required: true
       rollback_revision:
-        description: "Recovery target; c4-api / rollback-c4-api: exact C3; deactivate-api: untrafficked candidate"
+        description: "Recovery target; c4-api / rollback-c4-api / c3s-api / rollback-c3s-api: exact C3; deactivate-api: untrafficked candidate"
         type: string
         default: ""
       probe_revision:
@@ -127,8 +127,8 @@ jobs:
         timeout-minutes: ${{ inputs.stage == 'c4-api' && 100 || 60 }}
         shell: bash
         env:
-          AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST: ${{ (inputs.stage == 'c3-api' || inputs.stage == 'c4-api') && secrets.AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST || '' }}
-          AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64: ${{ (inputs.stage == 'c3-api' || inputs.stage == 'c4-api') && secrets.AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64 || '' }}
+          AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST: ${{ (inputs.stage == 'c3-api' || inputs.stage == 'c4-api' || inputs.stage == 'c3s-api') && secrets.AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST || '' }}
+          AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64: ${{ (inputs.stage == 'c3-api' || inputs.stage == 'c4-api' || inputs.stage == 'c3s-api') && secrets.AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64 || '' }}
         run: |
           set -euo pipefail
           VENV="$RUNNER_TEMP/release-venv/bin/python"

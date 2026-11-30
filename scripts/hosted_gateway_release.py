@@ -18,9 +18,15 @@ One dispatch applies one stage to production through scoped ARM requests:
                     gpt-5.4-mini calls in-revision, stopping on the first failure. Not
                     read-only: exec needs POST getAuthToken by the write-capable release
                     identity, and each call is paid inference.
-  c3s-api           shared-proxy C3 preflight ONLY: ARM reads of the C3/R1 baseline and the
-                    C3 recovery-sweep inputs, then always refuses at the first quiet-window
-                    gate. No exec, no secrets, no candidate, no write. Not a workflow choice.
+  c3s-api           repoint the four C3 gpt-5.4-mini routes to the shared proxy: exact
+                    C3 template with ONLY its literal activation-manifest env value replaced
+                    by the in-workflow, hash-pinned derived shared manifest, at 0%; smoke and
+                    at most four streamed probes on the candidate; promote; qualified
+                    restore to C3 only. Both quiet-window gates (pre-create, pre-promote)
+                    have no established signal source and always refuse, with no bypass,
+                    so this stage stops before any write until a reviewed source exists.
+  rollback-c3s-api  shift a serving c3s candidate back to exact active C3 (which still
+                    carries the dedicated manifest by construction) and verify readback.
 
 Never sends configuration.secrets, never deletes, never replays an uncertain
 write, and never moves traffic back to a pre-release API revision automatically.
@@ -30,6 +36,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 import gzip
 import hashlib
 import http.client
@@ -118,7 +125,19 @@ AUDIENCE = "api://AzureADTokenExchange"
 SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
-          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api")
+          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
+          "rollback-c3s-api")
+# Derived shared-proxy C3 pair (prepare-gateway-cutover.py C3_DERIVED_SHARED_*). c3s-api
+# re-derives it in-workflow from the pinned original secrets and refuses any other bytes.
+# These are deliberately NOT admitted by load_manifest/gateway_on_template/stream-probe-api.
+C3S_MANIFEST_SHA256 = "8dac7be40ac245d39390d14fc184c8a994c3fef554aaaa737ca82186aa6f7f41"
+C3S_MANIFEST_SIZE = 15774
+C3S_SIDECAR_SHA256 = "f9b9b541ed1d0d2af7a592a5b500190839cc9a6a122b63ce8de2b77ba523e83c"
+C3S_SIDECAR_SIZE = 92926
+C3S_BASE_URL = "https://ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io/ai4ia-prod/v1"
+C3S_SHARED_HOST_SHA256 = hashlib.sha256(
+    "ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io".encode("ascii")).hexdigest()
+MANIFEST_ENV = "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST"
 # Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
 # source has been established, production-replica exec is vetoed, and DTS metrics alone
 # do not prove drain. Even complete counts would not stop a new schedule or admission
@@ -127,6 +146,30 @@ C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal"
                             "automation_handles_active_or_effects_unresolved",
                             "documents_changed_last_15m")
 CU_MAX_POLL_DEFAULT = 300
+# Option C shared naming: plain model name = GlobalStandard, "-dz" = DataZoneStandard,
+# identical in every account. The legacy wire keys/manifest stay unchanged (the dedicated
+# C3 and rollback keep working); c3s only proceeds once every Option C target exists.
+COGNITIVE_API = "2024-10-01"
+C3S_MODEL = ("gpt-5.4-mini", "2026-03-17")
+C3S_ACCOUNTS = {
+    region: RG + f"/providers/Microsoft.CognitiveServices/accounts/mf-aiforia-slurmfactory-{region}-vypvgrncoed2o"
+    for region in ("eastus2", "swedencentral")
+}
+
+
+def option_c_name(model: str, sku: str) -> str:
+    if sku == "GlobalStandard":
+        return model
+    if sku == "DataZoneStandard":
+        return model + "-dz"
+    raise ValueError(sku)
+
+
+C3S_TARGETS = {
+    legacy: (C3S_ACCOUNTS[legacy.split("-slurmfactory-")[1].rsplit("-", 1)[0]],
+             option_c_name(C3S_MODEL[0], CANARY_SKUS[legacy]), CANARY_SKUS[legacy])
+    for legacy in DEPLOYMENTS
+}
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
 WEB_PROBE_MARK = "AI4IA_WEB" + "_PROBE_RESULT="
 # webBuildId() (app/web/build-id.mjs) of the exact bc58f551 app/web tree that built IMAGES["web"].
@@ -352,9 +395,10 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api", "c3s-api")) != bool(rollback):
+                  "stream-probe-api", "c3s-api", "rollback-c3s-api")) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api", "c3s-api") and rollback != C3_REVISION:
+    if (stage in ("c4-api", "rollback-c4-api", "c3s-api", "rollback-c3s-api")
+            and rollback != C3_REVISION):
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
@@ -804,6 +848,107 @@ def template_matches(actual: Any, expected: Any) -> bool:
         return cutover().compare_r0_templates(actual, expected)["compatible"]
     except (ValueError, KeyError, TypeError):
         return False
+
+
+# --------------------------------------------------------------------------- c3s lane
+
+
+def unavailable_quiet_window(release: Any, point: str) -> None:
+    """The shipped c3s quiet-window source: none is reviewed, so it always refuses.
+
+    Production-replica exec, exec tokens and new grants were vetoed, and zero DTS
+    metrics do not prove drain. A reviewed source must replace this function in a
+    separate change; there is deliberately no environment or input bypass.
+    """
+    release.step("c3s-quiet-window", gate=point, available=False,
+                 missing=list(C3S_QUIET_WINDOW_SIGNALS))
+    raise Refused("quiet-window-unavailable",
+                  detail={"gate": point, "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
+
+
+def derive_c3s_inputs(env: dict[str, str]) -> tuple[str, bytes]:
+    """Re-derive the shared pair from the pinned original secrets; nothing is stored.
+
+    The original pins are checked by the loaders and again by the reviewed regenerator;
+    the outputs must equal the separate C3S pins byte-for-byte.
+    """
+    manifest_bytes, sidecar_bytes = load_manifest(env), load_sidecar(env)
+    try:
+        manifest, sidecar = cutover().regenerate_shared_proxy_inputs(manifest_bytes, sidecar_bytes)
+    except (ValueError, KeyError, TypeError):
+        raise Refused("c3s-derivation") from None
+    for data, size, digest in ((manifest, C3S_MANIFEST_SIZE, C3S_MANIFEST_SHA256),
+                               (sidecar, C3S_SIDECAR_SIZE, C3S_SIDECAR_SHA256)):
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            raise Refused("c3s-derivation")
+    return manifest.decode("ascii"), sidecar
+
+
+def _manifest_sha(value: Any) -> str | None:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest() if isinstance(value, str) else None
+
+
+def c3s_template(c3_template: dict, manifest: str, suffix: str) -> dict:
+    """C3's writable template with only the activation manifest value replaced."""
+    template = cutover().writable_template_projection(copy.deepcopy(c3_template))
+    containers = template.get("containers")
+    if not isinstance(containers, list) or len(containers) != 1:
+        raise Refused("c3s-template")
+    items = containers[0].get("env")
+    matches = [i for i, item in enumerate(items or []) if isinstance(item, dict)
+               and isinstance(item.get("name"), str) and item["name"].upper() == MANIFEST_ENV]
+    if len(matches) != 1:
+        raise Refused("c3s-template")
+    item = items[matches[0]]
+    if (item["name"] != MANIFEST_ENV or set(item) != {"name", "value"}
+            or _manifest_sha(item["value"]) != MANIFEST_SHA256):
+        raise Refused("c3s-template")
+    items[matches[0]] = {"name": MANIFEST_ENV, "value": manifest}
+    template["revisionSuffix"] = suffix
+    return template
+
+
+def c3s_template_diff_ok(c3_template: Any, candidate_template: Any) -> bool:
+    """Closed diff: identical env order/names, manifest C3 -> C3S, everything else equal."""
+    try:
+        left = cutover().writable_template_projection(copy.deepcopy(c3_template))
+        right = cutover().writable_template_projection(copy.deepcopy(candidate_template))
+        right.pop("revisionSuffix", None)
+        left.pop("revisionSuffix", None)
+        lc, rc = left["containers"], right["containers"]
+        if len(lc) != 1 or len(rc) != 1:
+            return False
+        le, re_ = lc[0].get("env") or [], rc[0].get("env") or []
+        if [i.get("name") for i in le] != [i.get("name") for i in re_]:
+            return False
+        names = [i.get("name") for i in le]
+        if names.count(MANIFEST_ENV) != 1:
+            return False
+        at = names.index(MANIFEST_ENV)
+        if (_manifest_sha(le[at].get("value")) != MANIFEST_SHA256
+                or _manifest_sha(re_[at].get("value")) != C3S_MANIFEST_SHA256
+                or set(le[at]) != {"name", "value"} or set(re_[at]) != {"name", "value"}):
+            return False
+        le[at] = re_[at] = {"name": MANIFEST_ENV, "value": ""}
+        return left == right and cutover().compare_r0_templates(left, right)["compatible"] is True
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def c3s_candidate(revision: dict, app_name: str) -> bool:
+    """A ready c3s lane revision: C3 image/deployments, pilot off, shared manifest only."""
+    containers = ((revision.get("properties") or {}).get("template") or {}).get("containers") or []
+    manifest = env_value(revision, MANIFEST_ENV)
+    return (isinstance(revision.get("name"), str)
+            and re.fullmatch(re.escape(app_name) + r"--c3s-[0-9a-f]{7}-[0-9]{1,8}",
+                             revision["name"]) is not None
+            and ready(revision) and len(containers) == 1 and containers[0].get("name") == "api"
+            and containers[0].get("image") == IMAGES["api"]
+            and env_value(revision, "AI4IA_SHARED_GATEWAY_ENABLED") == "true"
+            and env_value(revision, "AI4IA_SHARED_GATEWAY_DEPLOYMENTS") == DEPLOYMENTS_BYTES.decode()
+            and env_value(revision, "AI4IA_CHAT_PILOT_ISOLATION_ENABLED") in (None, "false")
+            and isinstance(manifest, str) and len(manifest.encode("utf-8")) == C3S_MANIFEST_SIZE
+            and _manifest_sha(manifest) == C3S_MANIFEST_SHA256)
 
 
 # --------------------------------------------------------------------------- exec smoke
@@ -1357,6 +1502,23 @@ def stream_probe_passed(result: Any) -> bool:
         for c in calls)
 
 
+# The c3s candidate carries the derived shared manifest, so its probe binds that digest
+# instead. STREAM_PROBE_PROGRAM itself (stream-probe-api) still admits only the C3 pin.
+_C3_MANIFEST_LINE = "MANIFEST_SHA256 = " + repr(MANIFEST_SHA256)
+if STREAM_PROBE_PROGRAM.count(_C3_MANIFEST_LINE) != 1:
+    raise RuntimeError("stream probe manifest binding is not unique")
+C3S_STREAM_PROBE_PROGRAM = STREAM_PROBE_PROGRAM.replace(
+    _C3_MANIFEST_LINE, "MANIFEST_SHA256 = " + repr(C3S_MANIFEST_SHA256))
+
+
+def c3s_smoke_passed(result: Any) -> bool:
+    return smoke_passed(result) and result.get("base") == C3S_SHARED_HOST_SHA256
+
+
+def c3s_stream_probe_passed(result: Any) -> bool:
+    return stream_probe_passed(result) and result.get("base") == C3S_SHARED_HOST_SHA256
+
+
 # Content-free web candidate probes: the candidate's own /build-id and its configured
 # API's /health/ready. One request each, no redirects/cookies/auth/user content.
 # Neither proves authenticated chat.
@@ -1697,6 +1859,14 @@ def run_stream_probe(arm: Arm, app_id: str, revision: str, connect=None, clock=t
     return {**sanitize_stream_probe(result), "exec": diag}
 
 
+def run_c3s_stream_probe(arm: Arm, app_id: str, revision: str, connect=None,
+                         clock=time.monotonic, sleep=time.sleep) -> dict:
+    result, diag = run_exec(arm, app_id, revision, "api", shell_lines(C3S_STREAM_PROBE_PROGRAM),
+                            PROBE_MARK, 4 * (PROBE_CALL_TIMEOUT + 5) + 60, connect=connect,
+                            clock=clock, sleep=sleep)
+    return {**sanitize_stream_probe(result), "exec": diag}
+
+
 def run_c4_smoke(arm: Arm, app_id: str, revision: str, deployments: tuple[str, ...]) -> dict:
     result, diag = run_exec(
         arm, app_id, revision, "api", shell_lines(c4_smoke_program(deployments)),
@@ -1787,12 +1957,17 @@ def _run_exec(arm: Arm, app_id: str, revision: str, container: str, lines: list[
 class Release:
     def __init__(self, arm: Arm, env: dict[str, str], receipt: dict, gate: DtsGate | None = None,
                  now=lambda: datetime.now(UTC), smoke=run_smoke, web_probe=run_web_probe,
-                 stream_probe=run_stream_probe, c4_smoke=run_c4_smoke, budget: C4Budget | None = None):
+                 stream_probe=run_stream_probe, c4_smoke=run_c4_smoke, budget: C4Budget | None = None,
+                 quiet_window=unavailable_quiet_window, derive=None,
+                 c3s_stream_probe=run_c3s_stream_probe):
         self.arm, self.env, self.receipt, self.now, self.smoke = arm, env, receipt, now, smoke
         self.web_probe = web_probe
         self.stream_probe_runner = stream_probe
         self.c4_smoke = c4_smoke
         self.budget = budget
+        self.quiet_window = quiet_window
+        self.derive = derive or (lambda values: derive_c3s_inputs(values))
+        self.c3s_stream_probe = c3s_stream_probe
         self.gate = gate or DtsGate(arm, now=now)
 
     def step(self, name: str, **fields: Any) -> None:
@@ -2218,31 +2393,219 @@ class Release:
             raise Refused("stream-probe")
         self.step("probe-passed", revision=probe)
 
-    def c3s_preflight(self) -> None:
-        """Read-only C3 shared-proxy preflight; always refuses before any candidate.
-
-        Candidate creation, promotion and rollback-c3s are intentionally absent: the
-        quiet-window gates have no established authorized signal source, and there is no bypass.
-        """
-        app_id = APPS["api"]
-        app = self.arm.get(app_id, phase="read")
-        c3 = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="read")
-        r1 = self.arm.get(f"{app_id}/revisions/{R1_REVISION}", phase="read")
+    def c3s_baseline(self, app: dict, c3: dict, r1: dict) -> None:
         facts = {
             "mode": ((app.get("properties") or {}).get("configuration") or {}).get(
                 "activeRevisionsMode") == "Multiple",
             "c3_traffic": traffic_is(app, C3_REVISION),
             "c3_gateway_on": gateway_on_release(c3),
             "r1_gateway_off": gateway_off_release(r1),
+            "r1_untrafficked": not traffic_references(app, R1_REVISION),
         }
         self.step("c3s-baseline", c3=C3_REVISION, r1=R1_REVISION, **facts)
         if not all(facts.values()):
             raise Refused("c3s-baseline")
+
+    def c3s_targets(self) -> None:
+        """Read-only GET of every Option C target deployment; refuse if any is absent."""
+        found = {}
+        for legacy, (account, name, sku) in sorted(C3S_TARGETS.items()):
+            try:
+                row = self.arm.get(f"{account}/deployments/{name}", api=COGNITIVE_API,
+                                   phase="c3s-target")
+            except Refused as e:
+                found[legacy] = False
+                self.step("c3s-target", legacy=legacy, target=name, present=False, status=e.status)
+                continue
+            props = row.get("properties") or {}
+            model = props.get("model") or {}
+            ok = (row.get("name") == name and (row.get("sku") or {}).get("name") == sku
+                  and props.get("provisioningState") == "Succeeded"
+                  and model.get("format") == "OpenAI"
+                  and (model.get("name"), model.get("version")) == C3S_MODEL)
+            found[legacy] = ok
+            self.step("c3s-target", legacy=legacy, target=name, present=True, matches=ok)
+        self.receipt["c3s_targets"] = found
+        if not all(found.values()):
+            raise Refused("c3s-target-missing",
+                          detail={"missing": sorted(k for k, v in found.items() if not v)})
+
+    def c3s_api(self) -> None:
+        """Repoint the four C3 minis to the shared proxy through a new 0% revision.
+
+        Only the per-revision literal activation-manifest env value changes; C3's own
+        template (and so its manifest) is never written, so rollback to C3 reads the old
+        dedicated manifest by construction. The shipped quiet-window source always
+        refuses before any write until a reviewed source replaces it.
+        """
+        sha, run = self.env["GITHUB_SHA"], self.env["GITHUB_RUN_ID"]
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        c3 = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="read")
+        r1 = self.arm.get(f"{app_id}/revisions/{R1_REVISION}", phase="read")
+        self.c3s_baseline(app, c3, r1)
+        self.c3s_targets()
         self.receipt["c3s_recovery"] = c3s_recovery(c3)
-        self.step("c3s-quiet-window", gate="pre-create", available=False,
-                  missing=list(C3S_QUIET_WINDOW_SIGNALS))
-        raise Refused("quiet-window-unavailable",
-                      detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
+        manifest, sidecar = self.derive(self.env)
+        self.step("c3s-derived", manifest_sha256=_manifest_sha(manifest),
+                  sidecar_sha256=hashlib.sha256(sidecar).hexdigest())
+        if _manifest_sha(manifest) != C3S_MANIFEST_SHA256:
+            raise Refused("c3s-derivation")
+        suffix = candidate_suffix("c3s-api", sha, run)
+        candidate = app["name"] + "--" + suffix
+        self.receipt.update(r0=C3_REVISION, candidate=candidate, rollback=C3_REVISION)
+        self.gate.require()
+        self.step("dts-gate", observed=self.gate.observed.isoformat())
+        self.quiet_window(self, "pre-create")
+        try:
+            cutover().validate_revision_rows(
+                revision_rows(self.arm, app_id, self.now()), app["name"], C3_REVISION, suffix,
+                now=self.now())
+        except ValueError:
+            raise Refused("payload") from None
+        template = c3s_template(c3["properties"]["template"], manifest, suffix)
+        if not c3s_template_diff_ok(c3["properties"]["template"], template):
+            raise Refused("c3s-template")
+        payload = {"location": app["location"], "properties": {
+            "configuration": {"activeRevisionsMode": "Multiple",
+                              "ingress": {"traffic": [{"revisionName": C3_REVISION, "weight": 100}]}},
+            "template": template}}
+        self.gate.require_fresh()
+        self.guarded_patch("api", projection(app), payload, "create")
+        try:
+            candidate_rev = self.wait_ready("api", candidate)
+            after = self.arm.get(app_id, phase="readback")
+            if (not c3s_candidate(candidate_rev, app["name"]) or candidate_rev.get("name") != candidate
+                    or not template_matches(candidate_rev["properties"]["template"], template)
+                    or not c3s_template_diff_ok(c3["properties"]["template"],
+                                                candidate_rev["properties"]["template"])):
+                raise Refused("candidate-template")
+            if not traffic_is(after, C3_REVISION):
+                raise Refused("traffic-drift")
+            self.step("candidate-ready", revision=candidate)
+            result = self.smoke(self.arm, app_id, candidate)
+            self.receipt["smoke"] = result
+            if not c3s_smoke_passed(result):
+                raise Refused("smoke")
+            self.step("smoke-passed", calls=len(result["calls"]))
+            self.step("probe-exec", revision=candidate, control_plane="POST getAuthToken",
+                      max_calls=len(DEPLOYMENTS), max_completion_tokens=PROBE_MAX_COMPLETION_TOKENS)
+            writes = self.arm.writes
+            probe = self.c3s_stream_probe(self.arm, app_id, candidate)
+            self.receipt["stream_probe"] = probe
+            probed = self.arm.get(app_id, phase="probe-readback")
+            unchanged = projection(probed) == projection(after) and traffic_is(probed, C3_REVISION)
+            self.step("probe-readback", traffic_unchanged=unchanged, writes=self.arm.writes - writes)
+            if self.arm.writes != writes or not unchanged:
+                raise Refused("probe-readback")
+            if not c3s_stream_probe_passed(probe):
+                raise Refused("stream-probe")
+            self.step("probe-passed", revision=candidate)
+            self.gate.require_fresh()
+            self.step("dts-gate", observed=self.gate.observed.isoformat())
+            self.quiet_window(self, "pre-promote")
+            self.gate.require_fresh()
+            current = self.arm.get(app_id, phase="reread")
+            candidate_rev = self.arm.get(f"{app_id}/revisions/{candidate}", phase="reread")
+            c3_now = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="reread")
+            r1_now = self.arm.get(f"{app_id}/revisions/{R1_REVISION}", phase="reread")
+            if (projection(current) != projection(after) or not traffic_is(current, C3_REVISION)
+                    or not c3s_candidate(candidate_rev, app["name"])
+                    or candidate_rev.get("name") != candidate
+                    or not template_matches(candidate_rev["properties"]["template"], template)
+                    or not gateway_on_release(c3_now) or not gateway_off_release(r1_now)
+                    or not template_matches(c3_now["properties"]["template"],
+                                            c3["properties"]["template"])):
+                raise Refused("concurrent-change")
+        except Uncertain:
+            raise
+        except Exception:  # Cleanup is guarded; re-raise the original failure.
+            try:
+                self.deactivate("api", candidate, "deactivate-unpromoted", C3_REVISION)
+            except Uncertain:
+                raise
+            except Refused as cleanup:
+                self.step("cleanup-refused", phase=cleanup.phase, revision=candidate)
+            raise
+        self.step("promote", write="PATCH", revision=candidate)
+        self.arm.write("PATCH", app_id, {"location": current["location"], "properties": {
+            "configuration": {"ingress": {"traffic": [{"revisionName": candidate, "weight": 100}]}}}},
+            phase="promote")
+        try:
+            after = self.arm.get(app_id, phase="readback")
+            rev_after = self.arm.get(f"{app_id}/revisions/{candidate}", phase="readback")
+            if not traffic_is(after, candidate) or not c3s_candidate(rev_after, app["name"]):
+                raise Refused("promote-readback")
+        except Refused:
+            # Qualified restore only: the target must still be the exact gateway-on C3.
+            restored = self.arm.get(app_id, phase="reconcile")
+            if traffic_is(restored, C3_REVISION):
+                raise Refused("promote-readback") from None
+            if (not traffic_is(restored, candidate) or not gateway_on_release(
+                    self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="reconcile"))):
+                raise Uncertain("restore-target") from None
+            try:
+                self.gate.require_fresh()
+                same = projection(self.arm.get(app_id, phase="reread")) == projection(restored)
+                qualified = gateway_on_release(
+                    self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="reread"))
+            except Refused as e:
+                raise Uncertain("restore-gate", e.status) from None
+            if not same or not qualified:
+                raise Uncertain("restore-target") from None
+            self.step("restore-traffic", write="PATCH", revision=C3_REVISION)
+            self.arm.write("PATCH", app_id, {"location": restored["location"], "properties": {
+                "configuration": {"ingress": {"traffic": [{"revisionName": C3_REVISION, "weight": 100}]}}}},
+                phase="restore")
+            if not traffic_is(self.arm.get(app_id, phase="readback"), C3_REVISION):
+                raise Uncertain("restore-readback") from None
+            raise
+        self.step("promoted", revision=candidate)
+        self.receipt["serving"] = candidate
+
+    def rollback_c3s(self) -> None:
+        """Explicit return from a promoted c3s candidate to the unchanged C3 (dedicated)."""
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        rules = app["properties"]["configuration"]["ingress"]["traffic"]
+        if (app["properties"]["configuration"].get("activeRevisionsMode") != "Multiple"
+                or not isinstance(rules, list) or len(rules) != 1
+                or rules[0] != {"revisionName": rules[0].get("revisionName"), "weight": 100}):
+            raise Refused("rollback-target")
+        serving = rules[0].get("revisionName")
+        current = self.arm.get(f"{app_id}/revisions/{serving}", phase="read")
+        if serving != C3_REVISION and not c3s_candidate(current, app["name"]):
+            raise Refused("rollback-target")
+        target = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="read")
+        if not gateway_on_release(target):
+            raise Refused("rollback-target")
+        if serving != C3_REVISION and not c3s_template_diff_ok(
+                target["properties"]["template"], current["properties"]["template"]):
+            raise Refused("rollback-target")
+        if serving == C3_REVISION:
+            self.step("rollback-noop", revision=C3_REVISION)
+            return
+        self.gate.require()
+        self.gate.require_fresh()
+        target_now = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="reread")
+        serving_now = self.arm.get(f"{app_id}/revisions/{serving}", phase="reread")
+        if (projection(self.arm.get(app_id, phase="reread")) != projection(app)
+                or not gateway_on_release(target_now)
+                or not c3s_candidate(serving_now, app["name"])
+                or not template_matches(target_now["properties"]["template"], target["properties"]["template"])
+                or not c3s_template_diff_ok(target_now["properties"]["template"],
+                                            serving_now["properties"]["template"])):
+            raise Refused("rollback-target")
+        self.step("rollback-c3s", write="PATCH", revision=C3_REVISION)
+        self.arm.write("PATCH", app_id, {"location": app["location"], "properties": {
+            "configuration": {"ingress": {"traffic": [{"revisionName": C3_REVISION, "weight": 100}]}}}},
+            phase="rollback-c3s")
+        if (not traffic_is(self.arm.get(app_id, phase="readback"), C3_REVISION)
+                or not gateway_on_release(self.arm.get(
+                    f"{app_id}/revisions/{C3_REVISION}", phase="readback"))):
+            raise Uncertain("rollback-readback")
+        self.receipt["serving"] = C3_REVISION
+        self.step("rolled-back", revision=C3_REVISION)
 
     def run(self, stage: str) -> None:
         if stage in ("c1-web", "c1-api"):
@@ -2285,7 +2648,9 @@ class Release:
         elif stage == "stream-probe-api":
             self.stream_probe(self.env["AI4IA_PROBE_REVISION"], self.env["AI4IA_ROLLBACK_REVISION"])
         elif stage == "c3s-api":
-            self.c3s_preflight()
+            self.c3s_api()
+        elif stage == "rollback-c3s-api":
+            self.rollback_c3s()
         else:
             raise Refused("admission")
 
@@ -2353,7 +2718,7 @@ def execute(env: dict[str, str], *, token_source=acquire_arm_token, arm_class=Ar
         stage = validate_environment(env)
         receipt.update(stage=stage, sha=env["GITHUB_SHA"], run=env["GITHUB_RUN_ID"],
                        deployments_sha256=DEPLOYMENTS_SHA256)
-        if stage in ("c3-api", "c4-api"):
+        if stage in ("c3-api", "c4-api", "c3s-api"):
             receipt.update(manifest_sha256=hashlib.sha256(load_manifest(env)).hexdigest(),
                            sidecar_sha256=hashlib.sha256(load_sidecar(env)).hexdigest())
         receipt["phase"] = "credential"

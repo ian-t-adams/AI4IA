@@ -47,8 +47,10 @@ WORKFLOWS = {
     "hosted-gateway-permissions-read.yml": "AI4IA_GATEWAY_PERMISSIONS_READ_ENABLED",
 }
 STAGES = ("c1-web", "c2-web", "c1-api", "c2-api", "c3-api", "c4-api",
-          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api")
-ROLLBACK_STAGES = ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api", "stream-probe-api")
+          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
+          "rollback-c3s-api")
+ROLLBACK_STAGES = ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api", "stream-probe-api",
+                   "c3s-api", "rollback-c3s-api")
 READ_KINDS = ("shared-permissions", "web-state")
 REVISION = re.compile(r"[a-z0-9][a-z0-9-]{0,62}--[a-z0-9-]{1,80}")
 

@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import http.server
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -107,6 +108,10 @@ class FakeArm:
             value = self.gate_values.pop(0) if len(self.gate_values) > 1 else self.gate_values[0]
             return copy.deepcopy(value)
         name = path.rsplit("/", 1)[-1]
+        if "/deployments/" in path:
+            if path in getattr(self, "deployments", {}):
+                return copy.deepcopy(self.deployments[path])
+            raise release.Refused(phase, 404)
         if name in self.revisions and "/revisions/" in path:
             rev = copy.deepcopy(self.revisions[name])
             if name in self.unready:
@@ -605,21 +610,17 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(release.Refused):
             release.load_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": "x" * release.MANIFEST_SIZE})
 
-    def test_derived_shared_pair_is_informational_and_never_admitted(self):
+    def test_derived_shared_pair_is_admitted_only_by_the_c3s_lane(self):
         builder = release.cutover()
         derived = (builder.C3_DERIVED_SHARED_MANIFEST_SHA256,
                    builder.C3_DERIVED_SHARED_SIDECAR_SHA256)
+        self.assertEqual(derived, (release.C3S_MANIFEST_SHA256, release.C3S_SIDECAR_SHA256))
         self.assertEqual(set(builder.C3_CLASSIFIED_MANIFESTS), {release.MANIFEST_SHA256})
         self.assertEqual(builder.C3_SIDECAR_SHA256, release.SIDECAR_SHA256)
-        source = Path(release.__file__).read_text(encoding="utf-8")
-        self.assertNotIn("C3_DERIVED_SHARED", source)
         for digest in derived:
-            self.assertNotIn(digest, source)
             self.assertNotIn(digest, builder.C3_CLASSIFIED_MANIFESTS)
             self.assertNotIn(digest, (builder.C3_SIDECAR_SHA256, release.MANIFEST_SHA256,
                                       release.SIDECAR_SHA256))
-            self.assertNotIn(digest, release.STREAM_PROBE_PROGRAM)
-        self.assertIn(repr(release.MANIFEST_SHA256), release.STREAM_PROBE_PROGRAM)
 
     def test_loaders_refuse_derived_pair_and_keep_dedicated_pair(self):
         dedicated, shared = b'{"dedicated":1}', b'{"shared":1}'
@@ -647,80 +648,161 @@ class InputTests(unittest.TestCase):
                 release.load_sidecar(packed(sidecars[1]))
 
 
-class C3sPreflightTests(unittest.TestCase):
-    """c3s-api is read-only and must refuse at the quiet-window gate, never later."""
+SHARED_MANIFEST = '{"synthetic":"shared-manifest"}'
+
+
+def passing_c3s_smoke(*_args):
+    return {**passing_smoke(), "base": release.C3S_SHARED_HOST_SHA256}
+
+
+def passing_c3s_probe(*_args):
+    return {**passing_stream_probe(), "base": release.C3S_SHARED_HOST_SHA256}
+
+
+def target_rows(arm, skip=(), **changes):
+    arm.deployments = {}
+    for legacy, (account, name, sku) in release.C3S_TARGETS.items():
+        if legacy in skip:
+            continue
+        row = {"name": name, "sku": {"name": sku}, "properties": {
+            "provisioningState": "Succeeded",
+            "model": {"format": "OpenAI", "name": release.C3S_MODEL[0],
+                      "version": release.C3S_MODEL[1]}}}
+        if legacy in changes:
+            changes[legacy](row)
+        arm.deployments[f"{account}/deployments/{name}"] = row
+    return arm
+
+
+def open_window(_release, point):
+    _release.step("c3s-quiet-window", gate=point, available=True, test_double=True)
+
+
+class C3sLaneTests(unittest.TestCase):
+    """c3s-api: exact-C3 candidate differing only in the derived shared manifest."""
 
     MANIFEST = C4FlowTests.MANIFEST
 
     def setUp(self):
-        data = self.MANIFEST.encode()
+        data, shared = self.MANIFEST.encode(), SHARED_MANIFEST.encode()
         p = mock.patch.multiple(release, MANIFEST_SIZE=len(data),
-                                MANIFEST_SHA256=hashlib.sha256(data).hexdigest())
+                                MANIFEST_SHA256=hashlib.sha256(data).hexdigest(),
+                                C3S_MANIFEST_SIZE=len(shared),
+                                C3S_MANIFEST_SHA256=hashlib.sha256(shared).hexdigest())
         p.start()
         self.addCleanup(p.stop)
 
-    def serving(self, poll=None):
+    def serving(self, poll=None, targets=True):
         arm = C4FlowTests.serving(self)
         if poll is not None:
             arm.revisions[release.C3_REVISION]["properties"]["template"]["containers"][0][
                 "env"].append({"name": "AI4IA_CU_MAX_POLL_SECONDS", "value": poll})
-        return arm
+        return target_rows(arm) if targets else arm
 
-    def run_preflight(self, arm):
+    def derive(self, _env):
+        return SHARED_MANIFEST, b"sidecar"
+
+    def runner(self, arm, stage="c3s-api", quiet_window=open_window, smoke=passing_c3s_smoke,
+               probe=passing_c3s_probe, derive=None):
         receipt = {"steps": []}
-        values = env(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
-        runner = release.Release(arm, values, receipt, now=lambda: NOW)
-        with mock.patch.object(release, "_run_exec",
-                               side_effect=AssertionError("exec")) as exec_, \
+        values = env(AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+        runner = release.Release(arm, values, receipt, now=lambda: NOW, smoke=smoke,
+                                 quiet_window=quiet_window, derive=derive or self.derive,
+                                 c3s_stream_probe=probe)
+        return runner, receipt
+
+    def candidate_name(self):
+        return APP + "--" + release.candidate_suffix("c3s-api", SHA, "43712804893")
+
+    def refuse(self, arm, **kwargs):
+        runner, receipt = self.runner(arm, **kwargs)
+        with mock.patch.object(release, "_run_exec", side_effect=AssertionError("exec")), \
                 self.assertRaises(release.Refused) as caught:
             runner.run("c3s-api")
-        exec_.assert_not_called()
-        self.assertEqual(arm.writes, 0)
-        self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
         return caught.exception, receipt
 
     def test_admission_requires_c3_rollback_target(self):
-        self.assertEqual(release.validate_environment(env(
-            AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)), "c3s-api")
-        for rollback in ("", release.R1_REVISION, APP + "--x"):
-            with self.subTest(rollback=rollback), self.assertRaises(release.Refused):
-                release.validate_environment(env(AI4IA_RELEASE_STAGE="c3s-api",
-                                                 AI4IA_ROLLBACK_REVISION=rollback))
+        for stage in ("c3s-api", "rollback-c3s-api"):
+            self.assertEqual(release.validate_environment(env(
+                AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION)), stage)
+            for rollback in ("", release.R1_REVISION, APP + "--x"):
+                with self.subTest(stage=stage, rollback=rollback), self.assertRaises(release.Refused):
+                    release.validate_environment(env(AI4IA_RELEASE_STAGE=stage,
+                                                     AI4IA_ROLLBACK_REVISION=rollback))
 
-    def test_qualified_baseline_still_refuses_at_quiet_window(self):
-        error, receipt = self.run_preflight(self.serving())
-        self.assertEqual(error.phase, "quiet-window-unavailable")
-        self.assertNotIsInstance(error, release.Uncertain)
-        self.assertEqual(error.detail["missing"], list(release.C3S_QUIET_WINDOW_SIGNALS))
-        self.assertEqual(receipt["c3s_recovery"], {
-            "cu_max_poll_seconds": 300, "source": "source-default-unverified",
-            "runtime_verified": False, "stale_seconds": 3600})
-        baseline = next(s for s in receipt["steps"] if s["step"] == "c3s-baseline")
-        self.assertTrue(all(baseline[k] for k in
-                            ("mode", "c3_traffic", "c3_gateway_on", "r1_gateway_off")))
+    def test_option_c_names(self):
+        self.assertEqual(release.option_c_name("gpt-5.4-mini", "GlobalStandard"), "gpt-5.4-mini")
+        self.assertEqual(release.option_c_name("gpt-5.4-mini", "DataZoneStandard"), "gpt-5.4-mini-dz")
+        with self.assertRaises(ValueError):
+            release.option_c_name("gpt-5.4-mini", "Standard")
+        self.assertEqual(set(release.C3S_TARGETS), set(release.DEPLOYMENTS))
+        for legacy, (account, name, sku) in release.C3S_TARGETS.items():
+            region = "swedencentral" if "swedencentral" in legacy else "eastus2"
+            self.assertTrue(account.endswith(f"slurmfactory-{region}-vypvgrncoed2o"))
+            self.assertEqual(sku, release.CANARY_SKUS[legacy])
+            self.assertEqual(name, "gpt-5.4-mini-dz" if sku == "DataZoneStandard" else "gpt-5.4-mini")
+        # Names are identical across accounts: one name per SKU.
+        self.assertEqual(len({(n, s) for _, n, s in release.C3S_TARGETS.values()}),
+                         len({s for _, _, s in release.C3S_TARGETS.values()}))
 
-    def test_no_injectable_quiet_window_pass(self):
-        source = Path(release.__file__).read_text(encoding="utf-8")
-        body = source.split("def c3s_preflight", 1)[1].split("\n    def ", 1)[0]
-        self.assertNotIn("self.arm.write", body)
-        self.assertNotIn("_run_exec", body)
-        self.assertNotIn("getAuthToken", body)
-        self.assertNotIn("load_manifest", body)
-        self.assertNotIn("load_sidecar", body)
-        self.assertTrue(body.rstrip().endswith('"missing": list(C3S_QUIET_WINDOW_SIGNALS)})'))
+    def test_shipped_quiet_window_refuses_before_any_write(self):
+        arm = self.serving()
+        runner, receipt = self.runner(arm, quiet_window=release.unavailable_quiet_window)
+        with mock.patch.object(release, "_run_exec", side_effect=AssertionError("exec")), \
+                self.assertRaises(release.Refused) as caught:
+            runner.run("c3s-api")
+        self.assertEqual(caught.exception.phase, "quiet-window-unavailable")
+        self.assertEqual(caught.exception.detail, {
+            "gate": "pre-create", "missing": list(release.C3S_QUIET_WINDOW_SIGNALS)})
+        self.assertEqual(arm.writes, 0)
+        self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
+        self.assertEqual(receipt["c3s_targets"], {d: True for d in release.DEPLOYMENTS})
+        default = inspect.signature(release.Release).parameters["quiet_window"].default
+        self.assertIs(default, release.unavailable_quiet_window)
 
-    def test_recovery_receipt_override_and_refusal(self):
-        _, receipt = self.run_preflight(self.serving("1800"))
-        self.assertEqual(receipt["c3s_recovery"], {
-            "cu_max_poll_seconds": 1800, "source": "template-observation-unverified",
-            "runtime_verified": False, "stale_seconds": 3600})
-        _, receipt = self.run_preflight(self.serving("4000.5"))
-        self.assertEqual(receipt["c3s_recovery"], {
-            "cu_max_poll_seconds": 4000.5, "source": "template-observation-unverified",
-            "runtime_verified": False, "stale_seconds": 4600})
+    def test_unavailable_quiet_window_has_no_bypass(self):
+        source = inspect.getsource(release.unavailable_quiet_window)
+        for forbidden in ("env", "write", "_run_exec", "getAuthToken", "return"):
+            self.assertNotIn(forbidden, source.split('"""', 2)[2])
+        for point in ("pre-create", "pre-promote"):
+            with self.subTest(point=point), self.assertRaises(release.Refused) as caught:
+                release.unavailable_quiet_window(types.SimpleNamespace(step=lambda *a, **k: None), point)
+            self.assertEqual(caught.exception.detail["gate"], point)
+
+    def test_missing_or_mismatched_target_refuses_read_only(self):
+        legacy = sorted(release.DEPLOYMENTS)[0]
+        bad = {
+            "missing": dict(skip=(legacy,)),
+            "sku": {legacy: lambda r: r.update(sku={"name": "Standard"})},
+            "version": {legacy: lambda r: r["properties"]["model"].update(version="2025-01-01")},
+            "state": {legacy: lambda r: r["properties"].update(provisioningState="Creating")},
+        }
+        for label, change in bad.items():
+            with self.subTest(label=label):
+                arm = C4FlowTests.serving(self)
+                target_rows(arm, **change)
+                error, receipt = self.refuse(arm)
+                self.assertEqual(error.phase, "c3s-target-missing")
+                self.assertEqual(error.detail, {"missing": [legacy]})
+                self.assertEqual(arm.writes, 0)
+                self.assertNotIn("c3s_recovery", receipt)
+        error, _ = self.refuse(self.serving(targets=False))
+        self.assertEqual(error.detail, {"missing": sorted(release.DEPLOYMENTS)})
+
+    def test_recovery_receipt(self):
+        cases = {None: (300, "source-default-unverified", 3600),
+                 "1800": (1800, "template-observation-unverified", 3600),
+                 "4000.5": (4000.5, "template-observation-unverified", 4600)}
+        for poll, (value, source, stale) in cases.items():
+            with self.subTest(poll=poll):
+                _, receipt = self.refuse(self.serving(poll),
+                                         quiet_window=release.unavailable_quiet_window)
+                self.assertEqual(receipt["c3s_recovery"], {
+                    "cu_max_poll_seconds": value, "source": source,
+                    "runtime_verified": False, "stale_seconds": stale})
         for bad in ("", "abc", "-1", "1e9", "nan", "300s"):
             with self.subTest(bad=bad):
-                error, receipt = self.run_preflight(self.serving(bad))
+                error, receipt = self.refuse(self.serving(bad))
                 self.assertEqual(error.phase, "c3s-recovery-input")
                 self.assertNotIn("c3s_recovery", receipt)
 
@@ -733,11 +815,11 @@ class C3sPreflightTests(unittest.TestCase):
                 {"revisionName": release.C3_REVISION, "weight": 90},
                 {"revisionName": release.R1_REVISION, "weight": 10}]
 
-        def c3_wrong_manifest(arm):
+        def c3_shared_manifest(arm):
             for item in arm.revisions[release.C3_REVISION]["properties"]["template"][
                     "containers"][0]["env"]:
-                if item["name"] == "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST":
-                    item["value"] = '{"shared":"manifest"}'
+                if item["name"] == release.MANIFEST_ENV:
+                    item["value"] = SHARED_MANIFEST
 
         def c3_unhealthy(arm):
             arm.unready.add(release.C3_REVISION)
@@ -750,29 +832,227 @@ class C3sPreflightTests(unittest.TestCase):
             arm.app["properties"]["configuration"]["ingress"]["traffic"].append(
                 {"revisionName": release.R1_REVISION, "weight": 0, "label": "r1"})
 
-        for change in (not_multiple, c3_partial, c3_wrong_manifest, c3_unhealthy,
+        for change in (not_multiple, c3_partial, c3_shared_manifest, c3_unhealthy,
                        r1_gateway_on, r1_labelled):
             with self.subTest(change=change.__name__):
                 arm = self.serving()
                 change(arm)
-                error, receipt = self.run_preflight(arm)
+                error, receipt = self.refuse(arm)
                 self.assertEqual(error.phase, "c3s-baseline")
-                self.assertNotIn("c3s_recovery", receipt)
+                self.assertEqual(arm.writes, 0)
+                self.assertNotIn("c3s_targets", receipt)
 
-    def test_execute_receipt_has_no_secret_inputs_and_zero_writes(self):
+    def test_derivation_mismatch_refuses_before_write(self):
+        arm = self.serving()
+        error, _ = self.refuse(arm, derive=lambda _env: ('{"other":1}', b"s"))
+        self.assertEqual(error.phase, "c3s-derivation")
+        self.assertEqual(arm.writes, 0)
+
+    def test_derive_helper_checks_both_pins(self):
+        builder = types.SimpleNamespace(regenerate_shared_proxy_inputs=lambda m, s: (
+            SHARED_MANIFEST.encode(), b"sidecar"))
+        pins = dict(C3S_SIDECAR_SIZE=7, C3S_SIDECAR_SHA256=hashlib.sha256(b"sidecar").hexdigest())
+        with mock.patch.object(release, "cutover", return_value=builder), \
+                mock.patch.object(release, "load_manifest", return_value=b"m"), \
+                mock.patch.object(release, "load_sidecar", return_value=b"s"):
+            with mock.patch.multiple(release, **pins):
+                self.assertEqual(release.derive_c3s_inputs({}), (SHARED_MANIFEST, b"sidecar"))
+            with mock.patch.multiple(release, C3S_SIDECAR_SIZE=7, C3S_SIDECAR_SHA256="0" * 64), \
+                    self.assertRaisesRegex(release.Refused, "c3s-derivation"):
+                release.derive_c3s_inputs({})
+            builder.regenerate_shared_proxy_inputs = mock.Mock(side_effect=ValueError("pin"))
+            with mock.patch.multiple(release, **pins), \
+                    self.assertRaisesRegex(release.Refused, "c3s-derivation"):
+                release.derive_c3s_inputs({})
+
+    def test_full_promote_closed_diff_and_c3_r1_unchanged(self):
+        arm = self.serving()
+        c3_before = copy.deepcopy(arm.revisions[release.C3_REVISION])
+        r1_before = copy.deepcopy(arm.revisions[release.R1_REVISION])
+        runner, receipt = self.runner(arm)
+        runner.run("c3s-api")
+        candidate = self.candidate_name()
+        self.assertEqual(receipt["serving"], candidate)
+        self.assertTrue(release.traffic_is(arm.app, candidate))
+        self.assertEqual(arm.revisions[release.C3_REVISION], c3_before)
+        self.assertEqual(arm.revisions[release.R1_REVISION], r1_before)
+        writes = [(m, p.rsplit("/", 1)[-1], phase) for m, p, _b, phase in arm.requests]
+        self.assertEqual([w[2] for w in writes], ["create", "promote"])
+        create = arm.requests[0][2]
+        self.assertEqual(create["properties"]["configuration"]["ingress"]["traffic"],
+                         [{"revisionName": release.C3_REVISION, "weight": 100}])
+        self.assertNotIn("secrets", json.dumps(create))
+        rev = arm.revisions[candidate]
+        self.assertEqual(rev["properties"]["template"]["containers"][0]["image"],
+                         release.IMAGES["api"])
+        c3_env = c3_before["properties"]["template"]["containers"][0]["env"]
+        new_env = rev["properties"]["template"]["containers"][0]["env"]
+        diffs = [a["name"] for a, b in zip(c3_env, new_env, strict=True) if a != b]
+        self.assertEqual(diffs, [release.MANIFEST_ENV])
+        self.assertTrue(release.c3s_candidate(rev, APP))
+        gates = [s["gate"] for s in receipt["steps"] if s["step"] == "c3s-quiet-window"]
+        self.assertEqual(gates, ["pre-create", "pre-promote"])
+
+    def test_closed_diff_negatives(self):
+        c3 = self.serving().revisions[release.C3_REVISION]["properties"]["template"]
+        good = release.c3s_template(c3, SHARED_MANIFEST, "c3s-x")
+        self.assertTrue(release.c3s_template_diff_ok(c3, good))
+
+        def image(t):
+            t["containers"][0]["image"] = OLD_IMAGE
+
+        def extra_env(t):
+            t["containers"][0]["env"].append({"name": "X", "value": "1"})
+
+        def other_value(t):
+            t["containers"][0]["env"][0]["value"] = "b" * 36
+
+        def reorder(t):
+            t["containers"][0]["env"].reverse()
+
+        def manifest_unchanged(t):
+            for item in t["containers"][0]["env"]:
+                if item["name"] == release.MANIFEST_ENV:
+                    item["value"] = self.MANIFEST
+
+        def secret_ref(t):
+            for item in t["containers"][0]["env"]:
+                if item["name"] == release.MANIFEST_ENV:
+                    item.pop("value")
+                    item["secretRef"] = "manifest"
+
+        def scale(t):
+            t["scale"] = {"minReplicas": 5}
+
+        for change in (image, extra_env, other_value, reorder, manifest_unchanged, secret_ref, scale):
+            with self.subTest(change=change.__name__):
+                bad = copy.deepcopy(good)
+                change(bad)
+                self.assertFalse(release.c3s_template_diff_ok(c3, bad))
+        with self.assertRaises(release.Refused):
+            wrong = copy.deepcopy(c3)
+            wrong["containers"][0]["env"][3]["value"] = SHARED_MANIFEST
+            release.c3s_template(wrong, SHARED_MANIFEST, "c3s-x")
+
+    def test_realized_drift_deactivates_candidate(self):
+        arm = self.serving()
+        original = arm.write
+
+        def drifting(method, path, body=None, **kw):
+            if body and "template" in body.get("properties", {}):
+                body = copy.deepcopy(body)
+                body["properties"]["template"]["containers"][0]["env"].append(
+                    {"name": "DRIFT", "value": "1"})
+            return original(method, path, body, **kw)
+
+        arm.write = drifting
+        error, receipt = self.refuse(arm)
+        self.assertEqual(error.phase, "candidate-template")
+        self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
+        self.assertFalse(arm.revisions[self.candidate_name()]["properties"]["active"])
+        self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
+    def test_failures_before_promote_deactivate(self):
+        def closed_second(rel, point):
+            if point == "pre-promote":
+                release.unavailable_quiet_window(rel, point)
+            open_window(rel, point)
+
+        cases = {
+            "smoke": dict(smoke=lambda *_: {**passing_c3s_smoke(), "base": "c" * 64}),
+            "stream-probe": dict(probe=lambda *_: {**passing_c3s_probe(), "base": "c" * 64}),
+            "quiet-window-unavailable": dict(quiet_window=closed_second),
+        }
+        for phase, kwargs in cases.items():
+            with self.subTest(phase=phase):
+                arm = self.serving()
+                error, _ = self.refuse(arm, **kwargs)
+                self.assertEqual(error.phase, phase)
+                self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
+                self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
+    def test_probe_write_is_refused(self):
+        arm = self.serving()
+
+        def writing_probe(arm_, *_):
+            arm_.writes += 1
+            return passing_c3s_probe()
+
+        error, _ = self.refuse(arm, probe=writing_probe)
+        self.assertEqual(error.phase, "probe-readback")
+
+    def promote_breaks(self, arm, c3_also=False):
+        original = arm.write
+
+        def write(method, path, body=None, **kw):
+            result = original(method, path, body, **kw)
+            if kw.get("phase") == "promote":
+                arm.unready.add(self.candidate_name())
+                if c3_also:
+                    arm.unready.add(release.C3_REVISION)
+            return result
+
+        arm.write = write
+
+    def test_promote_readback_restores_qualified_c3(self):
+        arm = self.serving()
+        self.promote_breaks(arm)
+        error, _ = self.refuse(arm)
+        self.assertNotIsInstance(error, release.Uncertain)
+        self.assertEqual(error.phase, "promote-readback")
+        self.assertEqual([r[3] for r in arm.requests], ["create", "promote", "restore"])
+        self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
+    def test_promote_readback_unqualified_c3_is_uncertain(self):
+        arm = self.serving()
+        self.promote_breaks(arm, c3_also=True)
+        runner, _ = self.runner(arm)
+        with self.assertRaises(release.Uncertain) as caught:
+            runner.run("c3s-api")
+        self.assertEqual(caught.exception.phase, "restore-target")
+        self.assertEqual([r[3] for r in arm.requests], ["create", "promote"])
+
+    def test_rollback_noop_and_patch(self):
+        arm = self.serving()
+        runner, receipt = self.runner(arm, stage="rollback-c3s-api")
+        runner.run("rollback-c3s-api")
+        self.assertEqual(arm.writes, 0)
+        self.assertIn("rollback-noop", [s["step"] for s in receipt["steps"]])
+        self.runner(arm)[0].run("c3s-api")
+        runner, receipt = self.runner(arm, stage="rollback-c3s-api")
+        runner.run("rollback-c3s-api")
+        self.assertEqual(arm.requests[-1][3], "rollback-c3s")
+        self.assertEqual(receipt["serving"], release.C3_REVISION)
+        self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
+    def test_rollback_refuses_unknown_serving_revision(self):
+        arm = self.serving()
+        arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
+            {"revisionName": release.R1_REVISION, "weight": 100}]
+        runner, _ = self.runner(arm, stage="rollback-c3s-api")
+        with self.assertRaisesRegex(release.Refused, "rollback-target"):
+            runner.run("rollback-c3s-api")
+        self.assertEqual(arm.writes, 0)
+
+    def test_execute_receipt_records_hashes_and_refuses(self):
         arm = self.serving()
         values = env(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
-        receipt = release.execute(values, token_source=lambda *_: "t",
-                                  arm_class=lambda _token: arm, now=lambda: NOW)
+        with mock.patch.object(release, "load_manifest", return_value=b"m"), \
+                mock.patch.object(release, "load_sidecar", return_value=b"s"), \
+                mock.patch.object(release, "derive_c3s_inputs", self.derive):
+            receipt = release.execute(values, token_source=lambda *_: "t",
+                                      arm_class=lambda _token: arm, now=lambda: NOW)
         self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
                          ("refused", "quiet-window-unavailable", 0))
-        self.assertNotIn("manifest_sha256", receipt)
-        self.assertNotIn("sidecar_sha256", receipt)
+        self.assertEqual(receipt["manifest_sha256"], hashlib.sha256(b"m").hexdigest())
+        self.assertNotIn(SHARED_MANIFEST, json.dumps(receipt))
 
-    def test_workflow_does_not_offer_c3s(self):
+    def test_workflow_offers_c3s_with_secret_inputs(self):
         workflow = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text(
             encoding="utf-8")
-        self.assertNotIn("c3s", workflow)
+        self.assertIn("stream-probe-api, c3s-api, rollback-c3s-api]", workflow)
+        self.assertEqual(workflow.count("inputs.stage == 'c3s-api') && secrets."), 2)
+        self.assertNotIn("rollback-c3s-api') && secrets", workflow)
 
 
 class DtsGateTests(unittest.TestCase):

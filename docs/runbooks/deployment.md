@@ -3033,33 +3033,74 @@ or weaken v2.3/catalog guards to bypass those constraints. The current stream
 probe records a bounded SHA-256 of `x-S7P-ID` for correlation only, never backend
 identity or untrusted raw header text.
 
-#### `c3s-api` refusal-only preflight (not a migration)
+#### `c3s-api` shared-path lane (blocked at the quiet-window gate)
 
-`scripts/hosted_gateway_release.py` adds a `c3s-api` stage that **cannot start
-or promote a candidate**. It is not offered by `hosted-gateway-release.yml`. It
-requires the C3 rollback target and performs ARM GETs only. Those reads check
-the baseline: Multiple mode, exactly `--c3-d6f03ff-82642864` at 100% and
-gateway-on, and R1 `--c2-019c61c-53282221` gateway-off and untrafficked. It
-then records the C3 recovery inputs and refuses an unparseable value. It
-records the parsed `AI4IA_CU_MAX_POLL_SECONDS` exactly as configured,
-including any fraction, and `stale_seconds = max(3600, int(poll) + 600)`,
-which matches `library/ingest.py`.
+`hosted-gateway-release.yml` offers `c3s-api` and `rollback-c3s-api`. They
+implement decisions 136/137 for C3's four `gpt-5.4-mini` chat routes only. The
+lane is **not executable today**: the shipped quiet-window source always refuses
+`quiet-window-unavailable` before the first ARM write, without a bypass, flag or
+manual override. Running the stage is not a migration.
 
-These values are **not** the verified runtime setting. `Settings` also
-reads `.env`, and the mapping from serving image to source is unverified.
-An absent template entry is recorded as the source default of 300
-(`source-default-unverified`). A present entry is a template observation
-(`template-observation-unverified`). Both carry `runtime_verified: false`.
+`c3s-api` runs these steps in order and refuses closed at the first failure:
 
-The stage then **always** refuses with `quiet-window-unavailable` at the
-pre-create gate. There is no bypass, flag or manual override.
+1. **Baseline (ARM GETs).** Multiple mode with exactly `--c3-d6f03ff-82642864`
+   at 100% and gateway-on, and R1 `--c2-019c61c-53282221` gateway-off and
+   untrafficked.
+2. **Option C targets (ARM GETs).** Shared naming uses the plain model name for
+   GlobalStandard and `<model>-dz` for DataZoneStandard, identically in every
+   account. Each of the four routes' Option C deployment must exist with the
+   expected SKU, `Succeeded` state and `gpt-5.4-mini` `2026-03-17`; otherwise
+   `c3s-target-missing` lists the absent routes. No canonical deployment is
+   assumed to exist. The legacy deployment names, the C3 manifest and its
+   dedicated rollback stay valid and unchanged. The derived shared manifest
+   still carries the legacy wire names, so adopting Option C names on the wire
+   needs a newly reviewed manifest and pins.
+3. **Recovery receipt.** It records the parsed `AI4IA_CU_MAX_POLL_SECONDS`
+   exactly as configured, including any fraction, and
+   `stale_seconds = max(3600, int(poll) + 600)`, which matches
+   `library/ingest.py`. An unparseable value refuses. These are **not** the
+   verified runtime setting: `Settings` also reads `.env`, and the serving
+   image-to-source mapping is unverified. An absent template entry is the
+   source default of 300 (`source-default-unverified`); a present entry is a
+   template observation (`template-observation-unverified`). Both carry
+   `runtime_verified: false`.
+4. **Inline derivation.** From the existing pinned secret inputs, the workflow
+   derives the shared manifest and sidecar in memory and refuses any bytes other
+   than the reviewed pins (`C3S_MANIFEST_SHA256` 8dac7be4…, 15,774 bytes;
+   `C3S_SIDECAR_SHA256` f9b9b541…). It writes no GitHub or stored secret and
+   outputs only hashes. `load_manifest`, `gateway_on_template` and
+   `stream-probe-api` still admit only the original dedicated pins.
+5. **Pre-create gates.** A fresh, complete DTS gate, then the **pre-create
+   quiet-window gate, which always refuses today**.
+6. **0%-traffic candidate.** These steps are not reachable today. A new
+   revision copies C3's exact template and image digest. Only the activation
+   manifest env value (an inline literal; `configuration.secrets` is never sent)
+   and `revisionSuffix` (`c3s-<sha7>-<run8>`) differ. The lane refuses any other
+   difference both before creation and against the realized candidate template
+   (`candidate-template`). C3 stays at 100%.
+7. **Smoke and four streams.** It runs the in-revision smoke, then at most four
+   correlated streams, one per route. The streams record the hashed shared host
+   and a hashed `x-S7P-ID`, then read back an unchanged projection with C3
+   still at 100%.
+8. **Pre-promote gates.** It rechecks the DTS gate, then the **pre-promote
+   quiet-window gate, which also always refuses today**, then rereads the app,
+   candidate, C3 and R1 to detect concurrent changes. Any failure before
+   promotion deactivates the unpromoted candidate.
+9. **Promotion.** One traffic PATCH moves 100% to the candidate. It is not a
+   stepped shift. If the readback fails, a qualified restore returns traffic to
+   the exact gateway-on C3. An unknown write outcome is recorded as uncertain
+   and is never replayed.
 
-It retrieves no GitHub or stored secret and outputs no secret or manifest
-value. It does inspect and hash the classified, nonconfidential operational
-manifest literal that the C3 revision ARM GET returns, through
-`gateway_on_release`. It derives no shared manifest or sidecar. It runs no exec,
-acquires no exec token, adds no grant, sends no model call and performs no ARM
-write. C3, R1/C2 and `deploy.yml` are untouched.
+Rollbacks differ:
+
+- `rollback-c3s-api` returns traffic to the unchanged C3 `--c3-d6f03ff-82642864`:
+  selector on, original dedicated manifest and path. It accepts only a serving
+  c3s candidate whose template differs from C3 only in the manifest and suffix,
+  and it is a no-op when C3 already serves.
+- `rollback-api` returns to C2/R1 `--c2-019c61c-53282221`: selector off,
+  unchanged legacy gateway behavior, not the shared C3 path.
+
+Neither rollback changes C2, `deploy.yml`, the dedicated proxy, APIM or any secret.
 
 Both quiet-window gates (pre-create and pre-promote) are **unavailable**. They
 require these fresh, production-wide signals:
@@ -3099,7 +3140,11 @@ freshness without exposing records, and production-replica exec is vetoed:
 - `/api/admin/metrics/operations` reports terminal document events, not current
   `analyzing` or run state, and treats missing telemetry as partial.
 
-An admin or manual attestation is **unproven**. Recovery context:
+An admin or manual attestation is **unproven**, and it is not wired as a gate.
+Replace `unavailable_quiet_window` only with a separately reviewed, authorized
+source. Never add exec, an exec token, a grant or a record-exposing count path.
+
+Recovery context:
 
 - `app/api/src/ai4ia_api/library/ingest.py` marks stale `analyzing` documents
   failed and purges their retrieval chunks at startup.
@@ -3108,10 +3153,10 @@ An admin or manual attestation is **unproven**. Recovery context:
   patch.
 
 That recovery context and same-image scale-out describe design, not runtime
-proof. Mixed-worker safety and indirect tool, MCP or plugin egress remain
-unknown.
+proof. A 0%-traffic revision still starts DTS workers and document recovery.
+Mixed-worker safety and indirect tool, MCP or plugin egress remain unknown.
 
-Coverage would be partial: C3's four `gpt-5.4-mini` chat routes only.
+Coverage is partial: C3's four `gpt-5.4-mini` chat routes only.
 
 - The durable/automation runner, `agents/streaming`, automatic memory
   planning, embeddings (including memory's `GatewayEmbedder`), images, Decision
@@ -3124,46 +3169,20 @@ Coverage would be partial: C3's four `gpt-5.4-mini` chat routes only.
 - Content Understanding and Search are direct control/data-plane calls, not the
   legacy model proxy.
 
-The safe next step is a separately reviewed, authorized counts/freshness source,
-or another approved design. Only after that can a candidate-creating lane and
-`rollback-c3s-api` be reviewed. The new revision would carry its manifest as a
-per-revision literal env value. The lane never sends `configuration.secrets`, so
-C3's template and manifest stay unchanged by construction.
+Execution prerequisites, all still required:
 
-After separate execution approval, the canary sequence is:
+1. Gateway owner c2 confirms `/ai4ia-prod/v1` is live on the shared proxy and
+   proves the shared caller allowlist, header/status parity and negative
+   cross-app/path isolation tests. **Only then** add the APIM caller overlap,
+   retaining the dedicated caller.
+2. Every Option C target deployment exists.
+3. A reviewed quiet-window source replaces the unconditional refusal.
+4. Explicit execution approval.
 
-1. Gateway owner c2 proves the shared caller allowlist, header/status parity and
-   negative cross-app/path isolation tests. **Only then** add the APIM caller
-   overlap, retaining the dedicated caller.
-2. Capture exact C3 and C2 rollback templates, manifests and active/healthy
-   revision evidence. Before creating a 0%-traffic API revision, clear the
-   established mixed-worker/recovery safety review: production startup runs DTS
-   workers and document recovery even at 0%. Preserve worker/recovery/scheduling
-   flags; never flip them as a shortcut. Fresh, complete zero DTS metrics remain
-   required before creation, promotion and rollback, but do not prove sleeping
-   schedules, approvals, timers or document recovery are drained. If that broader
-   gate is unresolved, stop before startup or exec.
-3. Under the reviewed new lane, keep the exact dedicated C3 serving at 100% and
-   create the shared-path revision at 0%, preserving its image and protected
-   template. Run a new, separately reviewed candidate-targeted four-route probe in
-   that revision via approved exec, not a public revision label. The existing
-   `stream-probe-api` stays dedicated-only and refuses a 0% candidate; do not
-   relax its 100%-traffic binding. The new probe must bind C3 at exactly 100%, the
-   untrafficked candidate and an unchanged projection before and after exec, and
-   its passed receipt gates any shift. Correlate hashed `x-S7P-ID` with
-   gateway-side evidence; prove egress reachability, not merely advertisement.
-4. Shift traffic in separately reviewed steps with fresh worker/state gates,
-   health and four-route evidence at each step. Unknown write outcomes stop for
-   reconciliation, never replay. Preserve both active rollback targets:
-   `--c3-d6f03ff-82642864` keeps the selector on and the original dedicated
-   manifest/path; `--c2-019c61c-53282221` turns the selector off and uses its
-   unchanged legacy gateway behavior, not the shared C3 path. Existing
-   `rollback-api` supports only the latter. Gateway-on C3 restoration needs the
-   new reviewed lane and intact original binding evidence.
-5. Remove the dedicated APIM caller **last**, only after the rollback window is
-   explicitly closed. A later dedicated C3 rollback must restore that overlap
-   before sending traffic. Keep the dedicated proxy running; never delete it or
-   remove the legacy proxy as part of this four-route transition.
+Remove the dedicated APIM caller **last**, only after the rollback window is
+explicitly closed. A later dedicated C3 rollback must restore that overlap
+before sending traffic. Keep the dedicated proxy running; never delete it or
+remove the legacy proxy as part of this four-route transition.
 
 ### Release freeze sequence
 
