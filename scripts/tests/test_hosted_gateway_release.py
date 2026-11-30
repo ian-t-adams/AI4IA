@@ -693,7 +693,8 @@ class C3sPreflightTests(unittest.TestCase):
         self.assertNotIsInstance(error, release.Uncertain)
         self.assertEqual(error.detail["missing"], list(release.C3S_QUIET_WINDOW_SIGNALS))
         self.assertEqual(receipt["c3s_recovery"], {
-            "cu_max_poll_seconds": 300, "source": "default", "stale_seconds": 3600})
+            "cu_max_poll_seconds": 300, "source": "source-default-unverified",
+            "runtime_verified": False, "stale_seconds": 3600})
         baseline = next(s for s in receipt["steps"] if s["step"] == "c3s-baseline")
         self.assertTrue(all(baseline[k] for k in
                             ("mode", "c3_traffic", "c3_gateway_on", "r1_gateway_off")))
@@ -711,9 +712,12 @@ class C3sPreflightTests(unittest.TestCase):
     def test_recovery_receipt_override_and_refusal(self):
         _, receipt = self.run_preflight(self.serving("1800"))
         self.assertEqual(receipt["c3s_recovery"], {
-            "cu_max_poll_seconds": 1800, "source": "template", "stale_seconds": 3600})
+            "cu_max_poll_seconds": 1800, "source": "template-observation-unverified",
+            "runtime_verified": False, "stale_seconds": 3600})
         _, receipt = self.run_preflight(self.serving("4000.5"))
-        self.assertEqual(receipt["c3s_recovery"]["stale_seconds"], 4600)
+        self.assertEqual(receipt["c3s_recovery"], {
+            "cu_max_poll_seconds": 4000.5, "source": "template-observation-unverified",
+            "runtime_verified": False, "stale_seconds": 4600})
         for bad in ("", "abc", "-1", "1e9", "nan", "300s"):
             with self.subTest(bad=bad):
                 error, receipt = self.run_preflight(self.serving(bad))

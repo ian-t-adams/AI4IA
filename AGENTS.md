@@ -795,7 +795,9 @@ runbook's C3 dedicated-to-shared transition.
 The release script's `c3s-api` stage is a read-only baseline/recovery-input
 preflight. It always refuses `quiet-window-unavailable`, and it is not offered
 in the workflow. Both quiet-window gates stay unavailable until an authorized
-counts/freshness source is reviewed. Never add a bypass, manual override,
+production-wide signal/freshness source is reviewed. Required signals include
+nonterminal runs, active owner handles and outstanding or unknown effects,
+including on terminal runs. Never add a bypass, manual override,
 production-replica exec, exec token or grant to make it pass. Admin or manual
 attestation is unproven, and the stage is not a migration.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining

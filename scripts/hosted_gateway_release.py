@@ -119,9 +119,12 @@ SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
           "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api")
-# Both c3s quiet-window gates need these counts; no authorized source exists without a
-# production-replica exec (vetoed). DTS metrics alone do not prove drain.
+# Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
+# source has been established, production-replica exec is vetoed, and DTS metrics alone
+# do not prove drain. Even complete counts would not stop a new schedule or admission
+# from racing the gate; the exact production-wide predicate is not established.
 C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal",
+                            "automation_handles_active_or_effects_unresolved",
                             "documents_changed_last_15m")
 CU_MAX_POLL_DEFAULT = 300
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
@@ -776,16 +779,22 @@ def gateway_on_template(revision: dict, deployments: str) -> bool:
 
 
 def c3s_recovery(revision: dict) -> dict:
-    """Startup stale-document cutoff a C3-derived revision would use (library/ingest.py)."""
+    """Startup stale-document cutoff a C3-derived revision would use (library/ingest.py).
+
+    Settings also read ``.env`` and the image-to-source mapping is unverified, so an
+    absent entry is only the source default and a present one a template observation;
+    neither is the effective runtime value.
+    """
     raw = env_value(revision, "AI4IA_CU_MAX_POLL_SECONDS")
     if raw is None:
-        poll, source = CU_MAX_POLL_DEFAULT, "default"
+        poll, source = CU_MAX_POLL_DEFAULT, "source-default-unverified"
     elif isinstance(raw, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,3})?", raw.strip()):
-        poll, source = int(float(raw.strip())), "template"
+        text = raw.strip()
+        poll, source = (float(text) if "." in text else int(text)), "template-observation-unverified"
     else:
         raise Refused("c3s-recovery-input")
-    return {"cu_max_poll_seconds": poll, "source": source,
-            "stale_seconds": max(3600, poll + 600)}
+    return {"cu_max_poll_seconds": poll, "source": source, "runtime_verified": False,
+            "stale_seconds": max(3600, int(poll) + 600)}
 
 
 def template_matches(actual: Any, expected: Any) -> bool:
@@ -2213,7 +2222,7 @@ class Release:
         """Read-only C3 shared-proxy preflight; always refuses before any candidate.
 
         Candidate creation, promotion and rollback-c3s are intentionally absent: the
-        quiet-window gates have no authorized count source, and there is no bypass.
+        quiet-window gates have no established authorized signal source, and there is no bypass.
         """
         app_id = APPS["api"]
         app = self.arm.get(app_id, phase="read")

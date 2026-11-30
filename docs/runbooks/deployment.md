@@ -3040,26 +3040,47 @@ or promote a candidate**. It is not offered by `hosted-gateway-release.yml`. It
 requires the C3 rollback target and performs ARM GETs only. Those reads check
 the baseline: Multiple mode, exactly `--c3-d6f03ff-82642864` at 100% and
 gateway-on, and R1 `--c2-019c61c-53282221` gateway-off and untrafficked. It
-then records the C3 recovery inputs: `AI4IA_CU_MAX_POLL_SECONDS`, which defaults
-to 300 when absent and must otherwise parse, and
-`stale_seconds = max(3600, poll + 600)`.
+then records the C3 recovery inputs and refuses an unparseable value. It
+records the parsed `AI4IA_CU_MAX_POLL_SECONDS` exactly as configured,
+including any fraction, and `stale_seconds = max(3600, int(poll) + 600)`,
+which matches `library/ingest.py`.
+
+These values are **not** the verified runtime setting. `Settings` also
+reads `.env`, and the mapping from serving image to source is unverified.
+An absent template entry is recorded as the source default of 300
+(`source-default-unverified`). A present entry is a template observation
+(`template-observation-unverified`). Both carry `runtime_verified: false`.
 
 The stage then **always** refuses with `quiet-window-unavailable` at the
 pre-create gate. There is no bypass, flag or manual override.
 
-It reads no secrets and derives no shared manifest or sidecar. It runs no exec,
+It retrieves no GitHub or stored secret and outputs no secret or manifest
+value. It does inspect and hash the classified, nonconfidential operational
+manifest literal that the C3 revision ARM GET returns, through
+`gateway_on_release`. It derives no shared manifest or sidecar. It runs no exec,
 acquires no exec token, adds no grant, sends no model call and performs no ARM
 write. C3, R1/C2 and `deploy.yml` are untouched.
 
 Both quiet-window gates (pre-create and pre-promote) are **unavailable**. They
-require three counts:
+require these fresh, production-wide signals:
 
 - documents in `analyzing` equal 0;
-- automation runs in any non-terminal state equal 0 (per `app/api/src/ai4ia_api/workflows/automation_models.py`: `pending`, `acceptance_unknown`, `running`, `awaiting_approval`, `reauthentication_required` and `accounting_pending`);
+- automation runs in any non-terminal state equal 0. Per
+  `app/api/src/ai4ia_api/workflows/automation_models.py`, those states are
+  `pending`, `acceptance_unknown`, `running`, `awaiting_approval`,
+  `reauthentication_required` and `accounting_pending`;
+- no active owner handle and no outstanding or unknown effect, including on
+  terminal runs. `workflows/automation_service.py` keeps `handle.active` true
+  after a terminal state while effects are dispatched or unknown, or usage is
+  undelivered. `workflows/run_controller.py` can record terminal
+  `outcome_unknown` while a dispatch is still unresolved. Cancellation can race
+  in-flight work (see `docs/workflow-automation.md`);
 - no document created or updated in the last 15 minutes.
 
-No authorized source currently proves those counts and their freshness without
-exposing records:
+The exact production-wide predicate is not established. Even complete counts
+would not prove that a new schedule or admission cannot race a gate. No
+authorized source has been established that proves these signals and their
+freshness without exposing records, and production-replica exec is vetoed:
 
 - `/api/admin/*` requires a signed-in admin user.
 - `/health/*` exposes no counts.
@@ -3086,9 +3107,18 @@ That recovery context and same-image scale-out describe design, not runtime
 proof. Mixed-worker safety and indirect tool, MCP or plugin egress remain
 unknown.
 
-Coverage would be partial: C3's four `gpt-5.4-mini` chat routes only. The
-durable/automation runner, `agents/streaming`, voice/realtime, embeddings,
-images, Decision, Claude and other chat deployments stay on their legacy paths.
+Coverage would be partial: C3's four `gpt-5.4-mini` chat routes only.
+
+- The durable/automation runner, `agents/streaming`, automatic memory
+  planning, embeddings (including memory's `GatewayEmbedder`), images, Decision
+  and other chat deployments stay on the legacy model-proxy path. This is source
+  evidence, not observed traffic.
+- Workflow MCP handlers call configured remote endpoints; their downstream
+  egress, including any model destination, is unknown.
+- Realtime/voice and Code Interpreter use their separate APIM paths.
+- Claude is separate and out of scope.
+- Content Understanding and Search are direct control/data-plane calls, not the
+  legacy model proxy.
 
 The safe next step is a separately reviewed, authorized counts/freshness source,
 or another approved design. Only after that can a candidate-creating lane and
