@@ -3055,7 +3055,7 @@ Both quiet-window gates (pre-create and pre-promote) are **unavailable**. They
 require three counts:
 
 - documents in `analyzing` equal 0;
-- automation runs `active` or `stopping` equal 0;
+- automation runs in any non-terminal state equal 0 (per `app/api/src/ai4ia_api/workflows/automation_models.py`: `pending`, `acceptance_unknown`, `running`, `awaiting_approval`, `reauthentication_required` and `accounting_pending`);
 - no document created or updated in the last 15 minutes.
 
 No authorized source currently proves those counts and their freshness without
@@ -3064,7 +3064,15 @@ exposing records:
 - `/api/admin/*` requires a signed-in admin user.
 - `/health/*` exposes no counts.
 - Zero DTS metrics do not prove drain.
-- A production-replica exec counts program was rejected.
+- A production-replica exec counts program was rejected. A separately admitted
+  replica count on 2026-11-15 returned incomplete, and its one-use permission
+  was consumed.
+- `/api/library/summary` covers only the caller's accessible documents and
+  includes recent records by default.
+- `/api/workflows/automation/runs` is per-owner, returns records and truncates
+  to 20.
+- `/api/admin/metrics/operations` reports terminal document events, not current
+  `analyzing` or run state, and treats missing telemetry as partial.
 
 An admin or manual attestation is **unproven**. Recovery context:
 

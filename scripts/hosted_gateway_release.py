@@ -121,7 +121,7 @@ STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
           "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api")
 # Both c3s quiet-window gates need these counts; no authorized source exists without a
 # production-replica exec (vetoed). DTS metrics alone do not prove drain.
-C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_active_or_stopping",
+C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal",
                             "documents_changed_last_15m")
 CU_MAX_POLL_DEFAULT = 300
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
