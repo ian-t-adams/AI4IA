@@ -217,6 +217,24 @@ class DispatchWrapperTests(unittest.TestCase):
                 self.assertIn("c4_exclude_deployments=" + extra["c4_exclude_deployments"], dispatched)
             self.assertEqual(gh.variables, {})
 
+    def test_c3s_requires_attestation_issue_and_only_c3s_accepts_one(self):
+        gh = FakeGh(polls=1)
+        run(gh, WORKFLOW, SHA, "c3s-api", "ca-api--c3-reviewed", c3s_attestation_issue="715")
+        dispatched = next(c for c in gh.calls if c[:2] == ["workflow", "run"])
+        self.assertIn("c3s_attestation_issue=715", dispatched)
+        self.assertIn("stage=c3s-api", dispatched)
+        for stage, target, issue in (
+            ("c3s-api", "ca-api--c3-reviewed", None), ("c3s-api", "ca-api--c3-reviewed", "0"),
+            ("c3s-api", "ca-api--c3-reviewed", "7x"),
+            ("rollback-c3s-api", "ca-api--c3-reviewed", "715"), ("c2-api", None, "715"),
+        ):
+            gh = FakeGh()
+            with self.subTest(stage=stage, issue=issue), self.assertRaises(WRAPPER.DispatchError):
+                run(gh, WORKFLOW, SHA, stage, target, c3s_attestation_issue=issue)
+            self.assertEqual(gh.calls, [])
+        with self.assertRaises(WRAPPER.DispatchError):
+            WRAPPER.dispatch_inputs("hosted-web-one-read.yml", SHA, None, None, c3s_attestation_issue="7")
+
     def test_c4_refusals_precede_any_gh_call(self):
         for stage, target, exclude in (
             ("c4-api", None, None), ("rollback-c4-api", None, None),
@@ -242,6 +260,14 @@ class DispatchWrapperTests(unittest.TestCase):
             gh = FakeGh()
             with self.subTest(seconds=seconds), self.assertRaises(WRAPPER.DispatchError):
                 run(gh, WORKFLOW, SHA, "c4-api", "ca-api--c3-reviewed", timeout_seconds=seconds)
+            self.assertEqual(gh.calls, [])
+
+    def test_c3s_shares_the_budgeted_execution_timeout_floor(self):
+        for seconds in (3600, WRAPPER.C4_TIMEOUT_SECONDS - 1):
+            gh = FakeGh()
+            with self.subTest(seconds=seconds), self.assertRaises(WRAPPER.DispatchError):
+                run(gh, WORKFLOW, SHA, "c3s-api", "ca-api--c3-reviewed",
+                    c3s_attestation_issue="7", timeout_seconds=seconds)
             self.assertEqual(gh.calls, [])
 
     def test_c4_execution_timeout_remains_bounded_without_cancel_or_replay(self):
