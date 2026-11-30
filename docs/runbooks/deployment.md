@@ -3172,8 +3172,16 @@ deactivates only the unpromoted candidate within the cleanup reserve. A deadline
 during an uncertain write is recorded as uncertain and never authorizes cleanup
 or replay.
 
-If the runner is killed or cancelled, the in-process cleanup may not run, and
-`rollback-c3s-api` is a no-op while C3 serves. Then:
+A run can leave a c3s candidate active at 0% while C3 serves 100% in several
+ways, and `rollback-c3s-api` is a no-op while C3 serves:
+
+- the runner is killed or cancelled, so in-process cleanup never runs;
+- an uncertain `create` or `create-deadline`;
+- `cleanup-refused`, or an uncertain `deactivate-unpromoted`;
+- a deadline in the gap between the pre-promote checks and the promote write.
+
+Whenever the receipt is missing, its outcome is `uncertain`, or it contains
+`cleanup-refused`, run the read-only check below and then the remaining steps:
 
 1. Read the run log and the redacted receipt artifact, if any.
 2. Read the app's traffic and revisions read-only, always with `--subscription`.

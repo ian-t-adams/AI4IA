@@ -289,7 +289,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--read-kind", choices=READ_KINDS)
     parser.add_argument("--repo", default=REPOSITORY)
     parser.add_argument("--timeout", type=float, default=None,
-                        help="C4: >=10800s from release job start; others: 3600s from binding")
+                        help="C4/C3S: >=10800s from release job start; others: 3600s from binding")
     parser.add_argument("--gh-timeout", type=float, default=GH_TIMEOUT_SECONDS)
     args = parser.parse_args(argv)
     if not 0 < args.gh_timeout <= 300:
