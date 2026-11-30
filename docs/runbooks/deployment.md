@@ -3015,14 +3015,30 @@ with only output SHA-256 hashes printed. Existing output directories refuse.
 Retained sidecar evidence describes the original gateway, **not shared-path
 readiness**, and `activationReady=false` remains false.
 
-No new digest is admitted by this source change. The original manifest and
-sidecar pins remain valid for the dedicated rollback; no synthetic digest,
-wildcard host or arbitrary second pin is accepted. Original bytes must first be
-available inside an approved protected release lane, then the resulting exact
-manifest/sidecar/transport hashes need review. Generated inputs still refuse in
-the current constructor/release lane. Its `c3-api` requires serving R1-OFF, its
-stream probe requires the pinned original C3 at 100%, and it does not implement
-stepped shifts or a gateway-on C3 rollback. A separately reviewed shared-path
+The exact shared-proxy derivation of the pinned originals is now admitted
+alongside them:
+
+| Input | Dedicated (rollback) | Shared (`ca-pegw-eus2-s7p`) |
+| --- | --- | --- |
+| Manifest SHA-256 / bytes | `94c2edf5…` / 24,569 | `8dac7be4…` / 15,774 |
+| Binding sidecar SHA-256 / bytes | `f73a5537…` / 120,445 | `f9b9b541…` / 92,926 |
+
+The deterministic gzip/base64 shared transport is 5,248 characters, within the
+unchanged 8,192 limit. Both pairs are classified `nonconfidential-operational`
+in `prepare-gateway-cutover.py` and admitted by `hosted_gateway_release.py`.
+Each sidecar binds its own manifest's `baseUrl`, so crossed pairs refuse; the
+dedicated pair remains the rollback sidecar. No synthetic digest, wildcard host
+or other pin is accepted. Regenerating from the pinned originals must reproduce
+these exact hashes; review any difference rather than updating a pin.
+
+The production environment secrets still hold the dedicated pair. Replacing them
+is a separate operator step under the reviewed lane below, never a source change.
+The single-step `c3-api` and `c4-api` stages refuse the shared manifest with
+`shared-transition-lane`: they promote one revision to 100%, bypassing the
+stepped canary. `c3-api` also requires serving R1-OFF. The stream probe program
+accepts either pinned manifest, but its lane still requires the probed revision
+at 100% traffic, so it cannot probe a 0% revision. Nothing implements stepped
+shifts or a gateway-on C3 rollback. A separately reviewed shared-path
 staging/probe/promotion/rollback lane is therefore mandatory; do not repurpose C4
 or weaken v2.3/catalog guards to bypass those constraints. The current stream
 probe records a bounded SHA-256 of `x-S7P-ID` for correlation only, never backend

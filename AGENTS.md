@@ -785,8 +785,11 @@ adds the selector, a hash-bound reviewed `--deployments` list and the manifest
 literal, and must pass the API shared-gateway validators; never hardcode the
 deployment list.
 `scripts/regenerate-c3-shared-proxy.py` is an offline, original-hash-anchored
-derivation only. Its new hashes do not update classification or release pins;
-retained sidecar evidence is historical, not shared-proxy readiness. Keep the
+derivation. Its exact shared manifest/sidecar digests are admitted alongside the
+dedicated pair, which stays the rollback; each sidecar binds its manifest's
+`baseUrl`, so pairs never cross. Single-step `c3-api`/`c4-api` refuse the shared
+manifest (`shared-transition-lane`). Retained sidecar evidence is historical,
+not shared-proxy readiness. Keep the
 original dedicated C3 binding and C2 rollback. A separately reviewed shared-path
 lane and mixed-worker/recovery gate are required before any 0%-traffic startup;
 cross-app isolation must pass before APIM caller overlap. See the deployment

@@ -18,11 +18,17 @@ API_VERSION = "2025-01-01"
 C3_BLOCKER = (
     "C3 requires the exact offline-classified manifest and its non-activation sidecar"
 )
+# Dedicated-proxy original (rollback) and its shared-proxy derivation from
+# scripts/regenerate-c3-shared-proxy.py. Each sidecar binds its manifest's baseUrl,
+# so the two pairs cannot be crossed.
+C3_DEDICATED_MANIFEST_SHA256 = "94c2edf581b40a2677f3f90fad76eb2fc957478e5969c5007132d35040e72cb5"
+C3_SHARED_MANIFEST_SHA256 = "8dac7be40ac245d39390d14fc184c8a994c3fef554aaaa737ca82186aa6f7f41"
 C3_CLASSIFIED_MANIFESTS = {
-    "94c2edf581b40a2677f3f90fad76eb2fc957478e5969c5007132d35040e72cb5":
-        "nonconfidential-operational",
+    C3_DEDICATED_MANIFEST_SHA256: "nonconfidential-operational",
+    C3_SHARED_MANIFEST_SHA256: "nonconfidential-operational",
 }
 C3_SIDECAR_SHA256 = "f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4"
+C3_SHARED_SIDECAR_SHA256 = "f9b9b541ed1d0d2af7a592a5b500190839cc9a6a122b63ce8de2b77ba523e83c"
 C3_DEDICATED_BASE_URL = (
     "https://ca-ai4ia-prod-s7p.calmglacier-4f900afa.eastus2.azurecontainerapps.io"
     "/ai4ia-prod/v1"
@@ -292,7 +298,9 @@ def _load_c3_contract(
     manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
     if C3_CLASSIFIED_MANIFESTS.get(manifest_digest) != "nonconfidential-operational":
         raise ValueError("C3 manifest does not match the exact offline classification")
-    if hashlib.sha256(sidecar_bytes).hexdigest() != C3_SIDECAR_SHA256:
+    if hashlib.sha256(sidecar_bytes).hexdigest() not in (
+        C3_SIDECAR_SHA256, C3_SHARED_SIDECAR_SHA256,
+    ):
         raise ValueError("C3 evidence sidecar digest does not match the pinned handoff")
 
     loader_path = ROOT / "app" / "api" / "src" / "ai4ia_api" / "shared_gateway_contract.py"
@@ -371,7 +379,7 @@ def load_c3_deployments(deployments_bytes: bytes, expected_sha256: str) -> str:
 def regenerate_shared_proxy_inputs(
     manifest_bytes: bytes, sidecar_bytes: bytes,
 ) -> tuple[bytes, bytes]:
-    """Offline derivation only; the generated digests are not release admission pins."""
+    """Offline derivation of the shared-proxy pair from the dedicated original pair."""
     from urllib.parse import urlsplit
 
     # Pin both inputs before parsing even the caller identity.
