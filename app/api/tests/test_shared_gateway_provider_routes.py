@@ -1,6 +1,7 @@
 """Offline controls for the default-off provider-native JSON routes on the 2.2.0 lane."""
 from __future__ import annotations
 
+import io
 import json
 
 import httpx
@@ -615,3 +616,249 @@ async def test_shared_mai_transport_failure_is_flagged_as_unknown_outcome():
                     shared_gateway_eligible=eligible, shared_gateway_sku=option.sku,
                 )
             assert raised.value.shared_gateway is eligible
+# --- Shared terminal error contract (timeouts, unreadable 200s, accounting) ---
+
+
+class _Timeout(Recorder):
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        raise httpx.ReadTimeout("Synthetic provider detail", request=request)
+
+
+class _Body(Recorder):
+    def __init__(self, route: str, body: bytes):
+        super().__init__(route)
+        self.body = body
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return httpx.Response(200, headers={"Content-Type": "application/json"}, content=self.body)
+
+
+@pytest.mark.parametrize("route", ["images", "images_mai", "images_bfl", "document_ocr", "speech"])
+async def test_shared_transport_failure_is_terminal_flagged_and_sanitized(route):
+    settings, _ = provider_settings(route)
+    recorder = _Timeout(route)
+    with pytest.raises(ModelGatewayError) as raised:
+        await _run(settings, route, recorder)
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].url.host == "gateway.test"
+    assert raised.value.status_code == 502
+    assert raised.value.shared_gateway is True
+    assert raised.value.provider_responded is False
+    assert "Synthetic provider detail" not in str(raised.value)
+    assert raised.value.__cause__ is None
+    # Legacy keeps its pre-existing raw transport error.
+    legacy = _Timeout(route)
+    with pytest.raises(httpx.ReadTimeout):
+        await _run(_settings(enabled=False), route, legacy)
+    assert len(legacy.requests) == 1
+    assert legacy.requests[0].url.host == "existing-gateway.example.invalid"
+
+
+@pytest.mark.parametrize("body", [b"<html>Synthetic provider detail</html>", b"[1]", b'"x"'])
+async def test_shared_unreadable_image_success_is_flagged(body):
+    settings, _ = provider_settings("images")
+    recorder = _Body("images", body)
+    with pytest.raises(ModelGatewayError) as raised:
+        await _run(settings, "images", recorder)
+    assert len(recorder.requests) == 1
+    assert raised.value.status_code == 502
+    assert raised.value.shared_gateway is True
+    assert raised.value.provider_responded is True
+    assert "Synthetic provider detail" not in str(raised.value)
+    # Legacy behavior is unchanged: a non-JSON 200 still escapes as before.
+    if body.startswith(b"<"):
+        with pytest.raises(ValueError):
+            await _run(_settings(enabled=False), "images", _Body("images", body))
+
+
+async def test_shared_unreadable_ocr_success_is_flagged_as_responded():
+    settings, _ = provider_settings("document_ocr")
+    for selected, host in ((settings, "gateway.test"), (_settings(enabled=False), None)):
+        recorder = _Body("document_ocr", b"<html>Synthetic provider detail</html>")
+        with pytest.raises(ModelGatewayError) as raised:
+            await _run(selected, "document_ocr", recorder)
+        assert len(recorder.requests) == 1
+        assert raised.value.status_code == 502
+        assert raised.value.shared_gateway is (host is not None)
+        assert raised.value.provider_responded is True
+
+
+class _Usage:
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def record_completion(self, **kwargs):
+        self.calls.append(kwargs)
+
+
+async def _ingest_ocr(settings, handler, token=_token):
+    from ai4ia_api.library.blob_store import InMemoryBlobStore
+    from ai4ia_api.library.ingest import DocumentIngestor
+    from ai4ia_api.library.memory_repo import InMemoryDocumentLibraryRepository
+    from ai4ia_api.library.mistral_document import MistralDocumentClient
+
+    catalog = load_catalog(
+        settings.model_catalog_path, settings.data_residency, settings.claude_runtime_enabled,
+    )
+    requests: list[httpx.Request] = []
+
+    def record(request):
+        requests.append(request)
+        return handler(request)
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    pdf = buffer.getvalue()
+    usage = _Usage()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as http:
+        gateway = ModelGatewayClient(settings, http_client=http, shared_gateway_token_provider=token)
+        ingestor = DocumentIngestor(
+            library=InMemoryDocumentLibraryRepository(), blob_store=InMemoryBlobStore(),
+            settings=settings.model_copy(update={"document_understanding_enabled": True}),
+            usage=usage, cu_client=None,
+            mistral_client=MistralDocumentClient(gateway, catalog),
+            embedder=None, chunk_store=None,
+        )
+        stored = await ingestor.ingest(
+            user_id="u1", filename="d.pdf", content_type="application/pdf", data=pdf,
+            analyzer_id="mistral-ocr",
+        )
+        await ingestor.enrich(
+            user_id="u1", document_id=stored.document.id, data=pdf,
+            content_type="application/pdf",
+        )
+    assert len(usage.calls) == 1
+    return requests, usage.calls[0]
+
+
+async def _empty_token(scope: str) -> str:
+    return ""
+
+
+def _timeout(request):
+    raise httpx.ReadTimeout("Synthetic provider detail", request=request)
+
+
+def _html(request):
+    return httpx.Response(200, content=b"<html>Synthetic</html>")
+
+
+def _unavailable(request):
+    return httpx.Response(503, text="Synthetic provider detail")
+
+
+@pytest.mark.parametrize("case,dispatches,completed", [
+    ("auth", 0, False),      # shared pre-dispatch failure: provider never ran
+    ("timeout", 1, False),   # unknown outcome is not proof of completion
+    ("malformed", 1, True),  # provider answered 200 but unreadably
+    ("status", 1, True),     # provider answered with an error status
+])
+async def test_shared_ocr_ledger_records_completion_only_for_a_provider_response(
+    case, dispatches, completed,
+):
+    settings, _ = provider_settings("document_ocr")
+    handler = {"auth": _html, "timeout": _timeout, "malformed": _html, "status": _unavailable}[case]
+    token = _empty_token if case == "auth" else _token
+    requests, call = await _ingest_ocr(settings, handler, token)
+    assert len(requests) == dispatches
+    assert all(r.url.host == "gateway.test" for r in requests)
+    assert call["status"] == "error"
+    assert call["provider_completed"] is completed
+
+
+@pytest.mark.parametrize("case", ["malformed", "status"])
+async def test_legacy_ocr_ledger_still_records_provider_completion(case):
+    handler = {"malformed": _html, "status": _unavailable}[case]
+    requests, call = await _ingest_ocr(_settings(enabled=False), handler)
+    assert len(requests) == 1
+    assert requests[0].url.host == "existing-gateway.example.invalid"
+    assert call["provider_completed"] is True
+
+
+def _router_app(settings, monkeypatch):
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.config import Settings
+    from ai4ia_api.main import create_app
+
+    monkeypatch.setattr(
+        Settings, "settings_customise_sources",
+        classmethod(lambda cls, settings_cls, init_settings, **kwargs: (init_settings,)),
+    )
+    settings = settings.model_copy(update={
+        "model_gateway_auth_mode": "api_key",
+        "model_gateway_api_key": "synthetic-proxy-key",
+        "model_gateway_url": "https://existing-gateway.example.invalid/openai",
+        "model_gateway_api_key_header": "S7P-KEY",
+    })
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    return app, settings
+
+
+@pytest.mark.parametrize("route,path,payload", [
+    ("speech", "/api/voice/speech", {"input": "Synthetic", "format": "mp3"}),
+    ("images", "/api/images/generations", {"prompt": "Synthetic"}),
+])
+@pytest.mark.parametrize("failure", ["timeout", "unreadable"])
+def test_real_routers_sanitize_shared_terminal_failures(route, path, payload, failure, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    if route == "speech" and failure == "unreadable":
+        pytest.skip("speech success bodies are binary; covered by the payload-guard test")
+    settings, option = provider_settings(route)
+    app, settings = _router_app(settings, monkeypatch)
+    requests: list[httpx.Request] = []
+
+    def handler(request):
+        requests.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("Synthetic provider detail", request=request)
+        return httpx.Response(200, content=b"<html>Synthetic provider detail</html>")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        if route == "images":
+            # Enabled after startup so the app keeps its in-memory artifact store.
+            app.state.settings = app.state.settings.model_copy(
+                update={"image_generation_enabled": True},
+            )
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app.state.gateway = ModelGatewayClient(
+            app.state.settings, http_client=http, shared_gateway_token_provider=_token,
+        )
+        try:
+            response = client.post(path, json={**payload, "model": ROUTES[route][0]})
+            usage = client.get("/api/usage")
+        finally:
+            assert client.portal is not None
+            client.portal.call(http.aclose)
+
+    assert len(requests) == 1
+    assert requests[0].url.host == "gateway.test"
+    assert requests[0].url.path.endswith(option.deploymentName + ROUTES[route][1].split("}")[-1])
+    assert response.status_code == 502, response.text[:200]
+    assert "Synthetic provider detail" not in response.text
+    assert usage.status_code == 200, usage.text[:200]
+    billable = list(_values(usage.json(), "billableRequests"))
+    assert billable and not any(billable)
+
+
+def _values(node, key):
+    if isinstance(node, dict):
+        for name, value in node.items():
+            if name == key:
+                yield value
+            else:
+                yield from _values(value, key)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _values(item, key)

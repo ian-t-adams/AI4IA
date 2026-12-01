@@ -768,7 +768,8 @@ the ordinary chat router's stateless final dispatch; tool loops, summarization,
 memory planning, document processing, embeddings and the provider-native
 image, OCR, Decision, MAI chat, speech, image-edit and transcription routes additionally need their named scope in the API-only `AI4IA_SHARED_GATEWAY_SCOPES`, which is not wired
 through Bicep or `deploy.yml` and needs its own reviewed release and canary (see
-the configuration reference).
+the configuration reference). The C3/C4 cutover builder refuses that env unless it is absent or the
+exact literal empty value, including secret-backed and case-variant names.
 
 The resolved manifest's `gateway.baseUrl` must be the reachable dedicated
 bearer-validating SimpleL7Proxy endpoint. It must not point directly to APIM or
