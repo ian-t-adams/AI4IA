@@ -180,8 +180,17 @@ async def test_multipart_routes_refuse_no_replay_before_token_or_dispatch(route)
 async def test_multipart_routes_never_redirect_retry_or_echo_provider_detail(route, status, body):
     settings, _ = multipart_settings(route)
     recorder = Recorder(status=status, body=body)
-    with pytest.raises(ModelGatewayError) as raised:
+    # An answered but unreadable edit stays a ValueError, as on legacy, so the
+    # edit service still meters it as provider-completed.
+    expected = ValueError if route == "image_edits" and status == 200 else ModelGatewayError
+    with pytest.raises(expected) as raised:
         await _run(settings, route, recorder)
+    if expected is ValueError:
+        assert not isinstance(raised.value, ModelGatewayError)
+        assert len(recorder.requests) == 1
+        assert recorder.requests[0].url.host == "gateway.test"
+        assert "rewrite" not in str(raised.value)
+        return
     assert len(recorder.requests) == 1
     assert recorder.requests[0].url.host == "gateway.test"
     assert raised.value.shared_gateway is True
@@ -229,7 +238,7 @@ def test_multipart_scopes_refuse_when_shared_routing_is_off(scope):
         settings.validate_shared_gateway()
 
 
-@pytest.mark.parametrize("upstream_status,expected", [(200, 200), (500, 502)])
+@pytest.mark.parametrize("upstream_status,expected", [(200, 200), (500, 502), ("timeout", 502)])
 def test_transcription_router_sends_the_upload_unchanged_when_shared(
     upstream_status, expected, monkeypatch,
 ):
@@ -259,7 +268,7 @@ def test_transcription_router_sends_the_upload_unchanged_when_shared(
         internal_user_id="synthetic-owner", subject="synthetic-subject",
         issuer="synthetic-issuer", provider="entra",
     )
-    recorder = Recorder(status=upstream_status)
+    recorder = TimeoutRecorder() if upstream_status == "timeout" else Recorder(status=upstream_status)
 
     with TestClient(app) as client:
         http = httpx.AsyncClient(transport=httpx.MockTransport(recorder.handle), timeout=120)
@@ -287,4 +296,195 @@ def test_transcription_router_sends_the_upload_unchanged_when_shared(
     if expected == 200:
         assert response.json()["text"] == "Synthetic"
     else:
+        assert "Synthetic provider detail" not in response.text
+
+
+class TimeoutRecorder(Recorder):
+    """Records the dispatch, then loses its response (unknown outcome)."""
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        request.read()
+        self.requests.append(request)
+        raise httpx.ReadTimeout("Synthetic provider detail", request=request)
+
+
+@pytest.mark.parametrize("route", list(ROUTES))
+@pytest.mark.parametrize("shared", [True, False])
+async def test_multipart_transport_failure_is_terminal_and_flagged_only_when_shared(route, shared):
+    settings = multipart_settings(route)[0] if shared else _settings(enabled=False)
+    recorder = TimeoutRecorder()
+    if not shared:
+        # Unselected traffic keeps today's behavior: the raw transport error.
+        with pytest.raises(httpx.ReadTimeout):
+            await _run(settings, route, recorder)
+        assert recorder.requests[0].url.host == "existing-gateway.example.invalid"
+        assert len(recorder.requests) == 1
+        return
+    with pytest.raises(ModelGatewayError) as raised:
+        await _run(settings, route, recorder)
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].url.host == "gateway.test"
+    assert raised.value.shared_gateway is True
+    assert raised.value.status_code == 502
+    assert "outcome may be unknown" in str(raised.value.detail)
+    assert "Synthetic provider detail" not in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
+class _RecordingMetering:
+    def __init__(self):
+        self.completions: list[dict] = []
+
+    async def record_completion(self, **kwargs):
+        self.completions.append(kwargs)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+@pytest.mark.parametrize("outcome,completed", [
+    ("unreadable", True),   # answered 200 with an unreadable body: billable
+    ("status", False),      # provider/APIM 503: not provider-completed
+    ("timeout", False),     # lost response: unknown, not metered as completed
+])
+async def test_edit_service_meters_only_a_provider_completed_shared_failure(
+    shared, outcome, completed,
+):
+    """Real ImageEditService + gateway + record_provider_failure bookkeeping:
+    the shared route meters exactly what the legacy route meters."""
+    from ai4ia_api.catalog import load_catalog
+    from ai4ia_api.images.edit_capability import record_provider_failure
+    from ai4ia_api.images.editing import ImageEditService
+    from ai4ia_api.images.service import ImageGenerationError
+    from ai4ia_api.images.source import inspect_image, sha256_hex
+    from ai4ia_api.images.sources import EditSource, EditSourceRef
+    from tests.image_edit_fixtures import SOURCE_PNG
+
+    settings = multipart_settings("image_edits")[0] if shared else _settings(enabled=False)
+    settings = settings.model_copy(update={
+        "image_generation_enabled": True, "image_editing_enabled": True,
+    })
+    catalog = load_catalog(
+        settings.model_catalog_path, settings.data_residency, settings.claude_runtime_enabled,
+    )
+    recorder = {
+        "unreadable": Recorder(body=b"<html>rewrite</html>"),
+        "status": Recorder(status=503),
+        "timeout": TimeoutRecorder(),
+    }[outcome]
+    source = EditSource(
+        ref=EditSourceRef("generated", "d" * 32), data=SOURCE_PNG,
+        info=inspect_image(SOURCE_PNG), sha256=sha256_hex(SOURCE_PNG),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(recorder.handle)) as http:
+        gateway = ModelGatewayClient(
+            settings, http_client=http, shared_gateway_token_provider=recorder.token,
+        )
+        service = ImageEditService(settings=settings, catalog=catalog, gateway=gateway)
+        if outcome == "timeout" and not shared:
+            # Legacy keeps propagating the raw transport error (pre-existing).
+            with pytest.raises(httpx.ReadTimeout):
+                await service.edit(prompt="Synthetic", model=ROUTES["image_edits"][0], source=source)
+            return
+        with pytest.raises(ImageGenerationError) as raised:
+            await service.edit(prompt="Synthetic", model=ROUTES["image_edits"][0], source=source)
+    metering = _RecordingMetering()
+    await record_provider_failure(
+        raised.value, metering=metering, user_id="synthetic-owner",  # type: ignore[arg-type]
+        session_id="synthetic-session", correlation_id=None,
+    )
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].url.host == ("gateway.test" if shared else "existing-gateway.example.invalid")
+    assert raised.value.status_code == 502
+    assert "Synthetic provider detail" not in str(raised.value)
+    assert "rewrite" not in str(raised.value)
+    assert (raised.value.provider_completion is not None) is completed
+    assert len(metering.completions) == (1 if completed else 0)
+    if completed:
+        assert metering.completions[0]["provider_completed"] is True
+        assert metering.completions[0]["billable_units"] == 1
+
+
+@pytest.mark.parametrize("body", [b"[1]", b'"Synthetic provider detail"'])
+@pytest.mark.parametrize("shared", [True, False])
+async def test_shared_transcription_rejects_a_non_object_json_success(body, shared):
+    settings, option = multipart_settings("transcription", enabled=shared)
+    recorder = Recorder(body=body)
+    if shared:
+        with pytest.raises(ModelGatewayError) as raised:
+            await _run(settings, "transcription", recorder)
+        assert raised.value.status_code == 502
+        assert raised.value.shared_gateway is True
+        assert "Synthetic provider detail" not in str(raised.value)
+    else:
+        assert await _run(settings, "transcription", recorder) == json.loads(body)
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].url.host == ("gateway.test" if shared else "existing-gateway.example.invalid")
+
+
+async def test_shared_text_transcription_keeps_the_raw_text():
+    settings, option = multipart_settings("transcription")
+    recorder = Recorder(body=b"[1]")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(recorder.handle)) as http:
+        gateway = ModelGatewayClient(
+            settings, http_client=http, shared_gateway_token_provider=recorder.token,
+        )
+        result = await gateway.transcribe(
+            deployment=option.deploymentName, audio=AUDIO, filename="synthetic.wav",
+            content_type="audio/wav", response_format="text",
+        )
+    assert result == {"text": "[1]"}
+    assert recorder.requests[0].url.host == "gateway.test"
+
+
+@pytest.mark.parametrize("body", [b"[1]", b'"Synthetic provider detail"', b'{"text": "Synthetic"}'])
+@pytest.mark.parametrize("shared", [True, False])
+def test_transcription_router_handles_non_object_success(body, shared, monkeypatch):
+    """Real voice router: a shared non-object success is a sanitized 502; the
+    legacy lane keeps its inherited unhandled 500."""
+    from fastapi.testclient import TestClient
+
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.config import Settings
+    from ai4ia_api.main import create_app
+
+    monkeypatch.setattr(
+        Settings, "settings_customise_sources",
+        classmethod(lambda cls, settings_cls, init_settings, **kwargs: (init_settings,)),
+    )
+    settings, _ = multipart_settings("transcription", enabled=shared)
+    settings = settings.model_copy(update={
+        "model_gateway_auth_mode": "api_key",
+        "model_gateway_api_key": "synthetic-proxy-key",
+        "model_gateway_url": "https://existing-gateway.example.invalid/openai",
+        "model_gateway_api_key_header": "S7P-KEY",
+    })
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    recorder = Recorder(body=body)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(recorder.handle))
+        app.state.gateway = ModelGatewayClient(
+            settings, http_client=http, shared_gateway_token_provider=recorder.token,
+        )
+        try:
+            response = client.post(
+                "/api/voice/transcriptions",
+                files={"file": ("synthetic.wav", AUDIO, "audio/wav")},
+                data={"model": ROUTES["transcription"][0]},
+            )
+        finally:
+            assert client.portal is not None
+            client.portal.call(http.aclose)
+
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].url.host == ("gateway.test" if shared else "existing-gateway.example.invalid")
+    if body.startswith(b"{"):
+        assert response.status_code == 200
+        assert response.json()["text"] == "Synthetic"
+    else:
+        assert response.status_code == (502 if shared else 500), response.text[:200]
         assert "Synthetic provider detail" not in response.text

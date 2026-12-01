@@ -482,6 +482,7 @@ def _responses_json_to_chat(obj: dict[str, Any]) -> dict[str, Any]:
 
 
 _REQUEST_FAILED = "Model gateway request failed."
+_SHARED_UNKNOWN_OUTCOME = "Shared gateway request failed or timed out; outcome may be unknown."
 _STREAM_FAILED = "Model stream failed."
 MAI_API = "mai"
 BFL_API = "bfl"
@@ -1653,11 +1654,18 @@ class ModelGatewayClient:
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
         try:
-            resp = await self._post(
-                client, url, surface="image", deployment=deployment, payload=payload,
-                gateway_url=shared_gateway_url,
-                headers=headers, data=data, files=files, timeout=self._image_timeout,
-            )
+            try:
+                resp = await self._post(
+                    client, url, surface="image", deployment=deployment, payload=payload,
+                    gateway_url=shared_gateway_url,
+                    headers=headers, data=data, files=files, timeout=self._image_timeout,
+                )
+            except (httpx.HTTPError, TimeoutError):
+                if shared_gateway_url is None:
+                    raise
+                raise ModelGatewayError(
+                    502, _SHARED_UNKNOWN_OUTCOME, shared_gateway=True,
+                ) from None
             if resp.status_code >= 400:
                 raise ModelGatewayError(
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
@@ -1668,7 +1676,9 @@ class ModelGatewayClient:
             except ValueError:
                 if shared_gateway_url is None:
                     raise
-                raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True) from None
+                # A 200 the provider answered stays a provider-completed outcome
+                # (ImageEditService meters it); only the decoder detail is dropped.
+                raise ValueError(_REQUEST_FAILED) from None
         finally:
             if owned:
                 await client.aclose()
@@ -1889,13 +1899,20 @@ class ModelGatewayClient:
         else:
             client, owned = self._new_client(timeout=self._audio_timeout), True
         try:
-            resp = await self._post(
-                client, url, surface="transcription", deployment=deployment,
-                payload={**data, "audioDigest": hashlib.sha256(audio).hexdigest(),
-                         "filename": filename, "contentType": content_type},
-                gateway_url=shared_gateway_url,
-                headers=headers, data=data, files=files, timeout=self._audio_timeout
-            )
+            try:
+                resp = await self._post(
+                    client, url, surface="transcription", deployment=deployment,
+                    payload={**data, "audioDigest": hashlib.sha256(audio).hexdigest(),
+                             "filename": filename, "contentType": content_type},
+                    gateway_url=shared_gateway_url,
+                    headers=headers, data=data, files=files, timeout=self._audio_timeout
+                )
+            except (httpx.HTTPError, TimeoutError):
+                if shared_gateway_url is None:
+                    raise
+                raise ModelGatewayError(
+                    502, _SHARED_UNKNOWN_OUTCOME, shared_gateway=True,
+                ) from None
             if resp.status_code >= 400:
                 raise ModelGatewayError(
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
@@ -1905,7 +1922,7 @@ class ModelGatewayClient:
             # misroute (e.g. an HTML error page); only trust plain text when text
             # was explicitly requested, otherwise treat it as a gateway failure.
             try:
-                return resp.json()
+                result = resp.json()
             except ValueError:
                 if response_format == "text":
                     return {"text": resp.text}
@@ -1913,6 +1930,12 @@ class ModelGatewayClient:
                     502, "Unexpected non-JSON transcription response",
                     shared_gateway=shared_gateway_url is not None,
                 ) from None
+            if shared_gateway_url is None or isinstance(result, dict):
+                return result
+            if response_format == "text":
+                return {"text": resp.text}
+            # Legacy returns any JSON value; the shared lane accepts only an object.
+            raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
         finally:
             if owned:
                 await client.aclose()
