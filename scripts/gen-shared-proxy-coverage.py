@@ -66,7 +66,7 @@ PR716_SCOPES = {
     "embedder": "embeddings",
 }
 PR716_SITES = set(PR716_SCOPES)
-# #718 is stacked on this branch and contains #716 at PR716_HEAD; its own delta adds
+# #718 is stacked on #716's branch and contains #716 at PR716_HEAD; its own delta adds
 # default-off provider-native shared routes on the 2.2.0 lane contract only.
 PR718_HEAD = "5e62dfddb25eda890d73305be7e8455e8aea8501"
 PR718 = "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"

@@ -37,7 +37,7 @@ longer exists in source.
   The coordinator's assessment at that head covered only the targeted pre-dispatch
   fallback fix; it is not a full review or live qualification. This inventory makes no
   deployed or live claim for any #716 surface.
-- Unmerged #718 (stacked on this branch and containing #716 at `07056807`) adds
+- Unmerged #718 (stacked on #716's branch and containing #716 at `07056807`) adds
   default-off provider-native shared routes on the 2.2.0 lane only: image
   generation (`images`), Mistral OCR (`document_ocr`), Decision `systemone`
   (`decision`), TTS (`speech`) and non-streaming MAI chat (`mai_chat`). Image
