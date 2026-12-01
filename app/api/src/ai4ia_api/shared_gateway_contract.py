@@ -17,6 +17,7 @@ PROVIDER_PATHS = frozenset({
     "/deployments/{deployment}/images/generations",
     "/deployments/{deployment}/document/ocr",
     "/deployments/{deployment}/systemone",
+    "/deployments/{deployment}/audio/speech",
 })
 _MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")

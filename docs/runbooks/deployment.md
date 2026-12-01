@@ -2600,7 +2600,7 @@ PATCH body or prove any live service behavior.
    to report `activationReady=false`, unchanged application and zero model
    requests, and validates the manifest with the qualified
    `shared_gateway_contract.py` Git blob
-   `5b12870beeae7c7d7bdf7c998ed8bf3f59f4e1ef`; the exact checked bytes run in
+   `ea71cead82618560aaf96815b5dbcd7b191a87f2`; the exact checked bytes run in
    an isolated module, not a cached import or a second disk read. That strict
    2.2 loader binds the
    manifest caller to the API's literal `AZURE_CLIENT_ID`, requires the fixed

@@ -88,7 +88,7 @@ def _csv_items(
 # Shared-gateway surfaces beyond the default ordinary chat-router final dispatch.
 SHARED_GATEWAY_SCOPES = frozenset({
     "tool_loop", "summarization", "memory_planner", "document_processing", "embeddings",
-    "images", "document_ocr", "decision", "mai_chat",
+    "images", "document_ocr", "decision", "mai_chat", "speech",
 })
 
 
@@ -108,6 +108,8 @@ def shared_gateway_route(entry: ModelEntry | None) -> tuple[str, str | None] | N
         return "/deployments/{deployment}/document/ocr", "document_ocr"
     if entry.category == "decision" and entry.api == "decision":
         return "/deployments/{deployment}/systemone", "decision"
+    if entry.category == "tts" and entry.api == "chat":
+        return "/deployments/{deployment}/audio/speech", "speech"
     if not entry.conversational:
         return None
     if entry.api == "mai":

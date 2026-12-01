@@ -62,8 +62,9 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
    API-only, startup-validated `AI4IA_SHARED_GATEWAY_SCOPES` names its scope:
    `tool_loop` (agent/workflow loops, streaming loops and the post-tool-loop
    plain answer), `summarization`, `memory_planner`, `document_processing`,
-   `embeddings`, `images`, `document_ocr`, `decision` or `mai_chat`. The last
-   four are nonstreaming provider-native JSON paths, accepted only on a 2.2.0
+   `embeddings`, `images`, `document_ocr`, `decision`, `mai_chat` or `speech`. The
+   last five are nonstreaming provider-native paths (JSON requests; speech
+   returns the unchanged binary audio), accepted only on a 2.2.0
    lane manifest with a `deployment-name` key. They keep the legacy body and
    query (MAI chat adds the native `model`) and get no legacy glbl failover.
    Unknown scopes, or any scope with the selector off or pilot

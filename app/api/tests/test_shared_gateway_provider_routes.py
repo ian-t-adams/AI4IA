@@ -30,7 +30,10 @@ ROUTES = {
     "images_bfl": ("FLUX.2-pro", "/deployments/{deployment}/images/generations"),
     "document_ocr": ("mistral-ocr-4-0", "/deployments/{deployment}/document/ocr"),
     "decision": ("Microsoft-Decision-1", "/deployments/{deployment}/systemone"),
+    "speech": ("gpt-4o-mini-tts", "/deployments/{deployment}/audio/speech"),
 }
+# Synthetic MP3 frame header plus bytes that are not valid UTF-8.
+AUDIO = b"\xff\xf3\x84\xc4" + bytes(range(256))
 SCOPES = {"images_mai": "images", "images_bfl": "images"}
 
 
@@ -97,6 +100,9 @@ class Recorder:
             body = {"data": [{"b64_json": "AA=="}]}
         elif self.route == "document_ocr":
             body = {"pages": [{"markdown": "# Synthetic"}]}
+        elif self.route == "speech":
+            return httpx.Response(200, headers={"Content-Type": "audio/mpeg"},
+                                  stream=httpx.ByteStream(AUDIO))
         else:
             body = NATIVE
         return httpx.Response(200, headers={"Content-Type": "application/json"},
@@ -114,6 +120,10 @@ async def _call(gateway: ModelGatewayClient, route: str, option, entry):
     if route == "document_ocr":
         return await gateway.analyze_document(
             deployment=deployment, data=b"%PDF", content_type="application/pdf",
+        )
+    if route == "speech":
+        return await gateway.synthesize_speech(
+            deployment=deployment, text="Synthetic", voice="alloy", response_format="mp3",
         )
     return await gateway.decide(
         deployment=deployment, request=DecisionRequest.model_validate(BODY),
@@ -163,8 +173,10 @@ async def test_provider_routes_are_default_off_and_exactly_bound(
         settings.validate_shared_gateway()
         settings.validate_shared_gateway_catalog()
     legacy, recorder = Recorder(route), Recorder(route)
-    await _run(_settings(enabled=False), route, legacy)
-    await _run(settings, route, recorder)
+    legacy_result = await _run(_settings(enabled=False), route, legacy)
+    result = await _run(settings, route, recorder)
+    if route == "speech":
+        assert legacy_result == result == AUDIO
 
     assert len(legacy.requests) == len(recorder.requests) == 1
     baseline, request = legacy.requests[0], recorder.requests[0]
@@ -233,7 +245,7 @@ async def test_mai_streaming_stays_on_the_legacy_route():
     assert recorder.requests[0].url.host == "existing-gateway.example.invalid"
 
 
-@pytest.mark.parametrize("route", ["images", "document_ocr", "decision", "mai_chat"])
+@pytest.mark.parametrize("route", ["images", "document_ocr", "decision", "mai_chat", "speech"])
 def test_startup_requires_the_routes_own_scope(route):
     settings, _ = provider_settings(route, scopes="tool_loop")
     with pytest.raises(RuntimeError, match=repr(_scope(route))):
@@ -248,7 +260,7 @@ def test_startup_requires_a_deployment_name_binding_for_provider_paths():
         settings.validate_shared_gateway_catalog()
 
 
-@pytest.mark.parametrize("scope", ["images", "document_ocr", "decision", "mai_chat"])
+@pytest.mark.parametrize("scope", ["images", "document_ocr", "decision", "mai_chat", "speech"])
 def test_new_scopes_refuse_when_shared_routing_is_off(scope):
     settings = _settings(enabled=True, manifest=lane(), scopes=scope).model_copy(
         update={"shared_gateway_enabled": False},

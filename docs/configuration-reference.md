@@ -463,6 +463,7 @@ comma-separated list, empty by default) names its scope:
 | `document_ocr` | Mistral document OCR |
 | `decision` | the Decision playground |
 | `mai_chat` | nonstreaming MAI chat completions |
+| `speech` | text-to-speech (`tts` rows), binary audio response |
 
 Startup refuses an unknown scope, any scope while the selector is off or pilot
 isolation is on, and a listed embedding deployment without `embeddings`. The
@@ -496,12 +497,18 @@ operation allowlist may declare these nonstreaming paths, and only a
 | `document_ocr` | `/deployments/{deployment}/document/ocr` |
 | `decision` | `/deployments/{deployment}/systemone` |
 | `mai_chat` | `/deployments/{deployment}/chat/completions` |
+| `speech` | `/deployments/{deployment}/audio/speech` |
 
 The adapter sends to `{baseUrl}` plus that path with the native deployment
 name. It keeps the legacy request body and query string, including the BFL and
 Mistral `api-version`. Shared MAI chat sets the body `model` to the native
 deployment because the provider requires it; MAI streaming stays legacy.
-Decision keeps `Accept-Encoding: identity`. Older manifests, the pilot,
+Decision keeps `Accept-Encoding: identity`. Shared speech keeps the legacy
+JSON body (including `model`), the audio `api-version` and the audio timeout,
+and returns the response bytes unchanged; the voice router's existing empty,
+size and audio-signature checks still run. Offline tests use a synthetic
+non-UTF-8 payload through a mock transport; they do not prove that the deployed
+proxy, APIM or provider preserves binary audio. Older manifests, the pilot,
 `stream: allowed`, alias keys, a missing scope or an unlisted deployment refuse
 at load or startup, or leave the route legacy. A route is never selected
 implicitly from a deployment listed for chat. Shared provider routes refuse
@@ -510,8 +517,7 @@ sanitized error and have no retry or legacy fallback. The shared lane does not
 recreate the legacy cross-region `glbl` failover. Every provider route stays
 hard-disabled at the gateway until its account binding and proofs are complete.
 
-Image edits and transcription (multipart), speech (binary audio), Claude
-Messages, video, realtime, Voice Live and avatars (WebSocket) are not added to
+Image edits and transcription (multipart), Claude Messages, video, realtime, Voice Live and avatars (WebSocket) are not added to
 shared routing.
 
 This source change supplies no deployment, resolved manifest, secret or gateway

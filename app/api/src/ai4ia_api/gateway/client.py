@@ -1760,6 +1760,9 @@ class ModelGatewayClient:
             extra=extra,
             correlation_id=correlation_id,
         )
+        req, shared_gateway_url = await self._shared_provider_request(
+            req, deployment=deployment, scope="speech",
+        )
         if self._http is not None:
             client, owned = self._http, False
         else:
@@ -1767,10 +1770,15 @@ class ModelGatewayClient:
         try:
             resp = await self._post(
                 client, req.url, surface="speech", deployment=deployment, payload=req.json,
-                headers=req.headers, json=req.json, timeout=self._audio_timeout
+                gateway_url=shared_gateway_url, headers=req.headers, json=req.json,
+                timeout=self._audio_timeout,
             )
             if resp.status_code >= 400:
-                raise ModelGatewayError(resp.status_code, resp.text)
+                raise ModelGatewayError(
+                    resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
+                    shared_gateway=shared_gateway_url is not None,
+                )
+            # Binary audio passes through byte-for-byte on either route.
             return resp.content
         finally:
             if owned:
