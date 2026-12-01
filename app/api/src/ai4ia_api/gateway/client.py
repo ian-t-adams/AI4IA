@@ -482,6 +482,7 @@ def _responses_json_to_chat(obj: dict[str, Any]) -> dict[str, Any]:
 
 
 _REQUEST_FAILED = "Model gateway request failed."
+_SHARED_UNKNOWN_OUTCOME = "Shared gateway request failed or timed out; outcome may be unknown."
 _STREAM_FAILED = "Model stream failed."
 MAI_API = "mai"
 BFL_API = "bfl"
@@ -511,13 +512,16 @@ def _resolved_api(api: str, deployment: str) -> str:
 class ModelGatewayError(Exception):
     def __init__(
         self, status_code: int, detail: str, *, retry_after_seconds: int | None = None,
-        shared_gateway: bool = False,
+        shared_gateway: bool = False, provider_responded: bool = False,
     ) -> None:
         super().__init__(f"gateway error {status_code}: {detail}")
         self.status_code = status_code
         self.detail = detail
         self.retry_after_seconds = retry_after_seconds
         self.shared_gateway = shared_gateway
+        # True only when an actual provider HTTP response was received; a
+        # pre-dispatch or transport (unknown-outcome) failure leaves it False.
+        self.provider_responded = provider_responded
 
     @property
     def shared_throttling_message(self) -> str | None:
@@ -1520,11 +1524,16 @@ class ModelGatewayClient:
             client, owned = self._new_client(timeout=self._image_timeout), True
         try:
             if shared_gateway_url is not None:
-                resp = await self._post(
-                    client, surface="image", deployment=deployment, payload=req.json,
-                    url=req.url, gateway_url=shared_gateway_url,
-                    headers=req.headers, json=req.json, timeout=self._image_timeout,
-                )
+                try:
+                    resp = await self._post(
+                        client, surface="image", deployment=deployment, payload=req.json,
+                        url=req.url, gateway_url=shared_gateway_url,
+                        headers=req.headers, json=req.json, timeout=self._image_timeout,
+                    )
+                except (httpx.HTTPError, TimeoutError):
+                    raise ModelGatewayError(
+                        502, _SHARED_UNKNOWN_OUTCOME, shared_gateway=True,
+                    ) from None
             else:
                 resp = await self._post(
                     client, surface="image", deployment=deployment, payload=req.json,
@@ -1535,7 +1544,19 @@ class ModelGatewayClient:
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
                     shared_gateway=shared_gateway_url is not None,
                 )
-            return resp.json()
+            if shared_gateway_url is None:
+                return resp.json()
+            try:
+                result = resp.json()
+            except ValueError:
+                result = None
+            if not isinstance(result, dict):
+                # Legacy lets this escape unmetered; shared keeps that accounting
+                # but fails as a sanitized, flagged terminal error.
+                raise ModelGatewayError(
+                    502, _REQUEST_FAILED, shared_gateway=True, provider_responded=True,
+                )
+            return result
         finally:
             if owned:
                 await client.aclose()
@@ -1689,11 +1710,16 @@ class ModelGatewayClient:
             client, owned = self._new_client(timeout=self._image_timeout), True
         try:
             if shared_gateway_url is not None:
-                response = await self._post(
-                    client, req.url, surface="document", deployment=deployment,
-                    payload=req.json, gateway_url=shared_gateway_url,
-                    headers=req.headers, json=req.json, timeout=self._image_timeout,
-                )
+                try:
+                    response = await self._post(
+                        client, req.url, surface="document", deployment=deployment,
+                        payload=req.json, gateway_url=shared_gateway_url,
+                        headers=req.headers, json=req.json, timeout=self._image_timeout,
+                    )
+                except (httpx.HTTPError, TimeoutError):
+                    raise ModelGatewayError(
+                        502, _SHARED_UNKNOWN_OUTCOME, shared_gateway=True,
+                    ) from None
             else:
                 response = await self._post(
                     client, req.url, surface="document", deployment=deployment, payload=req.json,
@@ -1709,6 +1735,7 @@ class ModelGatewayClient:
                     response.status_code,
                     _REQUEST_FAILED if shared_gateway_url else response.text[:200],
                     shared_gateway=shared_gateway_url is not None,
+                    provider_responded=True,
                 )
             try:
                 return response.json()
@@ -1718,7 +1745,9 @@ class ModelGatewayClient:
                 # the Mistral client records a provider-completed failure instead of
                 # letting a raw JSONDecodeError escape as an opaque ingest crash.
                 raise ModelGatewayError(
-                    502, "malformed provider document response"
+                    502, "malformed provider document response",
+                    shared_gateway=shared_gateway_url is not None,
+                    provider_responded=True,
                 ) from exc
         finally:
             if owned:
@@ -1781,11 +1810,18 @@ class ModelGatewayClient:
         else:
             client, owned = self._new_client(timeout=self._audio_timeout), True
         try:
-            resp = await self._post(
-                client, req.url, surface="speech", deployment=deployment, payload=req.json,
-                gateway_url=shared_gateway_url, headers=req.headers, json=req.json,
-                timeout=self._audio_timeout,
-            )
+            try:
+                resp = await self._post(
+                    client, req.url, surface="speech", deployment=deployment, payload=req.json,
+                    gateway_url=shared_gateway_url, headers=req.headers, json=req.json,
+                    timeout=self._audio_timeout,
+                )
+            except (httpx.HTTPError, TimeoutError):
+                if shared_gateway_url is None:
+                    raise
+                raise ModelGatewayError(
+                    502, _SHARED_UNKNOWN_OUTCOME, shared_gateway=True,
+                ) from None
             if resp.status_code >= 400:
                 raise ModelGatewayError(
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
