@@ -13,8 +13,14 @@
       "note": "source: C3's catalog at its commit has the same models and deployment names as main"
     },
     "pr716": {
-      "reviewedHead": "3ebfb06645565b8b0631aadcab7707b55abd5e6f",
-      "note": "pendingChange labels describe #716 as reviewed at this head; not rebased onto it"
+      "sourceInspectedHead": "07056807ab2b4d139fd82c13883b525f07f028d3",
+      "evidence": {
+        "authorSourceInspection": "pendingScope mappings read from #716 source at this head",
+        "coordinatorAssessment": "targeted: the pre-dispatch fallback fix only, with offline tests",
+        "fullReview": "not completed",
+        "liveQualification": "none"
+      },
+      "note": "not a completed review of #716; this inventory is not rebased onto it"
     },
     "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative"
   },

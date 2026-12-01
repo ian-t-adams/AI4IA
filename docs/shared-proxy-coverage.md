@@ -32,9 +32,11 @@ longer exists in source.
 - Callsites that unmerged #716 would change carry
   `source: #716 (unmerged); offline: #716 tests; deployed/live: none`
   in the JSON `pendingChange` field, plus the `AI4IA_SHARED_GATEWAY_SCOPES` entry
-  that would admit it in `pendingScope` (#716 reviewed at `3ebfb066`, recorded in
-  `sources.pr716`; scopes are empty by default). This inventory makes no deployed or live
-  claim for any #716 surface.
+  that would admit it in `pendingScope` (scopes are empty by default). The mappings come
+  from the author's source inspection of #716 at `07056807`, recorded in `sources.pr716`.
+  The coordinator's assessment at that head covered only the targeted pre-dispatch
+  fallback fix; it is not a full review or live qualification. This inventory makes no
+  deployed or live claim for any #716 surface.
 
 ## Counts
 

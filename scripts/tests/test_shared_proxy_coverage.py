@@ -127,6 +127,11 @@ class SharedProxyCoverageTests(unittest.TestCase):
                 )
             else:
                 self.assertNotIn("pendingScope", site)
+        pr716 = COVERAGE["sources"]["pr716"]
+        self.assertNotIn("reviewedHead", pr716)
+        self.assertEqual(pr716["sourceInspectedHead"], gen.PR716_HEAD)
+        self.assertEqual(pr716["evidence"]["fullReview"], "not completed")
+        self.assertEqual(pr716["evidence"]["liveQualification"], "none")
 
 
 if __name__ == "__main__":

@@ -52,7 +52,7 @@ STATUS_MEANINGS = {
     "no-app-caller": "provisioned, but no application consumer exists to move",
     "out-of-scope-non-model": "non-model control/data plane",
 }
-PR716_HEAD = "3ebfb06645565b8b0631aadcab7707b55abd5e6f"
+PR716_HEAD = "07056807ab2b4d139fd82c13883b525f07f028d3"
 PR716 = "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
 # Callsites #716 would make shared-eligible through shared_gateway_options_for, each only
 # when its AI4IA_SHARED_GATEWAY_SCOPES entry is listed (empty by default).
@@ -622,8 +622,14 @@ def build() -> dict[str, Any]:
                 "note": "source: C3's catalog at its commit has the same models and deployment names as main",
             },
             "pr716": {
-                "reviewedHead": PR716_HEAD,
-                "note": "pendingChange labels describe #716 as reviewed at this head; not rebased onto it",
+                "sourceInspectedHead": PR716_HEAD,
+                "evidence": {
+                    "authorSourceInspection": "pendingScope mappings read from #716 source at this head",
+                    "coordinatorAssessment": "targeted: the pre-dispatch fallback fix only, with offline tests",
+                    "fullReview": "not completed",
+                    "liveQualification": "none",
+                },
+                "note": "not a completed review of #716; this inventory is not rebased onto it",
             },
             "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative",
         },
