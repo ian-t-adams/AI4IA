@@ -132,6 +132,10 @@ class SharedProxyCoverageTests(unittest.TestCase):
         self.assertEqual(pr716["sourceInspectedHead"], gen.PR716_HEAD)
         self.assertEqual(pr716["evidence"]["fullReview"], "not completed")
         self.assertEqual(pr716["evidence"]["liveQualification"], "none")
+        self.assertEqual(pr716["evidence"]["deployed"], "none")
+        self.assertIn("not full PR approval", pr716["evidence"]["independentReview"])
+        self.assertEqual(pr716["previousInspectedHead"], gen.PR716_PREVIOUS_HEAD)
+        self.assertNotEqual(gen.PR716_HEAD, gen.PR716_PREVIOUS_HEAD)
 
     def test_pr718_is_pending_source_without_status_or_deployed_claims(self) -> None:
         label = "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"

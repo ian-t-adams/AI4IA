@@ -52,7 +52,10 @@ STATUS_MEANINGS = {
     "no-app-caller": "provisioned, but no application consumer exists to move",
     "out-of-scope-non-model": "non-model control/data plane",
 }
-PR716_HEAD = "07056807ab2b4d139fd82c13883b525f07f028d3"
+PR716_HEAD = "ee43543e009cbf56be4ffc060856a023ea043646"
+# #716 head previously inspected; its delta to PR716_HEAD touches only the C3 cutover
+# script, its test and runbook, so no pendingScope mapping changed.
+PR716_PREVIOUS_HEAD = "07056807ab2b4d139fd82c13883b525f07f028d3"
 PR716 = "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
 # Callsites #716 would make shared-eligible through shared_gateway_options_for, each only
 # when its AI4IA_SHARED_GATEWAY_SCOPES entry is listed (empty by default).
@@ -66,7 +69,7 @@ PR716_SCOPES = {
     "embedder": "embeddings",
 }
 PR716_SITES = set(PR716_SCOPES)
-# #718 is stacked on #716's branch and contains #716 at PR716_HEAD; its own delta adds
+# #718 is stacked on #716's branch and, at PR718_HEAD, contains #716 at PR716_PREVIOUS_HEAD; its own delta adds
 # default-off provider-native shared routes on the 2.2.0 lane contract only.
 PR718_HEAD = "5e62dfddb25eda890d73305be7e8455e8aea8501"
 PR718 = "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
@@ -680,15 +683,20 @@ def build() -> dict[str, Any]:
                 "sourceInspectedHead": PR716_HEAD,
                 "evidence": {
                     "authorSourceInspection": "pendingScope mappings read from #716 source at this head",
-                    "coordinatorAssessment": "targeted: the pre-dispatch fallback fix only, with offline tests",
+                    "independentReview": "targeted offline assessments, not full PR approval: the pre-dispatch "
+                                         f"fallback fix at {PR716_PREVIOUS_HEAD[:8]}, and the C3/C4 scope-preview "
+                                         "finding confirmed addressed at this head",
+                    "resolvedBlockers": ["C3/C4 scope preview: addressed at this head (targeted independent review)"],
                     "fullReview": "not completed",
+                    "deployed": "none",
                     "liveQualification": "none",
                 },
+                "previousInspectedHead": PR716_PREVIOUS_HEAD,
                 "note": "not a completed review of #716; this inventory is not rebased onto it",
             },
             "pr718": {
                 "sourceInspectedHead": PR718_HEAD,
-                "contains": f"#716 at {PR716_HEAD} (ancestor of this head)",
+                "contains": f"#716 at {PR716_PREVIOUS_HEAD} (ancestor of this head)",
                 "evidence": {
                     "authorSourceInspection": "pendingScope718/pendingOperation718 read from #718 source at this head",
                     "independentReview": "targeted offline review, not full PR approval",

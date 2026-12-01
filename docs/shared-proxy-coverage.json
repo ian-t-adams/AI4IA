@@ -13,13 +13,18 @@
       "note": "source: C3's catalog at its commit has the same models and deployment names as main"
     },
     "pr716": {
-      "sourceInspectedHead": "07056807ab2b4d139fd82c13883b525f07f028d3",
+      "sourceInspectedHead": "ee43543e009cbf56be4ffc060856a023ea043646",
       "evidence": {
         "authorSourceInspection": "pendingScope mappings read from #716 source at this head",
-        "coordinatorAssessment": "targeted: the pre-dispatch fallback fix only, with offline tests",
+        "independentReview": "targeted offline assessments, not full PR approval: the pre-dispatch fallback fix at 07056807, and the C3/C4 scope-preview finding confirmed addressed at this head",
+        "resolvedBlockers": [
+          "C3/C4 scope preview: addressed at this head (targeted independent review)"
+        ],
         "fullReview": "not completed",
+        "deployed": "none",
         "liveQualification": "none"
       },
+      "previousInspectedHead": "07056807ab2b4d139fd82c13883b525f07f028d3",
       "note": "not a completed review of #716; this inventory is not rebased onto it"
     },
     "pr718": {

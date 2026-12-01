@@ -33,11 +33,14 @@ longer exists in source.
   `source: #716 (unmerged); offline: #716 tests; deployed/live: none`
   in the JSON `pendingChange` field, plus the `AI4IA_SHARED_GATEWAY_SCOPES` entry
   that would admit it in `pendingScope` (scopes are empty by default). The mappings come
-  from the author's source inspection of #716 at `07056807`, recorded in `sources.pr716`.
-  The coordinator's assessment at that head covered only the targeted pre-dispatch
-  fallback fix; it is not a full review or live qualification. This inventory makes no
-  deployed or live claim for any #716 surface.
-- Unmerged #718 (stacked on #716's branch and containing #716 at `07056807`) adds
+  from the author's source inspection of #716 at `ee43543e`, recorded in `sources.pr716`
+  (the earlier `07056807` inspection is kept as `previousInspectedHead`; the delta
+  touches only the C3 cutover script, its test and runbook, so no mapping changed).
+  Independent review was targeted, not full PR approval: the pre-dispatch fallback fix
+  at `07056807`, and the C3/C4 scope-preview finding, confirmed addressed at
+  `ee43543e`. There is no live qualification, and this inventory makes no deployed or
+  live claim for any #716 surface.
+- Unmerged #718 (stacked on #716's branch; at its inspected head it contains #716 at `07056807`) adds
   default-off provider-native shared routes on the 2.2.0 lane only: image
   generation (`images`), Mistral OCR (`document_ocr`), Decision `systemone`
   (`decision`), TTS (`speech`) and non-streaming MAI chat (`mai_chat`). Image
