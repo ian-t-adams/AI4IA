@@ -31,7 +31,7 @@ from .voice_provider_catalog import (
 )
 
 if TYPE_CHECKING:
-    from .catalog import ModelCatalog
+    from .catalog import ModelCatalog, ModelEntry
     from .http_retry import RetryPolicy
 
 
@@ -88,7 +88,32 @@ def _csv_items(
 # Shared-gateway surfaces beyond the default ordinary chat-router final dispatch.
 SHARED_GATEWAY_SCOPES = frozenset({
     "tool_loop", "summarization", "memory_planner", "document_processing", "embeddings",
+    "images", "document_ocr", "decision", "mai_chat",
 })
+
+
+def shared_gateway_route(entry: ModelEntry | None) -> tuple[str, str | None] | None:
+    """The shared operation path and required opt-in scope for one catalog entry.
+
+    ``None`` scope means the default ordinary chat-router dispatch. Provider
+    routes exist only on the 2.2.0 lane contract and each needs its own scope.
+    """
+    if entry is None:
+        return None
+    if entry.category == "embedding":
+        return "/embeddings", "embeddings"
+    if entry.category == "image" and entry.api in {"chat", "bfl", "mai"}:
+        return "/deployments/{deployment}/images/generations", "images"
+    if entry.category == "document-ocr" and entry.api == "mistral_ocr":
+        return "/deployments/{deployment}/document/ocr", "document_ocr"
+    if entry.category == "decision" and entry.api == "decision":
+        return "/deployments/{deployment}/systemone", "decision"
+    if not entry.conversational:
+        return None
+    if entry.api == "mai":
+        return "/deployments/{deployment}/chat/completions", "mai_chat"
+    path = {"chat": "/chat/completions", "responses": "/responses"}.get(entry.api)
+    return (path, None) if path is not None else None
 
 
 class SessionStoreKind(str, Enum):
@@ -1141,7 +1166,7 @@ class Settings(BaseSettings):
         if not self.shared_gateway_enabled or self.chat_pilot_isolation_enabled:
             return
         from .catalog import load_catalog
-        from .shared_gateway_contract import load_shared_gateway_manifest
+        from .shared_gateway_contract import PROVIDER_PATHS, load_shared_gateway_manifest
 
         manifest = load_shared_gateway_manifest(
             self.shared_gateway_activation_manifest,
@@ -1156,26 +1181,28 @@ class Settings(BaseSettings):
                 option for option in (catalog.eligible_options(entry) if entry else [])
                 if option.deploymentName == deployment
             ]
-            path = "/embeddings" if entry and entry.category == "embedding" else {
-                "chat": "/chat/completions", "responses": "/responses",
-            }.get(
-                entry.api if entry else ""
+            route = shared_gateway_route(entry)
+            model_key = (
+                manifest.resolve_shared_model_key(deployment, options[0].sku, route[0])
+                if route is not None and len(options) == 1 else None
             )
             if (
                 entry is None
-                or not (entry.conversational or entry.category == "embedding")
-                or path is None
-                or len(options) != 1
-                or manifest.resolve_shared_model_key(deployment, options[0].sku, path) is None
+                or route is None
+                or model_key is None
+                or route[0] in PROVIDER_PATHS
+                and manifest.model_kinds.get(model_key) != "deployment-name"
             ):
                 raise RuntimeError(
                     f"Shared gateway opt-in deployment {deployment!r} does not resolve to "
-                    "an eligible catalog chat/Responses/embedding deployment in the manifest."
+                    "an eligible catalog chat/Responses, embeddings or provider deployment "
+                    "and operation in the manifest."
                 )
-            if entry.category == "embedding" and "embeddings" not in self.shared_gateway_scope_set:
+            scope = route[1]
+            if scope is not None and scope not in self.shared_gateway_scope_set:
                 raise RuntimeError(
-                    f"Shared gateway embedding deployment {deployment!r} requires "
-                    "AI4IA_SHARED_GATEWAY_SCOPES to include 'embeddings'."
+                    f"Shared gateway deployment {deployment!r} requires "
+                    f"AI4IA_SHARED_GATEWAY_SCOPES to include {scope!r}."
                 )
 
     def _validate_model_gateway_posture(self) -> None:

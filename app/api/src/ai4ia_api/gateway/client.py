@@ -18,6 +18,7 @@ from contextlib import AsyncExitStack, aclosing, asynccontextmanager, nullcontex
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from typing import Any, TYPE_CHECKING
+from urllib.parse import quote
 
 import httpx
 
@@ -827,31 +828,7 @@ class ModelGatewayClient:
                 shared_gateway=True,
             )
         body["model"] = model_key
-        try:
-            if self._shared_token_provider is not None:
-                token = await self._shared_token_provider(manifest.scope)
-            elif self._shared_credential is not None:
-                from azure.core.exceptions import AzureError
-
-                try:
-                    token = (await self._shared_credential.get_token(manifest.scope)).token
-                except AzureError as exc:
-                    raise ModelGatewayError(
-                        503, "Shared gateway authentication is unavailable.",
-                        shared_gateway=True,
-                    ) from exc
-            else:
-                raise ModelGatewayError(
-                    503, "Shared gateway authentication is unavailable.",
-                    shared_gateway=True,
-                )
-        except ModelGatewayError:
-            raise
-        if not token or "\r" in token or "\n" in token:
-            raise ModelGatewayError(
-                503, "Shared gateway authentication is unavailable.",
-                shared_gateway=True,
-            )
+        token = await self._shared_token(manifest)
         shared_req = GatewayRequest(
             url=f"{manifest.base_url}{path}",
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
@@ -859,6 +836,109 @@ class ModelGatewayClient:
         )
         shared_req.headers["Authorization"] = "Bearer " + token
         return shared_req, manifest.base_url
+
+    async def _shared_token(self, manifest: SharedGatewayManifest) -> str:
+        if self._shared_token_provider is not None:
+            token = await self._shared_token_provider(manifest.scope)
+        elif self._shared_credential is not None:
+            from azure.core.exceptions import AzureError
+
+            try:
+                token = (await self._shared_credential.get_token(manifest.scope)).token
+            except AzureError as exc:
+                raise ModelGatewayError(
+                    503, "Shared gateway authentication is unavailable.",
+                    shared_gateway=True,
+                ) from exc
+        else:
+            raise ModelGatewayError(
+                503, "Shared gateway authentication is unavailable.",
+                shared_gateway=True,
+            )
+        if not token or "\r" in token or "\n" in token:
+            raise ModelGatewayError(
+                503, "Shared gateway authentication is unavailable.",
+                shared_gateway=True,
+            )
+        return token
+
+    async def _shared_provider_request(
+        self, req: GatewayRequest, *, deployment: str, scope: str,
+        extra_headers: dict[str, str] | None = None, native_model: bool = False,
+    ) -> tuple[GatewayRequest, str | None]:
+        """Route one provider-native JSON operation over the 2.2.0 shared lane.
+
+        Default-off: it stays on the exact legacy request unless shared routing is
+        on (non-pilot), ``scope`` is opted in, the deployment is listed and the
+        manifest declares the operation. The body is validated by the gateway, not
+        rewritten here; the legacy query (api-version) is preserved verbatim.
+        There is no failover, retry or fallback to legacy once selected.
+        """
+        from ..config import shared_gateway_route
+        from ..shared_gateway_contract import PROVIDER_PATHS
+
+        if (
+            not self._shared_enabled or self._chat_pilot_isolation
+            or scope not in self._shared_scopes
+            or deployment not in self._shared_deployments
+        ):
+            return req, None
+        manifest = self._shared_manifest
+        if manifest is None:
+            raise ModelGatewayError(
+                503, "Shared gateway contract is unavailable.", shared_gateway=True,
+            )
+        from ..catalog import load_catalog
+        from ..hard_quota.dispatch import current_dispatch_catalog
+
+        catalog = current_dispatch_catalog() or load_catalog(
+            self._catalog_path, self._data_residency, self._claude_enabled,
+        )
+        entry = catalog.for_deployment(deployment)
+        route = shared_gateway_route(entry)
+        if route is None or route[1] != scope or route[0] not in PROVIDER_PATHS:
+            raise ModelGatewayError(
+                400, "This model or operation is not eligible for shared routing.",
+                shared_gateway=True,
+            )
+        path = route[0]
+        if path not in manifest.operations:
+            return req, None
+        if no_replay_selected():
+            raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
+        options = [
+            option for option in (catalog.eligible_options(entry) if entry else [])
+            if option.deploymentName == deployment
+        ]
+        model_key = (
+            manifest.resolve_shared_model_key(deployment, options[0].sku, path)
+            if len(options) == 1 else None
+        )
+        if (
+            model_key is None
+            or manifest.model_kinds.get(model_key) != "deployment-name"
+            or manifest.model_deployments.get(model_key) != deployment
+            or req.json.get("stream") is True
+        ):
+            raise ModelGatewayError(
+                400, "This model or operation is not eligible for shared routing.",
+                shared_gateway=True,
+            )
+        body = dict(req.json)
+        if native_model:
+            body["model"] = deployment
+        token = await self._shared_token(manifest)
+        query = httpx.URL(req.url).query.decode("ascii")
+        native_path = path.replace("{deployment}", quote(deployment, safe=""))
+        return GatewayRequest(
+            url=f"{manifest.base_url}{native_path}" + (f"?{query}" if query else ""),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+                **(extra_headers or {}),
+            },
+            json=body,
+        ), manifest.base_url
 
     @property
     def attempt_capability(self) -> AttemptEnvelope | None:
@@ -890,6 +970,13 @@ class ModelGatewayClient:
         payload = request.native(deployment)
         url = f"{self._base}/deployments/{deployment}/systemone"
         headers = {**self._auth_headers(correlation_id), "Accept-Encoding": "identity"}
+        shared_req, shared_gateway_url = await self._shared_provider_request(
+            GatewayRequest(url=url, headers=headers, json=payload),
+            deployment=deployment, scope="decision",
+            extra_headers={"Accept-Encoding": "identity"},
+        )
+        if shared_gateway_url is not None:
+            url, headers = shared_req.url, shared_req.headers
         telemetry = self._model_telemetry.start(deployment, "decision")
         try:
             async with asyncio.timeout(min(self._timeout, 60)), AsyncExitStack() as stack:
@@ -909,6 +996,8 @@ class ModelGatewayClient:
                             "POST", url, headers=headers, json=admission.payload, follow_redirects=False,
                         ) as response:
                             execution.provider_completed = response.status_code == 200
+                            if shared_gateway_url is not None and 300 <= response.status_code < 400:
+                                raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
                             if response.status_code != 200:
                                 if response.status_code == 429:
                                     retry = response.headers.get("retry-after", "").strip()
@@ -918,6 +1007,7 @@ class ModelGatewayClient:
                                             execution.retry_after_seconds = math.ceil(delay)
                                 raise ModelGatewayError(
                                     response.status_code, "Decision provider rejected the request.",
+                                    shared_gateway=shared_gateway_url is not None,
                                 )
                             if response.headers.get("content-encoding", "identity") != "identity":
                                 raise ValueError("Unexpected Decision response encoding.")
@@ -1408,17 +1498,30 @@ class ModelGatewayClient:
             api=api,
             correlation_id=correlation_id,
         )
+        req, shared_gateway_url = await self._shared_provider_request(
+            req, deployment=deployment, scope="images",
+        )
         if self._http is not None:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
         try:
-            resp = await self._post(
-                client, surface="image", deployment=deployment, payload=req.json,
-                url=req.url, headers=req.headers, json=req.json, timeout=self._image_timeout
-            )
+            if shared_gateway_url is not None:
+                resp = await self._post(
+                    client, surface="image", deployment=deployment, payload=req.json,
+                    url=req.url, gateway_url=shared_gateway_url,
+                    headers=req.headers, json=req.json,
+                )
+            else:
+                resp = await self._post(
+                    client, surface="image", deployment=deployment, payload=req.json,
+                    url=req.url, headers=req.headers, json=req.json, timeout=self._image_timeout
+                )
             if resp.status_code >= 400:
-                raise ModelGatewayError(resp.status_code, resp.text)
+                raise ModelGatewayError(
+                    resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
+                    shared_gateway=shared_gateway_url is not None,
+                )
             return resp.json()
         finally:
             if owned:
@@ -1564,23 +1667,35 @@ class ModelGatewayClient:
             content_type=content_type,
             correlation_id=correlation_id,
         )
+        req, shared_gateway_url = await self._shared_provider_request(
+            req, deployment=deployment, scope="document_ocr",
+        )
         if self._http is not None:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
         try:
-            response = await self._post(
-                client, req.url, surface="document", deployment=deployment, payload=req.json,
-                headers=req.headers,
-                json=req.json,
-                timeout=self._image_timeout,
-            )
+            if shared_gateway_url is not None:
+                response = await self._post(
+                    client, req.url, surface="document", deployment=deployment,
+                    payload=req.json, gateway_url=shared_gateway_url,
+                    headers=req.headers, json=req.json,
+                )
+            else:
+                response = await self._post(
+                    client, req.url, surface="document", deployment=deployment, payload=req.json,
+                    headers=req.headers,
+                    json=req.json,
+                    timeout=self._image_timeout,
+                )
             if response.status_code >= 400:
                 # The provider body can echo the base64 document back at us, so
                 # only a bounded prefix is carried; callers reduce this further to
                 # a status-only message before anything is logged or persisted.
                 raise ModelGatewayError(
-                    response.status_code, response.text[:200]
+                    response.status_code,
+                    _REQUEST_FAILED if shared_gateway_url else response.text[:200],
+                    shared_gateway=shared_gateway_url is not None,
                 )
             try:
                 return response.json()
@@ -1780,6 +1895,10 @@ class ModelGatewayClient:
             eligible=shared_gateway_eligible,
             sku=shared_gateway_sku,
         )
+        if shared_gateway_url is None and resolved_api == MAI_API:
+            req, shared_gateway_url = await self._shared_provider_request(
+                req, deployment=deployment, scope="mai_chat", native_model=True,
+            )
         from ..catalog import load_catalog
 
         evidence = begin_model_call(deployment, resolved_api, catalog=load_catalog(self._catalog_path))

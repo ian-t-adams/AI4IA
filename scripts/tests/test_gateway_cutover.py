@@ -1017,7 +1017,7 @@ class CutoverTests(unittest.TestCase):
         loader_path = ROOT / "app" / "api" / "src" / "ai4ia_api" / "shared_gateway_contract.py"
         self.assertEqual(
             CUTOVER.git_blob_sha1(loader_path.read_bytes()),
-            "93055893cec3d38864b7993610eeb038b5dd1fae",
+            "5b12870beeae7c7d7bdf7c998ed8bf3f59f4e1ef",
         )
 
     def test_c3_ignores_preloaded_unqualified_loader(self):
