@@ -193,7 +193,9 @@ class DocumentProcessingService:
                 messages=messages,
                 correlation_id=correlation_id,
                 api=api,
-                **shared_gateway_options_for(self._gateway, deployment.deploymentName, api),
+                **shared_gateway_options_for(
+                    self._gateway, deployment.deploymentName, api, scope="document_processing",
+                ),
             )
         except ModelGatewayError as exc:
             raise self._sanitize(exc, model_id, correlation_id) from exc

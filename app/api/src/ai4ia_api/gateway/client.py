@@ -21,7 +21,7 @@ from typing import Any, TYPE_CHECKING
 
 import httpx
 
-from ..config import GatewayAuthMode, GatewayProviderStyle, Settings
+from ..config import SHARED_GATEWAY_SCOPES, GatewayAuthMode, GatewayProviderStyle, Settings
 from ..decisions import (
     MAX_RESPONSE_BYTES, DecisionExecution, DecisionRequest, decision_usage, read_json, validate_answers,
 )
@@ -614,12 +614,12 @@ def _stateful_responses_body(body: dict[str, Any]) -> bool:
 
 
 def shared_gateway_options_for(
-    gateway: object, deployment: str, api: str,
+    gateway: object, deployment: str, api: str, *, scope: str,
 ) -> dict[str, Any]:
     """Resolve internal callers against the actual client's opted-in catalog."""
     if not isinstance(gateway, ModelGatewayClient):
         return {}
-    return gateway.shared_gateway_options(deployment, api)
+    return gateway.shared_gateway_options(deployment, api, scope=scope)
 
 
 class ModelGatewayClient:
@@ -632,6 +632,7 @@ class ModelGatewayClient:
         self._base = settings.model_gateway_url.rstrip("/")
         self._shared_enabled = settings.shared_gateway_enabled
         self._shared_deployments = settings.shared_gateway_deployment_set
+        self._shared_scopes = settings.shared_gateway_scope_set
         self._shared_manifest: SharedGatewayManifest | None = (
             load_shared_gateway_manifest(
                 settings.shared_gateway_activation_manifest,
@@ -681,9 +682,12 @@ class ModelGatewayClient:
         self._claude_enabled = settings.claude_runtime_enabled
         self._data_residency = settings.data_residency
 
-    def shared_gateway_options(self, deployment: str, api: str) -> dict[str, Any]:
+    def shared_gateway_options(self, deployment: str, api: str, *, scope: str) -> dict[str, Any]:
+        if scope not in SHARED_GATEWAY_SCOPES:
+            raise ValueError(f"Unknown shared gateway scope {scope!r}.")
         if (
             not self._shared_enabled or self._chat_pilot_isolation
+            or scope not in self._shared_scopes
             or deployment not in self._shared_deployments
             or api not in {"chat", "responses", "embedding"}
         ):
@@ -1867,7 +1871,7 @@ class ModelGatewayClient:
         req = self.build_embed_request(
             deployment=deployment, inputs=inputs, correlation_id=correlation_id
         )
-        options = self.shared_gateway_options(deployment, "embedding")
+        options = self.shared_gateway_options(deployment, "embedding", scope="embeddings")
         req, shared_gateway_url = await self._shared_request(
             req, deployment=deployment, api="embedding",
             eligible=options.get("shared_gateway_eligible", False),

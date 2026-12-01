@@ -131,7 +131,9 @@ class MemoryPlanner:
                 },
             },
             api=self._api,
-            **shared_gateway_options_for(self._gateway, self._deployment, self._api),
+            **shared_gateway_options_for(
+                self._gateway, self._deployment, self._api, scope="memory_planner",
+            ),
         )
         if result.get("_responses_status") == "incomplete":
             raise MemoryPlanError("memory planner returned an incomplete response")

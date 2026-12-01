@@ -763,7 +763,12 @@ The preprovision validator rejects an enabled flag without a resolved manifest
 `AI4IA_SHARED_GATEWAY_DEPLOYMENTS` whose every name resolves in the manifest;
 a list with the flag off is rejected. API startup rechecks the contract, the
 opt-in list against the model catalog, and the caller managed-identity client
-ID against the API's existing `AZURE_CLIENT_ID`.
+ID against the API's existing `AZURE_CLIENT_ID`. The opt-in list alone moves only
+the ordinary chat router's stateless final dispatch; tool loops, summarization,
+memory planning, document processing and embeddings additionally need their
+named scope in the API-only `AI4IA_SHARED_GATEWAY_SCOPES`, which is not wired
+through Bicep or `deploy.yml` and needs its own reviewed release and canary (see
+the configuration reference).
 
 The resolved manifest's `gateway.baseUrl` must be the reachable dedicated
 bearer-validating SimpleL7Proxy endpoint. It must not point directly to APIM or

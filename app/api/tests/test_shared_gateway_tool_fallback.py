@@ -162,48 +162,56 @@ def _tool_call(api: str):
 
 @pytest.mark.parametrize("api,model", [("chat", "gpt-5.2"), ("responses", "gpt-5.4-pro")])
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("enabled,scoped", [(False, True), (True, False), (True, True)])
 @pytest.mark.parametrize("first_result", ["503", "empty"])
 def test_tool_turn_fallback_only_retries_on_legacy_gateway(
-    api, model, stream, enabled, first_result
+    api, model, stream, enabled, scoped, first_result
 ):
     _exercise_tool_turn(
         api=api,
         model=model,
         stream=stream,
         enabled=enabled,
+        scoped=scoped,
         first_result=first_result,
     )
 
 
 @pytest.mark.parametrize("api,model", [("chat", "gpt-5.2"), ("responses", "gpt-5.4-pro")])
-@pytest.mark.parametrize("enabled", [False, True])
-def test_successful_tool_loop_uses_opted_in_gateway(api, model, enabled):
+@pytest.mark.parametrize("enabled,scoped", [(False, True), (True, False), (True, True)])
+def test_successful_tool_loop_uses_opted_in_gateway(api, model, enabled, scoped):
     _exercise_tool_turn(
         api=api,
         model=model,
         stream=False,
         enabled=enabled,
+        scoped=scoped,
         first_result="tool",
     )
 
 
 @pytest.mark.parametrize("api,model", [("chat", "gpt-5.2"), ("responses", "gpt-5.4-pro")])
 @pytest.mark.parametrize("stream", [False, True])
-def test_pre_dispatch_tool_failure_can_use_shared_plain_completion(api, model, stream, monkeypatch):
+@pytest.mark.parametrize("scoped", [False, True])
+def test_pre_dispatch_tool_failure_can_use_shared_plain_completion(api, model, stream, scoped, monkeypatch):
     async def before_dispatch(**kwargs):
         raise RuntimeError("Synthetic tool preparation failure before any model call")
 
     monkeypatch.setattr("ai4ia_api.routers.chat.run_agent_turn", before_dispatch)
     _exercise_tool_turn(
-        api=api, model=model, stream=stream, enabled=True, first_result="before-dispatch",
+        api=api, model=model, stream=stream, enabled=True, scoped=scoped,
+        first_result="before-dispatch",
     )
 
 
-def _exercise_tool_turn(*, api, model, stream, enabled, first_result):
+def _exercise_tool_turn(*, api, model, stream, enabled, scoped, first_result):
+    """Tool turns and their plain-answer fallback move to the shared gateway only
+    with the explicit ``tool_loop`` scope; a deployment list alone keeps them legacy."""
     manifest, deployment_name = _catalog_manifest(model)
+    shared = enabled and scoped
     settings = _settings(
         enabled=enabled, manifest=manifest, deployments=deployment_name,
+        scopes="tool_loop" if scoped else None,
     ).model_copy(
         update={
             "model_gateway_auth_mode": "api_key",
@@ -298,7 +306,7 @@ def _exercise_tool_turn(*, api, model, stream, enabled, first_result):
             assert client.portal is not None
             client.portal.call(http.aclose)
 
-    if enabled and first_result in {"503", "empty"}:
+    if shared and first_result in {"503", "empty"}:
         assert len(requests) == 1
         assert requests[0].url.host == "gateway.example.invalid"
         assert token_scopes == [SCOPE]
@@ -314,21 +322,21 @@ def _exercise_tool_turn(*, api, model, stream, enabled, first_result):
     assert len(requests) == expected_count
     legacy_host = "existing-gateway.example.invalid"
     assert {request.url.host for request in requests} == {
-        "gateway.example.invalid" if enabled else legacy_host,
+        "gateway.example.invalid" if shared else legacy_host,
     }
     expected_path = (
         "/openai/responses"
         if api == "responses"
         else f"/openai/deployments/{deployment.deploymentName}/chat/completions"
     )
-    if enabled:
+    if shared:
         expected_path = "/openai/v1/responses" if api == "responses" else "/openai/v1/chat/completions"
     assert all(
         request.url.path.endswith(expected_path)
         for request in requests
     )
-    assert all(("authorization" in request.headers) == enabled for request in requests)
-    assert token_scopes == ([SCOPE] * expected_count if enabled else [])
+    assert all(("authorization" in request.headers) == shared for request in requests)
+    assert token_scopes == ([SCOPE] * expected_count if shared else [])
     if first_result == "tool":
         assert len(web.calls) == 1
         assert "Synthetic tool answer" in response.text

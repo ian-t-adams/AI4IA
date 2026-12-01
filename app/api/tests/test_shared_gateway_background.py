@@ -24,21 +24,28 @@ from tests.test_summarization import _FakeRepo, _msg, _session
 
 @pytest.mark.parametrize("caller", ["summary", "memory", "document"])
 @pytest.mark.parametrize("api,model", [("chat", "gpt-5.2"), ("responses", "gpt-5.4-pro")])
-@pytest.mark.parametrize("opt_in", [False, True])
-async def test_internal_callers_use_exact_catalog_binding(caller, api, model, opt_in):
+@pytest.mark.parametrize("opt_in,scope", [
+    (False, "own"), (True, None), (True, "other"), (True, "own"),
+])
+async def test_internal_callers_use_exact_catalog_binding(caller, api, model, opt_in, scope):
+    """Each surface stays legacy unless both its deployment and its own scope are
+    opted in; a C3-style deployment list with no scopes changes nothing."""
     manifest, deployment = _catalog_manifest(model)
     other_manifest, other = _catalog_manifest("gpt-5.4" if model == "gpt-5.2" else "gpt-5.2")
     manifest["models"].update(other_manifest["models"])
-    settings = _settings(manifest=manifest, deployments=deployment if opt_in else other)
+    own_scope = {"summary": "summarization", "memory": "memory_planner", "document": "document_processing"}[caller]
+    scopes = {None: None, "other": "tool_loop,embeddings", "own": own_scope}[scope]
+    settings = _settings(manifest=manifest, deployments=deployment if opt_in else other, scopes=scopes)
+    shared = opt_in and scope == "own"
     catalog = load_catalog(settings.model_catalog_path)
     option = catalog.resolve_deployment(model)
     assert option is not None
     requests = []
-    scopes = []
+    token_scopes = []
 
-    async def token(scope):
-        scopes.append(scope)
-        return await _token(scope)
+    async def token(audience):
+        token_scopes.append(audience)
+        return await _token(audience)
 
     text = '{"action":"noop","memoryId":null,"text":null}' if caller == "memory" else "Synthetic result"
 
@@ -73,15 +80,15 @@ async def test_internal_callers_use_exact_catalog_binding(caller, api, model, op
             assert result.text == text
     assert len(requests) == 1
     request = requests[0]
-    assert request.url.host == ("gateway.example.invalid" if opt_in else "existing-gateway.example.invalid")
-    assert scopes == ([SCOPE] if opt_in else [])
-    if opt_in:
+    assert request.url.host == ("gateway.example.invalid" if shared else "existing-gateway.example.invalid")
+    assert token_scopes == ([SCOPE] if shared else [])
+    if shared:
         assert request.url.path == "/openai/v1" + ("/responses" if api == "responses" else "/chat/completions")
         assert request.headers["authorization"] == f"Bearer {TOKEN}"
         assert json.loads(request.content)["model"] == deployment.lower()
 
 
-def embedding_settings(*, operation=True, opt_in=True, enabled=True):
+def embedding_settings(*, operation=True, opt_in=True, enabled=True, scopes="embeddings"):
     manifest, chat_deployment = _catalog_manifest("gpt-5.2")
     settings = _settings(enabled=False)
     catalog = load_catalog(settings.model_catalog_path)
@@ -97,6 +104,7 @@ def embedding_settings(*, operation=True, opt_in=True, enabled=True):
     return _settings(
         enabled=enabled, manifest=manifest,
         deployments=option.deploymentName if operation and opt_in else chat_deployment,
+        scopes=scopes,
     ), option
 
 
@@ -192,3 +200,56 @@ def test_chat_pilot_manifest_remains_chat_only():
             settings.shared_gateway_activation_manifest, api_identity_client_id=CALLER_CLIENT_ID,
             pilot_mode=True,
         )
+
+
+@pytest.mark.parametrize("scopes", [None, "summarization,memory_planner"])
+async def test_embeddings_stay_legacy_and_refuse_startup_without_their_scope(scopes):
+    settings, option = embedding_settings(scopes=scopes)
+    with pytest.raises(RuntimeError, match="'embeddings'"):
+        settings.validate_shared_gateway_catalog()
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1]}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http_client=http, shared_gateway_token_provider=_token)
+        assert await gateway.embed(deployment=option.deploymentName, inputs=["one"]) == [[0.1]]
+    assert [request.url.host for request in requests] == ["existing-gateway.example.invalid"]
+
+
+@pytest.mark.parametrize("scopes,enabled,pilot,error", [
+    ("tool_loop,unknown_surface", True, False, "unknown scope 'unknown_surface'"),
+    ("summarization", False, False, "AI4IA_SHARED_GATEWAY_SCOPES requires"),
+    ("summarization", True, True, "AI4IA_SHARED_GATEWAY_SCOPES requires"),
+])
+def test_scope_opt_in_fails_closed_at_startup(scopes, enabled, pilot, error):
+    manifest, deployment = _catalog_manifest("gpt-5.2")
+    settings = _settings(manifest=manifest, deployments=deployment).model_copy(update={
+        "shared_gateway_enabled": enabled,
+        "shared_gateway_deployments": deployment if enabled and not pilot else None,
+        "shared_gateway_scopes": scopes,
+        "chat_pilot_isolation_enabled": pilot,
+    })
+    with pytest.raises(RuntimeError, match=error):
+        settings.validate_shared_gateway()
+
+
+def test_every_scope_is_accepted_at_startup():
+    manifest, deployment = _catalog_manifest("gpt-5.2")
+    settings = _settings(
+        manifest=manifest, deployments=deployment,
+        scopes="tool_loop,summarization,memory_planner,document_processing,embeddings",
+    )
+    settings.validate_shared_gateway()
+    settings.validate_shared_gateway_catalog()
+
+
+def test_unknown_callsite_scope_is_a_programming_error():
+    manifest, deployment = _catalog_manifest("gpt-5.2")
+    gateway = ModelGatewayClient(
+        _settings(manifest=manifest, deployments=deployment), shared_gateway_token_provider=_token,
+    )
+    with pytest.raises(ValueError, match="Unknown shared gateway scope"):
+        gateway.shared_gateway_options(deployment, "chat", scope="workflow")

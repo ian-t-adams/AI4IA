@@ -85,6 +85,12 @@ def _csv_items(
     ]
 
 
+# Shared-gateway surfaces beyond the default ordinary chat-router final dispatch.
+SHARED_GATEWAY_SCOPES = frozenset({
+    "tool_loop", "summarization", "memory_planner", "document_processing", "embeddings",
+})
+
+
 class SessionStoreKind(str, Enum):
     memory = "memory"
     cosmos = "cosmos"
@@ -152,6 +158,10 @@ class Settings(BaseSettings):
     # non-pilot shared routing. Unlisted deployments, and stateful Responses,
     # deliberately stay on the legacy proxy. Must be empty when the selector is off.
     shared_gateway_deployments: str | None = None
+    # Reduction-preserving surface opt-in. Empty keeps shared routing limited to
+    # the ordinary chat router's final stateless dispatch; each named scope
+    # (SHARED_GATEWAY_SCOPES) additionally admits that surface's listed deployments.
+    shared_gateway_scopes: str | None = None
     api_identity_client_id: str | None = Field(
         default=None,
         validation_alias=AliasChoices("AZURE_CLIENT_ID"),
@@ -831,6 +841,10 @@ class Settings(BaseSettings):
         return frozenset(_csv_items(self.shared_gateway_deployments))
 
     @property
+    def shared_gateway_scope_set(self) -> frozenset[str]:
+        return frozenset(_csv_items(self.shared_gateway_scopes))
+
+    @property
     def model_gateway_allowed_host_set(self) -> set[str]:
         return set(
             _csv_items(
@@ -1068,6 +1082,17 @@ class Settings(BaseSettings):
                 "AI4IA_SHARED_GATEWAY_DEPLOYMENTS requires AI4IA_SHARED_GATEWAY_ENABLED=true "
                 "outside the isolated chat pilot."
             )
+        scopes = self.shared_gateway_scope_set
+        unknown_scopes = sorted(scopes - SHARED_GATEWAY_SCOPES)
+        if unknown_scopes:
+            raise RuntimeError(
+                f"AI4IA_SHARED_GATEWAY_SCOPES contains unknown scope {unknown_scopes[0]!r}."
+            )
+        if scopes and (not self.shared_gateway_enabled or self.chat_pilot_isolation_enabled):
+            raise RuntimeError(
+                "AI4IA_SHARED_GATEWAY_SCOPES requires AI4IA_SHARED_GATEWAY_ENABLED=true "
+                "outside the isolated chat pilot."
+            )
         if not self.shared_gateway_enabled and not any(requested.values()):
             return
         if self.env == Environment.local or self.auth_provider != AuthProviderKind.entra:
@@ -1146,6 +1171,11 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     f"Shared gateway opt-in deployment {deployment!r} does not resolve to "
                     "an eligible catalog chat/Responses/embedding deployment in the manifest."
+                )
+            if entry.category == "embedding" and "embeddings" not in self.shared_gateway_scope_set:
+                raise RuntimeError(
+                    f"Shared gateway embedding deployment {deployment!r} requires "
+                    "AI4IA_SHARED_GATEWAY_SCOPES to include 'embeddings'."
                 )
 
     def _validate_model_gateway_posture(self) -> None:

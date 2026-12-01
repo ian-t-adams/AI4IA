@@ -443,12 +443,29 @@ capacity/entitlement observation, or streaming proof and does not expand that
 canary. Every later addition needs its own resolved manifest and exact runtime
 validation.
 
-Coverage is source-only and default-off. Outside the isolated pilot, opted-in
-chat/Responses deployments use the same exact catalog SKU binding for ordinary
-chat, tool loops, workflows/automation, summarization, memory planning and
-document processing. Pre-dispatch tool preparation failure can still use the
-ordinary completion path; an attempted shared tool call that fails or returns
-no answer never triggers an application retry or legacy fallback. Stateful
+Coverage is source-only and default-off. An opted-in deployment by itself moves
+only the ordinary chat router's stateless final chat/Responses dispatch for a
+turn that ran no tool loop, exactly as before this scope setting existed. Every
+other caller stays on its exact legacy path, including the post-tool-loop plain
+answer, unless the API-only setting `AI4IA_SHARED_GATEWAY_SCOPES` (a
+comma-separated list, empty by default) names its scope:
+
+| Scope | Callers |
+| --- | --- |
+| `tool_loop` | agent/workflow/automation tool loops, streaming tool loops and the chat post-tool-loop plain answer |
+| `summarization` | conversation summarization |
+| `memory_planner` | automatic memory planning |
+| `document_processing` | document processing |
+| `embeddings` | `embed()` (also requires the manifest operation below) |
+
+Startup refuses an unknown scope, any scope while the selector is off or pilot
+isolation is on, and a listed embedding deployment without `embeddings`. The
+setting is not wired through Bicep, azd or `deploy.yml`; adding it to a release
+needs its own reviewed change, attestation and canary. Opted-in callers use the
+same exact catalog SKU binding. With `tool_loop`, a pre-dispatch tool
+preparation failure can still use the ordinary completion path; an attempted
+shared tool call that fails or returns no answer never triggers an application
+retry or legacy fallback. Stateful
 Responses retain their legacy route. The isolated pilot remains chat-only and
 does not gain background-call eligibility.
 
@@ -457,7 +474,8 @@ JSON embeddings additionally require an explicit
 `/embeddings` in that model key's operation list, plus the exact opted-in catalog
 deployment and SKU. The adapter translates the existing deployment-in-path
 request to `{baseUrl}/embeddings` with the manifest model key in the JSON body.
-Old manifests stay valid and keep embeddings on the legacy route; adding a
+Old manifests stay valid and keep embeddings on the legacy route, as does an
+omitted `embeddings` scope; adding a
 top-level operation alone never admits a model. Shared embeddings refuse
 no-replay dispatches before token acquisition, disable redirects and have no
 application retry or fallback. Images, audio, OCR, Decision, Claude, video,

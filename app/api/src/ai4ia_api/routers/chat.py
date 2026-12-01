@@ -2685,6 +2685,7 @@ async def chat(
     plain_fallback_usage = TokenUsage.empty()
     plain_tool_run: AgentRunResult | None = None
     plain_model_attempts = 0
+    plain_tool_loop_attempted = False
     plain_compute_active = (
         compute is not None
         and compute_decision is not None
@@ -2762,6 +2763,7 @@ async def chat(
                     f"plain-chat synthetic tool names collide: {collisions}"
                 )
             if plain_tools:
+                plain_tool_loop_attempted = True
                 turn_timing.mark_tool_loop()
                 if body.stream:
                     # Live-stream the tool activity + answer. If the tool turn yields
@@ -2826,7 +2828,9 @@ async def chat(
                             params=effective_params,
                             correlation_id=correlation_id,
                             api=api,
-                            **shared_gateway_options_for(gateway, deployment.deploymentName, api),
+                            **shared_gateway_options_for(
+                                gateway, deployment.deploymentName, api, scope="tool_loop",
+                            ),
                         ))
                         await plain_continuation.finish_fallback()
                         return (
@@ -3062,7 +3066,11 @@ async def chat(
             if continuation is not None:
                 await continuation.begin_fallback()
             shared_gateway_options: dict[str, Any] = {}
-            if request.app.state.settings.shared_gateway_enabled:
+            shared_settings = request.app.state.settings
+            if shared_settings.shared_gateway_enabled and (
+                not plain_tool_loop_attempted
+                or "tool_loop" in shared_settings.shared_gateway_scope_set
+            ):
                 shared_gateway_options = {
                     "shared_gateway_eligible": api in {"chat", "responses"},
                     "shared_gateway_sku": deployment.sku,

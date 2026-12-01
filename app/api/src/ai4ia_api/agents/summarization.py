@@ -185,7 +185,7 @@ class SummarizationService:
             params=self._params(),
             correlation_id=correlation_id,
             api=api,
-            **shared_gateway_options_for(gateway, deployment, api),
+            **shared_gateway_options_for(gateway, deployment, api, scope="summarization"),
         )
         if result.get("_responses_status") == "incomplete":
             raise RuntimeError("summarization returned an incomplete response")

@@ -724,7 +724,9 @@ async def run_agent_turn(
         request_started = False
         shared_options: dict[str, Any] = {}
         try:
-            shared_options = shared_gateway_options_for(gateway, deployment, api)
+            shared_options = shared_gateway_options_for(
+                gateway, deployment, api, scope="tool_loop",
+            )
             if ctx.prepare_model_context is not None:
                 await ctx.prepare_model_context(convo)
                 current_user_index = next(
