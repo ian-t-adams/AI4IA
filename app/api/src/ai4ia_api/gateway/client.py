@@ -867,20 +867,18 @@ class ModelGatewayClient:
             )
         return token
 
-    async def _shared_provider_request(
-        self, req: GatewayRequest, *, deployment: str, scope: str,
-        extra_headers: dict[str, str] | None = None, native_model: bool = False,
-        sku: str | None = None,
-    ) -> tuple[GatewayRequest, str | None]:
-        """Route one provider-native JSON operation over the 2.2.0 shared lane.
+    async def _shared_provider_target(
+        self, *, deployment: str, scope: str, sku: str | None = None,
+        streaming: bool = False, edit: bool = False,
+    ) -> tuple[str, str, str] | None:
+        """Resolve one opted-in provider operation to ``(url, token, base_url)``.
 
-        Default-off: it stays on the exact legacy request unless shared routing is
-        on (non-pilot), ``scope`` is opted in, the deployment is listed and the
-        manifest declares the operation. The body is validated by the gateway, not
-        rewritten here; the legacy query (api-version) is preserved verbatim.
-        There is no failover, retry or fallback to legacy once selected.
+        Returns ``None`` (stay on the exact legacy request) unless shared routing
+        is on (non-pilot), ``scope`` is opted in, the deployment is listed and the
+        manifest declares the operation. Once selected, every other mismatch
+        fails closed; no-replay refuses before token acquisition.
         """
-        from ..config import shared_gateway_route
+        from ..config import shared_gateway_edit_route, shared_gateway_route
         from ..shared_gateway_contract import PROVIDER_PATHS
 
         if (
@@ -888,7 +886,7 @@ class ModelGatewayClient:
             or scope not in self._shared_scopes
             or deployment not in self._shared_deployments
         ):
-            return req, None
+            return None
         manifest = self._shared_manifest
         if manifest is None:
             raise ModelGatewayError(
@@ -901,7 +899,7 @@ class ModelGatewayClient:
             self._catalog_path, self._data_residency, self._claude_enabled,
         )
         entry = catalog.for_deployment(deployment)
-        route = shared_gateway_route(entry)
+        route = shared_gateway_edit_route(entry) if edit else shared_gateway_route(entry)
         if route is None or route[1] != scope or route[0] not in PROVIDER_PATHS:
             raise ModelGatewayError(
                 400, "This model or operation is not eligible for shared routing.",
@@ -909,7 +907,7 @@ class ModelGatewayClient:
             )
         path = route[0]
         if path not in manifest.operations:
-            return req, None
+            return None
         if no_replay_selected():
             raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
         options = [
@@ -925,27 +923,71 @@ class ModelGatewayClient:
             or sku is not None and options[0].sku != sku
             or manifest.model_kinds.get(model_key) != "deployment-name"
             or manifest.model_deployments.get(model_key) != deployment
-            or req.json.get("stream") is True
+            or streaming
         ):
             raise ModelGatewayError(
                 400, "This model or operation is not eligible for shared routing.",
                 shared_gateway=True,
             )
+        token = await self._shared_token(manifest)
+        native_path = path.replace("{deployment}", quote(deployment, safe=""))
+        return f"{manifest.base_url}{native_path}", token, manifest.base_url
+
+    async def _shared_provider_request(
+        self, req: GatewayRequest, *, deployment: str, scope: str,
+        extra_headers: dict[str, str] | None = None, native_model: bool = False,
+        sku: str | None = None,
+    ) -> tuple[GatewayRequest, str | None]:
+        """Route one provider-native JSON operation over the 2.2.0 shared lane.
+
+        Default-off (see ``_shared_provider_target``). The body is validated by
+        the gateway, not rewritten here; the legacy query (api-version) is
+        preserved verbatim. There is no failover, retry or fallback to legacy
+        once selected.
+        """
+        target = await self._shared_provider_target(
+            deployment=deployment, scope=scope, sku=sku,
+            streaming=req.json.get("stream") is True,
+        )
+        if target is None:
+            return req, None
+        url, token, base_url = target
         body = dict(req.json)
         if native_model:
             body["model"] = deployment
-        token = await self._shared_token(manifest)
         query = httpx.URL(req.url).query.decode("ascii")
-        native_path = path.replace("{deployment}", quote(deployment, safe=""))
         return GatewayRequest(
-            url=f"{manifest.base_url}{native_path}" + (f"?{query}" if query else ""),
+            url=url + (f"?{query}" if query else ""),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {token}",
                 **(extra_headers or {}),
             },
             json=body,
-        ), manifest.base_url
+        ), base_url
+
+    async def _shared_multipart_request(
+        self, url: str, headers: dict[str, str], *, deployment: str, scope: str,
+        edit: bool = False,
+    ) -> tuple[str, dict[str, str], str | None]:
+        """Route one multipart provider operation over the 2.2.0 shared lane.
+
+        The form fields and files are forwarded unchanged and unparsed, and no
+        Content-Type is set so httpx writes the multipart boundary. Only the
+        target URL (legacy query preserved) and the bearer credential change.
+        """
+        target = await self._shared_provider_target(
+            deployment=deployment, scope=scope, edit=edit,
+        )
+        if target is None:
+            return url, headers, None
+        shared_url, token, base_url = target
+        query = httpx.URL(url).query.decode("ascii")
+        return (
+            shared_url + (f"?{query}" if query else ""),
+            {"Authorization": f"Bearer {token}"},
+            base_url,
+        )
 
     @property
     def attempt_capability(self) -> AttemptEnvelope | None:
@@ -1602,7 +1644,10 @@ class ModelGatewayClient:
                 if mask is not None else None
             ),
         }
-        headers = self._auth_headers_multipart(correlation_id)
+        url, headers, shared_gateway_url = await self._shared_multipart_request(
+            url, self._auth_headers_multipart(correlation_id),
+            deployment=deployment, scope="image_edits", edit=True,
+        )
         if self._http is not None:
             client, owned = self._http, False
         else:
@@ -1610,11 +1655,20 @@ class ModelGatewayClient:
         try:
             resp = await self._post(
                 client, url, surface="image", deployment=deployment, payload=payload,
+                gateway_url=shared_gateway_url,
                 headers=headers, data=data, files=files, timeout=self._image_timeout,
             )
             if resp.status_code >= 400:
-                raise ModelGatewayError(resp.status_code, resp.text)
-            return resp.json()
+                raise ModelGatewayError(
+                    resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
+                    shared_gateway=shared_gateway_url is not None,
+                )
+            try:
+                return resp.json()
+            except ValueError:
+                if shared_gateway_url is None:
+                    raise
+                raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True) from None
         finally:
             if owned:
                 await client.aclose()
@@ -1826,7 +1880,10 @@ class ModelGatewayClient:
         if self._style != GatewayProviderStyle.azure_openai_native:
             data["model"] = deployment
         files = {"file": (filename, audio, content_type)}
-        headers = self._auth_headers_multipart(correlation_id)
+        url, headers, shared_gateway_url = await self._shared_multipart_request(
+            url, self._auth_headers_multipart(correlation_id),
+            deployment=deployment, scope="transcription",
+        )
         if self._http is not None:
             client, owned = self._http, False
         else:
@@ -1836,10 +1893,14 @@ class ModelGatewayClient:
                 client, url, surface="transcription", deployment=deployment,
                 payload={**data, "audioDigest": hashlib.sha256(audio).hexdigest(),
                          "filename": filename, "contentType": content_type},
+                gateway_url=shared_gateway_url,
                 headers=headers, data=data, files=files, timeout=self._audio_timeout
             )
             if resp.status_code >= 400:
-                raise ModelGatewayError(resp.status_code, resp.text)
+                raise ModelGatewayError(
+                    resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
+                    shared_gateway=shared_gateway_url is not None,
+                )
             # response_format=json -> JSON object. A non-JSON 200 means an upstream
             # misroute (e.g. an HTML error page); only trust plain text when text
             # was explicitly requested, otherwise treat it as a gateway failure.
@@ -1849,7 +1910,8 @@ class ModelGatewayClient:
                 if response_format == "text":
                     return {"text": resp.text}
                 raise ModelGatewayError(
-                    502, "Unexpected non-JSON transcription response"
+                    502, "Unexpected non-JSON transcription response",
+                    shared_gateway=shared_gateway_url is not None,
                 ) from None
         finally:
             if owned:

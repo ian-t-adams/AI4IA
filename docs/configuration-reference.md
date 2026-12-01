@@ -464,6 +464,8 @@ comma-separated list, empty by default) names its scope:
 | `decision` | the Decision playground |
 | `mai_chat` | nonstreaming MAI chat completions, only for a caller whose own scope (or the plain chat turn) is also selected |
 | `speech` | text-to-speech (`tts` rows), binary audio response |
+| `image_edits` | multipart image edits for `imageEditing` image rows (the row also needs `images`) |
+| `transcription` | multipart speech-to-text (`transcription` rows) |
 
 Startup refuses an unknown scope, any scope while the selector is off or pilot
 isolation is on, and a listed embedding deployment without `embeddings`. The
@@ -498,6 +500,8 @@ operation allowlist may declare these nonstreaming paths, and only a
 | `decision` | `/deployments/{deployment}/systemone` |
 | `mai_chat` | `/deployments/{deployment}/chat/completions` |
 | `speech` | `/deployments/{deployment}/audio/speech` |
+| `image_edits` | `/deployments/{deployment}/images/edits` (multipart) |
+| `transcription` | `/deployments/{deployment}/audio/transcriptions` (multipart) |
 
 The adapter sends to `{baseUrl}` plus that path with the native deployment
 name. It keeps the legacy request body and query string, including the BFL and
@@ -524,8 +528,22 @@ sanitized error and have no retry or legacy fallback. The shared lane does not
 recreate the legacy cross-region `glbl` failover. Every provider route stays
 hard-disabled at the gateway until its account binding and proofs are complete.
 
-Image edits and transcription (multipart), Claude Messages, video, realtime, Voice Live and avatars (WebSocket) are not added to
-shared routing.
+The two multipart routes forward the legacy form unchanged and unparsed: the
+same fields, file parts and bytes, with httpx writing the boundary. Only the URL
+(legacy query kept) and the bearer credential change; no legacy proxy key,
+correlation or priority header is sent. Image edits keep the image timeout and
+transcription the audio timeout. A listed editing-capable image deployment uses
+its generation route under `images`; its edits stay legacy unless
+`image_edits` is also selected, and then startup requires the manifest to bind
+the edits path to the same model key. A non-JSON shared response is a sanitized
+502. The frozen proxy appends `; charset=utf-8` to a Content-Type without a
+charset, which includes `multipart/form-data; boundary=...`. Whether APIM and
+each provider accept that parameter is unverified and is a provider
+qualification item, not a proxy change. The offline tests use synthetic
+non-UTF-8 parts through a mock transport and prove only the adapter's request.
+
+Claude Messages, video, realtime, Voice Live and avatars (WebSocket) are not
+added to shared routing.
 
 This source change supplies no deployment, resolved manifest, secret or gateway
 mapping. Activation requires separately reviewed c2 APIM mappings, a resolved

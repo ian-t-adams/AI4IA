@@ -18,6 +18,13 @@ PROVIDER_PATHS = frozenset({
     "/deployments/{deployment}/document/ocr",
     "/deployments/{deployment}/systemone",
     "/deployments/{deployment}/audio/speech",
+    "/deployments/{deployment}/images/edits",
+    "/deployments/{deployment}/audio/transcriptions",
+})
+# Provider paths whose body is multipart/form-data; forwarded unparsed.
+MULTIPART_PATHS = frozenset({
+    "/deployments/{deployment}/images/edits",
+    "/deployments/{deployment}/audio/transcriptions",
 })
 _MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
