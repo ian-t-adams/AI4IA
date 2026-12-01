@@ -53,7 +53,7 @@ STATUS_MEANINGS = {
     "out-of-scope-non-model": "non-model control/data plane",
 }
 PR716_HEAD = "3f69adcdc2d320faafcb05e78b2287cf39bec1f7"
-PR716 = f"source: #716 (unmerged, head {PR716_HEAD[:8]}); offline: #716 tests; deployed/live: none"
+PR716 = "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
 # Callsites #716 would make opt-in shared-eligible through shared_gateway_options_for
 # (per-scope opt-ins once its owner adds the default-preserving scope reduction).
 PR716_SITES = {
@@ -611,6 +611,10 @@ def build() -> dict[str, Any]:
                 "commit": C3_COMMIT,
                 "catalogIdenticalToMain": True,
                 "note": "source: C3's catalog at its commit has the same models and deployment names as main",
+            },
+            "pr716": {
+                "reviewedHead": PR716_HEAD,
+                "note": "pendingChange labels describe #716 as reviewed at this head; not rebased onto it",
             },
             "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative",
         },

@@ -30,8 +30,9 @@ longer exists in source.
   may suffice. c2 creates a new Option C deployment only where it confirms no
   mapping exists, as a separately evidenced decision. None is assumed to exist.
 - Callsites that unmerged #716 would change carry
-  `source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none`
-  in the JSON `pendingChange` field. This inventory makes no deployed or live
+  `source: #716 (unmerged); offline: #716 tests; deployed/live: none`
+  in the JSON `pendingChange` field (#716 reviewed at `3f69adcd`, recorded in
+  `sources.pr716`). This inventory makes no deployed or live
   claim for any #716 surface.
 
 ## Counts

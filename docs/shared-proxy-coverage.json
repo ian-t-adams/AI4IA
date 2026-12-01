@@ -12,6 +12,10 @@
       "catalogIdenticalToMain": true,
       "note": "source: C3's catalog at its commit has the same models and deployment names as main"
     },
+    "pr716": {
+      "reviewedHead": "3f69adcdc2d320faafcb05e78b2287cf39bec1f7",
+      "note": "pendingChange labels describe #716 as reviewed at this head; not rebased onto it"
+    },
     "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative"
   },
   "evidenceLabels": [
@@ -128,7 +132,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -211,7 +215,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -294,7 +298,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -377,7 +381,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -460,7 +464,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -543,7 +547,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -626,7 +630,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -709,7 +713,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -792,7 +796,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -866,7 +870,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -931,7 +935,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1005,7 +1009,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1070,7 +1074,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1144,7 +1148,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1227,7 +1231,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1310,7 +1314,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         },
         {
           "label": "deployed",
@@ -1388,7 +1392,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1471,7 +1475,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1554,7 +1558,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1619,7 +1623,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -1675,7 +1679,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
@@ -2279,7 +2283,7 @@
         },
         {
           "label": "source",
-          "note": "#716 routes embeddings shared only for opt-in listed deployments and only when the owner manifest lists /embeddings; otherwise legacy. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 routes embeddings shared only for opt-in listed deployments and only when the owner manifest lists /embeddings; otherwise legacy. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
@@ -2330,7 +2334,7 @@
         },
         {
           "label": "source",
-          "note": "#716 routes embeddings shared only for opt-in listed deployments and only when the owner manifest lists /embeddings; otherwise legacy. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 routes embeddings shared only for opt-in listed deployments and only when the owner manifest lists /embeddings; otherwise legacy. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
@@ -2802,7 +2806,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "long-running research latency through the shared proxy is unverified; single westus deployment; c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision)"
@@ -3355,7 +3359,7 @@
       "line": 2823,
       "anchor": "res = await fallback_evidence.observe(gateway.complete(",
       "description": "Plain-continuation fallback (legacy only)",
-      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "agent-loop",
@@ -3363,7 +3367,7 @@
       "line": 772,
       "anchor": "result = await evidence.observe(gateway.complete(**complete_kwargs))",
       "description": "Agent/tool loop non-streaming call (also durable workflows)",
-      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "agent-stream",
@@ -3371,7 +3375,7 @@
       "line": 243,
       "anchor": "async for chunk in gateway.stream(**stream_kwargs):",
       "description": "Agent/tool loop streaming call",
-      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "workflow-runner",
@@ -3386,7 +3390,7 @@
       "line": 181,
       "anchor": "result = await gateway.complete(",
       "description": "Conversation summarization helper",
-      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "summarize-command",
@@ -3401,7 +3405,7 @@
       "line": 115,
       "anchor": "result = await self._gateway.complete(",
       "description": "Automatic memory planner",
-      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "document-processing",
@@ -3409,7 +3413,7 @@
       "line": 191,
       "anchor": "result = await self._gateway.complete(",
       "description": "Document processing completion",
-      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "embedder",
@@ -3417,7 +3421,7 @@
       "line": 22,
       "anchor": "return await self._gateway.embed(",
       "description": "GatewayEmbedder (memory and library)",
-      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
+      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "memory-embedder",

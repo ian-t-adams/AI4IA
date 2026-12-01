@@ -117,8 +117,10 @@ class SharedProxyCoverageTests(unittest.TestCase):
         self.assertEqual(labeled, gen.PR716_SITES)
         for site in COVERAGE["callsites"]:
             if site["id"] in labeled:
-                self.assertIn("deployed/live: none", site["pendingChange"])
-                self.assertIn("#716 (unmerged", site["pendingChange"])
+                self.assertEqual(
+                    site["pendingChange"],
+                    "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
+                )
 
 
 if __name__ == "__main__":
