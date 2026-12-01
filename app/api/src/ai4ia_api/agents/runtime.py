@@ -819,7 +819,9 @@ async def run_agent_turn(
                 current_partial_result(include_current_attempt=request_started)
             ) from exc
         except Exception as exc:
-            if not retain_failed_request and not shared_options and not (
+            # Shared selection alone is not dispatch: a preparation/checkpoint
+            # failure keeps the pre-existing pre-dispatch plain-answer fallback.
+            if not retain_failed_request and not (shared_options and request_started) and not (
                 isinstance(exc, ModelGatewayError) and exc.shared_gateway
             ) and not (
                 streamed_parts

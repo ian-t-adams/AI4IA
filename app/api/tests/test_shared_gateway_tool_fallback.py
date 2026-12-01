@@ -204,6 +204,37 @@ def test_pre_dispatch_tool_failure_can_use_shared_plain_completion(api, model, s
     )
 
 
+@pytest.mark.parametrize("api,model", [("chat", "gpt-5.2"), ("responses", "gpt-5.4-pro")])
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("scoped", [False, True])
+def test_real_runtime_preparation_failure_keeps_pre_dispatch_fallback(
+    api, model, stream, scoped, monkeypatch
+):
+    """The actual runtime catch: a ``prepare_model_context`` failure after shared
+    scope selection but before any dispatch still takes the plain-answer fallback."""
+    from dataclasses import replace
+
+    from ai4ia_api.agents import runtime
+
+    real_run_agent_turn = runtime.run_agent_turn
+    prepared = []
+
+    async def failing_prepare(convo):
+        prepared.append(len(convo))
+        raise RuntimeError("Synthetic context preparation failure before any model call")
+
+    async def run_with_failing_preparation(**kwargs):
+        kwargs["ctx"] = replace(kwargs["ctx"], prepare_model_context=failing_prepare)
+        return await real_run_agent_turn(**kwargs)
+
+    monkeypatch.setattr("ai4ia_api.routers.chat.run_agent_turn", run_with_failing_preparation)
+    _exercise_tool_turn(
+        api=api, model=model, stream=stream, enabled=True, scoped=scoped,
+        first_result="before-dispatch",
+    )
+    assert prepared, "the real runtime preparation seam must run"
+
+
 def _exercise_tool_turn(*, api, model, stream, enabled, scoped, first_result):
     """Tool turns and their plain-answer fallback move to the shared gateway only
     with the explicit ``tool_loop`` scope; a deployment list alone keeps them legacy."""
