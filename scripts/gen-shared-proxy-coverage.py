@@ -69,9 +69,12 @@ PR716_SCOPES = {
     "embedder": "embeddings",
 }
 PR716_SITES = set(PR716_SCOPES)
-# #718 is stacked on #716's branch and, at PR718_HEAD, contains #716 at PR716_PREVIOUS_HEAD; its own delta adds
+# #718 is stacked on #716's branch and, at PR718_HEAD, contains #716 at PR716_HEAD; its own delta adds
 # default-off provider-native shared routes on the 2.2.0 lane contract only.
-PR718_HEAD = "5e62dfddb25eda890d73305be7e8455e8aea8501"
+PR718_HEAD = "43db3ecefa5900ba6e36113577023814c293b064"
+# Earlier inspected #718 head; its delta to PR718_HEAD changes error handling and OCR
+# accounting only, not a scope name or scope-to-callsite mapping.
+PR718_PREVIOUS_HEAD = "5e62dfddb25eda890d73305be7e8455e8aea8501"
 PR718 = "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
 # Callsites #718 would make shared-eligible, each only with its listed scope(s) and a
 # listed deployment whose manifest declares the provider operation (deployment-name key).
@@ -91,7 +94,7 @@ PR718_SITES = set(PR718_SCOPES)
 PR718_OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("image", "chat"): (
         "POST /deployments/{deployment}/images/generations", "images",
-        "images/edits (multipart) stays legacy-only in #718",
+        "images/edits (multipart) stays legacy-only in #718 (#719 adds it)",
     ),
     ("image", "mai"): ("POST /deployments/{deployment}/images/generations", "images", ""),
     ("image", "bfl"): ("POST /deployments/{deployment}/images/generations", "images", ""),
@@ -104,6 +107,24 @@ PR718_OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("reasoning", "mai"): (
         "POST /deployments/{deployment}/chat/completions", "mai_chat",
         "non-streaming only; streaming MAI (including tool-loop streams) stays legacy",
+    ),
+}
+# #719 is stacked on #718's branch and, at PR719_HEAD, contains #718 at PR718_HEAD; its own
+# delta adds default-off multipart shared routes on the same 2.2.0 lane contract.
+PR719_HEAD = "04f7254c76b319e1909ba0267624d0a71bc2fe26"
+PR719 = "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+PR719_SCOPES = {"image-edit": "image_edits", "stt": "transcription"}
+PR719_SITES = set(PR719_SCOPES)
+# Image edits apply only to Azure OpenAI image rows that declare imageEditing; the
+# generation route stays #718's. Multipart bodies are forwarded unparsed.
+PR719_OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
+    ("image", "chat"): (
+        "POST /deployments/{deployment}/images/edits", "image_edits",
+        "multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope",
+    ),
+    ("transcription", "chat"): (
+        "POST /deployments/{deployment}/audio/transcriptions", "transcription",
+        "multipart forwarded unparsed",
     ),
 }
 EVIDENCE_LABELS = ("source", "offline", "deployed", "live")
@@ -580,6 +601,9 @@ def _site(site_id: str) -> dict[str, Any]:
     if site_id in PR718_SITES:
         site["pendingChange718"] = PR718
         site["pendingScope718"] = PR718_SCOPES[site_id]
+    if site_id in PR719_SITES:
+        site["pendingChange719"] = PR719
+        site["pendingScope719"] = PR719_SCOPES[site_id]
     return site
 
 
@@ -616,6 +640,17 @@ def build() -> dict[str, Any]:
             if limit718:
                 note += f"; {limit718}"
             evidence.append({"label": "source", "note": note + ". " + PR718})
+        pending719 = PR719_OPERATIONS.get(key)
+        if pending719 is not None and key == ("image", "chat") and not model.get("imageEditing"):
+            pending719 = None
+        if pending719 is not None:
+            operation719, scope719, limit719 = pending719
+            evidence.append({
+                "label": "source",
+                "note": f"#719 would route {operation719} over the 2.2.0 shared lane only with the "
+                        f"'{scope719}' scope, a listed deployment and a manifest operation for the same "
+                        f"model key; default off, no fallback or retry once selected; {limit719}. {PR719}",
+            })
         if model["id"] == "gpt-5.4-mini":
             evidence.append({
                 "label": "deployed",
@@ -660,6 +695,10 @@ def build() -> dict[str, Any]:
             models[-1]["pendingOperation718"] = pending718[0]
             models[-1]["pendingScope718"] = pending718[1]
             models[-1]["pendingChange718"] = PR718
+        if pending719 is not None:
+            models[-1]["pendingOperation719"] = pending719[0]
+            models[-1]["pendingScope719"] = pending719[1]
+            models[-1]["pendingChange719"] = PR719
     for entry in (*TRANSPORTS, *NON_MODEL_SERVICES):
         used_sites.update(entry["sites"])
     feature_requests = json.loads(json.dumps(FEATURE_REQUESTS))
@@ -696,16 +735,32 @@ def build() -> dict[str, Any]:
             },
             "pr718": {
                 "sourceInspectedHead": PR718_HEAD,
-                "contains": f"#716 at {PR716_PREVIOUS_HEAD} (ancestor of this head)",
+                "contains": f"#716 at {PR716_HEAD} (ancestor of this head)",
                 "evidence": {
                     "authorSourceInspection": "pendingScope718/pendingOperation718 read from #718 source at this head",
-                    "independentReview": "targeted offline review, not full PR approval",
+                    "independentReview": "targeted offline review found the previously reported blockers "
+                                         "addressed; not full PR approval",
                     "deployed": "none",
                     "live": "none",
                     "providerQualification": "none",
                 },
+                "previousInspectedHead": PR718_PREVIOUS_HEAD,
                 "note": "unmerged and not deployed; statuses and counts below describe main and C3, "
                         "not #718; this inventory is not rebased onto it",
+            },
+            "pr719": {
+                "sourceInspectedHead": PR719_HEAD,
+                "contains": f"#718 at {PR718_HEAD} (ancestor of this head)",
+                "evidence": {
+                    "authorSourceInspection": "pendingScope719/pendingOperation719 read from #719 source at this head",
+                    "independentReview": "targeted offline review found the previously reported blockers "
+                                         "addressed; not full PR approval",
+                    "deployed": "none",
+                    "live": "none",
+                    "providerQualification": "none",
+                },
+                "note": "unmerged and not deployed; stacked on #718's branch, not this inventory's; "
+                        "statuses and counts below describe main and C3, not #719",
             },
             "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative",
         },

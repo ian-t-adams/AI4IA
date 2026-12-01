@@ -28,16 +28,29 @@
       "note": "not a completed review of #716; this inventory is not rebased onto it"
     },
     "pr718": {
-      "sourceInspectedHead": "5e62dfddb25eda890d73305be7e8455e8aea8501",
-      "contains": "#716 at 07056807ab2b4d139fd82c13883b525f07f028d3 (ancestor of this head)",
+      "sourceInspectedHead": "43db3ecefa5900ba6e36113577023814c293b064",
+      "contains": "#716 at ee43543e009cbf56be4ffc060856a023ea043646 (ancestor of this head)",
       "evidence": {
         "authorSourceInspection": "pendingScope718/pendingOperation718 read from #718 source at this head",
-        "independentReview": "targeted offline review, not full PR approval",
+        "independentReview": "targeted offline review found the previously reported blockers addressed; not full PR approval",
         "deployed": "none",
         "live": "none",
         "providerQualification": "none"
       },
+      "previousInspectedHead": "5e62dfddb25eda890d73305be7e8455e8aea8501",
       "note": "unmerged and not deployed; statuses and counts below describe main and C3, not #718; this inventory is not rebased onto it"
+    },
+    "pr719": {
+      "sourceInspectedHead": "04f7254c76b319e1909ba0267624d0a71bc2fe26",
+      "contains": "#718 at 43db3ecefa5900ba6e36113577023814c293b064 (ancestor of this head)",
+      "evidence": {
+        "authorSourceInspection": "pendingScope719/pendingOperation719 read from #719 source at this head",
+        "independentReview": "targeted offline review found the previously reported blockers addressed; not full PR approval",
+        "deployed": "none",
+        "live": "none",
+        "providerQualification": "none"
+      },
+      "note": "unmerged and not deployed; stacked on #718's branch, not this inventory's; statuses and counts below describe main and C3, not #719"
     },
     "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative"
   },
@@ -1777,13 +1790,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+        },
+        {
+          "label": "source",
+          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
         }
       ],
       "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
       "pendingOperation718": "POST /deployments/{deployment}/images/generations",
       "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
+      "pendingScope719": "image_edits",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
     },
     {
       "id": "gpt-image-2",
@@ -1837,13 +1857,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+        },
+        {
+          "label": "source",
+          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
         }
       ],
       "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
       "pendingOperation718": "POST /deployments/{deployment}/images/generations",
       "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
+      "pendingScope719": "image_edits",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
     },
     {
       "id": "gpt-image-2.5-flare",
@@ -1888,13 +1915,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+        },
+        {
+          "label": "source",
+          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
         }
       ],
       "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
       "pendingOperation718": "POST /deployments/{deployment}/images/generations",
       "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
+      "pendingScope719": "image_edits",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
     },
     {
       "id": "gpt-image-2.5-sunburst",
@@ -1939,13 +1973,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+        },
+        {
+          "label": "source",
+          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
         }
       ],
       "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
       "pendingOperation718": "POST /deployments/{deployment}/images/generations",
       "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
+      "pendingScope719": "image_edits",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
     },
     {
       "id": "gpt-image-1-mini",
@@ -1999,13 +2040,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+        },
+        {
+          "label": "source",
+          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
         }
       ],
       "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
       "pendingOperation718": "POST /deployments/{deployment}/images/generations",
       "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
+      "pendingScope719": "image_edits",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
     },
     {
       "id": "MAI-Image-2.6",
@@ -2773,9 +2821,16 @@
         {
           "label": "offline",
           "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
+        },
+        {
+          "label": "source",
+          "note": "#719 would route POST /deployments/{deployment}/audio/transcriptions over the 2.2.0 shared lane only with the 'transcription' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation719": "POST /deployments/{deployment}/audio/transcriptions",
+      "pendingScope719": "transcription",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
     },
     {
       "id": "gpt-4o-mini-tts",
@@ -3601,7 +3656,9 @@
       "path": "app/api/src/ai4ia_api/images/editing.py",
       "line": 238,
       "anchor": "result = await self._gateway.edit_image(",
-      "description": "Image editing (multipart, forwarded unparsed)"
+      "description": "Image editing (multipart, forwarded unparsed)",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none",
+      "pendingScope719": "image_edits"
     },
     {
       "id": "ocr",
@@ -3626,7 +3683,9 @@
       "path": "app/api/src/ai4ia_api/routers/voice.py",
       "line": 371,
       "anchor": "result = await gateway.transcribe(",
-      "description": "REST transcription (multipart)"
+      "description": "REST transcription (multipart)",
+      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none",
+      "pendingScope719": "transcription"
     },
     {
       "id": "decision",

@@ -160,10 +160,46 @@ class SharedProxyCoverageTests(unittest.TestCase):
             )
         pr718 = COVERAGE["sources"]["pr718"]
         self.assertEqual(pr718["sourceInspectedHead"], gen.PR718_HEAD)
-        self.assertEqual(pr718["evidence"]["independentReview"],
-                         "targeted offline review, not full PR approval")
+        self.assertEqual(pr718["previousInspectedHead"], gen.PR718_PREVIOUS_HEAD)
+        self.assertIn(gen.PR716_HEAD, pr718["contains"])
+        self.assertIn("not full PR approval", pr718["evidence"]["independentReview"])
         for field in ("deployed", "live", "providerQualification"):
             self.assertEqual(pr718["evidence"][field], "none")
+
+    def test_pr719_is_pending_multipart_source_without_status_or_deployed_claims(self) -> None:
+        label = "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+        sites = {site["id"]: site for site in COVERAGE["callsites"]}
+        self.assertEqual(
+            {sid for sid, site in sites.items() if "pendingChange719" in site}, gen.PR719_SITES,
+        )
+        self.assertEqual(sites["image-edit"]["pendingScope719"], "image_edits")
+        self.assertEqual(sites["stt"]["pendingScope719"], "transcription")
+        self.assertNotIn("pendingScope719", sites["image-generate"])
+        models = {m["id"]: m for m in COVERAGE["models"]}
+        pending = {mid for mid, m in models.items() if "pendingChange719" in m}
+        expected = {
+            mid for mid, m in models.items()
+            if (m["category"], m["api"]) == ("transcription", "chat")
+            or (m["category"], m["api"]) == ("image", "chat")
+        }
+        self.assertEqual(pending, expected)
+        self.assertNotIn("pendingChange719", models["MAI-Image-2.6"])
+        self.assertEqual(models["whisper"]["pendingScope719"], "transcription")
+        self.assertEqual(models["gpt-image-2"]["pendingScope719"], "image_edits")
+        self.assertEqual(models["gpt-image-2"]["pendingScope718"], "images")
+        for mid in pending:
+            model = models[mid]
+            self.assertEqual(model["pendingChange719"], label)
+            self.assertNotEqual(model["status"], "compatible-existing-proxy", mid)
+            self.assertFalse(
+                [e for e in model["evidence"] if e["label"] in {"deployed", "live"}], mid,
+            )
+        pr719 = COVERAGE["sources"]["pr719"]
+        self.assertEqual(pr719["sourceInspectedHead"], gen.PR719_HEAD)
+        self.assertIn(gen.PR718_HEAD, pr719["contains"])
+        self.assertIn("not full PR approval", pr719["evidence"]["independentReview"])
+        for field in ("deployed", "live", "providerQualification"):
+            self.assertEqual(pr719["evidence"][field], "none")
 
 
 if __name__ == "__main__":

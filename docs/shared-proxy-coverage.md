@@ -40,7 +40,7 @@ longer exists in source.
   at `07056807`, and the C3/C4 scope-preview finding, confirmed addressed at
   `ee43543e`. There is no live qualification, and this inventory makes no deployed or
   live claim for any #716 surface.
-- Unmerged #718 (stacked on #716's branch; at its inspected head it contains #716 at `07056807`) adds
+- Unmerged #718 (stacked on #716's branch; at its inspected head it contains #716 at `ee43543e`) adds
   default-off provider-native shared routes on the 2.2.0 lane only: image
   generation (`images`), Mistral OCR (`document_ocr`), Decision `systemone`
   (`decision`), TTS (`speech`) and non-streaming MAI chat (`mai_chat`). Image
@@ -49,11 +49,25 @@ longer exists in source.
   `source: #718 (unmerged); offline: targeted #718 review; deployed/live: none`
   in `pendingChange718`, with `pendingScope718` (and `pendingOperation718` on
   models). The mappings come from the author's source inspection of #718 at
-  `5e62dfdd`, recorded in `sources.pr718`. The independent review was a targeted
-  offline review, not full PR approval. There is no deployed, live or provider
-  qualification evidence. Statuses and counts below describe main and C3, so #718
-  changes none of them: its rows stay `qualification-required` or `app-gap`
-  until merged, deployed and qualified.
+  `43db3ece`, recorded in `sources.pr718` (the earlier `5e62dfdd` inspection is
+  kept as `previousInspectedHead`; the delta changes error handling and OCR
+  accounting only, so no mapping changed). The coordinator's targeted offline
+  review found the previously reported blockers addressed; it is not full PR
+  approval. There is no deployed, live or provider qualification evidence.
+  Statuses and counts below describe main and C3, so #718 changes none of them:
+  its rows stay `qualification-required` or `app-gap` until merged, deployed and
+  qualified.
+- Unmerged #719 (stacked on #718's branch, not this inventory's; at its inspected
+  head it contains #718 at `43db3ece`) adds default-off multipart shared routes on
+  the same lane: image edits (`image_edits`, only image rows that declare
+  `imageEditing`) and REST transcription (`transcription`). Multipart bodies are
+  forwarded unparsed. Affected callsites and models carry
+  `source: #719 (unmerged); offline: targeted #719 review; deployed/live: none`
+  in `pendingChange719`, with `pendingScope719` (and `pendingOperation719` on
+  models), from the author's source inspection of #719 at `04f7254c`, recorded in
+  `sources.pr719`. Evidence is the same as #718's: a targeted offline review found
+  the previously reported blockers addressed, not full PR approval, and no
+  deployed, live or provider qualification. Statuses and counts are unchanged.
 
 ## Counts
 
