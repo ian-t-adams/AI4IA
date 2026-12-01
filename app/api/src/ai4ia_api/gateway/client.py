@@ -613,6 +613,15 @@ def _stateful_responses_body(body: dict[str, Any]) -> bool:
     )
 
 
+def shared_gateway_options_for(
+    gateway: object, deployment: str, api: str,
+) -> dict[str, Any]:
+    """Resolve internal callers against the actual client's opted-in catalog."""
+    if not isinstance(gateway, ModelGatewayClient):
+        return {}
+    return gateway.shared_gateway_options(deployment, api)
+
+
 class ModelGatewayClient:
     def __init__(
         self, settings: Settings, http_client: httpx.AsyncClient | None = None, *,
@@ -670,6 +679,39 @@ class ModelGatewayClient:
         self._attempt_staged = settings.gateway_attempts_v1_staged
         self._catalog_path = settings.model_catalog_path
         self._claude_enabled = settings.claude_runtime_enabled
+        self._data_residency = settings.data_residency
+
+    def shared_gateway_options(self, deployment: str, api: str) -> dict[str, Any]:
+        if (
+            not self._shared_enabled or self._chat_pilot_isolation
+            or deployment not in self._shared_deployments
+            or api not in {"chat", "responses", "embedding"}
+        ):
+            return {}
+        from ..catalog import load_catalog
+        from ..hard_quota.dispatch import current_dispatch_catalog
+
+        catalog = current_dispatch_catalog() or load_catalog(
+            self._catalog_path, self._data_residency, self._claude_enabled,
+        )
+        entry = catalog.for_deployment(deployment)
+        options = [
+            option for option in (catalog.eligible_options(entry) if entry else [])
+            if option.deploymentName == deployment
+        ]
+        catalog_api = (
+            "embedding" if entry is not None and entry.category == "embedding"
+            else entry.api if entry is not None and entry.conversational else None
+        )
+        if catalog_api != api or len(options) != 1:
+            raise ModelGatewayError(
+                400, "This model or operation is not eligible for shared routing.",
+                shared_gateway=True,
+            )
+        return {
+            "shared_gateway_eligible": True,
+            "shared_gateway_sku": options[0].sku,
+        }
 
     async def close(self) -> None:
         if self._shared_credential is not None:
@@ -739,11 +781,15 @@ class ModelGatewayClient:
             raise ModelGatewayError(
                 503, "Shared gateway contract is unavailable.", shared_gateway=True,
             )
-        if api not in {"chat", "responses"}:
+        if api not in {"chat", "responses", "embedding"}:
             raise ModelGatewayError(400, "This operation is not eligible for shared routing.")
+        path = {
+            "chat": "/chat/completions", "responses": "/responses", "embedding": "/embeddings",
+        }[api]
+        if api == "embedding" and path not in manifest.operations:
+            return req, None
         if no_replay_selected():
             raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
-        path = "/chat/completions" if api == "chat" else "/responses"
         body = dict(req.json)
         if api == "responses" and _stateful_responses_body(body):
             raise ModelGatewayError(
@@ -1821,14 +1867,24 @@ class ModelGatewayClient:
         req = self.build_embed_request(
             deployment=deployment, inputs=inputs, correlation_id=correlation_id
         )
+        options = self.shared_gateway_options(deployment, "embedding")
+        req, shared_gateway_url = await self._shared_request(
+            req, deployment=deployment, api="embedding",
+            eligible=options.get("shared_gateway_eligible", False),
+            sku=options.get("shared_gateway_sku"),
+        )
         client, owned = self._client()
         try:
             resp = await self._post(
                 client, req.url, surface="embedding", deployment=deployment, payload=req.json,
                 headers=req.headers, json=req.json,
+                gateway_url=shared_gateway_url,
             )
             if resp.status_code >= 400:
-                raise ModelGatewayError(resp.status_code, resp.text)
+                raise ModelGatewayError(
+                    resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
+                    shared_gateway=shared_gateway_url is not None,
+                )
             data = resp.json().get("data") or []
             # The API may not guarantee order; sort by the declared index.
             ordered = sorted(data, key=lambda item: item.get("index", 0))

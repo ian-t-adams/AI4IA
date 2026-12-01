@@ -56,12 +56,16 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
    requires a resolved v2 manifest validated before provisioning and at API
    startup, including exact operation/deployment/alias/SKU allowlists and a
-   caller client ID matching `AZURE_CLIENT_ID`. Only the ordinary chat router's stateless
-   chat-completions and Responses final dispatches may select it; Responses
-   require `store=false` and no stateful fields. The factory base URL remains
+   caller client ID matching `AZURE_CLIENT_ID`. Opted-in chat-completions and
+   stateless Responses callers, including tool loops, workflows, summarization,
+   memory planning and document processing, share exact catalog SKU binding. JSON
+   embeddings additionally require an explicit nonstreaming `/embeddings`
+   operation on both the manifest and model key; older manifests keep their
+   legacy path. The isolated pilot stays chat-only with no background eligibility.
+   Responses require `store=false` and no stateful fields. The factory base URL remains
    unchanged; no automatic fallback or app retry is permitted, and the gateway
-   owns retries. Stateful/background, realtime/Voice Live, Agent Service,
-   CU/Search, specialist and other endpoints stay on their current paths.
+   owns retries. Stateful/background Responses, realtime/Voice Live, Agent Service,
+   CU/Search, media, specialist and other endpoints stay on their current paths.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent

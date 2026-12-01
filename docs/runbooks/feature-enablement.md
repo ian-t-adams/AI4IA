@@ -742,6 +742,15 @@ acceptance case rather than adding a retry/probe loop.
 
 ### Shared gateway canary
 
+The default-off source adapter covers opted-in chat/Responses callers, including
+tool loops and background services, and explicitly manifest-bound nonstreaming
+JSON embeddings. Existing manifests do not enable embeddings. See the coverage
+and exact operation/SKU rules below the
+[selector contract](../configuration-reference.md#shared-gateway-canary-default-off).
+This is not activation: c2 APIM mappings, a resolved manifest, an attested release
+and operator approval are required separately. No images, audio, OCR, Decision,
+Claude, video, multipart, realtime or avatar shared routes are supplied.
+
 The [shared-gateway configuration reference](../configuration-reference.md#shared-gateway-canary-default-off)
 documents the default-OFF stateless selector, manifest requirements, exclusions,
 retry/timeout/cancellation contract and rollback. Do not set

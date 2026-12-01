@@ -1111,7 +1111,7 @@ class Settings(BaseSettings):
             )
 
     def validate_shared_gateway_catalog(self) -> None:
-        """Startup check: every opted-in deployment is a catalog chat/Responses
+        """Startup check: every opted-in deployment is a catalog chat/Responses/embedding
         deployment whose exact SKU and operation resolve in the manifest."""
         if not self.shared_gateway_enabled or self.chat_pilot_isolation_enabled:
             return
@@ -1131,19 +1131,21 @@ class Settings(BaseSettings):
                 option for option in (catalog.eligible_options(entry) if entry else [])
                 if option.deploymentName == deployment
             ]
-            path = {"chat": "/chat/completions", "responses": "/responses"}.get(
+            path = "/embeddings" if entry and entry.category == "embedding" else {
+                "chat": "/chat/completions", "responses": "/responses",
+            }.get(
                 entry.api if entry else ""
             )
             if (
                 entry is None
-                or not entry.conversational
+                or not (entry.conversational or entry.category == "embedding")
                 or path is None
                 or len(options) != 1
                 or manifest.resolve_shared_model_key(deployment, options[0].sku, path) is None
             ):
                 raise RuntimeError(
                     f"Shared gateway opt-in deployment {deployment!r} does not resolve to "
-                    "an eligible catalog chat/Responses deployment in the manifest."
+                    "an eligible catalog chat/Responses/embedding deployment in the manifest."
                 )
 
     def _validate_model_gateway_posture(self) -> None:

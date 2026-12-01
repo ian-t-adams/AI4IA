@@ -57,7 +57,9 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from ..gateway.client import RESPONSES_OUTPUT_ITEMS_KEY, ModelGatewayClient
+from ..gateway.client import (
+    RESPONSES_OUTPUT_ITEMS_KEY, ModelGatewayClient, ModelGatewayError, shared_gateway_options_for,
+)
 from ..usage.models import TokenUsage
 from ..model_evidence import ModelCallRecorder
 from ..receipts import ExecutionReceipt, ReceiptRuntime
@@ -720,7 +722,9 @@ async def run_agent_turn(
                 partial=current_partial_result(include_current_attempt=False),
             ) from budget_error
         request_started = False
+        shared_options: dict[str, Any] = {}
         try:
+            shared_options = shared_gateway_options_for(gateway, deployment, api)
             if ctx.prepare_model_context is not None:
                 await ctx.prepare_model_context(convo)
                 current_user_index = next(
@@ -754,6 +758,12 @@ async def run_agent_turn(
                 usage_agg = usage_agg.add(observed_usage)
                 segment_usage_agg = segment_usage_agg.add(observed_usage)
                 completed_text_parts.append(iteration.content)
+                if shared_options and not (
+                    iteration.content.strip() or iteration.tool_calls or iteration.incomplete
+                ):
+                    raise ModelGatewayError(
+                        502, "The shared gateway returned no answer.", shared_gateway=True,
+                    )
                 return (
                     iteration.content,
                     iteration.tool_calls,
@@ -766,6 +776,7 @@ async def run_agent_turn(
                 messages=convo,
                 params=request_params,
                 correlation_id=ctx.correlation_id,
+                **shared_options,
             )
             if api != "chat":
                 complete_kwargs["api"] = api
@@ -790,6 +801,10 @@ async def run_agent_turn(
             )
             incomplete = result.get("_responses_status") == "incomplete"
             incomplete_reason = result.get("_responses_incomplete_reason")
+            if shared_options and not (content.strip() or message.get("tool_calls") or incomplete):
+                raise ModelGatewayError(
+                    502, "The shared gateway returned no answer.", shared_gateway=True,
+                )
             return (
                 content,
                 message.get("tool_calls") or [],
@@ -802,7 +817,9 @@ async def run_agent_turn(
                 current_partial_result(include_current_attempt=request_started)
             ) from exc
         except Exception as exc:
-            if not retain_failed_request and not (
+            if not retain_failed_request and not shared_options and not (
+                isinstance(exc, ModelGatewayError) and exc.shared_gateway
+            ) and not (
                 streamed_parts
                 or current_stream_usage is not None
                 or completed_model_calls
