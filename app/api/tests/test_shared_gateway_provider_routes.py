@@ -685,6 +685,29 @@ async def test_shared_unreadable_ocr_success_is_flagged_as_responded():
         assert raised.value.provider_responded is True
 
 
+@pytest.mark.parametrize("body", [b"[1]", b'"x"', b"null"])
+async def test_shared_non_object_ocr_success_is_flagged_as_responded(body):
+    settings, _ = provider_settings("document_ocr")
+    recorder = _Body("document_ocr", body)
+    with pytest.raises(ModelGatewayError) as raised:
+        await _run(settings, "document_ocr", recorder)
+    assert len(recorder.requests) == 1
+    assert raised.value.status_code == 502
+    assert raised.value.shared_gateway is True
+    assert raised.value.provider_responded is True
+    # Legacy keeps returning the parsed value unchanged.
+    legacy = _Body("document_ocr", body)
+    assert await _run(_settings(enabled=False), "document_ocr", legacy) == json.loads(body)
+    assert len(legacy.requests) == 1
+
+
+async def test_shared_object_ocr_success_is_returned():
+    settings, _ = provider_settings("document_ocr")
+    recorder = _Body("document_ocr", b'{"pages": []}')
+    assert await _run(settings, "document_ocr", recorder) == {"pages": []}
+    assert len(recorder.requests) == 1
+
+
 class _Usage:
     def __init__(self):
         self.calls: list[dict] = []
@@ -770,6 +793,21 @@ async def test_shared_ocr_ledger_records_completion_only_for_a_provider_response
     assert all(r.url.host == "gateway.test" for r in requests)
     assert call["status"] == "error"
     assert call["provider_completed"] is completed
+
+
+@pytest.mark.parametrize("body", [
+    b"[1]", b'"x"', b"null",
+    b'{"pages": []}',  # control: an answered, empty object response
+])
+async def test_shared_ocr_ledger_records_completion_for_any_json_shape(body):
+    settings, _ = provider_settings("document_ocr")
+    requests, call = await _ingest_ocr(
+        settings, lambda request: httpx.Response(200, content=body),
+    )
+    assert len(requests) == 1
+    assert requests[0].url.host == "gateway.test"
+    assert call["status"] == "error"
+    assert call["provider_completed"] is True
 
 
 @pytest.mark.parametrize("case", ["malformed", "status"])
