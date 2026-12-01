@@ -435,6 +435,102 @@ def test_mai_tool_turn_never_replays_a_shared_dispatch(scopes, first_result, mon
     assert len(web.calls) == (1 if first_result == "tool" else 0)
 
 
+@pytest.mark.parametrize("scopes", ["mai_chat", "mai_chat,tool_loop"])
+@pytest.mark.parametrize("stream,first_result", [
+    (True, "status_503"), (True, "empty"), (True, "timeout"), (True, "prepare_failure"),
+    (False, "prepare_failure"),
+])
+def test_mai_streaming_tool_turn_fallback_keeps_the_legacy_lane(
+    scopes, stream, first_result, monkeypatch,
+):
+    """Real router + runtime: a streaming MAI tool turn runs on legacy, so its
+    non-stream fallback (after an error, empty or unknown-outcome stream, or a
+    pre-dispatch failure) must stay legacy. A non-stream MAI turn's legitimate
+    pre-dispatch fallback still uses the scoped shared lane."""
+    from fastapi.testclient import TestClient
+
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.config import Settings
+    from ai4ia_api.main import create_app
+    from ai4ia_api.memory.context import MemoryContextGuard
+    from tests.test_chat_websearch_api import FakeWebClient, _inject_web
+
+    monkeypatch.setattr(
+        Settings, "settings_customise_sources",
+        classmethod(lambda cls, settings_cls, init_settings, **kwargs: (init_settings,)),
+    )
+    if first_result == "prepare_failure":
+        original_prepare = MemoryContextGuard.prepare
+        prepared: list[int] = []
+
+        async def failing_prepare(self, messages):
+            prepared.append(1)
+            if len(prepared) == 1:
+                raise RuntimeError("synthetic pre-dispatch failure")
+            return await original_prepare(self, messages)
+
+        monkeypatch.setattr(MemoryContextGuard, "prepare", failing_prepare)
+    settings, option = provider_settings("mai_chat", scopes=scopes)
+    settings = settings.model_copy(update={
+        "model_gateway_auth_mode": "api_key",
+        "model_gateway_api_key": "synthetic-proxy-key",
+        "model_gateway_url": "https://existing-gateway.example.invalid/openai",
+        "model_gateway_api_key_header": "S7P-KEY",
+    })
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    recorder = Recorder("mai_chat")
+    web = FakeWebClient()
+
+    def handler(request):
+        recorder.requests.append(request)
+        if json.loads(request.content).get("stream") is True:
+            if first_result == "timeout":
+                raise httpx.ReadTimeout("synthetic unknown outcome", request=request)
+            if first_result == "status_503":
+                return httpx.Response(503, json={"error": {"message": "synthetic"}})
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"},
+                content=b'data: {"choices":[{"delta":{"content":""}}]}\n\ndata: [DONE]\n\n',
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Synthetic answer"}}]})
+
+    with TestClient(app) as client:
+        _inject_web(client, web)
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app.state.gateway = ModelGatewayClient(
+            settings, http_client=http, shared_gateway_token_provider=recorder.token,
+        )
+        try:
+            created = client.post("/api/sessions", json={"title": "Synthetic", "model": "MAI-Thinking-1"})
+            assert created.status_code == 201, created.text
+            response = client.post("/api/chat", json={
+                "sessionId": created.json()["id"], "content": "Search synthetic headlines.",
+                "stream": stream, "allowTools": True, "allowAutomaticMemory": False,
+            })
+            body = response.text
+        finally:
+            assert client.portal is not None
+            client.portal.call(http.aclose)
+
+    assert response.status_code == 200, body
+    flags = [json.loads(request.content).get("stream") is True for request in recorder.requests]
+    hosts = [request.url.host for request in recorder.requests]
+    if first_result == "prepare_failure":
+        assert flags == [False]
+    else:
+        assert flags == [True, False]
+    shared = not stream and "tool_loop" in scopes
+    assert hosts == ["gateway.test" if shared else "existing-gateway.example.invalid"] * len(hosts)
+    assert recorder.tokens == ([SCOPE] * len(hosts) if shared else [])
+    assert "Synthetic answer" in body
+    assert web.calls == []
+
+
 @pytest.mark.parametrize("payload,expected", [
     (AUDIO, 200),
     (b"<html>synthetic rewrite</html>", 502),
