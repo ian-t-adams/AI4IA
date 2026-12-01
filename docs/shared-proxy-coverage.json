@@ -22,6 +22,18 @@
       },
       "note": "not a completed review of #716; this inventory is not rebased onto it"
     },
+    "pr718": {
+      "sourceInspectedHead": "5e62dfddb25eda890d73305be7e8455e8aea8501",
+      "contains": "#716 at 07056807ab2b4d139fd82c13883b525f07f028d3 (ancestor of this head)",
+      "evidence": {
+        "authorSourceInspection": "pendingScope718/pendingOperation718 read from #718 source at this head",
+        "independentReview": "targeted offline review, not full PR approval",
+        "deployed": "none",
+        "live": "none",
+        "providerQualification": "none"
+      },
+      "note": "unmerged and not deployed; statuses and counts below describe main and C3, not #718; this inventory is not rebased onto it"
+    },
     "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative"
   },
   "evidenceLabels": [
@@ -1757,9 +1769,16 @@
         {
           "label": "offline",
           "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "gpt-image-2",
@@ -1810,9 +1829,16 @@
         {
           "label": "offline",
           "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "gpt-image-2.5-flare",
@@ -1854,9 +1880,16 @@
         {
           "label": "offline",
           "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "gpt-image-2.5-sunburst",
@@ -1898,9 +1931,16 @@
         {
           "label": "offline",
           "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "gpt-image-1-mini",
@@ -1951,9 +1991,16 @@
         {
           "label": "offline",
           "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "MAI-Image-2.6",
@@ -1990,9 +2037,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "MAI-Image-2.6-Flash",
@@ -2029,9 +2083,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "FLUX.2-pro",
@@ -2077,9 +2138,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "FLUX.2-flex",
@@ -2125,9 +2193,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
+      "pendingScope718": "images",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "mistral-document-ai-2512",
@@ -2173,9 +2248,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/document/ocr over the 2.2.0 shared lane only with the 'document_ocr' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/document/ocr",
+      "pendingScope718": "document_ocr",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "mistral-ocr-4-0",
@@ -2221,9 +2303,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/document/ocr over the 2.2.0 shared lane only with the 'document_ocr' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/document/ocr",
+      "pendingScope718": "document_ocr",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "text-embedding-3-large",
@@ -2718,9 +2807,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/audio/speech over the 2.2.0 shared lane only with the 'speech' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; binary audio passed through byte-for-byte. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/audio/speech",
+      "pendingScope718": "speech",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "tts-hd",
@@ -2757,9 +2853,16 @@
         {
           "label": "source",
           "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/audio/speech over the 2.2.0 shared lane only with the 'speech' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; binary audio passed through byte-for-byte. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/audio/speech",
+      "pendingScope718": "speech",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "o3-deep-research",
@@ -2870,9 +2973,16 @@
         {
           "label": "source",
           "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/chat/completions over the 2.2.0 shared lane only with the 'mai_chat' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; non-streaming only; streaming MAI (including tool-loop streams) stays legacy. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path",
+      "pendingOperation718": "POST /deployments/{deployment}/chat/completions",
+      "pendingScope718": "mai_chat",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     },
     {
       "id": "claude-opus-5",
@@ -3194,9 +3304,16 @@
         {
           "label": "offline",
           "note": "coordinator-reported local frozen-worker transport check passed; not live qualification"
+        },
+        {
+          "label": "source",
+          "note": "#718 would route POST /deployments/{deployment}/systemone over the 2.2.0 shared lane only with the 'decision' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
+      "pendingOperation718": "POST /deployments/{deployment}/systemone",
+      "pendingScope718": "decision",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
     }
   ],
   "heldAliases": [
@@ -3350,14 +3467,18 @@
       "path": "app/api/src/ai4ia_api/routers/chat.py",
       "line": 3072,
       "anchor": "result = await model_evidence.observe(gateway.complete(",
-      "description": "Ordinary chat final dispatch (shared-eligible for chat/responses)"
+      "description": "Ordinary chat final dispatch (shared-eligible for chat/responses)",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "mai_chat (non-streaming MAI only)"
     },
     {
       "id": "chat-shared-select",
       "path": "app/api/src/ai4ia_api/routers/chat.py",
       "line": 3069,
       "anchor": "\"shared_gateway_eligible\": api in {\"chat\", \"responses\"},",
-      "description": "Ordinary chat shared-gateway eligibility"
+      "description": "Ordinary chat shared-gateway eligibility",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "mai_chat (non-streaming MAI only)"
     },
     {
       "id": "chat-fallback",
@@ -3366,7 +3487,9 @@
       "anchor": "res = await fallback_evidence.observe(gateway.complete(",
       "description": "Plain-continuation fallback (legacy only)",
       "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "tool_loop"
+      "pendingScope": "tool_loop",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "tool_loop + mai_chat (non-streaming MAI only)"
     },
     {
       "id": "agent-loop",
@@ -3375,7 +3498,9 @@
       "anchor": "result = await evidence.observe(gateway.complete(**complete_kwargs))",
       "description": "Agent/tool loop non-streaming call (also durable workflows)",
       "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "tool_loop"
+      "pendingScope": "tool_loop",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "tool_loop + mai_chat (non-streaming MAI only)"
     },
     {
       "id": "agent-stream",
@@ -3462,7 +3587,9 @@
       "path": "app/api/src/ai4ia_api/images/service.py",
       "line": 206,
       "anchor": "result = await self._gateway.generate_image(",
-      "description": "Image generation"
+      "description": "Image generation",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "images"
     },
     {
       "id": "image-edit",
@@ -3476,14 +3603,18 @@
       "path": "app/api/src/ai4ia_api/library/mistral_document.py",
       "line": 60,
       "anchor": "raw = await self._gateway.analyze_document(",
-      "description": "Mistral document OCR"
+      "description": "Mistral document OCR",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "document_ocr"
     },
     {
       "id": "tts",
       "path": "app/api/src/ai4ia_api/routers/voice.py",
       "line": 246,
       "anchor": "audio = await gateway.synthesize_speech(",
-      "description": "REST text-to-speech"
+      "description": "REST text-to-speech",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "speech"
     },
     {
       "id": "stt",
@@ -3497,7 +3628,9 @@
       "path": "app/api/src/ai4ia_api/routers/decisions.py",
       "line": 83,
       "anchor": "request.app.state.gateway.decide(",
-      "description": "Decision playground native systemone POST"
+      "description": "Decision playground native systemone POST",
+      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
+      "pendingScope718": "decision"
     },
     {
       "id": "claude-adapter",

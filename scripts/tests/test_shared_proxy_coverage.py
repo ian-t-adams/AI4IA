@@ -133,6 +133,34 @@ class SharedProxyCoverageTests(unittest.TestCase):
         self.assertEqual(pr716["evidence"]["fullReview"], "not completed")
         self.assertEqual(pr716["evidence"]["liveQualification"], "none")
 
+    def test_pr718_is_pending_source_without_status_or_deployed_claims(self) -> None:
+        label = "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+        sites = {site["id"]: site for site in COVERAGE["callsites"]}
+        self.assertEqual(
+            {sid for sid, site in sites.items() if "pendingChange718" in site}, gen.PR718_SITES,
+        )
+        for sid in gen.PR718_SITES:
+            self.assertEqual(sites[sid]["pendingChange718"], label)
+        self.assertEqual(sites["image-generate"]["pendingScope718"], "images")
+        self.assertNotIn("pendingScope718", sites["image-edit"])
+        self.assertNotIn("pendingScope718", sites["agent-stream"])
+        self.assertNotIn("pendingScope718", sites["stt"])
+        pending = [m for m in COVERAGE["models"] if "pendingChange718" in m]
+        self.assertTrue(pending)
+        for model in pending:
+            self.assertEqual(model["pendingChange718"], label)
+            self.assertNotEqual(model["currentRoute"], "dedicated-c3-proxy", model["id"])
+            self.assertNotIn(model["status"], {"compatible-existing-proxy"}, model["id"])
+            self.assertFalse(
+                [e for e in model["evidence"] if e["label"] in {"deployed", "live"}], model["id"],
+            )
+        pr718 = COVERAGE["sources"]["pr718"]
+        self.assertEqual(pr718["sourceInspectedHead"], gen.PR718_HEAD)
+        self.assertEqual(pr718["evidence"]["independentReview"],
+                         "targeted offline review, not full PR approval")
+        for field in ("deployed", "live", "providerQualification"):
+            self.assertEqual(pr718["evidence"][field], "none")
+
 
 if __name__ == "__main__":
     unittest.main()

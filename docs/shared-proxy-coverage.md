@@ -37,6 +37,20 @@ longer exists in source.
   The coordinator's assessment at that head covered only the targeted pre-dispatch
   fallback fix; it is not a full review or live qualification. This inventory makes no
   deployed or live claim for any #716 surface.
+- Unmerged #718 (stacked on this branch and containing #716 at `07056807`) adds
+  default-off provider-native shared routes on the 2.2.0 lane only: image
+  generation (`images`), Mistral OCR (`document_ocr`), Decision `systemone`
+  (`decision`), TTS (`speech`) and non-streaming MAI chat (`mai_chat`). Image
+  edits (multipart), transcription and streaming MAI stay legacy in #718.
+  Affected callsites and models carry
+  `source: #718 (unmerged); offline: targeted #718 review; deployed/live: none`
+  in `pendingChange718`, with `pendingScope718` (and `pendingOperation718` on
+  models). The mappings come from the author's source inspection of #718 at
+  `5e62dfdd`, recorded in `sources.pr718`. The independent review was a targeted
+  offline review, not full PR approval. There is no deployed, live or provider
+  qualification evidence. Statuses and counts below describe main and C3, so #718
+  changes none of them: its rows stay `qualification-required` or `app-gap`
+  until merged, deployed and qualified.
 
 ## Counts
 
