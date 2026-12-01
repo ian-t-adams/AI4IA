@@ -58,11 +58,7 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
    startup, including exact operation/deployment/alias/SKU allowlists and a
    caller client ID matching `AZURE_CLIENT_ID`. Only the ordinary chat router's stateless
    chat-completions and Responses final dispatches may select it; Responses
-   require `store=false` and no stateful fields. The API-only, default-empty
-   `AI4IA_SHARED_GATEWAY_INTERNAL_SURFACES` may additionally admit the single
-   stateless completion of summarization, memory planning or document
-   processing, through the same `_shared_request` checks and only for listed
-   deployments; it is not wired to infra and grants no other surface. The factory base URL remains
+   require `store=false` and no stateful fields. The factory base URL remains
    unchanged; no automatic fallback or app retry is permitted, and the gateway
    owns retries. Stateful/background, realtime/Voice Live, Agent Service,
    CU/Search, specialist and other endpoints stay on their current paths.

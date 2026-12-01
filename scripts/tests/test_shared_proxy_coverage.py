@@ -96,6 +96,30 @@ class SharedProxyCoverageTests(unittest.TestCase):
         counts["out-of-scope-non-model"] = len(COVERAGE["nonModelServices"])
         self.assertEqual(COVERAGE["counts"], counts)
 
+    def test_status_meanings_cover_closed_set(self) -> None:
+        self.assertEqual(set(COVERAGE["statusMeanings"]), set(COVERAGE["statuses"]))
+
+    def test_held_is_runtime_or_policy_only(self) -> None:
+        by_id = {model["id"]: model for model in COVERAGE["models"]}
+        self.assertEqual(by_id["gpt-audio-1.5"]["status"], "no-app-caller")
+        for model in COVERAGE["models"]:
+            if model["status"] == "held":
+                self.assertFalse(model["runtimeEnabled"], model["id"])
+
+    def test_only_websocket_is_a_proxy_feature_request(self) -> None:
+        self.assertEqual([fr["id"] for fr in COVERAGE["featureRequests"]], ["FR-1"])
+        for model in COVERAGE["models"]:
+            if model["status"] == "proxy-feature-request":
+                self.assertEqual(model["currentRoute"], "relay-apim-websocket", model["id"])
+
+    def test_pr716_surfaces_make_no_deployed_or_live_claim(self) -> None:
+        labeled = {site["id"] for site in COVERAGE["callsites"] if "pendingChange" in site}
+        self.assertEqual(labeled, gen.PR716_SITES)
+        for site in COVERAGE["callsites"]:
+            if site["id"] in labeled:
+                self.assertIn("deployed/live: none", site["pendingChange"])
+                self.assertIn("#716 (unmerged", site["pendingChange"])
+
 
 if __name__ == "__main__":
     unittest.main()

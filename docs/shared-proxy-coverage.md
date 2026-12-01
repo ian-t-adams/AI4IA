@@ -25,22 +25,33 @@ longer exists in source.
   dedicated C3 proxy.
 - Option C names: plain name for Global Standard, `-dz` for Data Zone,
   hyphenated and identical across accounts (`gpt-5-4-mini`, `gpt-5-4-mini-dz`).
-  Standard-SKU deployments (`whisper`, `tts-hd`) have no Option C name. These
-  are **target** names that c2 must create; none is assumed to exist.
+  Standard-SKU deployments (`whisper`, `tts-hd`) have no Option C name. The
+  names are **candidates**, not requirements: an existing native APIM mapping
+  may suffice. c2 creates a new Option C deployment only where it confirms no
+  mapping exists, as a separately evidenced decision. None is assumed to exist.
+- Callsites that unmerged #716 would change carry
+  `source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none`
+  in the JSON `pendingChange` field. This inventory makes no deployed or live
+  claim for any #716 surface.
 
 ## Counts
 
 | Status | Count | Meaning |
 |---|---|---|
-| `compatible-existing-proxy` | 22 | Stateless chat/completions or Responses (`store=false`); the existing shared contract carries it |
-| `app-gap` | 23 | HTTP operation the existing proxy can carry, but the shared contract and APIM mapping do not yet admit it |
-| `proxy-feature-request` | 5 | Needs new SimpleL7Proxy source (WebSocket) |
-| `held` | 2 | Runtime-disabled or no consumer |
-| `out-of-scope-non-model` | 8 | Non-model services, listed separately |
+| `compatible-existing-proxy` | 22 | stateless chat/Responses the shared contract and existing proxy already carry |
+| `app-gap` | 8 | AI4IA source change needed to select shared (fixable offline in AI4IA) |
+| `qualification-required` | 15 | existing proxy carries the HTTP operation; needs a c2 contract/APIM operation mapping plus offline and live evidence; not a proxy-source claim |
+| `proxy-feature-request` | 5 | needs new SimpleL7Proxy source |
+| `held` | 1 | runtime or policy hold (retired or held alias) |
+| `no-app-caller` | 1 | provisioned, but no application consumer exists to move |
+| `out-of-scope-non-model` | 8 | non-model control/data plane |
 
-`app-gap` is fixable without proxy source, but most rows also need a c2 contract
-and APIM change: the shared contract admits only `/chat/completions` and
-`/responses`.
+Counts cover the 52 catalog models plus the 8 non-model services. The four
+transports (two `proxy-feature-request`, two `qualification-required`) are
+listed separately below. `qualification-required` rows need no proxy source:
+they need a c2 contract path and APIM operation mapping, then offline and live
+evidence. The shared contract admits only `/chat/completions` and `/responses`
+today.
 
 ## Per-model table
 
@@ -67,17 +78,17 @@ and APIM change: the shared contract admits only `/chat/completions` and
 | `model-router` | chat/completions | legacy-proxy | compatible-existing-proxy | `model-router`, `model-router-dz` |
 | `DeepSeek-V3.2` | chat/completions | legacy-proxy | compatible-existing-proxy | `deepseek-v3-2` |
 | `DeepSeek-V4-Flash` | chat/completions | legacy-proxy | compatible-existing-proxy | `deepseek-v4-flash` |
-| `gpt-image-1.5` | images/generations + images/edits | legacy-proxy | app-gap | `gpt-image-1-5`, `gpt-image-1-5-dz` |
-| `gpt-image-2` | images/generations + images/edits | legacy-proxy | app-gap | `gpt-image-2` |
-| `gpt-image-2.5-flare` | images/generations + images/edits | legacy-proxy | app-gap | `gpt-image-2-5-flare` |
-| `gpt-image-2.5-sunburst` | images/generations + images/edits | legacy-proxy | app-gap | `gpt-image-2-5-sunburst` |
-| `gpt-image-1-mini` | images/generations + images/edits | legacy-proxy | app-gap | `gpt-image-1-mini` |
-| `MAI-Image-2.6` | MAI images/generations | legacy-proxy | app-gap | `mai-image-2-6` |
-| `MAI-Image-2.6-Flash` | MAI images/generations | legacy-proxy | app-gap | `mai-image-2-6-flash` |
-| `FLUX.2-pro` | BFL image generation | legacy-proxy | app-gap | `flux-2-pro` |
-| `FLUX.2-flex` | BFL image generation | legacy-proxy | app-gap | `flux-2-flex` |
-| `mistral-document-ai-2512` | Mistral OCR | legacy-proxy | app-gap | `mistral-document-ai-2512` |
-| `mistral-ocr-4-0` | Mistral OCR | legacy-proxy | app-gap | `mistral-ocr-4-0` |
+| `gpt-image-1.5` | images/generations + images/edits | legacy-proxy | qualification-required | `gpt-image-1-5`, `gpt-image-1-5-dz` |
+| `gpt-image-2` | images/generations + images/edits | legacy-proxy | qualification-required | `gpt-image-2` |
+| `gpt-image-2.5-flare` | images/generations + images/edits | legacy-proxy | qualification-required | `gpt-image-2-5-flare` |
+| `gpt-image-2.5-sunburst` | images/generations + images/edits | legacy-proxy | qualification-required | `gpt-image-2-5-sunburst` |
+| `gpt-image-1-mini` | images/generations + images/edits | legacy-proxy | qualification-required | `gpt-image-1-mini` |
+| `MAI-Image-2.6` | MAI images/generations | legacy-proxy | qualification-required | `mai-image-2-6` |
+| `MAI-Image-2.6-Flash` | MAI images/generations | legacy-proxy | qualification-required | `mai-image-2-6-flash` |
+| `FLUX.2-pro` | BFL image generation | legacy-proxy | qualification-required | `flux-2-pro` |
+| `FLUX.2-flex` | BFL image generation | legacy-proxy | qualification-required | `flux-2-flex` |
+| `mistral-document-ai-2512` | Mistral OCR | legacy-proxy | qualification-required | `mistral-document-ai-2512` |
+| `mistral-ocr-4-0` | Mistral OCR | legacy-proxy | qualification-required | `mistral-ocr-4-0` |
 | `text-embedding-3-large` | embeddings | legacy-proxy | app-gap | `text-embedding-3-large`, `text-embedding-3-large-dz` |
 | `embed-v-4-0` | embeddings | legacy-proxy | app-gap | `embed-v-4-0` |
 | `gpt-realtime` | realtime / Voice Live | relay-apim-websocket | proxy-feature-request | `gpt-realtime` |
@@ -86,10 +97,10 @@ and APIM change: the shared contract admits only `/chat/completions` and
 | `gpt-realtime-2.1` | realtime / Voice Live | relay-apim-websocket | proxy-feature-request | `gpt-realtime-2-1` |
 | `gpt-realtime-2.1-mini` | realtime / Voice Live | relay-apim-websocket | proxy-feature-request | `gpt-realtime-2-1-mini` |
 | `gpt-realtime-mini` | realtime / Voice Live | relay-apim-websocket | proxy-feature-request | `gpt-realtime-mini` |
-| `gpt-audio-1.5` | chat/completions audio modality | none | held | `gpt-audio-1-5` |
-| `whisper` | audio/transcriptions | legacy-proxy | app-gap | `none (Standard SKU)` |
-| `gpt-4o-mini-tts` | audio/speech | legacy-proxy | app-gap | `gpt-4o-mini-tts` |
-| `tts-hd` | audio/speech | legacy-proxy | app-gap | `none (Standard SKU)` |
+| `gpt-audio-1.5` | chat/completions audio modality | none | no-app-caller | `gpt-audio-1-5` |
+| `whisper` | audio/transcriptions | legacy-proxy | qualification-required | `none (Standard SKU)` |
+| `gpt-4o-mini-tts` | audio/speech | legacy-proxy | qualification-required | `gpt-4o-mini-tts` |
+| `tts-hd` | audio/speech | legacy-proxy | qualification-required | `none (Standard SKU)` |
 | `o3-deep-research` | chat/completions | legacy-proxy | compatible-existing-proxy | `o3-deep-research` |
 | `MAI-Thinking-1` | MAI chat (provider path /mai/v1) | legacy-proxy | app-gap | `mai-thinking-1` |
 | `claude-opus-5` | Anthropic Messages | legacy-proxy-external-claude | app-gap | `claude-opus-5-dz` |
@@ -97,29 +108,38 @@ and APIM change: the shared contract admits only `/chat/completions` and
 | `claude-opus-5-5` | Anthropic Messages | legacy-proxy-external-claude | app-gap | `claude-opus-5-5`, `claude-opus-5-5-dz` |
 | `claude-sonnet-5-5` | Anthropic Messages | legacy-proxy-external-claude | app-gap | `claude-sonnet-5-5`, `claude-sonnet-5-5-dz` |
 | `claude-haiku-5-5` | Anthropic Messages | legacy-proxy-external-claude | app-gap | `claude-haiku-5-5`, `claude-haiku-5-5-dz` |
-| `Microsoft-Decision-1` | Decision systemone POST | legacy-proxy | app-gap | `decision-1-dz` |
+| `Microsoft-Decision-1` | Decision POST /deployments/{d}/systemone (no api-version) | legacy-proxy | qualification-required | `decision-1-dz` |
 
 Account, region, SKU, deployment name and callsites per deployment are in the
 JSON. Claude rows are external-target deployments (`infra/claude-target.bicep`).
 
 ## Coverage limits even for compatible models
 
-Shared selection applies only to the chat router's final stateless dispatch and,
-when explicitly configured, the opt-in internal surfaces below. Tool loops,
-workflow/automation runs, durable work, the fallback path and memory embeddings
-stay on the legacy factory base URL (source). Moving them is group G4 below.
+On main, shared selection applies only to the chat router's final stateless
+dispatch (source). Tool loops, workflow/automation runs, durable work, the
+post-tool fallback, summarization, the memory planner, document processing and
+all embeddings stay on the legacy factory base URL. Unmerged #716 would let
+those callers select shared for opt-in listed deployments through
+`shared_gateway_options_for`; its owner is adding a default-preserving per-scope
+reduction. Those callsites are labeled `source: #716 (unmerged); offline: #716
+tests; deployed/live: none`. Moving them is group G2/G4 below.
 
 ## Held aliases and transports
 
 - `gpt-realtime-2`: runtime-disabled (inference deprecation 2026-10-31); refused,
   never aliased.
 - Sora / video generation: retired; no route.
-- `gpt-audio-1.5`: provisioned with no application consumer.
 - Wave 2 and GPT-6.2 families: held; not in the catalog and not enabled here.
 - Realtime / Voice Live WebSocket and Speech Voice Live (including photo-avatar
   live video): stay on the FastAPI relay → APIM (FR-1).
-- Photo avatar create/preview REST: `app-gap` (needs a c2 path and APIM operation).
-- Code Interpreter Files and stateful sandbox: FR-2.
+- Photo avatar create/preview REST: `qualification-required` (needs a c2 path,
+  APIM operation and evidence).
+- Code Interpreter Files and stateful sandbox: `qualification-required`; stays on
+  its rule-1 APIM exception (open question OQ-1).
+
+`held` covers only runtime and policy holds. `gpt-audio-1.5` is provisioned with
+no application caller (`no-app-caller`); there is nothing to move until a
+consumer exists.
 
 ## Non-model services
 
@@ -134,8 +154,18 @@ claimed.
 | ID | Capability | Protocol | Why the existing proxy can't carry it | Affected |
 |---|---|---|---|---|
 | FR-1 | WebSocket upgrade and bidirectional relay | Realtime preview/GA, Voice Live, avatar video | SimpleL7Proxy has no WebSocket support | `gpt-realtime`, `gpt-realtime-1.5`, `gpt-realtime-2.1`, `gpt-realtime-2.1-mini`, `gpt-realtime-mini` (and held `gpt-realtime-2`), Speech Voice Live managed models |
-| FR-2 | Stateful Responses with backend affinity and no-replay | `previous_response_id`, background, conversation; Code Interpreter files | A retry or failover could reach a different backend, so the shared contract forbids stateful fields | Code Interpreter sandbox (non-catalog) |
-| FR-3 | Per-request backend route identity evidence | Response metadata binding proxy route → APIM backend → deployment | `x-S7P-ID` is correlation only; C4-style promotion stays refused without it | All shared-routed models (promotion evidence) |
+
+No other capability is claimed to need proxy source. Multipart and
+provider-native media are `qualification-required`: a coordinator-reported local
+frozen-worker check found multipart bodies preserved, with `; charset=utf-8`
+added when Content-Type is absent; provider tolerance is unverified.
+
+## Open questions
+
+| ID | Question | Context |
+|---|---|---|
+| OQ-1 | Stateful Responses (previous_response_id/background/conversation) and Code Interpreter files through the shared path | the shared contract forbids stateful fields because a retry or failover could reach a different backend; whether existing proxy/APIM affinity suffices is unqualified, so this is not a proxy feature request |
+| OQ-2 | Per-request backend route identity evidence | x-S7P-ID is correlation only; C4-style promotion stays refused until a reviewed evidence design proves per-request backend identity (AGENTS.md C4); the mechanism (proxy, APIM or app) is undecided |
 
 ## Gaps reported only
 
@@ -145,18 +175,7 @@ claimed.
 - Human/dev-tool identity on the shared proxy: the caller is the API managed
   identity only.
 - DocEx: a separate application, not inventoried in this repository.
-- `AI4IA_SHARED_GATEWAY_INTERNAL_SURFACES` is API-only and not yet wired through
-  Bicep/azd.
-
-## Opt-in internal surfaces
-
-`AI4IA_SHARED_GATEWAY_INTERNAL_SURFACES` (default empty) lets the stateless
-internal helpers `summarization`, `memory_planner` and `document_processing` use
-the shared gateway for deployments in the shared allowlist. Startup refuses an
-unknown surface, and refuses any surface unless non-pilot shared routing is
-configured with a non-empty deployment list. Each call is single-attempt with no
-fallback to the legacy route; a deployment outside the allowlist stays on the
-legacy route. See the [configuration reference](configuration-reference.md).
+- Anthropic `count_tokens`: no application caller; optional dev-tool gap only.
 
 ## Activation plan
 
@@ -170,17 +189,19 @@ stepped traffic. There is no bypass.
 | Group | Action | Worker/recovery impact | Stop conditions | Rollback |
 |---|---|---|---|---|
 | G0 | The four C3 `gpt-5.4-mini` routes via the c3s lane (#715) | A 0%-traffic revision still runs durable/background workers; apply the established worker/recovery safeguards | Missing Option C deployment, c2 negatives not passed, absent or stale attestation, smoke/stream failure | Traffic back to C3 `--c3-d6f03ff-82642864` (dedicated path) or C2 `--c2-019c61c-53282221` |
-| G1 | Widen the shared deployment list to the other 21 compatible models | Same as G0; one new revision | Any target deployment missing on read-only GET; APIM mapping absent; any canary failure | Same as G0 |
-| G2 | Enable internal surfaces after Bicep/azd wiring is reviewed | Memory planning and document processing run in workers; failures surface as unavailable, never a legacy retry | Startup validation refusal; elevated helper failures | Clear the setting in a new revision |
-| G3 | c2 contract and APIM extension for images, embeddings, OCR, audio, Decision, MAI, Claude and photo-avatar REST; then app routing for those operations | Embeddings feed document indexing and memory; partial failure is unavailable, never an empty success | c2 contract not published; any operation negative failing | Remove operations from the shared list in a new revision |
-| G4 | Route tool loops, workflows and the fallback through the shared selector | Highest impact: in-flight runs, approvals and unknown-outcome effects; requires the quiet-window attestation | Any active or unknown-effect run; no proven no-replay for the path | Revert to the prior revision; no replay of accepted work |
+| G1 | Widen the shared deployment list to the other 21 compatible models | Same as G0; one new revision | Any target deployment or mapping missing on read-only GET; any canary failure | Same as G0 |
+| G2 | After #716 merges, opt in its stateless background scopes (summarization, memory planner, document processing, embeddings) | Memory planning, document processing and embeddings run in workers; failures surface as unavailable, never a legacy retry | Startup validation refusal; elevated helper failures; `/embeddings` absent from the owner manifest | Remove the opt-in in a new revision |
+| G3 | Qualify images, OCR, audio, Decision and photo-avatar REST (c2 contract path, APIM operation mapping, offline then live evidence); close the MAI chat and Claude app gaps; then app routing for those operations | Embeddings feed document indexing and memory; partial failure is unavailable, never an empty success | c2 contract not published; any operation negative failing | Remove operations from the shared list in a new revision |
+| G4 | Route tool loops, workflows and the fallback through #716's selector | Highest impact: in-flight runs, approvals and unknown-outcome effects; requires the quiet-window attestation | Any active or unknown-effect run; no proven no-replay for the path | Revert to the prior revision; no replay of accepted work |
 | G5 | Realtime, Voice Live and avatars | None; they stay on the relay | n/a | n/a (FR-1) |
 
 ### c2 prerequisites
 
-- Create the Option C deployments listed above, additively, and confirm each by
-  read-only readback.
+- Confirm, per deployment, whether an existing native APIM mapping serves it.
+  Create an Option C deployment additively only where no mapping exists, as a
+  separately evidenced decision, and confirm it by read-only readback.
 - Publish APIM mappings under `/ai4ia-prod` for each deployment and, for G3, each
-  new operation.
+  qualified operation (Decision is one non-SSE JSON POST to
+  `/deployments/{d}/systemone`, no api-version, at most 64 KiB, single attempt).
 - Add the AI4IA caller to the shared caller allowlist and pass the negative
   cross-app caller and path isolation tests before any APIM caller overlap.

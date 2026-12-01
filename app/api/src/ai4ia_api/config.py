@@ -71,12 +71,6 @@ _DEFAULT_TOKEN_USD_CAPS = (
     "default_tokens_per_day", "default_cost_per_day_micro_usd",
     "default_tokens_per_month", "default_cost_per_month_micro_usd",
 )
-# Internal single-call, stateless, non-tool helpers that may opt in to shared
-# routing. Each still passes through the gateway's deployment/SKU/operation,
-# stateful-Responses and no-replay checks.
-SHARED_GATEWAY_INTERNAL_SURFACES = frozenset(
-    {"summarization", "memory_planner", "document_processing"}
-)
 
 
 def _csv_items(
@@ -158,11 +152,6 @@ class Settings(BaseSettings):
     # non-pilot shared routing. Unlisted deployments, and stateful Responses,
     # deliberately stay on the legacy proxy. Must be empty when the selector is off.
     shared_gateway_deployments: str | None = None
-    # Default-empty, comma-separated opt-in of internal single-call stateless
-    # helpers (see SHARED_GATEWAY_INTERNAL_SURFACES) that may use the same
-    # deployment opt-in list. Tool loops, streams and every other surface stay
-    # on their current paths. Must be empty when non-pilot shared routing is off.
-    shared_gateway_internal_surfaces: str | None = None
     api_identity_client_id: str | None = Field(
         default=None,
         validation_alias=AliasChoices("AZURE_CLIENT_ID"),
@@ -842,10 +831,6 @@ class Settings(BaseSettings):
         return frozenset(_csv_items(self.shared_gateway_deployments))
 
     @property
-    def shared_gateway_internal_surface_set(self) -> frozenset[str]:
-        return frozenset(_csv_items(self.shared_gateway_internal_surfaces))
-
-    @property
     def model_gateway_allowed_host_set(self) -> set[str]:
         return set(
             _csv_items(
@@ -1082,17 +1067,6 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "AI4IA_SHARED_GATEWAY_DEPLOYMENTS requires AI4IA_SHARED_GATEWAY_ENABLED=true "
                 "outside the isolated chat pilot."
-            )
-        surfaces = self.shared_gateway_internal_surface_set
-        unknown_surfaces = sorted(surfaces - SHARED_GATEWAY_INTERNAL_SURFACES)
-        if unknown_surfaces:
-            raise RuntimeError(
-                f"Unknown AI4IA_SHARED_GATEWAY_INTERNAL_SURFACES entry {unknown_surfaces[0]!r}."
-            )
-        if surfaces and (not opted_in or self.chat_pilot_isolation_enabled):
-            raise RuntimeError(
-                "AI4IA_SHARED_GATEWAY_INTERNAL_SURFACES requires non-pilot shared routing "
-                "with an AI4IA_SHARED_GATEWAY_DEPLOYMENTS opt-in list."
             )
         if not self.shared_gateway_enabled and not any(requested.values()):
             return

@@ -36,10 +36,30 @@ C3_REVISION = "--c3-d6f03ff-82642864"
 STATUSES = (
     "compatible-existing-proxy",
     "app-gap",
+    "qualification-required",
     "proxy-feature-request",
     "held",
+    "no-app-caller",
     "out-of-scope-non-model",
 )
+STATUS_MEANINGS = {
+    "compatible-existing-proxy": "stateless chat/Responses the shared contract and existing proxy already carry",
+    "app-gap": "AI4IA source change needed to select shared (fixable offline in AI4IA)",
+    "qualification-required": "existing proxy carries the HTTP operation; needs a c2 contract/APIM "
+                              "operation mapping plus offline and live evidence; not a proxy-source claim",
+    "proxy-feature-request": "needs new SimpleL7Proxy source",
+    "held": "runtime or policy hold (retired or held alias)",
+    "no-app-caller": "provisioned, but no application consumer exists to move",
+    "out-of-scope-non-model": "non-model control/data plane",
+}
+PR716_HEAD = "3f69adcdc2d320faafcb05e78b2287cf39bec1f7"
+PR716 = f"source: #716 (unmerged, head {PR716_HEAD[:8]}); offline: #716 tests; deployed/live: none"
+# Callsites #716 would make opt-in shared-eligible through shared_gateway_options_for
+# (per-scope opt-ins once its owner adds the default-preserving scope reduction).
+PR716_SITES = {
+    "chat-fallback", "agent-loop", "agent-stream", "summarization", "memory-planner",
+    "document-processing", "embedder",
+}
 EVIDENCE_LABELS = ("source", "offline", "deployed", "live")
 
 ROUTES = {
@@ -90,7 +110,7 @@ CALLSITES: dict[str, tuple[str, str, str]] = {
     ),
     "summarization": (
         "agents/summarization.py", "result = await gateway.complete(",
-        "Conversation summarization helper (internal surface: summarization)",
+        "Conversation summarization helper",
     ),
     "summarize-command": (
         "agents/command_service.py", "result = await summarizer.summarize_now(",
@@ -98,11 +118,11 @@ CALLSITES: dict[str, tuple[str, str, str]] = {
     ),
     "memory-planner": (
         "memory/planner.py", "result = await self._gateway.complete(",
-        "Automatic memory planner (internal surface: memory_planner)",
+        "Automatic memory planner",
     ),
     "document-processing": (
         "docprocessing/service.py", "result = await self._gateway.complete(",
-        "Document processing completion (internal surface: document_processing)",
+        "Document processing completion",
     ),
     "embedder": (
         "memory/embedder.py", "return await self._gateway.embed(",
@@ -172,9 +192,20 @@ CHAT_SITES = [
 ]
 
 TOOL_LOOP_NOTE = (
-    "source: agent/tool loops, durable workflows and the plain-continuation fallback "
-    "always use the legacy proxy; only the chat router final dispatch (and, with this "
-    "change, opt-in internal surfaces) may select shared"
+    "on main, agent/tool loops, durable workflows, the plain-continuation fallback, "
+    "summarization, the memory planner and document processing always use the legacy "
+    "proxy; only the chat router final dispatch may select shared"
+)
+PR716_NOTE = (
+    "#716 would let tool loops, the post-tool fallback, summarization, the memory planner "
+    "and document processing select shared for opt-in listed deployments via "
+    "shared_gateway_options_for; its owner is adding a default-preserving per-scope "
+    "reduction. " + PR716
+)
+OPTION_C_BLOCKER = (
+    "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new "
+    "Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately "
+    "evidenced decision)"
 )
 
 # Classification by (category, api). Values: operation, protocol, sites, current route,
@@ -196,9 +227,11 @@ CHAT_COMPAT = _rule(
     evidence=[
         ("source", "api=chat is shared-eligible in the chat router and the shared contract path allowlist"),
         ("source", TOOL_LOOP_NOTE),
-        ("offline", "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"),
+        ("offline", "chat-router shared routing covered by test_shared_gateway_staging"),
+        ("source", PR716_NOTE),
     ],
-    blocker="c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap",
+    blocker=OPTION_C_BLOCKER + "; per-route widening review; tool loops/background helpers "
+            "stay legacy on main (see #716)",
 )
 RESPONSES_COMPAT = dict(
     CHAT_COMPAT,
@@ -206,7 +239,8 @@ RESPONSES_COMPAT = dict(
     evidence=[
         ("source", "api=responses is shared-eligible only with store=false and no stateful fields"),
         ("source", TOOL_LOOP_NOTE),
-        ("offline", "shared routing covered by test_shared_gateway_staging"),
+        ("offline", "chat-router shared routing covered by test_shared_gateway_staging"),
+        ("source", PR716_NOTE),
     ],
 )
 
@@ -231,6 +265,34 @@ def _gap(operation: str, protocol: str, sites: list[str], why: str, *, current: 
     )
 
 
+def _qualify(operation: str, protocol: str, sites: list[str], why: str, extra: str = "") -> Rule:
+    evidence = [
+        ("source", why),
+        ("source", "the existing proxy already carries this HTTP operation on the legacy path; "
+                   "the shared contract allows only /chat/completions and /responses "
+                   "(shared_gateway_contract.py _PATHS)"),
+    ]
+    if extra:
+        evidence.append(("offline", extra))
+    return _rule(
+        operation=operation,
+        protocol=protocol,
+        sites=sites,
+        current="legacy-proxy",
+        candidate=SHARED,
+        status="qualification-required",
+        evidence=evidence,
+        blocker="qualification: c2 contract path + APIM operation mapping plus offline and live "
+                "evidence, then an AI4IA adapter change; no proxy-source claim",
+    )
+
+
+MULTIPART_NOTE = (
+    "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the "
+    "worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified "
+    "(not live qualification)"
+)
+
 RULES: dict[tuple[str, str], Rule] = {
     ("chat", "chat"): CHAT_COMPAT,
     ("chat", "responses"): RESPONSES_COMPAT,
@@ -242,7 +304,7 @@ RULES: dict[tuple[str, str], Rule] = {
     ("research", "chat"): dict(
         CHAT_COMPAT,
         blocker="long-running research latency through the shared proxy is unverified; "
-                "single westus deployment; c2 Option C deployment + APIM mapping",
+                "single westus deployment; " + OPTION_C_BLOCKER,
     ),
     ("reasoning", "mai"): _gap(
         "MAI chat (provider path /mai/v1)", "HTTPS JSON + SSE", CHAT_SITES,
@@ -262,37 +324,49 @@ RULES: dict[tuple[str, str], Rule] = {
         blocker="needs c2 contract/APIM Messages route to the external target and a reviewed "
                 "cross-tenant auth design; no FDPO change is authorized here",
     ),
-    ("image", "chat"): _gap(
+    ("image", "chat"): _qualify(
         "images/generations + images/edits", "HTTPS JSON; multipart edits",
         ["image-generate", "image-edit"], "image operations are legacy-only gateway methods",
+        MULTIPART_NOTE,
     ),
-    ("image", "mai"): _gap(
+    ("image", "mai"): _qualify(
         "MAI images/generations", "HTTPS JSON", ["image-generate"],
         "MAI image provider route is legacy-only",
     ),
-    ("image", "bfl"): _gap(
+    ("image", "bfl"): _qualify(
         "BFL image generation", "HTTPS JSON", ["image-generate"],
         "BFL provider route is legacy-only",
     ),
-    ("document-ocr", "mistral_ocr"): _gap(
+    ("document-ocr", "mistral_ocr"): _qualify(
         "Mistral OCR", "HTTPS JSON", ["ocr"], "analyze_document is a legacy-only gateway method",
     ),
-    ("embedding", "chat"): _gap(
-        "embeddings", "HTTPS JSON",
-        ["embedder", "memory-embedder", "library-embedder", "library-embed-call"],
-        "embed is a legacy-only gateway method (memory and library background ingestion)",
+    ("embedding", "chat"): dict(
+        _gap(
+            "embeddings", "HTTPS JSON",
+            ["embedder", "memory-embedder", "library-embedder", "library-embed-call"],
+            "embed is a legacy-only gateway method on main (memory and library background ingestion)",
+        ),
+        evidence=[
+            ("source", "embed is a legacy-only gateway method on main (memory and library "
+                       "background ingestion)"),
+            ("source", "#716 routes embeddings shared only for opt-in listed deployments and only "
+                       "when the owner manifest lists /embeddings; otherwise legacy. " + PR716),
+        ],
     ),
-    ("transcription", "chat"): _gap(
+    ("transcription", "chat"): _qualify(
         "audio/transcriptions", "HTTPS multipart", ["stt"],
-        "transcribe is a legacy-only gateway method",
+        "transcribe is a legacy-only gateway method", MULTIPART_NOTE,
     ),
-    ("tts", "chat"): _gap(
+    ("tts", "chat"): _qualify(
         "audio/speech", "HTTPS JSON -> binary audio", ["tts"],
         "synthesize_speech is a legacy-only gateway method",
     ),
-    ("decision", "decision"): _gap(
-        "Decision systemone POST", "HTTPS JSON (single attempt)", ["decision"],
-        "decide is a legacy-only gateway method with a fixed one-attempt contract",
+    ("decision", "decision"): _qualify(
+        "Decision POST /deployments/{d}/systemone (no api-version)",
+        "HTTPS JSON, one non-SSE POST <=64 KiB, single attempt", ["decision"],
+        "decide is a legacy-only gateway method; one backend attempt, no proxy requeue; needs a "
+        "c2 contract/APIM operation mapping for systemone",
+        "coordinator-reported local frozen-worker transport check passed; not live qualification",
     ),
     ("realtime", "chat"): _rule(
         operation="realtime / Voice Live",
@@ -312,7 +386,7 @@ RULES: dict[tuple[str, str], Rule] = {
         sites=[],
         current="none",
         candidate="none until a consumer exists",
-        status="held",
+        status="no-app-caller",
         evidence=[
             ("source", "category audio is outside CONVERSATIONAL_CATEGORIES and excluded from "
                        "the REST voice endpoints (routers/voice.py); no application callsite"),
@@ -340,11 +414,6 @@ HELD_ALIASES = [
         "evidence": "source",
     },
     {
-        "alias": "gpt-audio-1.5",
-        "reason": "provisioned with no application consumer",
-        "evidence": "source",
-    },
-    {
         "alias": "wave 2 / GPT-6.2 families",
         "reason": "held model families; not in the catalog and not enabled by this inventory",
         "evidence": "source",
@@ -369,15 +438,16 @@ TRANSPORTS = [
     {
         "transport": "Photo avatar create/preview REST",
         "route": "legacy-proxy",
-        "status": "app-gap",
-        "note": "proxy -> exact photo-avatar APIM API; needs a c2 contract path and APIM operation",
+        "status": "qualification-required",
+        "note": "proxy -> exact photo-avatar APIM API; needs a c2 contract path, APIM operation and evidence",
         "sites": ["photo-avatar"],
     },
     {
         "transport": "Code Interpreter Files + stateful sandbox",
         "route": "apim-code-interpreter",
-        "status": "proxy-feature-request",
-        "note": "FR-2; stateful Responses are forbidden by the shared contract (no-replay)",
+        "status": "qualification-required",
+        "note": "AGENTS.md rule 1 APIM exception; stateful Files/sandbox calls are outside the "
+                "stateless shared contract; open question OQ-1",
         "sites": ["code-interpreter"],
     },
 ]
@@ -404,21 +474,23 @@ FEATURE_REQUESTS = [
         "why": "SimpleL7Proxy has no WebSocket support; AGENTS.md rule 1 keeps these on the FastAPI relay -> APIM",
         "models": [],  # filled from catalog realtime rows
     },
+]
+
+OPEN_QUESTIONS = [
     {
-        "id": "FR-2",
-        "capability": "Stateful Responses with backend affinity and no-replay",
-        "protocol": "Responses with previous_response_id/background/conversation; Code Interpreter files",
-        "why": "the shared contract forbids stateful fields because a retry or failover could reach a "
-               "different backend; carrying them needs response-id affinity in the proxy",
-        "models": ["Code Interpreter sandbox (non-catalog)"],
+        "id": "OQ-1",
+        "question": "Stateful Responses (previous_response_id/background/conversation) and Code "
+                    "Interpreter files through the shared path",
+        "context": "the shared contract forbids stateful fields because a retry or failover could "
+                   "reach a different backend; whether existing proxy/APIM affinity suffices is "
+                   "unqualified, so this is not a proxy feature request",
     },
     {
-        "id": "FR-3",
-        "capability": "Per-request backend route identity evidence",
-        "protocol": "Response metadata binding proxy route -> APIM backend -> deployment",
-        "why": "x-S7P-ID is correlation only; C4-style promotion stays refused until per-request "
-               "backend identity can be proven (AGENTS.md C4)",
-        "models": ["all shared-routed models (promotion evidence, not transport)"],
+        "id": "OQ-2",
+        "question": "Per-request backend route identity evidence",
+        "context": "x-S7P-ID is correlation only; C4-style promotion stays refused until a reviewed "
+                   "evidence design proves per-request backend identity (AGENTS.md C4); the "
+                   "mechanism (proxy, APIM or app) is undecided",
     },
 ]
 
@@ -427,7 +499,7 @@ GAPS_REPORTED_ONLY = [
     "Companion UI: retained unhosted source snapshot; no hosted route",
     "Human/dev-tool identity on the shared proxy: callerClientId is the API managed identity only",
     "DocEx coverage: separate application, not inventoried in this repository",
-    "Internal surfaces setting is API-only and not wired through Bicep/azd",
+    "Anthropic count_tokens: no application caller; optional dev-tool gap only",
 ]
 
 
@@ -453,7 +525,10 @@ def _site(site_id: str) -> dict[str, Any]:
     hits = [i + 1 for i, line in enumerate(lines) if anchor in line]
     if not hits:
         raise SystemExit(f"callsite anchor not found: {site_id} in {rel}")
-    return {"id": site_id, "path": API + rel, "line": hits[0], "anchor": anchor, "description": description}
+    site = {"id": site_id, "path": API + rel, "line": hits[0], "anchor": anchor, "description": description}
+    if site_id in PR716_SITES:
+        site["pendingChange"] = PR716
+    return site
 
 
 def build() -> dict[str, Any]:
@@ -513,7 +588,7 @@ def build() -> dict[str, Any]:
             "protocol": rule["protocol"],
             "callsites": list(rule["sites"]),
             "currentRoute": current,
-            "candidateRoute": rule["candidate"] if status != "held" else "none (held)",
+            "candidateRoute": "none (held)" if status == "held" else rule["candidate"],
             "status": status,
             "evidence": evidence,
             "blocker": blocker,
@@ -541,6 +616,7 @@ def build() -> dict[str, Any]:
         },
         "evidenceLabels": list(EVIDENCE_LABELS),
         "statuses": list(STATUSES),
+        "statusMeanings": STATUS_MEANINGS,
         "routes": ROUTES,
         "candidateSharedRoute": SHARED,
         "counts": counts,
@@ -549,6 +625,7 @@ def build() -> dict[str, Any]:
         "transports": TRANSPORTS,
         "nonModelServices": NON_MODEL_SERVICES,
         "featureRequests": feature_requests,
+        "openQuestions": OPEN_QUESTIONS,
         "gapsReportedOnly": GAPS_REPORTED_ONLY,
         "callsites": [_site(site_id) for site_id in CALLSITES if site_id in used_sites],
     }

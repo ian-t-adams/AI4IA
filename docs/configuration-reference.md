@@ -430,19 +430,6 @@ images, audio and realtime stay on the existing proxy by configuration; a
 gateway failure never falls back to it. Setting the list while the selector is
 OFF fails validation. Empty (the default) emits no variable.
 
-`AI4IA_SHARED_GATEWAY_INTERNAL_SURFACES` is an API setting only; it is
-deliberately not wired through Bicep, azd or `deploy.yml`, so a deployment
-cannot set it. It is a comma-separated subset of `summarization`,
-`memory_planner` and `document_processing`, default empty. A listed surface's
-single stateless chat/Responses completion may select the shared gateway only
-when its deployment is also in `AI4IA_SHARED_GATEWAY_DEPLOYMENTS` and resolves
-to exactly one catalog SKU; the call then takes the same `_shared_request`
-checks, no-replay and no-fallback behavior as ordinary chat. An unknown entry,
-or any entry without non-pilot shared routing and a deployment list, refuses
-startup. Tool loops, automatic memory embeddings, images, OCR, audio, Decision,
-Claude and realtime are not surfaces and stay on their current paths. See
-[the shared-proxy coverage inventory](shared-proxy-coverage.md).
-
 Expansion is explicit, never inferred from static catalog text: the operator
 supplies the versioned resolved manifest and the exact opt-in deployment list.
 Preprovision/startup first reject unresolved opt-ins; startup then requires each

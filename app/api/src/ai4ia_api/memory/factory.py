@@ -65,7 +65,6 @@ def build_memory_service(
                 gateway,
                 extraction.deploymentName,
                 api=extraction_entry.api if extraction_entry is not None else "chat",
-                sku=getattr(extraction, "sku", None),
             ),
             embedding_model=deployment.deploymentName,
             top_k=settings.memory_top_k,

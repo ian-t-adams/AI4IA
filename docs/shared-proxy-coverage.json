@@ -23,10 +23,21 @@
   "statuses": [
     "compatible-existing-proxy",
     "app-gap",
+    "qualification-required",
     "proxy-feature-request",
     "held",
+    "no-app-caller",
     "out-of-scope-non-model"
   ],
+  "statusMeanings": {
+    "compatible-existing-proxy": "stateless chat/Responses the shared contract and existing proxy already carry",
+    "app-gap": "AI4IA source change needed to select shared (fixable offline in AI4IA)",
+    "qualification-required": "existing proxy carries the HTTP operation; needs a c2 contract/APIM operation mapping plus offline and live evidence; not a proxy-source claim",
+    "proxy-feature-request": "needs new SimpleL7Proxy source",
+    "held": "runtime or policy hold (retired or held alias)",
+    "no-app-caller": "provisioned, but no application consumer exists to move",
+    "out-of-scope-non-model": "non-model control/data plane"
+  },
   "routes": {
     "legacy-proxy": "Factory base URL (model_gateway_url): legacy SimpleL7Proxy ca-proxy-slurmfactory -> AI4IA APIM -> Foundry",
     "dedicated-c3-proxy": "C3 shared-gateway selector: dedicated ca-ai4ia-prod-s7p /ai4ia-prod/v1 -> APIM /ai4ia-prod -> Foundry",
@@ -40,9 +51,11 @@
   "candidateSharedRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
   "counts": {
     "compatible-existing-proxy": 22,
-    "app-gap": 23,
+    "app-gap": 8,
+    "qualification-required": 15,
     "proxy-feature-request": 5,
-    "held": 2,
+    "held": 1,
+    "no-app-caller": 1,
     "out-of-scope-non-model": 8
   },
   "models": [
@@ -107,14 +120,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-6.1-sol",
@@ -186,14 +203,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-6-sol",
@@ -265,14 +286,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-6-luna",
@@ -344,14 +369,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.6-sol",
@@ -423,14 +452,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.6-terra",
@@ -502,14 +535,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.6-luna",
@@ -581,14 +618,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.5",
@@ -660,14 +701,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.4",
@@ -739,14 +784,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.2",
@@ -809,14 +858,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "grok-4.7",
@@ -870,14 +923,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "grok-4-1-fast-reasoning",
@@ -940,14 +997,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.4-pro",
@@ -1001,14 +1062,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.3-codex",
@@ -1071,14 +1136,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "Mistral-Large-3",
@@ -1150,14 +1219,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.4-mini",
@@ -1229,18 +1302,22 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         },
         {
           "label": "deployed",
           "note": "C3 revision --c3-d6f03ff-82642864 routes the four gpt-5.4-mini chat routes to the dedicated proxy (coordinator read-only readiness note, 2026-11-30)"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5.4-nano",
@@ -1303,14 +1380,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-5-mini",
@@ -1382,14 +1463,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "model-router",
@@ -1461,14 +1546,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "DeepSeek-V3.2",
@@ -1522,14 +1611,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "DeepSeek-V4-Flash",
@@ -1574,14 +1667,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
     },
     {
       "id": "gpt-image-1.5",
@@ -1637,7 +1734,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1645,10 +1742,14 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "offline",
+          "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "gpt-image-2",
@@ -1686,7 +1787,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1694,10 +1795,14 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "offline",
+          "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "gpt-image-2.5-flare",
@@ -1726,7 +1831,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1734,10 +1839,14 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "offline",
+          "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "gpt-image-2.5-sunburst",
@@ -1766,7 +1875,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1774,10 +1883,14 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "offline",
+          "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "gpt-image-1-mini",
@@ -1815,7 +1928,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1823,10 +1936,14 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "offline",
+          "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "MAI-Image-2.6",
@@ -1854,7 +1971,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1862,10 +1979,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "MAI-Image-2.6-Flash",
@@ -1893,7 +2010,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1901,10 +2018,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "FLUX.2-pro",
@@ -1941,7 +2058,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1949,10 +2066,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "FLUX.2-flex",
@@ -1989,7 +2106,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -1997,10 +2114,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "mistral-document-ai-2512",
@@ -2037,7 +2154,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -2045,10 +2162,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "mistral-ocr-4-0",
@@ -2085,7 +2202,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -2093,10 +2210,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "text-embedding-3-large",
@@ -2158,11 +2275,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "embed is a legacy-only gateway method (memory and library background ingestion)"
+          "note": "embed is a legacy-only gateway method on main (memory and library background ingestion)"
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "#716 routes embeddings shared only for opt-in listed deployments and only when the owner manifest lists /embeddings; otherwise legacy. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
@@ -2209,11 +2326,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "embed is a legacy-only gateway method (memory and library background ingestion)"
+          "note": "embed is a legacy-only gateway method on main (memory and library background ingestion)"
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "#716 routes embeddings shared only for opt-in listed deployments and only when the owner manifest lists /embeddings; otherwise legacy. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
       "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
@@ -2494,8 +2611,8 @@
       "protocol": "HTTPS JSON",
       "callsites": [],
       "currentRoute": "none",
-      "candidateRoute": "none (held)",
-      "status": "held",
+      "candidateRoute": "none until a consumer exists",
+      "status": "no-app-caller",
       "evidence": [
         {
           "label": "source",
@@ -2539,7 +2656,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -2547,10 +2664,14 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "offline",
+          "note": "coordinator-reported local frozen-worker check: multipart bodies are preserved, but the worker adds '; charset=utf-8' when Content-Type is absent; provider tolerance is unverified (not live qualification)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "gpt-4o-mini-tts",
@@ -2578,7 +2699,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -2586,10 +2707,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "tts-hd",
@@ -2617,7 +2738,7 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
@@ -2625,10 +2746,10 @@
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     },
     {
       "id": "o3-deep-research",
@@ -2673,14 +2794,18 @@
         },
         {
           "label": "source",
-          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
         },
         {
           "label": "offline",
-          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+          "note": "chat-router shared routing covered by test_shared_gateway_staging"
+        },
+        {
+          "label": "source",
+          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for opt-in listed deployments via shared_gateway_options_for; its owner is adding a default-preserving per-scope reduction. source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
         }
       ],
-      "blocker": "long-running research latency through the shared proxy is unverified; single westus deployment; c2 Option C deployment + APIM mapping"
+      "blocker": "long-running research latency through the shared proxy is unverified; single westus deployment; c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision)"
     },
     {
       "id": "MAI-Thinking-1",
@@ -3039,25 +3164,29 @@
           "optionCName": "decision-1-dz"
         }
       ],
-      "operation": "Decision systemone POST",
-      "protocol": "HTTPS JSON (single attempt)",
+      "operation": "Decision POST /deployments/{d}/systemone (no api-version)",
+      "protocol": "HTTPS JSON, one non-SSE POST <=64 KiB, single attempt",
       "callsites": [
         "decision"
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
-          "note": "decide is a legacy-only gateway method with a fixed one-attempt contract"
+          "note": "decide is a legacy-only gateway method; one backend attempt, no proxy requeue; needs a c2 contract/APIM operation mapping for systemone"
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+        },
+        {
+          "label": "offline",
+          "note": "coordinator-reported local frozen-worker transport check passed; not live qualification"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim"
     }
   ],
   "heldAliases": [
@@ -3069,11 +3198,6 @@
     {
       "alias": "sora (video generation)",
       "reason": "video generation and clip playback are retired; stored video attachments render inert and no route exists (AGENTS.md runtime media gates)",
-      "evidence": "source"
-    },
-    {
-      "alias": "gpt-audio-1.5",
-      "reason": "provisioned with no application consumer",
       "evidence": "source"
     },
     {
@@ -3104,8 +3228,8 @@
     {
       "transport": "Photo avatar create/preview REST",
       "route": "legacy-proxy",
-      "status": "app-gap",
-      "note": "proxy -> exact photo-avatar APIM API; needs a c2 contract path and APIM operation",
+      "status": "qualification-required",
+      "note": "proxy -> exact photo-avatar APIM API; needs a c2 contract path, APIM operation and evidence",
       "sites": [
         "photo-avatar"
       ]
@@ -3113,8 +3237,8 @@
     {
       "transport": "Code Interpreter Files + stateful sandbox",
       "route": "apim-code-interpreter",
-      "status": "proxy-feature-request",
-      "note": "FR-2; stateful Responses are forbidden by the shared contract (no-replay)",
+      "status": "qualification-required",
+      "note": "AGENTS.md rule 1 APIM exception; stateful Files/sandbox calls are outside the stateless shared contract; open question OQ-1",
       "sites": [
         "code-interpreter"
       ]
@@ -3189,24 +3313,18 @@
         "gpt-realtime-mini",
         "Speech Voice Live managed models"
       ]
+    }
+  ],
+  "openQuestions": [
+    {
+      "id": "OQ-1",
+      "question": "Stateful Responses (previous_response_id/background/conversation) and Code Interpreter files through the shared path",
+      "context": "the shared contract forbids stateful fields because a retry or failover could reach a different backend; whether existing proxy/APIM affinity suffices is unqualified, so this is not a proxy feature request"
     },
     {
-      "id": "FR-2",
-      "capability": "Stateful Responses with backend affinity and no-replay",
-      "protocol": "Responses with previous_response_id/background/conversation; Code Interpreter files",
-      "why": "the shared contract forbids stateful fields because a retry or failover could reach a different backend; carrying them needs response-id affinity in the proxy",
-      "models": [
-        "Code Interpreter sandbox (non-catalog)"
-      ]
-    },
-    {
-      "id": "FR-3",
-      "capability": "Per-request backend route identity evidence",
-      "protocol": "Response metadata binding proxy route -> APIM backend -> deployment",
-      "why": "x-S7P-ID is correlation only; C4-style promotion stays refused until per-request backend identity can be proven (AGENTS.md C4)",
-      "models": [
-        "all shared-routed models (promotion evidence, not transport)"
-      ]
+      "id": "OQ-2",
+      "question": "Per-request backend route identity evidence",
+      "context": "x-S7P-ID is correlation only; C4-style promotion stays refused until a reviewed evidence design proves per-request backend identity (AGENTS.md C4); the mechanism (proxy, APIM or app) is undecided"
     }
   ],
   "gapsReportedOnly": [
@@ -3214,7 +3332,7 @@
     "Companion UI: retained unhosted source snapshot; no hosted route",
     "Human/dev-tool identity on the shared proxy: callerClientId is the API managed identity only",
     "DocEx coverage: separate application, not inventoried in this repository",
-    "Internal surfaces setting is API-only and not wired through Bicep/azd"
+    "Anthropic count_tokens: no application caller; optional dev-tool gap only"
   ],
   "callsites": [
     {
@@ -3236,21 +3354,24 @@
       "path": "app/api/src/ai4ia_api/routers/chat.py",
       "line": 2823,
       "anchor": "res = await fallback_evidence.observe(gateway.complete(",
-      "description": "Plain-continuation fallback (legacy only)"
+      "description": "Plain-continuation fallback (legacy only)",
+      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "agent-loop",
       "path": "app/api/src/ai4ia_api/agents/runtime.py",
       "line": 772,
       "anchor": "result = await evidence.observe(gateway.complete(**complete_kwargs))",
-      "description": "Agent/tool loop non-streaming call (also durable workflows)"
+      "description": "Agent/tool loop non-streaming call (also durable workflows)",
+      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "agent-stream",
       "path": "app/api/src/ai4ia_api/agents/streaming.py",
       "line": 243,
       "anchor": "async for chunk in gateway.stream(**stream_kwargs):",
-      "description": "Agent/tool loop streaming call"
+      "description": "Agent/tool loop streaming call",
+      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "workflow-runner",
@@ -3262,9 +3383,10 @@
     {
       "id": "summarization",
       "path": "app/api/src/ai4ia_api/agents/summarization.py",
-      "line": 183,
+      "line": 181,
       "anchor": "result = await gateway.complete(",
-      "description": "Conversation summarization helper (internal surface: summarization)"
+      "description": "Conversation summarization helper",
+      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "summarize-command",
@@ -3276,23 +3398,26 @@
     {
       "id": "memory-planner",
       "path": "app/api/src/ai4ia_api/memory/planner.py",
-      "line": 117,
+      "line": 115,
       "anchor": "result = await self._gateway.complete(",
-      "description": "Automatic memory planner (internal surface: memory_planner)"
+      "description": "Automatic memory planner",
+      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "document-processing",
       "path": "app/api/src/ai4ia_api/docprocessing/service.py",
-      "line": 195,
+      "line": 191,
       "anchor": "result = await self._gateway.complete(",
-      "description": "Document processing completion (internal surface: document_processing)"
+      "description": "Document processing completion",
+      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "embedder",
       "path": "app/api/src/ai4ia_api/memory/embedder.py",
       "line": 22,
       "anchor": "return await self._gateway.embed(",
-      "description": "GatewayEmbedder (memory and library)"
+      "description": "GatewayEmbedder (memory and library)",
+      "pendingChange": "source: #716 (unmerged, head 3f69adcd); offline: #716 tests; deployed/live: none"
     },
     {
       "id": "memory-embedder",

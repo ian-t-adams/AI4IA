@@ -31,11 +31,7 @@ from dataclasses import dataclass
 
 from ..catalog import DeploymentOption
 from ..config import Settings
-from ..gateway.client import (
-    ModelGatewayClient,
-    ModelGatewayError,
-    internal_shared_gateway_options,
-)
+from ..gateway.client import ModelGatewayClient, ModelGatewayError
 from ..library.retrieval import DocumentRetrievalService
 from ..usage.models import TokenUsage
 
@@ -197,10 +193,6 @@ class DocumentProcessingService:
                 messages=messages,
                 correlation_id=correlation_id,
                 api=api,
-                **internal_shared_gateway_options(
-                    self._gateway, "document_processing",
-                    deployment.deploymentName, deployment.sku,
-                ),
             )
         except ModelGatewayError as exc:
             raise self._sanitize(exc, model_id, correlation_id) from exc

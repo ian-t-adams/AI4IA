@@ -177,8 +177,6 @@ class SummarizationService:
         """Call the model to (re)generate the running summary. Raises on gateway
         error; callers decide how to degrade. ``require_text`` refuses an empty
         reply instead of returning the prior summary."""
-        from ..gateway.client import internal_shared_gateway_options
-
         messages = self._build_messages(to_fold, prior_summary)
         result = await gateway.complete(
             deployment=deployment,
@@ -186,7 +184,6 @@ class SummarizationService:
             params=self._params(),
             correlation_id=correlation_id,
             api=api,
-            **internal_shared_gateway_options(gateway, "summarization", deployment),
         )
         if result.get("_responses_status") == "incomplete":
             raise RuntimeError("summarization returned an incomplete response")
