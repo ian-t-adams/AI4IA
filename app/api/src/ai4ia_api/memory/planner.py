@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..gateway.client import ModelGatewayClient
+from ..gateway.client import ModelGatewayClient, internal_shared_gateway_options
 from .models import MemoryRecord
 
 _MAX_INPUT_CHARS = 4_000
@@ -86,10 +86,12 @@ class MemoryPlanner:
         deployment: str,
         *,
         api: str = "chat",
+        sku: str | None = None,
     ) -> None:
         self._gateway = gateway
         self._deployment = deployment
         self._api = api
+        self._sku = sku
 
     async def plan(
         self,
@@ -131,6 +133,9 @@ class MemoryPlanner:
                 },
             },
             api=self._api,
+            **internal_shared_gateway_options(
+                self._gateway, "memory_planner", self._deployment, self._sku,
+            ),
         )
         if result.get("_responses_status") == "incomplete":
             raise MemoryPlanError("memory planner returned an incomplete response")

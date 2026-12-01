@@ -1,0 +1,3403 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "scripts/gen-shared-proxy-coverage.py",
+  "sources": {
+    "main": {
+      "commit": "5bb9a313adf1011a30d714e81de8addef1d76e07",
+      "catalog": "app/api/src/ai4ia_api/data/model_catalog.json"
+    },
+    "c3": {
+      "revision": "--c3-d6f03ff-82642864",
+      "commit": "d6f03ff265deed38af6fe48b8b1b13422737f3c4",
+      "catalogIdenticalToMain": true,
+      "note": "source: C3's catalog at its commit has the same models and deployment names as main"
+    },
+    "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative"
+  },
+  "evidenceLabels": [
+    "source",
+    "offline",
+    "deployed",
+    "live"
+  ],
+  "statuses": [
+    "compatible-existing-proxy",
+    "app-gap",
+    "proxy-feature-request",
+    "held",
+    "out-of-scope-non-model"
+  ],
+  "routes": {
+    "legacy-proxy": "Factory base URL (model_gateway_url): legacy SimpleL7Proxy ca-proxy-slurmfactory -> AI4IA APIM -> Foundry",
+    "dedicated-c3-proxy": "C3 shared-gateway selector: dedicated ca-ai4ia-prod-s7p /ai4ia-prod/v1 -> APIM /ai4ia-prod -> Foundry",
+    "relay-apim-websocket": "FastAPI WebSocket relay -> AI4IA APIM -> Foundry/Speech",
+    "apim-code-interpreter": "FastAPI -> Code Interpreter APIM API -> Foundry",
+    "legacy-proxy-external-claude": "legacy SimpleL7Proxy -> AI4IA APIM -> external Claude target (FDPO tenant)",
+    "direct-control-plane": "Direct non-model control/data plane (no proxy)",
+    "remote-mcp": "Configured remote MCP endpoint (downstream egress unknown)",
+    "none": "No application callsite"
+  },
+  "candidateSharedRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+  "counts": {
+    "compatible-existing-proxy": 22,
+    "app-gap": 23,
+    "proxy-feature-request": 5,
+    "held": 2,
+    "out-of-scope-non-model": 8
+  },
+  "models": [
+    {
+      "id": "gpt-6-astra",
+      "displayName": "GPT-6 Astra",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-6-astra-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-03",
+          "optionCName": "gpt-6-astra"
+        },
+        {
+          "deploymentName": "gpt-6-astra-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-09-03",
+          "optionCName": "gpt-6-astra-dz"
+        },
+        {
+          "deploymentName": "gpt-6-astra-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-03",
+          "optionCName": "gpt-6-astra"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "displayName": "GPT-6.1 Sol",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-6.1-sol-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-29",
+          "optionCName": "gpt-6-1-sol"
+        },
+        {
+          "deploymentName": "gpt-6.1-sol-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-09-29",
+          "optionCName": "gpt-6-1-sol-dz"
+        },
+        {
+          "deploymentName": "gpt-6.1-sol-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-29",
+          "optionCName": "gpt-6-1-sol"
+        },
+        {
+          "deploymentName": "gpt-6.1-sol-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-09-29",
+          "optionCName": "gpt-6-1-sol-dz"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-6-sol",
+      "displayName": "GPT-6 Sol",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-6-sol-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-sol"
+        },
+        {
+          "deploymentName": "gpt-6-sol-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-sol-dz"
+        },
+        {
+          "deploymentName": "gpt-6-sol-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-sol"
+        },
+        {
+          "deploymentName": "gpt-6-sol-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-sol-dz"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-6-luna",
+      "displayName": "GPT-6 Luna",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-6-luna-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-luna"
+        },
+        {
+          "deploymentName": "gpt-6-luna-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-luna-dz"
+        },
+        {
+          "deploymentName": "gpt-6-luna-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-luna"
+        },
+        {
+          "deploymentName": "gpt-6-luna-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-09-22",
+          "optionCName": "gpt-6-luna-dz"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "displayName": "gpt-5.6-sol",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.6-sol-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-sol"
+        },
+        {
+          "deploymentName": "gpt-5.6-sol-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-sol-dz"
+        },
+        {
+          "deploymentName": "gpt-5.6-sol-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-sol"
+        },
+        {
+          "deploymentName": "gpt-5.6-sol-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-sol-dz"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "displayName": "gpt-5.6-terra",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.6-terra-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-terra"
+        },
+        {
+          "deploymentName": "gpt-5.6-terra-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-terra-dz"
+        },
+        {
+          "deploymentName": "gpt-5.6-terra-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-terra"
+        },
+        {
+          "deploymentName": "gpt-5.6-terra-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-terra-dz"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "displayName": "gpt-5.6-luna",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.6-luna-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-luna"
+        },
+        {
+          "deploymentName": "gpt-5.6-luna-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-luna-dz"
+        },
+        {
+          "deploymentName": "gpt-5.6-luna-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-luna"
+        },
+        {
+          "deploymentName": "gpt-5.6-luna-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-07-09",
+          "optionCName": "gpt-5-6-luna-dz"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.5",
+      "displayName": "gpt-5.5",
+      "category": "chat",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.5-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-04-24",
+          "optionCName": "gpt-5-5"
+        },
+        {
+          "deploymentName": "gpt-5.5-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-04-24",
+          "optionCName": "gpt-5-5-dz"
+        },
+        {
+          "deploymentName": "gpt-5.5-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-04-24",
+          "optionCName": "gpt-5-5"
+        },
+        {
+          "deploymentName": "gpt-5.5-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-04-24",
+          "optionCName": "gpt-5-5-dz"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.4",
+      "displayName": "gpt-5.4",
+      "category": "chat",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.4-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-05",
+          "optionCName": "gpt-5-4"
+        },
+        {
+          "deploymentName": "gpt-5.4-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-03-05",
+          "optionCName": "gpt-5-4-dz"
+        },
+        {
+          "deploymentName": "gpt-5.4-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-05",
+          "optionCName": "gpt-5-4"
+        },
+        {
+          "deploymentName": "gpt-5.4-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-03-05",
+          "optionCName": "gpt-5-4-dz"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.2",
+      "displayName": "gpt-5.2",
+      "category": "chat",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.2-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-12-11",
+          "optionCName": "gpt-5-2"
+        },
+        {
+          "deploymentName": "gpt-5.2-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2025-12-11",
+          "optionCName": "gpt-5-2-dz"
+        },
+        {
+          "deploymentName": "gpt-5.2-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-12-11",
+          "optionCName": "gpt-5-2"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "grok-4.7",
+      "displayName": "Grok 4.7",
+      "category": "reasoning",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "grok-4.7-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "grok-4-7"
+        },
+        {
+          "deploymentName": "grok-4.7-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "grok-4-7"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "grok-4-1-fast-reasoning",
+      "displayName": "grok-4-1-fast-reasoning",
+      "category": "reasoning",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "grok-4-1-fast-reasoning-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "grok-4-1-fast-reasoning"
+        },
+        {
+          "deploymentName": "grok-4-1-fast-reasoning-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "optionCName": "grok-4-1-fast-reasoning-dz"
+        },
+        {
+          "deploymentName": "grok-4-1-fast-reasoning-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "grok-4-1-fast-reasoning"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.4-pro",
+      "displayName": "gpt-5.4-pro",
+      "category": "reasoning",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.4-pro-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-05",
+          "optionCName": "gpt-5-4-pro"
+        },
+        {
+          "deploymentName": "gpt-5.4-pro-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-05",
+          "optionCName": "gpt-5-4-pro"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "displayName": "gpt-5.3-codex",
+      "category": "reasoning",
+      "api": "responses",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.3-codex-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-02-24",
+          "optionCName": "gpt-5-3-codex"
+        },
+        {
+          "deploymentName": "gpt-5.3-codex-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-02-24",
+          "optionCName": "gpt-5-3-codex-dz"
+        },
+        {
+          "deploymentName": "gpt-5.3-codex-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-02-24",
+          "optionCName": "gpt-5-3-codex"
+        }
+      ],
+      "operation": "responses (store=false, stateless)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=responses is shared-eligible only with store=false and no stateful fields"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "Mistral-Large-3",
+      "displayName": "Mistral-Large-3",
+      "category": "chat",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "Mistral-Large-3-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-large-3"
+        },
+        {
+          "deploymentName": "Mistral-Large-3-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-large-3-dz"
+        },
+        {
+          "deploymentName": "Mistral-Large-3-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-large-3"
+        },
+        {
+          "deploymentName": "Mistral-Large-3-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-large-3-dz"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "displayName": "gpt-5.4-mini",
+      "category": "chat-fast",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.4-mini-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-17",
+          "optionCName": "gpt-5-4-mini"
+        },
+        {
+          "deploymentName": "gpt-5.4-mini-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-03-17",
+          "optionCName": "gpt-5-4-mini-dz"
+        },
+        {
+          "deploymentName": "gpt-5.4-mini-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-17",
+          "optionCName": "gpt-5-4-mini"
+        },
+        {
+          "deploymentName": "gpt-5.4-mini-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-03-17",
+          "optionCName": "gpt-5-4-mini-dz"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "dedicated-c3-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        },
+        {
+          "label": "deployed",
+          "note": "C3 revision --c3-d6f03ff-82642864 routes the four gpt-5.4-mini chat routes to the dedicated proxy (coordinator read-only readiness note, 2026-11-30)"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "displayName": "gpt-5.4-nano",
+      "category": "chat-fast",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5.4-nano-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-17",
+          "optionCName": "gpt-5-4-nano"
+        },
+        {
+          "deploymentName": "gpt-5.4-nano-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2026-03-17",
+          "optionCName": "gpt-5-4-nano-dz"
+        },
+        {
+          "deploymentName": "gpt-5.4-nano-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-03-17",
+          "optionCName": "gpt-5-4-nano"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-5-mini",
+      "displayName": "gpt-5-mini",
+      "category": "chat-fast",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-5-mini-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-08-07",
+          "optionCName": "gpt-5-mini"
+        },
+        {
+          "deploymentName": "gpt-5-mini-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2025-08-07",
+          "optionCName": "gpt-5-mini-dz"
+        },
+        {
+          "deploymentName": "gpt-5-mini-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-08-07",
+          "optionCName": "gpt-5-mini"
+        },
+        {
+          "deploymentName": "gpt-5-mini-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2025-08-07",
+          "optionCName": "gpt-5-mini-dz"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "model-router",
+      "displayName": "Model Router (Astra / Sol / Luna)",
+      "category": "router",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "model-router-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-11-18",
+          "optionCName": "model-router"
+        },
+        {
+          "deploymentName": "model-router-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2025-11-18",
+          "optionCName": "model-router-dz"
+        },
+        {
+          "deploymentName": "model-router-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-11-18",
+          "optionCName": "model-router"
+        },
+        {
+          "deploymentName": "model-router-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2025-11-18",
+          "optionCName": "model-router-dz"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "DeepSeek-V3.2",
+      "displayName": "DeepSeek-V3.2",
+      "category": "reasoning-oss",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "DeepSeek-V3.2-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "deepseek-v3-2"
+        },
+        {
+          "deploymentName": "DeepSeek-V3.2-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "deepseek-v3-2"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "DeepSeek-V4-Flash",
+      "displayName": "DeepSeek V4 Flash",
+      "category": "reasoning-oss",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "DeepSeek-V4-Flash-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-04-23",
+          "optionCName": "deepseek-v4-flash"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "c2 Option C deployment + APIM mapping; per-route widening review; tool loops remain app-gap"
+    },
+    {
+      "id": "gpt-image-1.5",
+      "displayName": "gpt-image-1.5",
+      "category": "image",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-image-1.5-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-12-16",
+          "optionCName": "gpt-image-1-5"
+        },
+        {
+          "deploymentName": "gpt-image-1.5-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2025-12-16",
+          "optionCName": "gpt-image-1-5-dz"
+        },
+        {
+          "deploymentName": "gpt-image-1.5-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-12-16",
+          "optionCName": "gpt-image-1-5"
+        },
+        {
+          "deploymentName": "gpt-image-1.5-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2025-12-16",
+          "optionCName": "gpt-image-1-5-dz"
+        }
+      ],
+      "operation": "images/generations + images/edits",
+      "protocol": "HTTPS JSON; multipart edits",
+      "callsites": [
+        "image-generate",
+        "image-edit"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "image operations are legacy-only gateway methods"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "gpt-image-2",
+      "displayName": "gpt-image-2",
+      "category": "image",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-image-2-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-04-21",
+          "optionCName": "gpt-image-2"
+        },
+        {
+          "deploymentName": "gpt-image-2-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-04-21",
+          "optionCName": "gpt-image-2"
+        }
+      ],
+      "operation": "images/generations + images/edits",
+      "protocol": "HTTPS JSON; multipart edits",
+      "callsites": [
+        "image-generate",
+        "image-edit"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "image operations are legacy-only gateway methods"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "gpt-image-2.5-flare",
+      "displayName": "gpt-image-2.5-flare",
+      "category": "image",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-image-2.5-flare-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-08",
+          "optionCName": "gpt-image-2-5-flare"
+        }
+      ],
+      "operation": "images/generations + images/edits",
+      "protocol": "HTTPS JSON; multipart edits",
+      "callsites": [
+        "image-generate",
+        "image-edit"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "image operations are legacy-only gateway methods"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "gpt-image-2.5-sunburst",
+      "displayName": "gpt-image-2.5-sunburst",
+      "category": "image",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-image-2.5-sunburst-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-09-08",
+          "optionCName": "gpt-image-2-5-sunburst"
+        }
+      ],
+      "operation": "images/generations + images/edits",
+      "protocol": "HTTPS JSON; multipart edits",
+      "callsites": [
+        "image-generate",
+        "image-edit"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "image operations are legacy-only gateway methods"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "gpt-image-1-mini",
+      "displayName": "gpt-image-1-mini",
+      "category": "image",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-image-1-mini-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-10-06",
+          "optionCName": "gpt-image-1-mini"
+        },
+        {
+          "deploymentName": "gpt-image-1-mini-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-10-06",
+          "optionCName": "gpt-image-1-mini"
+        }
+      ],
+      "operation": "images/generations + images/edits",
+      "protocol": "HTTPS JSON; multipart edits",
+      "callsites": [
+        "image-generate",
+        "image-edit"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "image operations are legacy-only gateway methods"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "MAI-Image-2.6",
+      "displayName": "MAI-Image-2.6",
+      "category": "image",
+      "api": "mai",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "MAI-Image-2.6-slurmfactory-westus-glbl",
+          "account": "mf-slurmfactory-<env>-westus-<uniqueSuffix>",
+          "region": "westus",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-31",
+          "optionCName": "mai-image-2-6"
+        }
+      ],
+      "operation": "MAI images/generations",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "image-generate"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "MAI image provider route is legacy-only"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "MAI-Image-2.6-Flash",
+      "displayName": "MAI-Image-2.6-Flash",
+      "category": "image",
+      "api": "mai",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "MAI-Image-2.6-Flash-slurmfactory-westus-glbl",
+          "account": "mf-slurmfactory-<env>-westus-<uniqueSuffix>",
+          "region": "westus",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-31",
+          "optionCName": "mai-image-2-6-flash"
+        }
+      ],
+      "operation": "MAI images/generations",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "image-generate"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "MAI image provider route is legacy-only"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "FLUX.2-pro",
+      "displayName": "FLUX.2-pro",
+      "category": "image",
+      "api": "bfl",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "FLUX.2-pro-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "flux-2-pro"
+        },
+        {
+          "deploymentName": "FLUX.2-pro-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "flux-2-pro"
+        }
+      ],
+      "operation": "BFL image generation",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "image-generate"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "BFL provider route is legacy-only"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "FLUX.2-flex",
+      "displayName": "FLUX.2-flex",
+      "category": "image",
+      "api": "bfl",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "FLUX.2-flex-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "flux-2-flex"
+        },
+        {
+          "deploymentName": "FLUX.2-flex-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "flux-2-flex"
+        }
+      ],
+      "operation": "BFL image generation",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "image-generate"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "BFL provider route is legacy-only"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "mistral-document-ai-2512",
+      "displayName": "Mistral Document AI 25.12",
+      "category": "document-ocr",
+      "api": "mistral_ocr",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "mistral-document-ai-2512-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-document-ai-2512"
+        },
+        {
+          "deploymentName": "mistral-document-ai-2512-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-document-ai-2512"
+        }
+      ],
+      "operation": "Mistral OCR",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "ocr"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "analyze_document is a legacy-only gateway method"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "mistral-ocr-4-0",
+      "displayName": "Mistral OCR 4",
+      "category": "document-ocr",
+      "api": "mistral_ocr",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "mistral-ocr-4-0-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-ocr-4-0"
+        },
+        {
+          "deploymentName": "mistral-ocr-4-0-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "mistral-ocr-4-0"
+        }
+      ],
+      "operation": "Mistral OCR",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "ocr"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "analyze_document is a legacy-only gateway method"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "text-embedding-3-large",
+      "displayName": "text-embedding-3-large",
+      "category": "embedding",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "text-embedding-3-large-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "text-embedding-3-large"
+        },
+        {
+          "deploymentName": "text-embedding-3-large-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "optionCName": "text-embedding-3-large-dz"
+        },
+        {
+          "deploymentName": "text-embedding-3-large-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "text-embedding-3-large"
+        },
+        {
+          "deploymentName": "text-embedding-3-large-slurmfactory-swedencentral-dz",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "optionCName": "text-embedding-3-large-dz"
+        }
+      ],
+      "operation": "embeddings",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "embedder",
+        "memory-embedder",
+        "library-embedder",
+        "library-embed-call"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "embed is a legacy-only gateway method (memory and library background ingestion)"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "embed-v-4-0",
+      "displayName": "embed-v-4-0",
+      "category": "embedding",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "embed-v-4-0-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "embed-v-4-0"
+        },
+        {
+          "deploymentName": "embed-v-4-0-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "1",
+          "optionCName": "embed-v-4-0"
+        }
+      ],
+      "operation": "embeddings",
+      "protocol": "HTTPS JSON",
+      "callsites": [
+        "embedder",
+        "memory-embedder",
+        "library-embedder",
+        "library-embed-call"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "embed is a legacy-only gateway method (memory and library background ingestion)"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "gpt-realtime",
+      "displayName": "gpt-realtime",
+      "category": "realtime",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-realtime-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-08-28",
+          "optionCName": "gpt-realtime"
+        },
+        {
+          "deploymentName": "gpt-realtime-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-08-28",
+          "optionCName": "gpt-realtime"
+        }
+      ],
+      "operation": "realtime / Voice Live",
+      "protocol": "WebSocket",
+      "callsites": [
+        "realtime-ws"
+      ],
+      "currentRoute": "relay-apim-websocket",
+      "candidateRoute": "exception: stays on FastAPI relay -> APIM",
+      "status": "proxy-feature-request",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "SimpleL7Proxy has no WebSocket support (AGENTS.md rule 1 exception)"
+        }
+      ],
+      "blocker": "feature request FR-1 (WebSocket relay)"
+    },
+    {
+      "id": "gpt-realtime-2",
+      "displayName": "gpt-realtime-2",
+      "category": "realtime",
+      "api": "chat",
+      "runtimeEnabled": false,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-realtime-2-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-05-06",
+          "optionCName": "gpt-realtime-2"
+        }
+      ],
+      "operation": "realtime / Voice Live",
+      "protocol": "WebSocket",
+      "callsites": [
+        "realtime-ws"
+      ],
+      "currentRoute": "relay-apim-websocket",
+      "candidateRoute": "none (held)",
+      "status": "held",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "SimpleL7Proxy has no WebSocket support (AGENTS.md rule 1 exception)"
+        },
+        {
+          "label": "source",
+          "note": "runtimeEnabled=false in infra/models.json"
+        }
+      ],
+      "blocker": "runtimeEnabled=false: subscription inference deprecation 2026-10-31; refused explicitly, never aliased (AGENTS.md staged GA realtime)"
+    },
+    {
+      "id": "gpt-realtime-1.5",
+      "displayName": "gpt-realtime-1.5",
+      "category": "realtime",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": "ga",
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-realtime-1.5-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-02-23",
+          "optionCName": "gpt-realtime-1-5"
+        }
+      ],
+      "operation": "realtime / Voice Live",
+      "protocol": "WebSocket",
+      "callsites": [
+        "realtime-ws"
+      ],
+      "currentRoute": "relay-apim-websocket",
+      "candidateRoute": "exception: stays on FastAPI relay -> APIM",
+      "status": "proxy-feature-request",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "SimpleL7Proxy has no WebSocket support (AGENTS.md rule 1 exception)"
+        },
+        {
+          "label": "source",
+          "note": "requiredRealtimeProtocol=ga: unlisted and refused while AI4IA_REALTIME_PROTOCOL=preview"
+        }
+      ],
+      "blocker": "feature request FR-1 (WebSocket relay)"
+    },
+    {
+      "id": "gpt-realtime-2.1",
+      "displayName": "gpt-realtime-2.1",
+      "category": "realtime",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": "ga",
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-realtime-2.1-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-07",
+          "optionCName": "gpt-realtime-2-1"
+        }
+      ],
+      "operation": "realtime / Voice Live",
+      "protocol": "WebSocket",
+      "callsites": [
+        "realtime-ws"
+      ],
+      "currentRoute": "relay-apim-websocket",
+      "candidateRoute": "exception: stays on FastAPI relay -> APIM",
+      "status": "proxy-feature-request",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "SimpleL7Proxy has no WebSocket support (AGENTS.md rule 1 exception)"
+        },
+        {
+          "label": "source",
+          "note": "requiredRealtimeProtocol=ga: unlisted and refused while AI4IA_REALTIME_PROTOCOL=preview"
+        }
+      ],
+      "blocker": "feature request FR-1 (WebSocket relay)"
+    },
+    {
+      "id": "gpt-realtime-2.1-mini",
+      "displayName": "gpt-realtime-2.1-mini",
+      "category": "realtime",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": "ga",
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-realtime-2.1-mini-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-07-07",
+          "optionCName": "gpt-realtime-2-1-mini"
+        }
+      ],
+      "operation": "realtime / Voice Live",
+      "protocol": "WebSocket",
+      "callsites": [
+        "realtime-ws"
+      ],
+      "currentRoute": "relay-apim-websocket",
+      "candidateRoute": "exception: stays on FastAPI relay -> APIM",
+      "status": "proxy-feature-request",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "SimpleL7Proxy has no WebSocket support (AGENTS.md rule 1 exception)"
+        },
+        {
+          "label": "source",
+          "note": "requiredRealtimeProtocol=ga: unlisted and refused while AI4IA_REALTIME_PROTOCOL=preview"
+        }
+      ],
+      "blocker": "feature request FR-1 (WebSocket relay)"
+    },
+    {
+      "id": "gpt-realtime-mini",
+      "displayName": "gpt-realtime-mini",
+      "category": "realtime",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-realtime-mini-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-12-15",
+          "optionCName": "gpt-realtime-mini"
+        },
+        {
+          "deploymentName": "gpt-realtime-mini-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-12-15",
+          "optionCName": "gpt-realtime-mini"
+        }
+      ],
+      "operation": "realtime / Voice Live",
+      "protocol": "WebSocket",
+      "callsites": [
+        "realtime-ws"
+      ],
+      "currentRoute": "relay-apim-websocket",
+      "candidateRoute": "exception: stays on FastAPI relay -> APIM",
+      "status": "proxy-feature-request",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "SimpleL7Proxy has no WebSocket support (AGENTS.md rule 1 exception)"
+        }
+      ],
+      "blocker": "feature request FR-1 (WebSocket relay)"
+    },
+    {
+      "id": "gpt-audio-1.5",
+      "displayName": "gpt-audio-1.5",
+      "category": "audio",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-audio-1.5-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-02-23",
+          "optionCName": "gpt-audio-1-5"
+        },
+        {
+          "deploymentName": "gpt-audio-1.5-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-02-23",
+          "optionCName": "gpt-audio-1-5"
+        }
+      ],
+      "operation": "chat/completions audio modality",
+      "protocol": "HTTPS JSON",
+      "callsites": [],
+      "currentRoute": "none",
+      "candidateRoute": "none (held)",
+      "status": "held",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "category audio is outside CONVERSATIONAL_CATEGORIES and excluded from the REST voice endpoints (routers/voice.py); no application callsite"
+        }
+      ],
+      "blocker": "provisioned only; no consumer to move"
+    },
+    {
+      "id": "whisper",
+      "displayName": "whisper",
+      "category": "transcription",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "whisper-slurmfactory-eastus2-std",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "Standard",
+          "modelVersion": "001",
+          "optionCName": null
+        },
+        {
+          "deploymentName": "whisper-slurmfactory-swedencentral-std",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "Standard",
+          "modelVersion": "001",
+          "optionCName": null
+        }
+      ],
+      "operation": "audio/transcriptions",
+      "protocol": "HTTPS multipart",
+      "callsites": [
+        "stt"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "transcribe is a legacy-only gateway method"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "gpt-4o-mini-tts",
+      "displayName": "gpt-4o-mini-tts",
+      "category": "tts",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "gpt-4o-mini-tts-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-12-15",
+          "optionCName": "gpt-4o-mini-tts"
+        }
+      ],
+      "operation": "audio/speech",
+      "protocol": "HTTPS JSON -> binary audio",
+      "callsites": [
+        "tts"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "synthesize_speech is a legacy-only gateway method"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "tts-hd",
+      "displayName": "tts-hd",
+      "category": "tts",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "tts-hd-slurmfactory-swedencentral-std",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "Standard",
+          "modelVersion": "001",
+          "optionCName": null
+        }
+      ],
+      "operation": "audio/speech",
+      "protocol": "HTTPS JSON -> binary audio",
+      "callsites": [
+        "tts"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "synthesize_speech is a legacy-only gateway method"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "o3-deep-research",
+      "displayName": "o3-deep-research",
+      "category": "research",
+      "api": "chat",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "o3-deep-research-slurmfactory-westus-glbl",
+          "account": "mf-slurmfactory-<env>-westus-<uniqueSuffix>",
+          "region": "westus",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2025-06-26",
+          "optionCName": "o3-deep-research"
+        }
+      ],
+      "operation": "chat/completions",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "compatible-existing-proxy",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
+        },
+        {
+          "label": "source",
+          "note": "source: agent/tool loops, durable workflows and the plain-continuation fallback always use the legacy proxy; only the chat router final dispatch (and, with this change, opt-in internal surfaces) may select shared"
+        },
+        {
+          "label": "offline",
+          "note": "shared routing covered by test_shared_gateway_staging and test_shared_gateway_internal_surfaces"
+        }
+      ],
+      "blocker": "long-running research latency through the shared proxy is unverified; single westus deployment; c2 Option C deployment + APIM mapping"
+    },
+    {
+      "id": "MAI-Thinking-1",
+      "displayName": "MAI Thinking 1",
+      "category": "reasoning",
+      "api": "mai",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "MAI-Thinking-1-slurmfactory-eastus2-glbl",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-06-01",
+          "optionCName": "mai-thinking-1"
+        },
+        {
+          "deploymentName": "MAI-Thinking-1-slurmfactory-swedencentral-glbl",
+          "account": "mf-slurmfactory-<env>-swedencentral-<uniqueSuffix>",
+          "region": "swedencentral",
+          "dataZone": "EU",
+          "sku": "GlobalStandard",
+          "modelVersion": "2026-06-01",
+          "optionCName": "mai-thinking-1"
+        }
+      ],
+      "operation": "MAI chat (provider path /mai/v1)",
+      "protocol": "HTTPS JSON + SSE",
+      "callsites": [
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "api=mai is not chat/responses, so shared_gateway_eligible is false"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    },
+    {
+      "id": "claude-opus-5",
+      "displayName": "Claude Opus 5",
+      "category": "reasoning",
+      "api": "anthropic",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "external-claude",
+      "deployments": [
+        {
+          "deploymentName": "claude-opus-5-slurmfactory-eastus2-dz",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-opus-5-dz"
+        }
+      ],
+      "operation": "Anthropic Messages",
+      "protocol": "HTTPS JSON + SSE (Messages adapter)",
+      "callsites": [
+        "claude-adapter",
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy-external-claude",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "default-off AI4IA_CLAUDE_ENABLED; deploymentTarget external-claude"
+        },
+        {
+          "label": "source",
+          "note": "Anthropic deployments are not shared-eligible; the shared contract has no Messages path"
+        }
+      ],
+      "blocker": "needs c2 contract/APIM Messages route to the external target and a reviewed cross-tenant auth design; no FDPO change is authorized here"
+    },
+    {
+      "id": "claude-sonnet-5",
+      "displayName": "Claude Sonnet 5",
+      "category": "reasoning",
+      "api": "anthropic",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "external-claude",
+      "deployments": [
+        {
+          "deploymentName": "claude-sonnet-5-slurmfactory-eastus2-glbl",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-sonnet-5"
+        },
+        {
+          "deploymentName": "claude-sonnet-5-slurmfactory-eastus2-dz",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-sonnet-5-dz"
+        }
+      ],
+      "operation": "Anthropic Messages",
+      "protocol": "HTTPS JSON + SSE (Messages adapter)",
+      "callsites": [
+        "claude-adapter",
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy-external-claude",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "default-off AI4IA_CLAUDE_ENABLED; deploymentTarget external-claude"
+        },
+        {
+          "label": "source",
+          "note": "Anthropic deployments are not shared-eligible; the shared contract has no Messages path"
+        }
+      ],
+      "blocker": "needs c2 contract/APIM Messages route to the external target and a reviewed cross-tenant auth design; no FDPO change is authorized here"
+    },
+    {
+      "id": "claude-opus-5-5",
+      "displayName": "Claude Opus 5.5",
+      "category": "reasoning",
+      "api": "anthropic",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "external-claude",
+      "deployments": [
+        {
+          "deploymentName": "claude-opus-5-5-slurmfactory-eastus2-glbl",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-opus-5-5"
+        },
+        {
+          "deploymentName": "claude-opus-5-5-slurmfactory-eastus2-dz",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-opus-5-5-dz"
+        }
+      ],
+      "operation": "Anthropic Messages",
+      "protocol": "HTTPS JSON + SSE (Messages adapter)",
+      "callsites": [
+        "claude-adapter",
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy-external-claude",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "default-off AI4IA_CLAUDE_ENABLED; deploymentTarget external-claude"
+        },
+        {
+          "label": "source",
+          "note": "Anthropic deployments are not shared-eligible; the shared contract has no Messages path"
+        }
+      ],
+      "blocker": "needs c2 contract/APIM Messages route to the external target and a reviewed cross-tenant auth design; no FDPO change is authorized here"
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "displayName": "Claude Sonnet 5.5",
+      "category": "reasoning",
+      "api": "anthropic",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "external-claude",
+      "deployments": [
+        {
+          "deploymentName": "claude-sonnet-5-5-slurmfactory-eastus2-glbl",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-sonnet-5-5"
+        },
+        {
+          "deploymentName": "claude-sonnet-5-5-slurmfactory-eastus2-dz",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-sonnet-5-5-dz"
+        }
+      ],
+      "operation": "Anthropic Messages",
+      "protocol": "HTTPS JSON + SSE (Messages adapter)",
+      "callsites": [
+        "claude-adapter",
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy-external-claude",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "default-off AI4IA_CLAUDE_ENABLED; deploymentTarget external-claude"
+        },
+        {
+          "label": "source",
+          "note": "Anthropic deployments are not shared-eligible; the shared contract has no Messages path"
+        }
+      ],
+      "blocker": "needs c2 contract/APIM Messages route to the external target and a reviewed cross-tenant auth design; no FDPO change is authorized here"
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "displayName": "Claude Haiku 5.5",
+      "category": "reasoning",
+      "api": "anthropic",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "external-claude",
+      "deployments": [
+        {
+          "deploymentName": "claude-haiku-5-5-slurmfactory-eastus2-glbl",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "GlobalStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-haiku-5-5"
+        },
+        {
+          "deploymentName": "claude-haiku-5-5-slurmfactory-eastus2-dz",
+          "account": "mf-claude-<env>-<uniqueSuffix> (external target, infra/claude-target.bicep)",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "2",
+          "optionCName": "claude-haiku-5-5-dz"
+        }
+      ],
+      "operation": "Anthropic Messages",
+      "protocol": "HTTPS JSON + SSE (Messages adapter)",
+      "callsites": [
+        "claude-adapter",
+        "chat-final",
+        "chat-shared-select",
+        "chat-fallback",
+        "agent-loop",
+        "agent-stream",
+        "workflow-runner",
+        "summarization",
+        "summarize-command",
+        "memory-planner",
+        "document-processing"
+      ],
+      "currentRoute": "legacy-proxy-external-claude",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "default-off AI4IA_CLAUDE_ENABLED; deploymentTarget external-claude"
+        },
+        {
+          "label": "source",
+          "note": "Anthropic deployments are not shared-eligible; the shared contract has no Messages path"
+        }
+      ],
+      "blocker": "needs c2 contract/APIM Messages route to the external target and a reviewed cross-tenant auth design; no FDPO change is authorized here"
+    },
+    {
+      "id": "Microsoft-Decision-1",
+      "displayName": "Microsoft Decision 1 (Preview)",
+      "category": "decision",
+      "api": "decision",
+      "runtimeEnabled": true,
+      "requiredRealtimeProtocol": null,
+      "deploymentTarget": "source-regional",
+      "deployments": [
+        {
+          "deploymentName": "decision-1-slurmfactory-eastus2-dz",
+          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
+          "region": "eastus2",
+          "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "optionCName": "decision-1-dz"
+        }
+      ],
+      "operation": "Decision systemone POST",
+      "protocol": "HTTPS JSON (single attempt)",
+      "callsites": [
+        "decision"
+      ],
+      "currentRoute": "legacy-proxy",
+      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
+      "status": "app-gap",
+      "evidence": [
+        {
+          "label": "source",
+          "note": "decide is a legacy-only gateway method with a fixed one-attempt contract"
+        },
+        {
+          "label": "source",
+          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+        }
+      ],
+      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+    }
+  ],
+  "heldAliases": [
+    {
+      "alias": "gpt-realtime-2",
+      "reason": "runtimeEnabled=false: subscription inference deprecation 2026-10-31; refused explicitly, never aliased (AGENTS.md staged GA realtime)",
+      "evidence": "source"
+    },
+    {
+      "alias": "sora (video generation)",
+      "reason": "video generation and clip playback are retired; stored video attachments render inert and no route exists (AGENTS.md runtime media gates)",
+      "evidence": "source"
+    },
+    {
+      "alias": "gpt-audio-1.5",
+      "reason": "provisioned with no application consumer",
+      "evidence": "source"
+    },
+    {
+      "alias": "wave 2 / GPT-6.2 families",
+      "reason": "held model families; not in the catalog and not enabled by this inventory",
+      "evidence": "source"
+    }
+  ],
+  "transports": [
+    {
+      "transport": "Realtime / Voice Live WebSocket (preview and staged GA)",
+      "route": "relay-apim-websocket",
+      "status": "proxy-feature-request",
+      "note": "FR-1; the shared proxy cannot upgrade WebSockets",
+      "sites": [
+        "realtime-ws"
+      ]
+    },
+    {
+      "transport": "Speech Voice Live managed models (incl. photo-avatar live video)",
+      "route": "relay-apim-websocket",
+      "status": "proxy-feature-request",
+      "note": "FR-1; avatar video rides the same WebSocket; Speech managed models are not catalog deployments",
+      "sites": [
+        "realtime-ws"
+      ]
+    },
+    {
+      "transport": "Photo avatar create/preview REST",
+      "route": "legacy-proxy",
+      "status": "app-gap",
+      "note": "proxy -> exact photo-avatar APIM API; needs a c2 contract path and APIM operation",
+      "sites": [
+        "photo-avatar"
+      ]
+    },
+    {
+      "transport": "Code Interpreter Files + stateful sandbox",
+      "route": "apim-code-interpreter",
+      "status": "proxy-feature-request",
+      "note": "FR-2; stateful Responses are forbidden by the shared contract (no-replay)",
+      "sites": [
+        "code-interpreter"
+      ]
+    }
+  ],
+  "nonModelServices": [
+    {
+      "service": "Content Understanding",
+      "route": "direct-control-plane",
+      "sites": [
+        "content-understanding"
+      ],
+      "note": "analysis control plane; its internal model use is provider-managed"
+    },
+    {
+      "service": "Azure AI Search",
+      "route": "direct-control-plane",
+      "sites": [],
+      "note": "document/library retrieval index"
+    },
+    {
+      "service": "Cosmos DB",
+      "route": "direct-control-plane",
+      "sites": [],
+      "note": "canonical store"
+    },
+    {
+      "service": "Blob Storage",
+      "route": "direct-control-plane",
+      "sites": [],
+      "note": "artifacts and uploads"
+    },
+    {
+      "service": "Key Vault",
+      "route": "direct-control-plane",
+      "sites": [],
+      "note": "secrets"
+    },
+    {
+      "service": "Azure Monitor / App Insights",
+      "route": "direct-control-plane",
+      "sites": [],
+      "note": "telemetry"
+    },
+    {
+      "service": "WebIQ grounding",
+      "route": "direct-control-plane",
+      "sites": [],
+      "note": "web search tools"
+    },
+    {
+      "service": "Remote MCP servers (official and BYO)",
+      "route": "remote-mcp",
+      "sites": [
+        "mcp-handler"
+      ],
+      "note": "downstream egress, including any model use, is unknown and not claimed"
+    }
+  ],
+  "featureRequests": [
+    {
+      "id": "FR-1",
+      "capability": "WebSocket upgrade and bidirectional relay",
+      "protocol": "WebSocket (Realtime preview/GA, Voice Live, avatar video)",
+      "why": "SimpleL7Proxy has no WebSocket support; AGENTS.md rule 1 keeps these on the FastAPI relay -> APIM",
+      "models": [
+        "gpt-realtime",
+        "gpt-realtime-2",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-mini",
+        "Speech Voice Live managed models"
+      ]
+    },
+    {
+      "id": "FR-2",
+      "capability": "Stateful Responses with backend affinity and no-replay",
+      "protocol": "Responses with previous_response_id/background/conversation; Code Interpreter files",
+      "why": "the shared contract forbids stateful fields because a retry or failover could reach a different backend; carrying them needs response-id affinity in the proxy",
+      "models": [
+        "Code Interpreter sandbox (non-catalog)"
+      ]
+    },
+    {
+      "id": "FR-3",
+      "capability": "Per-request backend route identity evidence",
+      "protocol": "Response metadata binding proxy route -> APIM backend -> deployment",
+      "why": "x-S7P-ID is correlation only; C4-style promotion stays refused until per-request backend identity can be proven (AGENTS.md C4)",
+      "models": [
+        "all shared-routed models (promotion evidence, not transport)"
+      ]
+    }
+  ],
+  "gapsReportedOnly": [
+    "Strict dollar budgets: hard admission is request-count scoped; finite USD caps are refused",
+    "Companion UI: retained unhosted source snapshot; no hosted route",
+    "Human/dev-tool identity on the shared proxy: callerClientId is the API managed identity only",
+    "DocEx coverage: separate application, not inventoried in this repository",
+    "Internal surfaces setting is API-only and not wired through Bicep/azd"
+  ],
+  "callsites": [
+    {
+      "id": "chat-final",
+      "path": "app/api/src/ai4ia_api/routers/chat.py",
+      "line": 3072,
+      "anchor": "result = await model_evidence.observe(gateway.complete(",
+      "description": "Ordinary chat final dispatch (shared-eligible for chat/responses)"
+    },
+    {
+      "id": "chat-shared-select",
+      "path": "app/api/src/ai4ia_api/routers/chat.py",
+      "line": 3069,
+      "anchor": "\"shared_gateway_eligible\": api in {\"chat\", \"responses\"},",
+      "description": "Ordinary chat shared-gateway eligibility"
+    },
+    {
+      "id": "chat-fallback",
+      "path": "app/api/src/ai4ia_api/routers/chat.py",
+      "line": 2823,
+      "anchor": "res = await fallback_evidence.observe(gateway.complete(",
+      "description": "Plain-continuation fallback (legacy only)"
+    },
+    {
+      "id": "agent-loop",
+      "path": "app/api/src/ai4ia_api/agents/runtime.py",
+      "line": 772,
+      "anchor": "result = await evidence.observe(gateway.complete(**complete_kwargs))",
+      "description": "Agent/tool loop non-streaming call (also durable workflows)"
+    },
+    {
+      "id": "agent-stream",
+      "path": "app/api/src/ai4ia_api/agents/streaming.py",
+      "line": 243,
+      "anchor": "async for chunk in gateway.stream(**stream_kwargs):",
+      "description": "Agent/tool loop streaming call"
+    },
+    {
+      "id": "workflow-runner",
+      "path": "app/api/src/ai4ia_api/workflows/runner.py",
+      "line": 349,
+      "anchor": "run = await run_with_publication(publication, run_agent_turn(",
+      "description": "Durable/automation workflow step (runs the agent loop)"
+    },
+    {
+      "id": "summarization",
+      "path": "app/api/src/ai4ia_api/agents/summarization.py",
+      "line": 183,
+      "anchor": "result = await gateway.complete(",
+      "description": "Conversation summarization helper (internal surface: summarization)"
+    },
+    {
+      "id": "summarize-command",
+      "path": "app/api/src/ai4ia_api/agents/command_service.py",
+      "line": 338,
+      "anchor": "result = await summarizer.summarize_now(",
+      "description": "/summarize command entry point"
+    },
+    {
+      "id": "memory-planner",
+      "path": "app/api/src/ai4ia_api/memory/planner.py",
+      "line": 117,
+      "anchor": "result = await self._gateway.complete(",
+      "description": "Automatic memory planner (internal surface: memory_planner)"
+    },
+    {
+      "id": "document-processing",
+      "path": "app/api/src/ai4ia_api/docprocessing/service.py",
+      "line": 195,
+      "anchor": "result = await self._gateway.complete(",
+      "description": "Document processing completion (internal surface: document_processing)"
+    },
+    {
+      "id": "embedder",
+      "path": "app/api/src/ai4ia_api/memory/embedder.py",
+      "line": 22,
+      "anchor": "return await self._gateway.embed(",
+      "description": "GatewayEmbedder (memory and library)"
+    },
+    {
+      "id": "memory-embedder",
+      "path": "app/api/src/ai4ia_api/memory/factory.py",
+      "line": 54,
+      "anchor": "embedder = GatewayEmbedder(gateway, deployment.deploymentName)",
+      "description": "Automatic memory embeddings"
+    },
+    {
+      "id": "library-embedder",
+      "path": "app/api/src/ai4ia_api/library/ingest_factory.py",
+      "line": 85,
+      "anchor": "embedder = GatewayEmbedder(gateway, deployment.deploymentName)",
+      "description": "Document library ingestion embeddings"
+    },
+    {
+      "id": "library-embed-call",
+      "path": "app/api/src/ai4ia_api/library/ingest.py",
+      "line": 1094,
+      "anchor": "vectors = await self._embedder.embed(",
+      "description": "Library chunk embedding (background enrichment)"
+    },
+    {
+      "id": "image-generate",
+      "path": "app/api/src/ai4ia_api/images/service.py",
+      "line": 206,
+      "anchor": "result = await self._gateway.generate_image(",
+      "description": "Image generation"
+    },
+    {
+      "id": "image-edit",
+      "path": "app/api/src/ai4ia_api/images/editing.py",
+      "line": 238,
+      "anchor": "result = await self._gateway.edit_image(",
+      "description": "Image editing (multipart, forwarded unparsed)"
+    },
+    {
+      "id": "ocr",
+      "path": "app/api/src/ai4ia_api/library/mistral_document.py",
+      "line": 60,
+      "anchor": "raw = await self._gateway.analyze_document(",
+      "description": "Mistral document OCR"
+    },
+    {
+      "id": "tts",
+      "path": "app/api/src/ai4ia_api/routers/voice.py",
+      "line": 246,
+      "anchor": "audio = await gateway.synthesize_speech(",
+      "description": "REST text-to-speech"
+    },
+    {
+      "id": "stt",
+      "path": "app/api/src/ai4ia_api/routers/voice.py",
+      "line": 371,
+      "anchor": "result = await gateway.transcribe(",
+      "description": "REST transcription (multipart)"
+    },
+    {
+      "id": "decision",
+      "path": "app/api/src/ai4ia_api/routers/decisions.py",
+      "line": 83,
+      "anchor": "request.app.state.gateway.decide(",
+      "description": "Decision playground native systemone POST"
+    },
+    {
+      "id": "claude-adapter",
+      "path": "app/api/src/ai4ia_api/gateway/client.py",
+      "line": 502,
+      "anchor": "if api == \"chat\" and is_anthropic_messages_deployment(deployment)",
+      "description": "Anthropic Messages adapter selection (chat/agent callers)"
+    },
+    {
+      "id": "realtime-ws",
+      "path": "app/api/src/ai4ia_api/routers/realtime.py",
+      "line": 977,
+      "anchor": "async with session.ws_connect(url, headers=headers) as ws:",
+      "description": "Realtime / Voice Live WebSocket relay"
+    },
+    {
+      "id": "photo-avatar",
+      "path": "app/api/src/ai4ia_api/photo_avatars/provider.py",
+      "line": 228,
+      "anchor": "base = httpx.URL(settings.model_gateway_url)",
+      "description": "Photo avatar create/preview (proxy -> photo-avatar APIM API)"
+    },
+    {
+      "id": "content-understanding",
+      "path": "app/api/src/ai4ia_api/content_understanding/client.py",
+      "line": 159,
+      "anchor": "response = await client.post(url, headers=headers, content=data)",
+      "description": "Content Understanding (direct control/data plane)"
+    },
+    {
+      "id": "code-interpreter",
+      "path": "app/api/src/ai4ia_api/code_interpreter/client.py",
+      "line": 158,
+      "anchor": "response = await client.post(url, **kwargs)",
+      "description": "Code Interpreter Files + stateful sandbox (APIM exception)"
+    },
+    {
+      "id": "mcp-handler",
+      "path": "app/api/src/ai4ia_api/agents/mcp_execution.py",
+      "line": 222,
+      "anchor": "async def handler(args: dict, ctx: ToolContext) -> dict:",
+      "description": "Remote MCP tool execution"
+    }
+  ]
+}

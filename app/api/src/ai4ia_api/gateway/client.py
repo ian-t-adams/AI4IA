@@ -623,6 +623,7 @@ class ModelGatewayClient:
         self._base = settings.model_gateway_url.rstrip("/")
         self._shared_enabled = settings.shared_gateway_enabled
         self._shared_deployments = settings.shared_gateway_deployment_set
+        self._shared_internal_surfaces = settings.shared_gateway_internal_surface_set
         self._shared_manifest: SharedGatewayManifest | None = (
             load_shared_gateway_manifest(
                 settings.shared_gateway_activation_manifest,
@@ -674,6 +675,39 @@ class ModelGatewayClient:
     async def close(self) -> None:
         if self._shared_credential is not None:
             await self._shared_credential.close()
+
+    def internal_shared_options(
+        self, surface: str, deployment: str, sku: str | None = None,
+    ) -> dict[str, Any]:
+        """Shared-routing kwargs for an opted-in internal stateless helper.
+
+        Empty (legacy path) unless non-pilot shared routing is on, ``surface`` is
+        listed in AI4IA_SHARED_GATEWAY_INTERNAL_SURFACES and the deployment is in
+        the explicit deployment opt-in. A missing SKU is resolved from the
+        catalog's eligible option for that exact deployment; unresolved stays
+        legacy. ``_shared_request`` still enforces manifest, operation, SKU,
+        stateful-Responses and no-replay rules at dispatch."""
+        if (
+            not self._shared_enabled
+            or self._chat_pilot_isolation
+            or surface not in self._shared_internal_surfaces
+            or deployment not in self._shared_deployments
+        ):
+            return {}
+        if sku is None:
+            from ..catalog import load_catalog
+            from ..hard_quota.dispatch import current_dispatch_catalog
+
+            catalog = current_dispatch_catalog() or load_catalog(self._catalog_path)
+            entry = catalog.for_deployment(deployment)
+            skus = {
+                option.sku for option in (catalog.eligible_options(entry) if entry else [])
+                if option.deploymentName == deployment and option.sku
+            }
+            if len(skus) != 1:
+                return {}
+            sku = next(iter(skus))
+        return {"shared_gateway_eligible": True, "shared_gateway_sku": sku}
 
     def chat_pilot_model_key(
         self, api: str, deployment: str, sku: str | None, *,
@@ -2327,3 +2361,11 @@ def _parse_responses_event(
             err = obj["error"].get("message")
         raise ModelGatewayError(502, err or "responses stream failed")
     return None
+
+def internal_shared_gateway_options(
+    gateway: object, surface: str, deployment: str, sku: str | None = None,
+) -> dict[str, Any]:
+    """Opt-in shared kwargs for internal helpers; empty for any non-gateway double."""
+    if isinstance(gateway, ModelGatewayClient):
+        return gateway.internal_shared_options(surface, deployment, sku)
+    return {}

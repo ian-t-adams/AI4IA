@@ -1,0 +1,101 @@
+"""Contract tests for the shared-proxy model coverage inventory."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/gen-shared-proxy-coverage.py"
+SPEC = importlib.util.spec_from_file_location("gen_shared_proxy_coverage", SCRIPT)
+assert SPEC and SPEC.loader
+gen = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gen)
+
+COVERAGE = json.loads((ROOT / "docs/shared-proxy-coverage.json").read_text(encoding="utf-8"))
+CATALOG = json.loads((ROOT / "app/api/src/ai4ia_api/data/model_catalog.json").read_text(encoding="utf-8"))
+
+
+class SharedProxyCoverageTests(unittest.TestCase):
+    def test_committed_inventory_is_current(self) -> None:
+        self.assertEqual(gen.main(["--check"]), 0)
+
+    def test_check_detects_a_stale_classification(self) -> None:
+        stale = json.loads(json.dumps(COVERAGE))
+        stale["models"][0]["status"] = "held"
+        self.assertNotEqual(gen.strip_lines(stale), gen.strip_lines(gen.build()))
+        # Line numbers alone are informational and must not fail the check.
+        shifted = json.loads(json.dumps(COVERAGE))
+        shifted["callsites"][0]["line"] += 100
+        self.assertEqual(gen.strip_lines(shifted), gen.strip_lines(gen.build()))
+
+    def test_every_catalog_model_and_deployment_is_covered_once(self) -> None:
+        ids = [m["id"] for m in COVERAGE["models"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(sorted(ids), sorted(m["id"] for m in CATALOG["models"]))
+        covered = sorted(d["deploymentName"] for m in COVERAGE["models"] for d in m["deployments"])
+        expected = sorted(o["deploymentName"] for m in CATALOG["models"] for o in m["options"])
+        self.assertEqual(covered, expected)
+
+    def test_statuses_labels_and_routes_are_closed_sets(self) -> None:
+        for model in COVERAGE["models"]:
+            self.assertIn(model["status"], gen.STATUSES, model["id"])
+            self.assertNotEqual(model["status"], "out-of-scope-non-model", model["id"])
+            self.assertIn(model["currentRoute"], gen.ROUTES, model["id"])
+            self.assertTrue(model["evidence"], model["id"])
+            for item in model["evidence"]:
+                self.assertIn(item["label"], gen.EVIDENCE_LABELS, model["id"])
+        for entry in (*COVERAGE["transports"], *COVERAGE["nonModelServices"]):
+            self.assertIn(entry["route"], gen.ROUTES)
+
+    def test_runtime_disabled_models_are_held_never_candidates(self) -> None:
+        disabled = {m["id"] for m in CATALOG["models"] if m.get("runtimeEnabled") is False}
+        self.assertTrue(disabled)
+        by_id = {m["id"]: m for m in COVERAGE["models"]}
+        for model_id in disabled:
+            self.assertEqual(by_id[model_id]["status"], "held")
+            self.assertEqual(by_id[model_id]["candidateRoute"], "none (held)")
+        held = {entry["alias"] for entry in COVERAGE["heldAliases"]}
+        self.assertTrue(disabled <= held)
+        self.assertIn("sora (video generation)", held)
+
+    def test_websocket_models_are_never_shared_candidates(self) -> None:
+        for model in COVERAGE["models"]:
+            if model["category"] == "realtime":
+                self.assertNotEqual(model["status"], "compatible-existing-proxy", model["id"])
+                self.assertNotIn("shared", model["candidateRoute"].split(":")[0])
+
+    def test_option_c_names_follow_sku_convention(self) -> None:
+        for model in COVERAGE["models"]:
+            for dep in model["deployments"]:
+                name = dep["optionCName"]
+                if dep["sku"] == "GlobalStandard":
+                    self.assertFalse(name.endswith("-dz"), name)
+                    self.assertNotIn(".", name)
+                elif dep["sku"] == "DataZoneStandard":
+                    self.assertTrue(name.endswith("-dz"), name)
+                    self.assertNotIn(".", name)
+                else:
+                    self.assertIsNone(name, dep["deploymentName"])
+        self.assertEqual(gen.option_c_name("gpt-5.4-mini-slurmfactory-eastus2-dz", "slurmfactory",
+                                           "DataZoneStandard"), "gpt-5-4-mini-dz")
+
+    def test_callsite_anchors_exist_in_source(self) -> None:
+        known = {site["id"] for site in COVERAGE["callsites"]}
+        for site in COVERAGE["callsites"]:
+            text = (ROOT / site["path"]).read_text(encoding="utf-8")
+            self.assertIn(site["anchor"], text, site["id"])
+        for model in COVERAGE["models"]:
+            self.assertTrue(set(model["callsites"]) <= known, model["id"])
+
+    def test_counts_match_entries(self) -> None:
+        counts = {status: 0 for status in gen.STATUSES}
+        for model in COVERAGE["models"]:
+            counts[model["status"]] += 1
+        counts["out-of-scope-non-model"] = len(COVERAGE["nonModelServices"])
+        self.assertEqual(COVERAGE["counts"], counts)
+
+
+if __name__ == "__main__":
+    unittest.main()
