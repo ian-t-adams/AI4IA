@@ -31,8 +31,9 @@ longer exists in source.
   mapping exists, as a separately evidenced decision. None is assumed to exist.
 - Callsites that unmerged #716 would change carry
   `source: #716 (unmerged); offline: #716 tests; deployed/live: none`
-  in the JSON `pendingChange` field (#716 reviewed at `3f69adcd`, recorded in
-  `sources.pr716`). This inventory makes no deployed or live
+  in the JSON `pendingChange` field, plus the `AI4IA_SHARED_GATEWAY_SCOPES` entry
+  that would admit it in `pendingScope` (#716 reviewed at `3ebfb066`, recorded in
+  `sources.pr716`; scopes are empty by default). This inventory makes no deployed or live
   claim for any #716 surface.
 
 ## Counts

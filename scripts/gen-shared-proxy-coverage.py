@@ -52,14 +52,20 @@ STATUS_MEANINGS = {
     "no-app-caller": "provisioned, but no application consumer exists to move",
     "out-of-scope-non-model": "non-model control/data plane",
 }
-PR716_HEAD = "3f69adcdc2d320faafcb05e78b2287cf39bec1f7"
+PR716_HEAD = "3ebfb06645565b8b0631aadcab7707b55abd5e6f"
 PR716 = "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
-# Callsites #716 would make opt-in shared-eligible through shared_gateway_options_for
-# (per-scope opt-ins once its owner adds the default-preserving scope reduction).
-PR716_SITES = {
-    "chat-fallback", "agent-loop", "agent-stream", "summarization", "memory-planner",
-    "document-processing", "embedder",
+# Callsites #716 would make shared-eligible through shared_gateway_options_for, each only
+# when its AI4IA_SHARED_GATEWAY_SCOPES entry is listed (empty by default).
+PR716_SCOPES = {
+    "chat-fallback": "tool_loop",
+    "agent-loop": "tool_loop",
+    "agent-stream": "tool_loop",
+    "summarization": "summarization",
+    "memory-planner": "memory_planner",
+    "document-processing": "document_processing",
+    "embedder": "embeddings",
 }
+PR716_SITES = set(PR716_SCOPES)
 EVIDENCE_LABELS = ("source", "offline", "deployed", "live")
 
 ROUTES = {
@@ -198,9 +204,10 @@ TOOL_LOOP_NOTE = (
 )
 PR716_NOTE = (
     "#716 would let tool loops, the post-tool fallback, summarization, the memory planner "
-    "and document processing select shared for opt-in listed deployments via "
-    "shared_gateway_options_for; its owner is adding a default-preserving per-scope "
-    "reduction. " + PR716
+    "and document processing select shared for listed deployments via "
+    "shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES "
+    "entry is set (empty by default; startup refuses unknown scopes or scopes with the "
+    "selector off). " + PR716
 )
 OPTION_C_BLOCKER = (
     "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new "
@@ -349,8 +356,9 @@ RULES: dict[tuple[str, str], Rule] = {
         evidence=[
             ("source", "embed is a legacy-only gateway method on main (memory and library "
                        "background ingestion)"),
-            ("source", "#716 routes embeddings shared only for opt-in listed deployments and only "
-                       "when the owner manifest lists /embeddings; otherwise legacy. " + PR716),
+            ("source", "#716 routes embeddings shared only for listed deployments with the "
+                       "'embeddings' scope set and /embeddings on the owner manifest and model "
+                       "key; otherwise legacy. " + PR716),
         ],
     ),
     ("transcription", "chat"): _qualify(
@@ -528,6 +536,7 @@ def _site(site_id: str) -> dict[str, Any]:
     site = {"id": site_id, "path": API + rel, "line": hits[0], "anchor": anchor, "description": description}
     if site_id in PR716_SITES:
         site["pendingChange"] = PR716
+        site["pendingScope"] = PR716_SCOPES[site_id]
     return site
 
 

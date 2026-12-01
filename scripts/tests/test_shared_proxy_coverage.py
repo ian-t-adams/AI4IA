@@ -121,6 +121,12 @@ class SharedProxyCoverageTests(unittest.TestCase):
                     site["pendingChange"],
                     "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
                 )
+                self.assertIn(
+                    site["pendingScope"],
+                    {"tool_loop", "summarization", "memory_planner", "document_processing", "embeddings"},
+                )
+            else:
+                self.assertNotIn("pendingScope", site)
 
 
 if __name__ == "__main__":
