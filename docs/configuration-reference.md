@@ -462,7 +462,7 @@ comma-separated list, empty by default) names its scope:
 | `images` | image generation for OpenAI, MAI and BFL image rows |
 | `document_ocr` | Mistral document OCR |
 | `decision` | the Decision playground |
-| `mai_chat` | nonstreaming MAI chat completions |
+| `mai_chat` | nonstreaming MAI chat completions, only for a caller whose own scope (or the plain chat turn) is also selected |
 | `speech` | text-to-speech (`tts` rows), binary audio response |
 
 Startup refuses an unknown scope, any scope while the selector is off or pilot
@@ -503,6 +503,11 @@ The adapter sends to `{baseUrl}` plus that path with the native deployment
 name. It keeps the legacy request body and query string, including the BFL and
 Mistral `api-version`. Shared MAI chat sets the body `model` to the native
 deployment because the provider requires it; MAI streaming stays legacy.
+`mai_chat` never opts a surface in by itself: summarization, memory planning,
+document processing and tool loops also need their own scope, and a shared MAI
+dispatch that times out, fails or returns no answer is terminal, never replayed
+without tools or on the legacy route. Shared image generation and OCR keep the
+configured image timeout rather than the shared HTTP client's default.
 Decision keeps `Accept-Encoding: identity`. Shared speech keeps the legacy
 JSON body (including `model`), the audio `api-version` and the audio timeout,
 and returns the response bytes unchanged; the voice router's existing empty,

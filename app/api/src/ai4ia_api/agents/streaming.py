@@ -237,7 +237,9 @@ async def stream_iteration(
         messages=messages,
         params=params,
         correlation_id=correlation_id,
-        **shared_gateway_options_for(gateway, deployment, api, scope="tool_loop"),
+        **shared_gateway_options_for(
+            gateway, deployment, api, scope="tool_loop", streaming=True,
+        ),
     )
     if api != "chat":
         stream_kwargs["api"] = api

@@ -615,12 +615,12 @@ def _stateful_responses_body(body: dict[str, Any]) -> bool:
 
 
 def shared_gateway_options_for(
-    gateway: object, deployment: str, api: str, *, scope: str,
+    gateway: object, deployment: str, api: str, *, scope: str, streaming: bool = False,
 ) -> dict[str, Any]:
     """Resolve internal callers against the actual client's opted-in catalog."""
     if not isinstance(gateway, ModelGatewayClient):
         return {}
-    return gateway.shared_gateway_options(deployment, api, scope=scope)
+    return gateway.shared_gateway_options(deployment, api, scope=scope, streaming=streaming)
 
 
 class ModelGatewayClient:
@@ -683,14 +683,19 @@ class ModelGatewayClient:
         self._claude_enabled = settings.claude_runtime_enabled
         self._data_residency = settings.data_residency
 
-    def shared_gateway_options(self, deployment: str, api: str, *, scope: str) -> dict[str, Any]:
+    def shared_gateway_options(
+        self, deployment: str, api: str, *, scope: str, streaming: bool = False,
+    ) -> dict[str, Any]:
         if scope not in SHARED_GATEWAY_SCOPES:
             raise ValueError(f"Unknown shared gateway scope {scope!r}.")
+        # MAI chat needs both the caller's own scope and ``mai_chat``; its
+        # streaming stays legacy, so a streaming caller never becomes eligible.
         if (
             not self._shared_enabled or self._chat_pilot_isolation
             or scope not in self._shared_scopes
             or deployment not in self._shared_deployments
-            or api not in {"chat", "responses", "embedding"}
+            or api not in {"chat", "responses", "embedding", MAI_API}
+            or api == MAI_API and (streaming or "mai_chat" not in self._shared_scopes)
         ):
             return {}
         from ..catalog import load_catalog
@@ -865,6 +870,7 @@ class ModelGatewayClient:
     async def _shared_provider_request(
         self, req: GatewayRequest, *, deployment: str, scope: str,
         extra_headers: dict[str, str] | None = None, native_model: bool = False,
+        sku: str | None = None,
     ) -> tuple[GatewayRequest, str | None]:
         """Route one provider-native JSON operation over the 2.2.0 shared lane.
 
@@ -916,6 +922,7 @@ class ModelGatewayClient:
         )
         if (
             model_key is None
+            or sku is not None and options[0].sku != sku
             or manifest.model_kinds.get(model_key) != "deployment-name"
             or manifest.model_deployments.get(model_key) != deployment
             or req.json.get("stream") is True
@@ -1046,10 +1053,16 @@ class ModelGatewayClient:
                     }
         except (ValueError, UnicodeError, RecursionError) as exc:
             telemetry.error(exc)
-            raise ModelGatewayError(502, "Decision provider returned an invalid response.") from exc
+            raise ModelGatewayError(
+                502, "Decision provider returned an invalid response.",
+                shared_gateway=shared_gateway_url is not None,
+            ) from exc
         except (httpx.HTTPError, TimeoutError) as exc:
             telemetry.error(exc)
-            raise ModelGatewayError(502, "Decision request failed or timed out; outcome may be unknown.") from exc
+            raise ModelGatewayError(
+                502, "Decision request failed or timed out; outcome may be unknown.",
+                shared_gateway=shared_gateway_url is not None,
+            ) from exc
         except BaseException as exc:
             telemetry.error(exc)
             raise
@@ -1510,7 +1523,7 @@ class ModelGatewayClient:
                 resp = await self._post(
                     client, surface="image", deployment=deployment, payload=req.json,
                     url=req.url, gateway_url=shared_gateway_url,
-                    headers=req.headers, json=req.json,
+                    headers=req.headers, json=req.json, timeout=self._image_timeout,
                 )
             else:
                 resp = await self._post(
@@ -1679,7 +1692,7 @@ class ModelGatewayClient:
                 response = await self._post(
                     client, req.url, surface="document", deployment=deployment,
                     payload=req.json, gateway_url=shared_gateway_url,
-                    headers=req.headers, json=req.json,
+                    headers=req.headers, json=req.json, timeout=self._image_timeout,
                 )
             else:
                 response = await self._post(
@@ -1896,16 +1909,22 @@ class ModelGatewayClient:
                 stream=False,
                 correlation_id=correlation_id,
             )
-        req, shared_gateway_url = await self._shared_request(
-            req,
-            deployment=deployment,
-            api=resolved_api,
-            eligible=shared_gateway_eligible,
-            sku=shared_gateway_sku,
-        )
-        if shared_gateway_url is None and resolved_api == MAI_API:
-            req, shared_gateway_url = await self._shared_provider_request(
-                req, deployment=deployment, scope="mai_chat", native_model=True,
+        if resolved_api == MAI_API:
+            # Only a caller that resolved its own surface's eligibility may move
+            # MAI; the ``mai_chat`` scope alone never opts a surface in.
+            shared_gateway_url = None
+            if shared_gateway_eligible:
+                req, shared_gateway_url = await self._shared_provider_request(
+                    req, deployment=deployment, scope="mai_chat", native_model=True,
+                    sku=shared_gateway_sku,
+                )
+        else:
+            req, shared_gateway_url = await self._shared_request(
+                req,
+                deployment=deployment,
+                api=resolved_api,
+                eligible=shared_gateway_eligible,
+                sku=shared_gateway_sku,
             )
         from ..catalog import load_catalog
 
@@ -1932,7 +1951,11 @@ class ModelGatewayClient:
                     headers=req.headers, json=req.json,
                 )
             except httpx.HTTPError as exc:
-                raise ModelGatewayError(502, _REQUEST_FAILED) from exc
+                # A shared transport failure is an unknown outcome; flag it so no
+                # caller treats it as a pre-dispatch failure and replays.
+                raise ModelGatewayError(
+                    502, _REQUEST_FAILED, shared_gateway=shared_gateway_url is not None,
+                ) from exc
             if resp.status_code >= 400:
                 retry_after = _retry_after_seconds(resp, shared=True) if shared_gateway_url else None
                 raise ModelGatewayError(
@@ -1944,9 +1967,13 @@ class ModelGatewayClient:
             try:
                 data = resp.json()
             except ValueError as exc:
-                raise ModelGatewayError(502, _REQUEST_FAILED) from exc
+                raise ModelGatewayError(
+                    502, _REQUEST_FAILED, shared_gateway=shared_gateway_url is not None,
+                ) from exc
             if not isinstance(data, dict):
-                raise ModelGatewayError(502, _REQUEST_FAILED)
+                raise ModelGatewayError(
+                    502, _REQUEST_FAILED, shared_gateway=shared_gateway_url is not None,
+                )
             telemetry.response_metadata(data)
             if evidence is not None:
                 evidence.response_metadata(data)

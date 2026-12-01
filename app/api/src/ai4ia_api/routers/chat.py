@@ -3072,7 +3072,7 @@ async def chat(
                 or "tool_loop" in shared_settings.shared_gateway_scope_set
             ):
                 shared_gateway_options = {
-                    "shared_gateway_eligible": api in {"chat", "responses"},
+                    "shared_gateway_eligible": api in {"chat", "responses", "mai"},
                     "shared_gateway_sku": deployment.sku,
                 }
             result = await model_evidence.observe(gateway.complete(
