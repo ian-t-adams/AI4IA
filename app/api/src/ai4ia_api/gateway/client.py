@@ -1738,7 +1738,7 @@ class ModelGatewayClient:
                     provider_responded=True,
                 )
             try:
-                return response.json()
+                parsed = response.json()
             except ValueError as exc:
                 # A 2xx with a non-JSON body means the provider ran (and will bill)
                 # but we cannot read the result. Surface it as a gateway error so
@@ -1749,6 +1749,14 @@ class ModelGatewayClient:
                     shared_gateway=shared_gateway_url is not None,
                     provider_responded=True,
                 ) from exc
+            if shared_gateway_url is not None and not isinstance(parsed, dict):
+                # Same answered-but-unreadable outcome for JSON that is not an
+                # object; the legacy path keeps returning it unchanged.
+                raise ModelGatewayError(
+                    502, "malformed provider document response",
+                    shared_gateway=True, provider_responded=True,
+                )
+            return parsed
         finally:
             if owned:
                 await client.aclose()
