@@ -21,6 +21,11 @@ One dispatch applies one stage to production through scoped ARM requests:
   c3s-api           shared-proxy C3 preflight ONLY: ARM reads of the C3/R1 baseline and the
                     C3 recovery-sweep inputs, then always refuses at the first quiet-window
                     gate. No exec, no secrets, no candidate, no write. Not a workflow choice.
+  repin-api         shared-host repin admission ONLY: refuses before any credential while the
+                    readiness, placement or R-pin source pins are unset, then ARM reads of the
+                    C3/R1 baseline and always refuses quiet-window-unavailable (no controllable
+                    worker fence). No exec, no secrets, no candidate, no write. Not a workflow
+                    choice; canary creation, origin probe and promotion need a reviewed change.
 
 Never sends configuration.secrets, never deletes, never replays an uncertain
 write, and never moves traffic back to a pre-release API revision automatically.
@@ -118,7 +123,8 @@ AUDIENCE = "api://AzureADTokenExchange"
 SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
-          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api")
+          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
+          "repin-api")
 # Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
 # source has been established, production-replica exec is vetoed, and DTS metrics alone
 # do not prove drain. Even complete counts would not stop a new schedule or admission
@@ -126,6 +132,10 @@ STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
 C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal",
                             "automation_handles_active_or_effects_unresolved",
                             "documents_changed_last_15m")
+# The repin's worker-bearing revision starts DTS workers, the scheduler and document
+# recovery at creation, not at promotion. Nothing in source pauses C3's workers while C3
+# remains the untouched rollback target, so repin-api has no admissible pre-create gate.
+REPIN_QUIET_WINDOW_MISSING = ("controllable-worker-fence",)
 CU_MAX_POLL_DEFAULT = 300
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
 WEB_PROBE_MARK = "AI4IA_WEB" + "_PROBE_RESULT="
@@ -192,6 +202,20 @@ def _oidc():
 
 def cutover():
     return _load("_ai4ia_prepare_gateway_cutover", ROOT / "scripts" / "prepare-gateway-cutover.py")
+
+
+def require_repin_pins(module: Any = None) -> None:
+    """Refuse repin-api before any credential while a reviewed source pin is unset.
+
+    Delegates to the builder's single gate (``require_repin_pins`` in
+    prepare-gateway-cutover.py), which reads only reviewed module constants.
+    """
+    cut = cutover() if module is None else module
+    readiness = cut.readiness_module()
+    try:
+        cut.require_repin_pins()
+    except readiness.ReadinessError as e:
+        raise Refused(e.code) from None
 
 
 def _safe(fn: Any) -> bool | None:
@@ -352,9 +376,9 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api", "c3s-api")) != bool(rollback):
+                  "stream-probe-api", "c3s-api", "repin-api")) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api", "c3s-api") and rollback != C3_REVISION:
+    if stage in ("c4-api", "rollback-c4-api", "c3s-api", "repin-api") and rollback != C3_REVISION:
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
@@ -2244,6 +2268,32 @@ class Release:
         raise Refused("quiet-window-unavailable",
                       detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
 
+    def repin_preflight(self) -> None:
+        """Read-only repin baseline; always refuses before any revision is created.
+
+        The worker-bearing repin revision would start workers at creation while C3 keeps
+        running its own, and no controllable fence exists. Canary creation, the caller-origin
+        exec probe and promotion are intentionally absent until a reviewed change adds them.
+        """
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        c3 = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="read")
+        r1 = self.arm.get(f"{app_id}/revisions/{R1_REVISION}", phase="read")
+        facts = {
+            "mode": ((app.get("properties") or {}).get("configuration") or {}).get(
+                "activeRevisionsMode") == "Multiple",
+            "c3_traffic": traffic_is(app, C3_REVISION),
+            "c3_gateway_on": gateway_on_release(c3),
+            "r1_gateway_off": gateway_off_release(r1),
+        }
+        self.step("repin-baseline", c3=C3_REVISION, r1=R1_REVISION, **facts)
+        if not all(facts.values()):
+            raise Refused("repin-baseline")
+        self.step("repin-quiet-window", gate="pre-create", available=False,
+                  missing=list(REPIN_QUIET_WINDOW_MISSING))
+        raise Refused("quiet-window-unavailable",
+                      detail={"gate": "pre-create", "missing": list(REPIN_QUIET_WINDOW_MISSING)})
+
     def run(self, stage: str) -> None:
         if stage in ("c1-web", "c1-api"):
             self.c1(stage[3:])
@@ -2286,6 +2336,9 @@ class Release:
             self.stream_probe(self.env["AI4IA_PROBE_REVISION"], self.env["AI4IA_ROLLBACK_REVISION"])
         elif stage == "c3s-api":
             self.c3s_preflight()
+        elif stage == "repin-api":
+            require_repin_pins()
+            self.repin_preflight()
         else:
             raise Refused("admission")
 
@@ -2356,6 +2409,8 @@ def execute(env: dict[str, str], *, token_source=acquire_arm_token, arm_class=Ar
         if stage in ("c3-api", "c4-api"):
             receipt.update(manifest_sha256=hashlib.sha256(load_manifest(env)).hexdigest(),
                            sidecar_sha256=hashlib.sha256(load_sidecar(env)).hexdigest())
+        if stage == "repin-api":
+            require_repin_pins()
         receipt["phase"] = "credential"
         with C4Budget() if stage == "c4-api" else nullcontext() as budget:
             arm = arm_class(token_source(env, time.time()))

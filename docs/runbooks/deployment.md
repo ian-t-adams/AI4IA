@@ -3195,12 +3195,29 @@ window needs one of these, and none is available:
   not a fence: a new run, approval resume or schedule slot can start immediately
   after it.
 
-The `repin-api` stage therefore creates the worker-free candidate revision and
-then **refuses with `quiet-window-unavailable` before it creates the promotable
-revision**. There is no bypass, flag or manual override. The stage cannot
-proceed until either a controllable fence exists in source and has been
-reviewed, or the owner makes the informed decision below and a reviewed source
-change records it.
+The hosted `repin-api` stage (`scripts/hosted_gateway_release.py`) implements
+only the refusing part of this design today. It is not a workflow choice and
+creates no revision:
+
+1. Before any credential, it refuses `readiness-not-pinned`,
+   `placement-not-pinned` or `rpin-not-pinned` while the c2 readiness artifact
+   pin, the placement pin, the R-pin or the derived shared manifest/sidecar pins
+   are unset. It reads only source constants: no secret, manifest, sidecar or
+   readiness bytes. The Stage R builder repeats these checks.
+2. With every pin set, it makes ARM GETs of the app, C3 and R1, refuses
+   `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off, and
+   then always **refuses with `quiet-window-unavailable`**
+   (`missing: controllable-worker-fence`). There is no bypass, flag or manual
+   override. It makes no exec, no token request against the app and no write.
+
+Creating the worker-free canary, the caller-origin exec probe, the four-route
+probe and stepped promotion are not implemented in the hosted lane. Only the
+offline Stage R payload builder (`_build_repin` in
+`scripts/prepare-gateway-cutover.py`) exists. The stage cannot proceed until a
+controllable fence exists in source and has been reviewed, or the owner makes
+the informed decision below, and a reviewed source change then adds those
+steps. The release identity's exec permission on the API app is unverified:
+such a change must fail closed without it, never add a role.
 
 **Consequences, pending owner decision.** If the promotable revision is created
 without a fence, these are the concrete consequences:
@@ -3223,10 +3240,11 @@ No acceptance of these risks is recorded. They remain **pending owner
 decision**.
 
 **Executable rollback.** Rollback never reuses or modifies C3. In current
-source, traffic never leaves C3, because `repin-api` refuses before the
-promotable revision. The executable rollback today is `deactivate-api` with
-`AI4IA_ROLLBACK_REVISION` naming the untrafficked `--repin-<sha>-<run>` canary.
-It deactivates only that revision while C3 serves 100%.
+source, `repin-api` creates no revision and traffic never leaves C3, so there is
+nothing to roll back: C3 keeps serving 100% on the dedicated proxy. When a
+future reviewed stage creates a repin canary, it must also extend
+`deactivate-api` (today limited to pinned C4 candidates) to that untrafficked
+`--repin-<sha>-<run>` revision while C3 serves 100%.
 
 A future reviewed promotion path must add both traffic rollbacks. Their
 behavior differs:

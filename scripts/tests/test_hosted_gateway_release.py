@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import gzip
 import hashlib
@@ -776,6 +777,154 @@ class C3sPreflightTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text(
             encoding="utf-8")
         self.assertNotIn("c3s", workflow)
+
+
+class RepinPreflightTests(unittest.TestCase):
+    """repin-api refuses on unset source pins before any credential, then read-only."""
+
+    MANIFEST = C4FlowTests.MANIFEST
+
+    def setUp(self):
+        data = self.MANIFEST.encode()
+        p = mock.patch.multiple(release, MANIFEST_SIZE=len(data),
+                                MANIFEST_SHA256=hashlib.sha256(data).hexdigest())
+        p.start()
+        self.addCleanup(p.stop)
+        self.cut = release.cutover()
+        self.readiness = self.cut.readiness_module()
+        p = mock.patch.object(release, "cutover", return_value=self.cut)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def pin(self, readiness=True, placement=True, rpin=True, derived=True, stack=None):
+        patches = [
+            mock.patch.object(self.cut, "C3_SHARED_READINESS_SHA256",
+                              "a" * 64 if readiness else None),
+            mock.patch.object(self.readiness, "PLACEMENT",
+                              self.readiness.PLACEMENT if placement else None),
+            mock.patch.object(self.readiness, "PINNED_BINDINGS",
+                              {"b" * 64: object()} if rpin else {}),
+            mock.patch.object(self.cut, "C3_DERIVED_SHARED_MANIFEST_SHA256",
+                              "c" * 64 if derived else None),
+            mock.patch.object(self.cut, "C3_DERIVED_SHARED_SIDECAR_SHA256",
+                              "d" * 64 if derived else None),
+        ]
+        for p in patches:
+            if stack is not None:
+                stack.enter_context(p)
+                continue
+            p.start()
+            self.addCleanup(p.stop)
+
+    def values(self):
+        return env(AI4IA_RELEASE_STAGE="repin-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+
+    def no_credential(self, *_):
+        raise AssertionError("credential")
+
+    def test_admission_requires_c3_rollback_target(self):
+        self.assertEqual(release.validate_environment(self.values()), "repin-api")
+        for rollback in ("", release.R1_REVISION, APP + "--x"):
+            with self.subTest(rollback=rollback), self.assertRaises(release.Refused):
+                release.validate_environment(env(AI4IA_RELEASE_STAGE="repin-api",
+                                                 AI4IA_ROLLBACK_REVISION=rollback))
+
+    def test_shipping_pins_refuse_before_any_credential(self):
+        receipt = release.execute(self.values(), token_source=self.no_credential,
+                                  arm_class=self.no_credential, now=lambda: NOW)
+        self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                         ("refused", "readiness-not-pinned", 0))
+        self.assertNotIn("manifest_sha256", receipt)
+        self.assertNotIn("sidecar_sha256", receipt)
+
+    def test_each_unset_pin_refuses_before_any_credential(self):
+        cases = ((dict(readiness=False), "readiness-not-pinned"),
+                 (dict(placement=False), "placement-not-pinned"),
+                 (dict(rpin=False), "rpin-not-pinned"),
+                 (dict(derived=False), "rpin-not-pinned"))
+        for unset, phase in cases:
+            with self.subTest(phase=phase, unset=unset), contextlib.ExitStack() as stack:
+                self.pin(stack=stack, **unset)
+                receipt = release.execute(self.values(), token_source=self.no_credential,
+                                          arm_class=self.no_credential, now=lambda: NOW)
+                self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                                 ("refused", phase, 0))
+
+    def test_all_pins_set_reach_read_only_quiet_window_refusal(self):
+        self.pin()
+        arm = C4FlowTests.serving(self)
+        receipt = release.execute(self.values(), token_source=lambda *_: "t",
+                                  arm_class=lambda _token: arm, now=lambda: NOW)
+        self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                         ("refused", "quiet-window-unavailable", 0))
+        self.assertTrue(arm.calls)
+        self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
+        self.assertNotIn("manifest_sha256", receipt)
+
+    def test_run_rechecks_pins_and_refuses_at_quiet_window(self):
+        arm = C4FlowTests.serving(self)
+        runner = release.Release(arm, self.values(), {"steps": []}, now=lambda: NOW)
+        with self.assertRaises(release.Refused) as caught:
+            runner.run("repin-api")
+        self.assertEqual(caught.exception.phase, "readiness-not-pinned")
+        self.assertEqual(arm.calls, [])
+        self.pin()
+        receipt = {"steps": []}
+        runner = release.Release(arm, self.values(), receipt, now=lambda: NOW)
+        with mock.patch.object(release, "_run_exec",
+                               side_effect=AssertionError("exec")) as exec_, \
+                self.assertRaises(release.Refused) as caught:
+            runner.run("repin-api")
+        exec_.assert_not_called()
+        self.assertEqual(caught.exception.phase, "quiet-window-unavailable")
+        self.assertNotIsInstance(caught.exception, release.Uncertain)
+        self.assertEqual(caught.exception.detail,
+                         {"gate": "pre-create", "missing": ["controllable-worker-fence"]})
+        self.assertEqual(arm.writes, 0)
+        baseline = next(s for s in receipt["steps"] if s["step"] == "repin-baseline")
+        self.assertTrue(all(baseline[k] for k in
+                            ("mode", "c3_traffic", "c3_gateway_on", "r1_gateway_off")))
+
+    def test_baseline_refusals(self):
+        self.pin()
+
+        def c3_partial(arm):
+            arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
+                {"revisionName": release.C3_REVISION, "weight": 90},
+                {"revisionName": release.R1_REVISION, "weight": 10}]
+
+        def c3_unhealthy(arm):
+            arm.unready.add(release.C3_REVISION)
+
+        def r1_gateway_on(arm):
+            arm.revisions[release.R1_REVISION]["properties"]["template"]["containers"][0][
+                "env"].append({"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "true"})
+
+        for change in (c3_partial, c3_unhealthy, r1_gateway_on):
+            with self.subTest(change=change.__name__):
+                arm = C4FlowTests.serving(self)
+                change(arm)
+                runner = release.Release(arm, self.values(), {"steps": []}, now=lambda: NOW)
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run("repin-api")
+                self.assertEqual(caught.exception.phase, "repin-baseline")
+                self.assertEqual(arm.writes, 0)
+
+    def test_no_write_exec_or_secret_input_in_repin_paths(self):
+        source = Path(release.__file__).read_text(encoding="utf-8")
+        body = source.split("def repin_preflight", 1)[1].split("\n    def ", 1)[0]
+        gate = source.split("def require_repin_pins", 1)[1].split("\ndef ", 1)[0]
+        for text in (body, gate):
+            for forbidden in ("self.arm.write", "_run_exec", "getAuthToken", "load_manifest",
+                              "load_sidecar", "environ", "open("):
+                self.assertNotIn(forbidden, text)
+        self.assertTrue(body.rstrip().endswith(
+            '"missing": list(REPIN_QUIET_WINDOW_MISSING)})'))
+
+    def test_workflow_does_not_offer_repin(self):
+        workflow = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text(
+            encoding="utf-8")
+        self.assertNotIn("repin", workflow)
 
 
 class DtsGateTests(unittest.TestCase):

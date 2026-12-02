@@ -911,8 +911,9 @@ class RepinBuilderTests(unittest.TestCase):
                 self.build(pins=pins, app_override={})
             self.assertEqual(caught.exception.code, code)
         for pins in ({"manifest": None}, {"sidecar": None}):
-            with self.subTest(pins=pins), self.assertRaisesRegex(ValueError, "re-derived"):
+            with self.subTest(pins=pins), self.assertRaises(self.rm.ReadinessError) as caught:
                 self.build(pins=pins, app_override={})
+            self.assertEqual(caught.exception.code, "rpin-not-pinned")
 
     def test_refuses_mismatched_derived_pins_and_readiness_pin(self):
         for pins, pattern in (

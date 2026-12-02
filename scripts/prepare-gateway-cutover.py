@@ -485,6 +485,23 @@ def shared_base_url() -> str:
     return readiness_module().require_placement().base_url
 
 
+def require_repin_pins() -> None:
+    """The one repin source-pin gate, shared by Stage R and the hosted repin-api stage.
+
+    Reads only reviewed module constants: the readiness artifact pin, the single
+    placement pin and the re-derived R-pin. Raises ``ReadinessError`` with a fixed
+    reason code; no secret, file or network input is touched.
+    """
+    readiness = readiness_module()
+    if C3_SHARED_READINESS_SHA256 is None:
+        raise readiness.ReadinessError("readiness-not-pinned")
+    readiness.require_placement()
+    if not readiness.PINNED_BINDINGS:
+        raise readiness.ReadinessError("rpin-not-pinned")
+    if C3_DERIVED_SHARED_MANIFEST_SHA256 is None or C3_DERIVED_SHARED_SIDECAR_SHA256 is None:
+        raise readiness.ReadinessError("rpin-not-pinned")
+
+
 def admit_shared_readiness(
     artifact_bytes: bytes, manifest_bytes: bytes, sidecar_bytes: bytes, t0: datetime,
     pinned_sha256: str | None = None,
@@ -608,14 +625,7 @@ def build_payload(
     if stage == "R":
         # Refuse before reading any R0 field: no revision can be built without a
         # reviewed readiness pin, the final placement and its re-derived R-pin.
-        readiness = readiness_module()
-        if C3_SHARED_READINESS_SHA256 is None:
-            raise readiness.ReadinessError("readiness-not-pinned")
-        readiness.require_placement()
-        if not readiness.PINNED_BINDINGS:
-            raise readiness.ReadinessError("rpin-not-pinned")
-        if C3_DERIVED_SHARED_MANIFEST_SHA256 is None or C3_DERIVED_SHARED_SIDECAR_SHA256 is None:
-            raise ValueError("R requires the re-derived shared-host pins for the final placement")
+        require_repin_pins()
     elif (
         readiness_bytes is not None or t0 is not None or recovery_candidate is not None
         or admission_receipt is not None
