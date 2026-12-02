@@ -298,7 +298,9 @@ class ProxySupplyChainContracts(unittest.TestCase):
             fingerprints,
             [
                 "f80974f2aaeab53a3b329a7b518aea43a5248cb6:"
-                "proxy/SimpleL7Proxy/Config/ProxyConfig.cs:generic-api-key:80"
+                "proxy/SimpleL7Proxy/Config/ProxyConfig.cs:generic-api-key:80",
+                "acb259e92fba446d697e020db76c6b43d9df5689:"
+                "app/api/tests/test_auth_entra.py:generic-api-key:36",
             ],
         )
 
