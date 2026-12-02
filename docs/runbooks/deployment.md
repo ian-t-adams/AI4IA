@@ -2810,6 +2810,38 @@ Both are size- and SHA-256-checked, and the sidecar is decompressed with a
 bound. The receipt records only their hashes. Payloads are built by the
 reviewed C1/C2/C3/C4 helper, including the API catalog's shared-gateway validation.
 
+The shared-host repin needs one more `production` secret,
+`AI4IA_C2_SHARED_READINESS_GZIP_B64`: c2's canonical readiness artifact,
+gzipped and then base64-encoded. It must be passed only to the repin stage,
+which decodes it in memory and admits it through
+`scripts/c2_shared_readiness.py`. The redacted receipt records only these
+values:
+
+- the artifact's SHA-256 and byte length;
+- the manifest and sidecar SHA-256 values the stage consumed;
+- `qualifiedScopeSha256` and `activationReady`.
+
+The secret is not set by this source change. Setting it, and overwriting the
+two secrets above with the R-pin manifest `8dac7be4…` and sidecar `f9b9b541…`,
+are coordinator actions that require Ian's explicit approval. Agents and the
+lane never write secrets.
+
+To restore the dedicated C3 inputs, put the original bytes back into
+`AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` and
+`AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64`:
+
+- manifest
+  `94c2edf581b40a2677f3f90fad76eb2fc957478e5969c5007132d35040e72cb5`
+  (24,569 bytes);
+- sidecar
+  `f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4`
+  (120,445 uncompressed bytes).
+
+Their pins stay in `prepare-gateway-cutover.py`. Confirm both digests before
+dispatching any C3/C4 stage. Traffic rollback does not depend on these secrets:
+shifting traffic back to `--c3-d6f03ff-82642864` reuses that revision's
+existing template and makes no secret read.
+
 The R0 app/revision guard and candidate/restore `template_matches` checks share
 one comparison-only compatibility rule. They tolerate absent/null/empty dictionary
 entries while retaining list positions. Only at `scale.cooldownPeriod` and
@@ -3032,6 +3064,43 @@ staging/probe/promotion/rollback lane is therefore mandatory; do not repurpose C
 or weaken v2.3/catalog guards to bypass those constraints. The current stream
 probe records a bounded SHA-256 of `x-S7P-ID` for correlation only, never backend
 identity or untrusted raw header text.
+
+#### c2 shared-host readiness gate
+
+Before any repin stage may enable the shared host, it must admit c2's readiness
+artifact. The schema, validator CLI and frozen-scope derivation are in
+[the readiness runbook](c2-shared-readiness-v1.md). `admit_shared_readiness`
+in `prepare-gateway-cutover.py` does the admission and refuses unless all of
+these hold:
+
+- the artifact's SHA-256 equals `C3_SHARED_READINESS_SHA256`. That pin is
+  absent in source today, so admission refuses with `readiness-not-pinned`;
+- every binding was derived from the manifest and sidecar bytes the stage
+  actually consumed;
+- every check passed within the freshness window.
+
+Pinning the artifact in source forces this order, all within 24 hours:
+
+1. c2 run;
+2. pin commit;
+3. review;
+4. merge;
+5. dispatch.
+
+A stale artifact needs a new c2 run and a new pin commit. It is never refreshed
+in place.
+
+The stage's own read-only AI4IA preflight still runs at `t0`. It does two
+things that c2's artifact does not cover:
+
+- it re-checks that the DTS drain is fresh;
+- it supplies the caller-origin probe. It resolves the exact shared FQDN to a
+  private address and gets an unauthenticated refusal, both from the serving
+  C3 replica. This creates no revision.
+
+According to c2's readback, readiness currently fails `callerDnsLink`: the only
+observed caller DNS link is for the dedicated proxy's environment zone, not the
+shared host's zone.
 
 #### `c3s-api` refusal-only preflight (not a migration)
 
