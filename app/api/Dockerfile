@@ -68,11 +68,16 @@ FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b87
 # Upgrade the base's fixable krb5-libs findings without deleting its APK inventory.
 # libcrypto3/libssl3 repair CVE-2026-124709 (HIGH, OpenSSL): Alpine v3.24 main
 # publishes 3.5.10-r0, fixing the base's installed 3.5.9-r0.
+# busybox/busybox-binsh/ssl_client repair CVE-2026-140044 (HIGH): Alpine v3.24
+# main publishes 1.37.0-r32, fixing the base's installed 1.37.0-r31.
 RUN apk add --no-cache \
+    busybox=1.37.0-r32 \
+    busybox-binsh=1.37.0-r32 \
     krb5-libs=1.22.3-r0 \
     libcrypto3=3.5.10-r0 \
     libssl3=3.5.10-r0 \
     libstdc++=15.2.0-r5 \
+    ssl_client=1.37.0-r32 \
     tzdata=2026f-r0
 
 ENV PYTHONUNBUFFERED=1 \
