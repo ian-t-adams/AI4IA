@@ -40,6 +40,9 @@ C3_SHARED_BASE_URL = (
     "https://ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io"
     "/ai4ia-prod/v1"
 )
+# sha256 of c2's private ai4ia-c2-shared-host-readiness/v1 artifact. None until a
+# reviewed pin commit lands; a stale artifact needs a new collection run and pin.
+C3_SHARED_READINESS_SHA256: str | None = None
 C3_QUALIFIED_LOADER_SHA256 = "cd89beaffe81acb0dd344ddd8a81d1a0c78e890e"
 C3_MANIFEST_SECRET = "shared-gateway-activation-manifest"
 C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
@@ -428,6 +431,53 @@ def regenerate_shared_proxy_inputs(
     ):
         raise ValueError("shared proxy regenerated contract is not qualified")
     return updated_manifest, encode(sidecar)
+
+
+def readiness_module() -> ModuleType:
+    """The single c2 readiness parser (scripts/c2_shared_readiness.py); never a copy."""
+    import importlib.util
+
+    name = "_ai4ia_c2_shared_readiness"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / "c2_shared_readiness.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[name]
+        raise
+    return module
+
+
+def admit_shared_readiness(
+    artifact_bytes: bytes, manifest_bytes: bytes, sidecar_bytes: bytes, t0: datetime,
+    pinned_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Admit c2's readiness artifact for the R-pin; returns digests only, never content.
+
+    ``activationReady`` is derived from checks that actually passed against bindings
+    re-derived from the consumed manifest/sidecar bytes; it is never read from a file.
+    Raises ``ReadinessError`` with a fixed reason code on any refusal.
+    """
+    readiness = readiness_module()
+    pin = C3_SHARED_READINESS_SHA256 if pinned_sha256 is None else pinned_sha256
+    if pin is None:
+        raise readiness.ReadinessError("readiness-not-pinned")
+    if hashlib.sha256(artifact_bytes).hexdigest() != pin:
+        raise readiness.ReadinessError("readiness-pin-mismatch")
+    result = readiness.admit(artifact_bytes, manifest_bytes, sidecar_bytes, t0)
+    binding = readiness.derive_bindings(manifest_bytes, sidecar_bytes)
+    return {
+        "readinessSha256": result.sha256,
+        "readinessBytes": result.byte_length,
+        "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "sidecarSha256": hashlib.sha256(sidecar_bytes).hexdigest(),
+        "qualifiedScopeSha256": binding.qualified_scope_sha256,
+        "activationReady": result.activation_ready,
+    }
 
 
 def validate_c3_runtime(env: list[dict[str, Any]], contract_module: ModuleType) -> None:

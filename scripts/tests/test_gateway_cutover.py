@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -588,6 +589,66 @@ class C4BuilderTests(unittest.TestCase):
                 self.build(drift=drift)
         with self.assertRaises(ValueError):
             self.build(exclude=True)
+
+
+class SharedReadinessAdmissionTests(unittest.TestCase):
+    """prepare-gateway-cutover admits c2 readiness only through the single parser."""
+
+    def setUp(self):
+        from scripts.tests import test_c2_shared_readiness as fixtures
+
+        self.rm = CUTOVER.readiness_module()
+        self.t0 = fixtures.T0
+        self.manifest = fixtures.manifest_bytes()
+        self.sidecar = fixtures.SIDECAR
+        # Rebuild with the loaded module's own class so derive_bindings compares equal.
+        binding = self.rm.SharedHostBinding(**dataclasses.asdict(fixtures.binding_for(self.manifest)))
+        self.binding = binding
+        self.artifact = self.rm.canonical_json(fixtures.artifact(binding))
+        patcher = mock.patch.dict(self.rm.PINNED_BINDINGS, {binding.manifest_sha256: binding}, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def admit(self, artifact=None, pin=None):
+        artifact = self.artifact if artifact is None else artifact
+        return CUTOVER.admit_shared_readiness(artifact, self.manifest, self.sidecar, self.t0, pin)
+
+    def refusal(self, **kwargs):
+        with self.assertRaises(self.rm.ReadinessError) as caught:
+            self.admit(**kwargs)
+        return caught.exception.code
+
+    def test_uses_the_single_parser_module(self):
+        self.assertIs(CUTOVER.readiness_module(), self.rm)
+        self.assertEqual(Path(self.rm.__file__).resolve(), ROOT / "scripts" / "c2_shared_readiness.py")
+
+    def test_source_pin_is_absent_until_a_reviewed_pin_commit(self):
+        self.assertIsNone(CUTOVER.C3_SHARED_READINESS_SHA256)
+        self.assertEqual(self.refusal(), "readiness-not-pinned")
+
+    def test_admits_pinned_ready_artifact_and_reports_digests_only(self):
+        pin = hashlib.sha256(self.artifact).hexdigest()
+        receipt = self.admit(pin=pin)
+        self.assertEqual(receipt, {
+            "readinessSha256": pin,
+            "readinessBytes": len(self.artifact),
+            "manifestSha256": hashlib.sha256(self.manifest).hexdigest(),
+            "sidecarSha256": hashlib.sha256(self.sidecar).hexdigest(),
+            "qualifiedScopeSha256": self.binding.qualified_scope_sha256,
+            "activationReady": True,
+        })
+        with patch.object(CUTOVER, "C3_SHARED_READINESS_SHA256", pin):
+            self.assertTrue(self.admit()["activationReady"])
+
+    def test_pin_mismatch_and_failed_checks_refuse(self):
+        self.assertEqual(self.refusal(pin="0" * 64), "readiness-pin-mismatch")
+        doc = json.loads(self.artifact)
+        doc["checks"]["callerOriginResolution"]["resolvedPrivate"] = False
+        failing = self.rm.canonical_json(doc)
+        self.assertEqual(
+            self.refusal(artifact=failing, pin=hashlib.sha256(failing).hexdigest()),
+            "not-ready:callerOriginResolution:origin-not-private",
+        )
 
 
 class CutoverTests(unittest.TestCase):
