@@ -3106,60 +3106,141 @@ shared host's zone.
 
 #### Repin durable-worker gate
 
-A 0%-traffic API revision is not passive. In `app/api/src/ai4ia_api/main.py`,
-startup does the following unless `AI4IA_PRIVATE_RECOVERY_CANDIDATE` is true:
+A 0%-traffic API revision is not passive. The API template sets
+`minReplicas: 1` (`infra/modules/api.bicep:1245`), so Container Apps starts a
+replica, and with it the FastAPI lifespan, **when a revision is created**,
+whatever its traffic weight. Unless `AI4IA_PRIVATE_RECOVERY_CANDIDATE` is true
+(`app/api/src/ai4ia_api/config.py:119`), that startup in
+`app/api/src/ai4ia_api/main.py`:
 
-- starts the DTS worker, which carries durable runs, approvals and the
-  scheduler;
-- runs the stale-`analyzing` document recovery sweep;
-- runs directory capture.
+- runs directory capture (`main.py:336-337`);
+- runs the stale-`analyzing` document recovery sweep and purge through
+  `recover_interrupted` (`main.py:355-363`);
+- starts `DurableWorkflowService` (`main.py:462-479`). Its `start()`
+  (`workflows/durable.py:258`) starts the DTS worker (`durable.py:292-297`) and
+  registers the automation and scheduler orchestrations (`durable.py:305`).
 
 A started worker can claim existing runs. For example,
 `workflows/automation_service.py` `advance` runs a step through the revision's
 own gateway factory. A due schedule slot is admitted within
-`MISSED_GRACE_SECONDS` (300) and recorded as missed after that.
+`MISSED_GRACE_SECONDS` (300, `workflows/automation_common.py:26`) and recorded
+as missed after that.
 
-The repin therefore uses two revisions, the fewest that never starts an
-unproven worker:
+`test_candidate_never_registers_dts_run_or_schedule_work` in
+`app/api/tests/test_private_recovery.py:67` builds the real app factory with the
+candidate flag and proves that none of the three startup paths runs:
+
+- the DTS worker never starts;
+- no automation or schedule work is registered;
+- document recovery and purge never run.
+
+It also proves that HTTP is refused (`main.py:549`). The WebSocket refusal is
+tested at `test_private_recovery.py:124`.
+
+The repin uses two revisions that share one digest-pinned image and the R-pin
+manifest:
 
 1. **Canary revision.** Created at 0% from the R1-OFF baseline with the R-pin
    manifest, the Stage A deployments, the qualified scopes and
    `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`. That row already exists in the C3
-   template, so this is a value change, not a new configuration surface. The
-   candidate:
-   - starts no DTS worker, scheduler, document recovery or directory capture;
-   - answers only `GET /health/live`, `GET /health/ready` and
-     `GET /api/decisions/options`, and refuses every other HTTP route and all
-     WebSockets.
-
-   The four-route probe and the per-scope canary run through exec in that
-   replica, not through HTTP, so the candidate refusal doesn't block them. The
-   candidate cannot take traffic.
+   template, so this is a value change, not a new configuration surface. It
+   starts no worker, answers only `GET /health/live`, `GET /health/ready` and
+   `GET /api/decisions/options`, and cannot take traffic. The caller-origin
+   probe and the four-route probe run through exec in that replica.
 2. **Promotable revision.** The same template with only the candidate value
-   changed from `true` to `false`, created at 0% after the canary receipt
-   passes. Its startup is an ordinary API startup, the same thing every release
-   does. The traffic shift then proceeds in steps.
+   changed from `true` to `false`. Traffic would move in steps. At every step,
+   the stream-probe `base` must equal
+   `a5c82e4833383da16ff4ec9096e59175b8e9220de2ee4ec2a87d30848d8bae51` (the
+   SHA-256 of the shared host) and the shared-route metric must be non-zero.
+
+**Mixed-worker window.** The promotable revision (candidate value `false`)
+starts its workers at creation, not at promotion. The window in which two image
+versions can run workers concurrently therefore begins when that revision is
+created at 0% and ends only when C3, or the new revision after a rollback, is
+deactivated. Traffic weight does not bound it.
+
+**No controllable fence exists.** The smallest quiescence that would close the
+window needs one of these, and none is available:
+
+- a global DTS-start or scheduler pause. No such switch exists;
+  `schedule_service.pause` (`workflows/schedule_service.py:154`) pauses one
+  owner's schedule;
+- a held C3 drain. Pausing C3's workers needs a C3 template or flag change, which
+  the lane never makes, because C3 is the rollback target;
+- a continuous signal. A DTS active/pending count of zero is a one-time sample,
+  not a fence: a new run, approval resume or schedule slot can start immediately
+  after it.
+
+The `repin-api` stage therefore creates the worker-free candidate revision and
+then **refuses with `quiet-window-unavailable` before it creates the promotable
+revision**. There is no bypass, flag or manual override. The stage cannot
+proceed until either a controllable fence exists in source and has been
+reviewed, or the owner makes the informed decision below and a reviewed source
+change records it.
+
+**Consequences, pending owner decision.** If the promotable revision is created
+without a fence, these are the concrete consequences:
+
+- **Duplicate or competing work.** Both images' DTS workers poll the same task
+  hub. An in-flight orchestration or activity may resume on either image. A step
+  can call a model or tool through the other image's gateway configuration, and
+  a behavior difference between images can fail or alter that run.
+- **Schedule slots.** If workers are unavailable for more than 300 seconds
+  around a cutover or rollback, a due slot is recorded as missed, not
+  backfilled.
+- **Documents.** The new revision's recovery sweep can re-analyze a document
+  that C3 is still processing once it is older than the stale threshold
+  (`stale_seconds = max(3600, poll + 600)`), which duplicates Content
+  Understanding work and cost.
+- **Unknown drain.** A zero DTS count does not prove that sleeping timers,
+  pending approvals or schedule slots are drained.
+
+No acceptance of these risks is recorded. They remain **pending owner
+decision**.
+
+**Executable rollback.** Rollback never reuses or modifies C3. In current
+source, traffic never leaves C3, because `repin-api` refuses before the
+promotable revision. The executable rollback today is `deactivate-api` with
+`AI4IA_ROLLBACK_REVISION` naming the untrafficked `--repin-<sha>-<run>` canary.
+It deactivates only that revision while C3 serves 100%.
+
+A future reviewed promotion path must add both traffic rollbacks. Their
+behavior differs:
+
+1. Shift back to `--c3-d6f03ff-82642864`: gateway-on, dedicated proxy path,
+   R1-OFF baseline with the C3 manifest. Model traffic returns to
+   `ca-ai4ia-prod-s7p`. The existing `rollback-c4-api` admits only a qualified
+   C4 source, so it needs a reviewed repin equivalent.
+2. `rollback-api` with `AI4IA_ROLLBACK_REVISION=ca-api-private-slurmfactory--c2-019c61c-53282221`:
+   the C2 alternative, gateway-off. Model traffic returns to the pre-C3 path
+   and the shared-gateway selector is off.
+
+After either shift, `deactivate-api` for each untrafficked repin revision ends
+its workers. Until then the mixed-worker caveat still applies.
 
 Before creating each revision, before each traffic step and before rollback, the
 stage's own read-only preflight requires a fresh, complete DTS active/pending
 count of zero at `t0`. During the canary, any DTS active/pending count above zero
 is a stop condition. Never flip worker, recovery or scheduling feature flags as a
-shortcut.
+shortcut. Stop and reconcile on an unknown write outcome; never replay. The
+dedicated proxy stays running and is never deleted.
 
-Residual risk, recorded rather than resolved:
+##### Exec permission for the caller-origin probe
 
-- From the moment the promotable revision starts until C3 has no traffic, two
-  image versions can run workers at the same time.
-- A zero DTS count does not prove that sleeping timers, pending approvals or
-  schedule slots are drained.
-- A schedule slot whose due time falls during an outage of more than 300 seconds
-  is recorded as missed, not backfilled.
-- Indirect tool, MCP or plugin egress is unknown.
+The probe uses the lane's existing exec transport: `POST getAuthToken`, then a
+replica WebSocket. The release identity's permission comes from its documented
+roles, subscription Contributor and Role Based Access Control Administrator
+([greenfield standup](greenfield-standup.md#2-create-the-deployment-identity-and-oidc-trust)). That is documentation, not a
+live-verified grant. If exec is refused, the stage fails closed with
+`origin-probe`; it never adds a role. The transport runs `/bin/sh` and feeds a
+fixed Python program through the pinned runner, so the program is fixed but the
+transport is not argv-only.
 
-Stop and reconcile on an unknown write outcome; never replay. Rollback shifts
-traffic back to `--c3-d6f03ff-82642864`, which stays untouched, as does the
-dedicated proxy.
+##### Indirect egress (separate from worker safety)
 
+Tool, MCP and plugin calls that reach model endpoints through their own clients
+are not covered by the shared-gateway scopes. They are **not migrated** by the
+repin and remain unknown. This is a coverage gap, not a worker-safety control.
 #### `c3s-api` refusal-only preflight (not a migration)
 
 `scripts/hosted_gateway_release.py` adds a `c3s-api` stage that **cannot start
