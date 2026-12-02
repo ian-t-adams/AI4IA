@@ -3043,7 +3043,7 @@ input hash/scope metadata to the sidecar. The shared host and its private DNS
 zone come only from the reviewed `PLACEMENT` pin in
 `scripts/c2_shared_readiness.py`; the path remains `/ai4ia-prod/v1`.
 Audience and caller identity remain unchanged. The pin currently names the
-held `thankfulbay` placement (see below); if it is unset, the helper refuses
+readback-confirmed `thankfulbay` placement (see below); if it is unset, the helper refuses
 (`placement-not-pinned`).
 The qualified 2.2.0 loader checks the derived manifest offline; its disabled
 capabilities and every model/operation/SKU binding remain unchanged.
@@ -3056,7 +3056,7 @@ No new digest is admitted by this source change. The original manifest and
 sidecar pins remain valid for the dedicated rollback; no synthetic digest,
 wildcard host or arbitrary second pin is accepted. The
 `C3_DERIVED_SHARED_*` digests in `prepare-gateway-cutover.py` are unset until
-c2's Slice 2 confirms the held placement and regeneration is re-run for it. When set, they
+regeneration is re-run for the confirmed placement and reviewed. When set, they
 are informational, never classification or release pins, and regression tests
 require the constructor, release loaders and stream probe to refuse them. An
 earlier derivation for an abandoned external environment (manifest
@@ -3116,9 +3116,12 @@ Container Apps environment `cae-pegw-eus2-shared` in `vnet-pegw-eus2` (subnet
 `10.250.3.113`) is linked to the gateway VNet and to AI4IA's caller VNet
 (`10.241.0.0/25`); the host is
 `ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io`.
-This pin is **held**: c2's Slice 2 has not confirmed the zone, the AI4IA link
-or the host by what-if/readback, so `RPIN`, the derived digests and the
-readiness pin stay unset and no R admission passes. An unset placement refuses
+c2's Slice 2 readback (2026-12-02) **confirmed** this pin: the host, the zone
+with its wildcard A record, and the zone's AI4IA and gateway VNet links (both
+`Completed`). Candidate ingress is deny-all until AI4IA activation.
+Confirmation admits nothing: `RPIN`, the derived digests and the readiness pin
+stay unset until the protected-lane derivation and a c2 readiness artifact are
+reviewed, so no R admission passes. An unset placement refuses
 `placement-not-pinned`. `callerDnsLink` must link exactly the pinned zone to
 the pinned caller VNet ARM ID and is never sufficient alone; the origin probe
 stays required and refuses any resolved address other than `10.250.3.113`

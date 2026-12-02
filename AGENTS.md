@@ -805,8 +805,8 @@ deployment list.
 derivation only. Its new hashes (informational `C3_DERIVED_SHARED_*`) do not
 update classification or release pins. The single reviewed `PLACEMENT` pin in
 `scripts/c2_shared_readiness.py` names the shared host, private DNS zone and
-exact environment address; it is held until c2 readback confirms it, so `RPIN`,
-derived and readiness pins stay unset. An unset placement refuses
+exact environment address. c2's readback confirmed it, but that admits nothing:
+`RPIN`, derived and readiness pins stay unset until reviewed. An unset placement refuses
 `placement-not-pinned`; the readiness artifact can never supply its own
 expected host, zone or address;
 retained sidecar evidence is historical, not shared-proxy readiness. Keep the

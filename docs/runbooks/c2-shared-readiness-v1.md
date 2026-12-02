@@ -93,8 +93,9 @@ source pin, `PLACEMENT` in `scripts/c2_shared_readiness.py`. Both the
 override these expected values: a binding for any other host, zone or path is
 refused with `placement-binding-mismatch`.
 
-`PLACEMENT` is **pinned but held**. It names the environment c2 created,
-`cae-pegw-eus2-shared` (subnet `10.250.3.64/26`):
+`PLACEMENT` is **pinned and confirmed** by c2's Slice 2 readback
+(2026-12-02). It names the environment c2 created, `cae-pegw-eus2-shared`
+(subnet `10.250.3.64/26`):
 
 | Field | Pinned value |
 |---|---|
@@ -103,10 +104,15 @@ refused with `placement-binding-mismatch`.
 | `gateway_subnet` | `10.250.3.64/26` |
 | `private_address` | `10.250.3.113` (the zone's wildcard A record) |
 
-c2's Slice 2 has not yet confirmed the zone, the AI4IA link or the app host by
-what-if or readback, so the pin is prepared, not final. `RPIN`, the
-`C3_DERIVED_SHARED_*` digests and the readiness pin stay unset, so every R
-admission still refuses (`rpin-not-pinned`, `manifest-not-pinned` or
+The readback confirmed the host, the zone with its wildcard A record to
+`10.250.3.113`, and the zone's links to AI4IA's caller VNet and to the gateway
+VNet, both `Completed`. Candidate ingress is deny-all until AI4IA's own
+activation. This is c2's readback, not AI4IA-origin evidence: the stage's
+caller-origin probe must still resolve the host privately to `10.250.3.113`
+from an AI4IA replica, and `callerDnsLink` alone never makes readiness.
+Confirmation admits nothing by itself. `RPIN`, the `C3_DERIVED_SHARED_*`
+digests and the readiness pin stay unset until the protected-lane derivation
+and a c2 readiness artifact are reviewed, so every R admission still refuses (`rpin-not-pinned`, `manifest-not-pinned` or
 `readiness-not-pinned`). If the pin is set back to `None`, `validate`, `scope`,
 binding derivation, lane admission, manifest regeneration and the caller-origin
 probe all refuse with `placement-not-pinned`.

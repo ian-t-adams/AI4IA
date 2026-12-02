@@ -174,14 +174,16 @@ class GatewayPlacement:
 
 
 # The single reviewed placement pin, read by both the c2 ``validate`` CLI and lane
-# admission; an artifact can never supply or override it. HELD, not final: c2 created
-# the dedicated internal environment cae-pegw-eus2-shared (vnet-pegw-eus2, subnet
-# 10.250.3.64/26) with its own private DNS zone (wildcard A -> 10.250.3.113), to be
-# linked to the AI4IA caller VNet. c2 Slice 2 has not yet confirmed the zone, the
-# AI4IA link or the app host by what-if/readback, so RPIN, C3_DERIVED_SHARED_* and
-# the readiness pin stay unset and every R admission still refuses. Changing this pin
-# requires a new regenerate-c3-shared-proxy.py derivation, new RPIN and
-# C3_DERIVED_SHARED_* pins and a new c2 readiness artifact.
+# admission; an artifact can never supply or override it. CONFIRMED by c2's Slice 2
+# readback (2026-12-02): the dedicated internal environment cae-pegw-eus2-shared
+# (vnet-pegw-eus2, subnet 10.250.3.64/26), this host, its private DNS zone with
+# wildcard A -> 10.250.3.113, and the zone's AI4IA caller-VNet and gateway-VNet
+# links (both Completed). Candidate ingress is deny-all until AI4IA activation.
+# Confirmation does not admit anything: RPIN, C3_DERIVED_SHARED_* and the readiness
+# pin stay unset until the protected-lane derivation and a c2 readiness artifact are
+# reviewed, so every R admission still refuses. Changing this pin requires a new
+# regenerate-c3-shared-proxy.py derivation, new RPIN and C3_DERIVED_SHARED_* pins
+# and a new c2 readiness artifact.
 PLACEMENT: GatewayPlacement | None = GatewayPlacement(
     host="ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io",
     private_dns_zone="thankfulbay-dd5d4573.eastus2.azurecontainerapps.io",
@@ -227,7 +229,7 @@ class SharedHostBinding:
 
 # The R-pin: the shared-host manifest/sidecar derived offline from the pinned C3
 # originals by scripts/regenerate-c3-shared-proxy.py for PLACEMENT. Pins only; bytes
-# stay private. UNSET until c2 Slice 2 confirms the placement: the earlier derivation
+# stay private. UNSET until the confirmed placement's derivation is reviewed: the earlier derivation
 # (manifest 8dac7be4…, sidecar f9b9b541…) bound an abandoned external host and is
 # never admitted.
 RPIN: SharedHostBinding | None = None

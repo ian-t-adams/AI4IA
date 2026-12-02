@@ -518,7 +518,37 @@ class ScopeSetTests(unittest.TestCase):
         doc["operations"].append({"method": "POST", "path": "/embeddings", "stream": "forbidden"})
         r.qualified_scope_set(r.canonical_json(doc), DEPLOYMENTS, ("embeddings",))
 
-    def test_placement_is_held_and_rpin_unset_until_c2_readback(self):
+    def test_confirmed_placement_gates_origin_and_dns_link_strictly(self):
+        with _placement_restored():
+            placement = r.require_placement()
+            host, zone = placement.host, placement.private_dns_zone
+            good = {"phase": "complete", "fqdn": host, "addresses": ["10.250.3.113"]}
+            self.assertTrue(r.verify_origin_probe(good)["resolvedPrivate"])
+            for addresses, code in ((["10.250.3.114"], "origin-address-mismatch"),
+                                    (["10.241.0.5"], "origin-address-mismatch"),
+                                    (["10.250.3.113", "10.250.3.112"], "origin-address-mismatch"),
+                                    (["20.88.1.2"], "origin-not-private")):
+                with self.subTest(addresses=addresses), self.assertRaises(r.ReadinessError) as caught:
+                    r.verify_origin_probe({**good, "addresses": addresses})
+                self.assertEqual(caught.exception.code, code)
+
+            binding = dataclasses.replace(binding_for(), gateway_host=host, private_dns_zone=zone,
+                                          base_url=placement.base_url)
+            zone_id = SUB + f"Microsoft.Network/privateDnsZones/{zone}"
+
+            def dns_link(vnet=VNET, zid=zone_id):
+                doc = artifact(binding)
+                doc["checks"]["callerDnsLink"].update(privateDnsZoneId=zid, virtualNetworkId=vnet,
+                                                      linkId=zid + "/virtualNetworkLinks/caller")
+                return r.validate_artifact(r.canonical_json(doc), binding, T0).checks["callerDnsLink"]
+
+            self.assertIsNone(dns_link())
+            self.assertEqual(dns_link(vnet=SUB + "Microsoft.Network/virtualNetworks/vnet-pegw-eus2"),
+                             "dns-link-not-caller-vnet")
+            calm = SUB + "Microsoft.Network/privateDnsZones/calmglacier-4f900afa.eastus2.azurecontainerapps.io"
+            self.assertEqual(dns_link(zid=calm), "dns-zone-not-gateway-domain")
+
+    def test_placement_is_confirmed_and_rpin_unset_until_reviewed(self):
         with _placement_restored():
             placement = r.PLACEMENT
         assert placement is not None
@@ -529,7 +559,7 @@ class ScopeSetTests(unittest.TestCase):
                          ("10.250.3.64/26", "10.250.3.113"))
         self.assertEqual(placement.base_url,
                          f"https://{placement.host}/ai4ia-prod/v1")
-        # Held: no R-pin, so no binding can be admitted for it yet.
+        # Confirmed, but no R-pin, so no binding can be admitted for it yet.
         self.assertIsNone(r.RPIN)
         self.assertEqual(r.PINNED_BINDINGS, {})
         with _placement_restored(), self.assertRaises(r.ReadinessError) as caught:
