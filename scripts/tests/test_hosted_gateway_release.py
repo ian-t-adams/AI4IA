@@ -605,20 +605,21 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(release.Refused):
             release.load_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": "x" * release.MANIFEST_SIZE})
 
-    def test_derived_shared_pair_is_informational_and_never_admitted(self):
+    def test_derived_shared_pair_is_unset_until_placement_and_never_admitted(self):
         builder = release.cutover()
-        derived = (builder.C3_DERIVED_SHARED_MANIFEST_SHA256,
-                   builder.C3_DERIVED_SHARED_SIDECAR_SHA256)
+        # Unset until the final placement is pinned and regeneration re-run for it.
+        self.assertEqual((builder.C3_DERIVED_SHARED_MANIFEST_SHA256,
+                          builder.C3_DERIVED_SHARED_SIDECAR_SHA256), (None, None))
+        self.assertIsNone(builder.readiness_module().PLACEMENT)
         self.assertEqual(set(builder.C3_CLASSIFIED_MANIFESTS), {release.MANIFEST_SHA256})
         self.assertEqual(builder.C3_SIDECAR_SHA256, release.SIDECAR_SHA256)
         source = Path(release.__file__).read_text(encoding="utf-8")
         self.assertNotIn("C3_DERIVED_SHARED", source)
-        for digest in derived:
-            self.assertNotIn(digest, source)
-            self.assertNotIn(digest, builder.C3_CLASSIFIED_MANIFESTS)
-            self.assertNotIn(digest, (builder.C3_SIDECAR_SHA256, release.MANIFEST_SHA256,
-                                      release.SIDECAR_SHA256))
-            self.assertNotIn(digest, release.STREAM_PROBE_PROGRAM)
+        # The superseded redground derivation must not survive anywhere as a pin.
+        for retired in ("8dac7be40ac245d3", "f9b9b541ed1d0d2a", "redground"):
+            self.assertNotIn(retired, source)
+            self.assertNotIn(retired, release.STREAM_PROBE_PROGRAM)
+            self.assertNotIn(retired, Path(builder.__file__).read_text(encoding="utf-8"))
         self.assertIn(repr(release.MANIFEST_SHA256), release.STREAM_PROBE_PROGRAM)
 
     def test_loaders_refuse_derived_pair_and_keep_dedicated_pair(self):

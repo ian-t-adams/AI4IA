@@ -128,12 +128,61 @@ class ReadinessError(ValueError):
         self.code = code
 
 
+HOST_NAME = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+# The AI4IA caller VNet (address space 10.241.0.0/25). It is AI4IA-owned and does
+# not move with the shared placement; callerDnsLink must link the pinned zone to it.
+AI4IA_CALLER_VNET_ID = (
+    "/subscriptions/e852113b-6cb5-441c-ac68-26cff884e479/resourceGroups/rg-ai4ia-slurmfactory"
+    "/providers/Microsoft.Network/virtualNetworks/vnet-ai4ia-slurmfactory-api-private"
+)
+
+
+@dataclass(frozen=True)
+class GatewayPlacement:
+    """The one reviewed shared-gateway placement: host plus its private DNS zone.
+
+    ``static_ip`` is informational only; no check compares an address to it.
+    """
+
+    host: str
+    private_dns_zone: str
+    path_prefix: str = "/ai4ia-prod/v1"
+    static_ip: str | None = None
+
+    def __post_init__(self) -> None:
+        if (HOST_NAME.fullmatch(self.host) is None or HOST_NAME.fullmatch(self.private_dns_zone) is None
+                or not self.host.endswith("." + self.private_dns_zone)
+                or "." in self.host[: -len(self.private_dns_zone) - 1]):
+            raise ValueError("gateway placement is inconsistent")
+
+    @property
+    def base_url(self) -> str:
+        return f"https://{self.host}{self.path_prefix}"
+
+
+# The single reviewed placement pin, read by both the c2 ``validate`` CLI and lane
+# admission; an artifact can never supply or override it. UNSET: the shared
+# candidate proxy will run in a new dedicated internal Container Apps environment in
+# vnet-pegw-eus2 with its own private DNS zone, whose name and host c2 has not yet
+# created. Every consumer refuses ``placement-not-pinned`` until this is set.
+# Setting it is one edit here, then a new regenerate-c3-shared-proxy.py derivation,
+# new RPIN and C3_DERIVED_SHARED_* pins and a new c2 readiness artifact.
+PLACEMENT: GatewayPlacement | None = None
+
+
+def require_placement() -> GatewayPlacement:
+    if PLACEMENT is None:
+        raise ReadinessError("placement-not-pinned")
+    return PLACEMENT
+
+
 @dataclass(frozen=True)
 class SharedHostBinding:
     manifest_sha256: str
     manifest_bytes: int
     sidecar_sha256: str
     gateway_host: str
+    private_dns_zone: str
     base_url: str
     path_prefix: str
     caller_client_id: str
@@ -157,21 +206,22 @@ class SharedHostBinding:
 
 
 # The R-pin: the shared-host manifest/sidecar derived offline from the pinned C3
-# originals by scripts/regenerate-c3-shared-proxy.py. Pins only; bytes stay private.
-RPIN = SharedHostBinding(
-    manifest_sha256="8dac7be40ac245d39390d14fc184c8a994c3fef554aaaa737ca82186aa6f7f41",
-    manifest_bytes=15774,
-    sidecar_sha256="f9b9b541ed1d0d2af7a592a5b500190839cc9a6a122b63ce8de2b77ba523e83c",
-    gateway_host="ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io",
-    base_url="https://ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io/ai4ia-prod/v1",
-    path_prefix="/ai4ia-prod/v1",
-    caller_client_id="39f0bdd7-4df0-4862-858c-fd96208d87cc",
-    audience="api://1fbab12a-6526-44b5-ac43-b8dd54a25256",
-    deployments=STAGE_A_DEPLOYMENTS,
-    scopes=QUALIFIABLE_SCOPES,
-    qualified_scope_sha256="8a491933a3a75532b9374880b949561f7ee32ffbb6d1267b376ea254e004d36e",
-)
-PINNED_BINDINGS = {RPIN.manifest_sha256: RPIN}
+# originals by scripts/regenerate-c3-shared-proxy.py for PLACEMENT. Pins only; bytes
+# stay private. UNSET with the placement: the earlier derivation (manifest 8dac7be4…,
+# sidecar f9b9b541…) bound an abandoned external host and is never admitted.
+RPIN: SharedHostBinding | None = None
+PINNED_BINDINGS: dict[str, SharedHostBinding] = {} if RPIN is None else {RPIN.manifest_sha256: RPIN}
+
+
+def _require_placement_binding(record: SharedHostBinding) -> SharedHostBinding:
+    """The record must be the binding for the single pinned placement."""
+    placement = require_placement()
+    if (record.gateway_host != placement.host
+            or record.private_dns_zone != placement.private_dns_zone
+            or record.base_url != placement.base_url
+            or record.path_prefix != placement.path_prefix):
+        raise ReadinessError("placement-binding-mismatch")
+    return record
 
 
 # --------------------------------------------------------------------------- encoding
@@ -316,6 +366,7 @@ def derive_bindings(manifest_bytes: bytes, sidecar_bytes: bytes) -> SharedHostBi
     the result must then equal the reviewed pin for that manifest digest.
     """
     digest = hashlib.sha256(manifest_bytes).hexdigest()
+    require_placement()
     record = PINNED_BINDINGS.get(digest)
     if record is None or len(manifest_bytes) != record.manifest_bytes:
         raise ReadinessError("manifest-not-pinned")
@@ -344,6 +395,8 @@ def derive_bindings(manifest_bytes: bytes, sidecar_bytes: bytes) -> SharedHostBi
         manifest_bytes=len(manifest_bytes),
         sidecar_sha256=record.sidecar_sha256,
         gateway_host=hosts[0],
+        # The zone is not in the manifest; it is the reviewed pin and must contain the host.
+        private_dns_zone=record.private_dns_zone,
         base_url=base_url,
         path_prefix=path_prefix,
         caller_client_id=caller,
@@ -352,18 +405,19 @@ def derive_bindings(manifest_bytes: bytes, sidecar_bytes: bytes) -> SharedHostBi
         scopes=record.scopes,
         qualified_scope_sha256=qualified_scope_sha256(manifest_bytes, record.deployments, record.scopes),
     )
-    if derived != record:
+    if derived != record or not derived.gateway_host.endswith("." + derived.private_dns_zone):
         raise ReadinessError("manifest-binding-mismatch")
-    return derived
+    return _require_placement_binding(derived)
 
 
 def pinned_binding(manifest_sha256: str, sidecar_sha256: str) -> SharedHostBinding:
+    require_placement()
     record = PINNED_BINDINGS.get(manifest_sha256)
     if record is None:
         raise ReadinessError("manifest-not-pinned")
     if sidecar_sha256 != record.sidecar_sha256:
         raise ReadinessError("sidecar-not-pinned")
-    return record
+    return _require_placement_binding(record)
 
 
 # --------------------------------------------------------------------------- validation
@@ -498,9 +552,17 @@ def _verify_check(name: str, check: dict[str, Any], binding: SharedHostBinding,
             raise ReadinessError("dns-link-id")
         if not check["linkId"].casefold().startswith(check["privateDnsZoneId"].casefold() + "/"):
             raise ReadinessError("dns-link-zone")
+        # Exactly the reviewed pinned zone, which must also contain the bound host,
+        # linked to the pinned AI4IA caller VNet. This metadata never satisfies
+        # readiness without the other checks and the stage's own
+        # callerOriginResolution probe.
+        placement = require_placement()
         zone_name = check["privateDnsZoneId"].rsplit("/", 1)[1].casefold()
-        if zone_name != binding.gateway_host.split(".", 1)[1].casefold():
+        if (zone_name != placement.private_dns_zone or zone_name != binding.private_dns_zone
+                or not binding.gateway_host.endswith("." + binding.private_dns_zone)):
             raise ReadinessError("dns-zone-not-gateway-domain")
+        if check["virtualNetworkId"].casefold() != AI4IA_CALLER_VNET_ID.casefold():
+            raise ReadinessError("dns-link-not-caller-vnet")
         if check["virtualNetworkLinkState"] != "Completed" or check["provisioningState"] != "Succeeded":
             raise ReadinessError("dns-link-state")
     if not _is_true(check["passed"]):
@@ -647,8 +709,8 @@ def admit(data: bytes, manifest_bytes: bytes, sidecar_bytes: bytes, t0: datetime
 # ------------------------------------------------------------ stage-owned origin probe
 
 
-def verify_origin_probe(result: Any, gateway_host: str) -> dict[str, Any]:
-    """Classify the AI4IA-origin DNS resolution of the exact shared host.
+def verify_origin_probe(result: Any) -> dict[str, Any]:
+    """Classify the AI4IA-origin DNS resolution of the exact pinned shared host.
 
     ``result`` is the parsed output of the fixed in-replica resolver program:
     ``{"phase": "complete", "fqdn": <host>, "addresses": [...]}``. Only the
@@ -657,6 +719,7 @@ def verify_origin_probe(result: Any, gateway_host: str) -> dict[str, Any]:
     loopback, link-local or unspecified answer means the caller is not resolving
     the shared environment's private zone, so it refuses.
     """
+    gateway_host = require_placement().host
     if not isinstance(result, dict) or set(result) != {"addresses", "fqdn", "phase"}:
         raise ReadinessError("origin-probe-shape")
     if result["phase"] != "complete":
@@ -706,6 +769,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "scope":
+        if PLACEMENT is None or RPIN is None:
+            print(json.dumps({"refused": "placement-not-pinned"}, sort_keys=True))
+            return 2
         print(json.dumps({
             "manifestSha256": RPIN.manifest_sha256,
             "qualifiedScopeSha256": RPIN.qualified_scope_sha256,

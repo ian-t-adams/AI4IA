@@ -89,6 +89,19 @@ def pin_synthetic_c3_inputs(manifest_bytes, sidecar_bytes):
     )
 
 
+# Synthetic placement only; the reviewed PLACEMENT pin stays unset until c2's final
+# environment exists, so every shared-host path below must patch it explicitly.
+SHARED_HOST = "shared-s7p.gw-placement.test"
+SHARED_BASE_URL = f"https://{SHARED_HOST}/ai4ia-prod/v1"
+
+
+def shared_placement():
+    readiness = CUTOVER.readiness_module()
+    return patch.object(readiness, "PLACEMENT", readiness.GatewayPlacement(
+        host=SHARED_HOST, private_dns_zone="gw-placement.test",
+    ))
+
+
 class SharedProxyRegenerationTests(unittest.TestCase):
     def inputs(self):
         manifest_bytes, sidecar_bytes = synthetic_c3_inputs()
@@ -104,20 +117,19 @@ class SharedProxyRegenerationTests(unittest.TestCase):
     def test_exact_derivation_preserves_original_contract_and_rollback(self):
         original, evidence = self.inputs()
         pins = pin_synthetic_c3_inputs(original, evidence)
-        with pins[0], pins[1]:
+        with pins[0], pins[1], shared_placement():
             generated, sidecar = CUTOVER.regenerate_shared_proxy_inputs(original, evidence)
             self.assertEqual(
                 (generated, sidecar),
                 CUTOVER.regenerate_shared_proxy_inputs(original, evidence),
             )
             updated, bound = json.loads(generated), json.loads(sidecar)
-            self.assertEqual(updated["gateway"]["baseUrl"], CUTOVER.C3_SHARED_BASE_URL)
-            self.assertEqual(updated["gateway"]["allowedHosts"],
-                             [CUTOVER.C3_SHARED_BASE_URL.split("/")[2]])
+            self.assertEqual(updated["gateway"]["baseUrl"], SHARED_BASE_URL)
+            self.assertEqual(updated["gateway"]["allowedHosts"], [SHARED_HOST])
             updated["gateway"]["baseUrl"] = CUTOVER.C3_DEDICATED_BASE_URL
             updated["gateway"]["allowedHosts"] = [CUTOVER.C3_DEDICATED_BASE_URL.split("/")[2]]
             self.assertEqual(updated, json.loads(original))
-            self.assertEqual(bound["baseUrl"], CUTOVER.C3_SHARED_BASE_URL)
+            self.assertEqual(bound["baseUrl"], SHARED_BASE_URL)
             transition = bound.pop("sharedProxyTransition")
             self.assertEqual(transition, {
                 "sourceManifestSha256": hashlib.sha256(original).hexdigest(),
@@ -160,6 +172,45 @@ class SharedProxyRegenerationTests(unittest.TestCase):
                 with self.assertRaises(release.Refused):
                     release.load_sidecar(generated_env)
 
+    def test_derivation_refuses_while_placement_is_unpinned(self):
+        original, evidence = self.inputs()
+        pins = pin_synthetic_c3_inputs(original, evidence)
+        readiness = CUTOVER.readiness_module()
+        with pins[0], pins[1], patch.object(readiness, "PLACEMENT", None):
+            with self.assertRaises(readiness.ReadinessError) as caught:
+                CUTOVER.regenerate_shared_proxy_inputs(original, evidence)
+            self.assertEqual(caught.exception.code, "placement-not-pinned")
+            with self.assertRaises(readiness.ReadinessError) as caught:
+                CUTOVER.shared_base_url()
+            self.assertEqual(caught.exception.code, "placement-not-pinned")
+        # Control: the identical inputs regenerate once a placement is pinned.
+        with pins[0], pins[1], shared_placement():
+            CUTOVER.regenerate_shared_proxy_inputs(original, evidence)
+
+    def test_rpin_contract_refuses_until_placement_and_derived_pins_exist(self):
+        original, evidence = self.inputs()
+        pins = pin_synthetic_c3_inputs(original, evidence)
+        readiness = CUTOVER.readiness_module()
+        with pins[0], pins[1], shared_placement():
+            generated, sidecar = CUTOVER.regenerate_shared_proxy_inputs(original, evidence)
+        derived = patch.multiple(
+            CUTOVER,
+            C3_DERIVED_SHARED_MANIFEST_SHA256=hashlib.sha256(generated).hexdigest(),
+            C3_DERIVED_SHARED_SIDECAR_SHA256=hashlib.sha256(sidecar).hexdigest(),
+        )
+        self.assertIsNone(CUTOVER.C3_DERIVED_SHARED_MANIFEST_SHA256)
+        self.assertIsNone(CUTOVER.C3_DERIVED_SHARED_SIDECAR_SHA256)
+        with shared_placement(), self.assertRaisesRegex(ValueError, "re-derived shared-host pins"):
+            CUTOVER._load_c3_contract(generated, sidecar, API_CLIENT_ID, rpin=True)
+        with derived, patch.object(readiness, "PLACEMENT", None), \
+                self.assertRaises(readiness.ReadinessError) as caught:
+            CUTOVER._load_c3_contract(generated, sidecar, API_CLIENT_ID, rpin=True)
+        self.assertEqual(caught.exception.code, "placement-not-pinned")
+        # Control: pinned placement plus derived pins admits the R-pin pair.
+        with derived, shared_placement():
+            _, manifest, _ = CUTOVER._load_c3_contract(generated, sidecar, API_CLIENT_ID, rpin=True)
+        self.assertEqual(manifest.base_url, SHARED_BASE_URL)
+
     def test_derivation_refuses_another_source_host_even_if_classified(self):
         original, evidence = synthetic_c3_inputs()
         pins = pin_synthetic_c3_inputs(original, evidence)
@@ -180,7 +231,7 @@ class SharedProxyRegenerationTests(unittest.TestCase):
     def test_cli_private_outputs_reproducible_hashes_only_and_no_overwrite(self):
         original, evidence = self.inputs()
         pins = pin_synthetic_c3_inputs(original, evidence)
-        with tempfile.TemporaryDirectory() as directory, pins[0], pins[1]:
+        with tempfile.TemporaryDirectory() as directory, pins[0], pins[1], shared_placement():
             root = Path(directory)
             (root / "original.json").write_bytes(original)
             (root / "evidence.json").write_bytes(evidence)
@@ -637,6 +688,10 @@ class SharedReadinessAdmissionTests(unittest.TestCase):
         patcher = mock.patch.dict(self.rm.PINNED_BINDINGS, {binding.manifest_sha256: binding}, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        placement = self.rm.GatewayPlacement(**dataclasses.asdict(fixtures.TEST_PLACEMENT))
+        placed = mock.patch.object(self.rm, "PLACEMENT", placement)
+        placed.start()
+        self.addCleanup(placed.stop)
 
     def admit(self, artifact=None, pin=None):
         artifact = self.artifact if artifact is None else artifact
@@ -668,6 +723,12 @@ class SharedReadinessAdmissionTests(unittest.TestCase):
         })
         with patch.object(CUTOVER, "C3_SHARED_READINESS_SHA256", pin):
             self.assertTrue(self.admit()["activationReady"])
+
+    def test_unpinned_placement_refuses_a_pinned_ready_artifact(self):
+        pin = hashlib.sha256(self.artifact).hexdigest()
+        with mock.patch.object(self.rm, "PLACEMENT", None):
+            self.assertEqual(self.refusal(pin=pin), "placement-not-pinned")
+        self.assertTrue(self.admit(pin=pin)["activationReady"])
 
     def test_pin_mismatch_and_failed_checks_refuse(self):
         self.assertEqual(self.refusal(pin="0" * 64), "readiness-pin-mismatch")

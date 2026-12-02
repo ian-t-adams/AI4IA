@@ -35,7 +35,7 @@ python scripts/c2_shared_readiness.py validate --artifact <path> --manifest-sha2
   id, `activationReady`, and one `pass` or `fail:<reason-code>` result for each
   check. It never prints field values, ARM IDs, GUIDs or artifact bytes.
 - Exit status: `0` ready, `1` not ready, `2` refused before validation (for
-  example an unreadable file or an unpinned binding).
+  example an unreadable file, an unpinned binding or `placement-not-pinned`).
 
 `python scripts/c2_shared_readiness.py scope` prints the frozen qualified-scope
 set's hash and counts for the pinned binding.
@@ -75,19 +75,42 @@ Each value must match the pinned binding exactly, including its JSON type.
 | `qualifiedScopeSha256` | Derived from the manifest bytes. See [Frozen qualified scope](#frozen-qualified-scope). |
 
 The binding values are derived from the manifest bytes, not written as
-constants. The R-pin manifest
-(`8dac7be40ac245d39390d14fc184c8a994c3fef554aaaa737ca82186aa6f7f41`, 15774
-bytes) binds:
+constants. `derive_bindings` recomputes every value from the bytes and refuses
+if anything differs from the pin. The R-pin manifest keeps the C3 path prefix
+`/ai4ia-prod/v1`, audience `api://1fbab12a-6526-44b5-ac43-b8dd54a25256` and
+caller managed identity client ID; only the host changes.
 
-- host `ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io`;
-- path prefix `/ai4ia-prod/v1`;
-- audience `api://1fbab12a-6526-44b5-ac43-b8dd54a25256`;
-- the unchanged caller managed identity client ID.
+### Placement pin
 
-Its sidecar is
-`f9b9b541ed1d0d2af7a592a5b500190839cc9a6a122b63ce8de2b77ba523e83c`.
-`derive_bindings` recomputes every value from the bytes and refuses if anything
-differs from the pin.
+The shared candidate proxy runs in a new, dedicated internal Container Apps
+environment in `vnet-pegw-eus2`, with its own private DNS zone linked to the
+gateway VNet and to AI4IA's caller VNet (`10.241.0.0/25`). The dedicated proxy
+`ca-ai4ia-prod-s7p` and its environment are unchanged.
+
+The expected gateway host and private DNS zone come from exactly one reviewed
+source pin, `PLACEMENT` in `scripts/c2_shared_readiness.py`. Both the
+`validate` CLI and lane admission read it. The artifact can never supply or
+override these expected values: a binding for any other host, zone or path is
+refused with `placement-binding-mismatch`.
+
+`PLACEMENT` is **unset** until c2 creates the environment and reports its zone
+and host. While it is unset, `validate`, `scope`, binding derivation, lane
+admission, manifest regeneration and the caller-origin probe all refuse with
+`placement-not-pinned`. The host must be exactly one label under the zone.
+The environment's static IP may be recorded in the pin, but it is
+informational only: no check compares an address to it.
+
+Pinning the placement is a single edit, followed by a fresh derivation for it:
+
+1. regenerate the manifest and sidecar with
+   `scripts/regenerate-c3-shared-proxy.py`;
+2. record the new `C3_DERIVED_SHARED_*` digests and the `RPIN` binding;
+3. recompute the frozen qualified-scope hash and the stream-probe `base`;
+4. obtain a new c2 readiness artifact for those bindings.
+
+An earlier derivation for an external environment (manifest `8dac7be4…`,
+sidecar `f9b9b541…`, scope hash `8a491933…`, stream-probe base `a5c82e48…`)
+is superseded and never admitted. `RPIN` is also unset until step 2.
 
 ## Checks
 
@@ -104,7 +127,7 @@ derived only from metadata is never accepted as proof.
 | `sharedIdentityAdmission` | `c2-test-run` | `sharedS7pClientId` equals the pinned client; `apimApiName`; `gatewayHost` equals the binding; `positiveCalls` is an integer from 1 to 1000 and `positiveCallsSucceeded` equals it. |
 | `crossAppIsolation` | `c2-test-run` | `negativeCases` is an integer from 1 to 1000, and `negativeCasesRefused` equals it. |
 | `peerings` | `arm-get` | `items` holds 1–8 unique peerings, each `Connected` and `FullyInSync`, with a valid ARM peering ID and remote VNet ID. |
-| `callerDnsLink` | `arm-get` | Valid zone, link and VNet IDs; the link belongs to the zone. The zone name must equal the gateway host's environment domain (`redground-a483b716.eastus2.azurecontainerapps.io`), and any other zone is refused. Also requires `Completed` and `Succeeded`. |
+| `callerDnsLink` | `arm-get` | Valid zone, link and VNet IDs; the link belongs to the zone. The zone name must equal the pinned placement's zone, which contains the bound host; any other zone is refused (`dns-zone-not-gateway-domain`). The linked VNet must be AI4IA's caller VNet (`10.241.0.0/25`), compared case-insensitively against its exact pinned ARM ID (`dns-link-not-caller-vnet`). Also requires `Completed` and `Succeeded`. Never sufficient alone. |
 
 ### Identities
 
@@ -164,10 +187,18 @@ the stage fails closed and no role is added.
 The probe makes no unauthenticated request. Refusal of unadmitted callers is
 proved only by c2's `crossAppIsolation` negatives, not by AI4IA.
 
-The only caller DNS link observed so far is for the dedicated proxy's
-environment zone, not the shared host's `redground` zone. Readiness fails
-(`callerDnsLink:dns-zone-not-gateway-domain`) until c2 links the shared
-environment zone to the caller network.
+The probe's FQDN is the pinned placement host, and it refuses
+(`origin-probe-fqdn`) any other name.
+
+### Closed ingress until activation
+
+The candidate environment's ingress starts closed to AI4IA. AI4IA is admitted
+only at its own activation step, and neither this lane nor these documents
+open it earlier. Readiness evidence therefore never assumes pre-activation
+reachability from AI4IA: the artifact covers c2-owned configuration, and c2's
+positive `sharedIdentityAdmission` and `crossAppIsolation` negatives are
+captured at that activation step, not before. The private-resolution probe
+needs only DNS, not reachability.
 
 ## Freshness
 
@@ -230,8 +261,8 @@ For the R-pin, the frozen set is:
 - the scopes `document_processing`, `memory_planner`, `summarization` and
   `tool_loop`.
 
-Its hash is
-`8a491933a3a75532b9374880b949561f7ee32ffbb6d1267b376ea254e004d36e`.
+The hash includes `manifestSha256`, so it is recomputed when the placement is
+pinned and the manifest re-derived; `scope` prints it.
 
 The following are deferred because the manifest declares none of their
 operations:
@@ -268,9 +299,11 @@ The lane's redacted receipt records only these values:
 
 ## Refusal codes
 
-Reason codes are fixed kebab-case strings such as `binding-gateway-host`,
+Reason codes are fixed kebab-case strings such as `placement-not-pinned`,
+`placement-binding-mismatch`, `binding-gateway-host`,
 `apim-principal-is-apim-principal`, `dns-zone-not-gateway-domain`,
-`origin-not-private`, `observed-stale` and `generated-future`. The code says
+`dns-link-not-caller-vnet`, `origin-not-private`, `observed-stale` and
+`generated-future`. The code says
 which rule failed and never includes the value that failed it. The full set is
 defined in `scripts/c2_shared_readiness.py`, and its tests exercise each
 refusal.

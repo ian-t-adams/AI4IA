@@ -2822,8 +2822,10 @@ values:
 - `qualifiedScopeSha256` and `activationReady`.
 
 The secret is not set by this source change. Setting it, and overwriting the
-two secrets above with the R-pin manifest `8dac7be4…` and sidecar `f9b9b541…`,
-are coordinator actions that require Ian's explicit approval. Agents and the
+two secrets above with the R-pin manifest and sidecar derived for the final
+placement, are coordinator actions that require Ian's explicit approval. Those
+R-pin digests do not exist yet: see the
+[placement pin](c2-shared-readiness-v1.md#placement-pin). Agents and the
 lane never write secrets.
 
 To restore the dedicated C3 inputs, put the original bytes back into
@@ -3037,9 +3039,11 @@ supply `$private`; the helper does not establish restrictive ACLs or secure
 erasure. It reads no cloud resources or secrets. Both original raw hashes must
 match the existing C3 pins before parsing. It changes only `gateway.baseUrl`,
 `gateway.allowedHosts` and the sidecar's top-level `baseUrl`, adding historical
-input hash/scope metadata to the sidecar. The verified shared host is
-`ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io`; the path
-remains `/ai4ia-prod/v1`. Audience and caller identity remain unchanged.
+input hash/scope metadata to the sidecar. The shared host and its private DNS
+zone come only from the reviewed `PLACEMENT` pin in
+`scripts/c2_shared_readiness.py`; the path remains `/ai4ia-prod/v1`.
+Audience and caller identity remain unchanged. While that pin is unset, the
+helper refuses (`placement-not-pinned`).
 The qualified 2.2.0 loader checks the derived manifest offline; its disabled
 capabilities and every model/operation/SKU binding remain unchanged.
 Output is canonical ASCII JSON plus a deterministic gzip/base64 sidecar transport,
@@ -3049,12 +3053,13 @@ readiness**, and `activationReady=false` remains false.
 
 No new digest is admitted by this source change. The original manifest and
 sidecar pins remain valid for the dedicated rollback; no synthetic digest,
-wildcard host or arbitrary second pin is accepted. For review only,
-regenerating from the pinned originals produced manifest `8dac7be4…` (15,774
-bytes) and sidecar `f9b9b541…` (92,926 bytes; 5,248-character transport). They
-are recorded as `C3_DERIVED_SHARED_*` information in `prepare-gateway-cutover.py`,
-never as classification or release pins, and regression tests require the
-constructor, release loaders and stream probe to refuse them. Original bytes must first be
+wildcard host or arbitrary second pin is accepted. The
+`C3_DERIVED_SHARED_*` digests in `prepare-gateway-cutover.py` are unset until
+the final placement is pinned and regeneration re-run for it. When set, they
+are informational, never classification or release pins, and regression tests
+require the constructor, release loaders and stream probe to refuse them. An
+earlier derivation for an abandoned external environment (manifest
+`8dac7be4…`, sidecar `f9b9b541…`) is superseded and never admitted. Original bytes must first be
 available inside an approved protected release lane, then the resulting exact
 manifest/sidecar/transport hashes need review. Generated inputs still refuse in
 the current constructor/release lane. Its `c3-api` requires serving R1-OFF, its
@@ -3100,9 +3105,19 @@ things that c2's artifact does not cover:
   the receipt records only `resolvedPrivate`, the FQDN hash and the address
   count. See [the readiness runbook](c2-shared-readiness-v1.md#caller-origin-resolution).
 
-According to c2's readback, readiness currently fails `callerDnsLink`: the only
-observed caller DNS link is for the dedicated proxy's environment zone, not the
-shared host's zone.
+The expected gateway host and private DNS zone come from the single reviewed
+`PLACEMENT` pin, which the artifact cannot supply or override. The shared
+candidate proxy runs in a new dedicated internal Container Apps environment in
+`vnet-pegw-eus2`, whose private DNS zone is linked to the gateway VNet and to
+AI4IA's caller VNet (`10.241.0.0/25`). Until c2 creates it and its zone and
+host are pinned, the validator, admission, regeneration and origin probe all
+refuse `placement-not-pinned`. `callerDnsLink` must link exactly the pinned
+zone to the pinned caller VNet ARM ID and is never sufficient alone; the
+origin probe stays required. The static IP is informational only.
+
+Candidate ingress starts closed. AI4IA is admitted only at its own activation,
+which captures c2's positive admission and cross-app negative evidence; nothing
+here opens it earlier or assumes pre-activation reachability.
 
 #### Repin durable-worker gate
 
@@ -3149,9 +3164,9 @@ manifest:
    probe and the four-route probe run through exec in that replica.
 2. **Promotable revision.** The same template with only the candidate value
    changed from `true` to `false`. Traffic would move in steps. At every step,
-   the stream-probe `base` must equal
-   `a5c82e4833383da16ff4ec9096e59175b8e9220de2ee4ec2a87d30848d8bae51` (the
-   SHA-256 of the shared host) and the shared-route metric must be non-zero.
+   the stream-probe `base` must equal the SHA-256 of the pinned placement's
+   base URL (recomputed when the placement is pinned) and the shared-route
+   metric must be non-zero.
 
 **Mixed-worker window.** The promotable revision (candidate value `false`)
 starts its workers at creation, not at promotion. The window in which two image

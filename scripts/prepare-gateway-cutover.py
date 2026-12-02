@@ -23,23 +23,20 @@ C3_CLASSIFIED_MANIFESTS = {
         "nonconfidential-operational",
 }
 C3_SIDECAR_SHA256 = "f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4"
-# Informational only: regenerate-c3-shared-proxy.py output for the pinned originals.
-# Never admitted by the constructor, release loaders or stream probe until a
-# separately reviewed shared staging/probe/rollback lane exists.
-C3_DERIVED_SHARED_MANIFEST_SHA256 = (
-    "8dac7be40ac245d39390d14fc184c8a994c3fef554aaaa737ca82186aa6f7f41"
-)
-C3_DERIVED_SHARED_SIDECAR_SHA256 = (
-    "f9b9b541ed1d0d2af7a592a5b500190839cc9a6a122b63ce8de2b77ba523e83c"
-)
+# regenerate-c3-shared-proxy.py output for the pinned originals (the R-pin). Admitted
+# only by stage R (repin-api), and only together with an admitted c2 readiness
+# artifact; C3/C4 never accept these digests and R never accepts the originals.
+# None until the final shared placement is pinned in c2_shared_readiness.PLACEMENT
+# and the regeneration is re-run for that host; R refuses while either is unset.
+C3_DERIVED_SHARED_MANIFEST_SHA256: str | None = None
+C3_DERIVED_SHARED_SIDECAR_SHA256: str | None = None
 C3_DEDICATED_BASE_URL = (
     "https://ca-ai4ia-prod-s7p.calmglacier-4f900afa.eastus2.azurecontainerapps.io"
     "/ai4ia-prod/v1"
 )
-C3_SHARED_BASE_URL = (
-    "https://ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io"
-    "/ai4ia-prod/v1"
-)
+# The shared base URL is not repeated here: shared_base_url() reads the single
+# reviewed PLACEMENT pin in scripts/c2_shared_readiness.py (unset until c2 creates
+# the dedicated internal environment; every reader refuses placement-not-pinned).
 # sha256 of c2's private ai4ia-c2-shared-host-readiness/v1 artifact. None until a
 # reviewed pin commit lands; a stale artifact needs a new collection run and pin.
 C3_SHARED_READINESS_SHA256: str | None = None
@@ -49,6 +46,7 @@ C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
 C3_DEPLOYMENTS = "AI4IA_SHARED_GATEWAY_DEPLOYMENTS"
 C3_MANIFEST = "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST"
 C3_SCOPES = "AI4IA_SHARED_GATEWAY_SCOPES"
+RECOVERY_CANDIDATE = "AI4IA_PRIVATE_RECOVERY_CANDIDATE"
 # Literal R2 env entries passed to the API's own Settings validators; anything
 # else is never read by validate_shared_gateway/validate_shared_gateway_catalog.
 C3_RUNTIME_FIELDS = {
@@ -240,12 +238,14 @@ def compare_r0_templates(left: dict[str, Any], right: dict[str, Any]) -> dict[st
 
 
 STALE_C3_ENV = frozenset({C3_SELECTOR, C3_DEPLOYMENTS, C3_MANIFEST})
+STALE_REPIN_ENV = frozenset({C3_DEPLOYMENTS, C3_MANIFEST, C3_SCOPES, RECOVERY_CANDIDATE})
+LANE_CANDIDATE = r"(c[234]|repin)-[0-9a-f]{7}-[0-9]{1,8}"
 
 
 def stale_candidate_name(app_name: str, name: object) -> bool:
-    """Only the release lane's own C2/C3/C4 candidate names (candidate_suffix form)."""
+    """Only the release lane's own C2/C3/C4/repin candidate names (candidate_suffix form)."""
     return isinstance(name, str) and re.fullmatch(
-        re.escape(app_name) + r"--c[234]-[0-9a-f]{7}-[0-9]{1,8}", name) is not None
+        re.escape(app_name) + "--" + LANE_CANDIDATE, name) is not None
 
 
 def stale_template_diff_ok(
@@ -254,6 +254,7 @@ def stale_template_diff_ok(
     """A stale lane candidate may differ from R0 only in what its own stage changes.
 
     C2: image. C3: its three env entries. C4: only the deployment allowlist.
+    repin: the allowlist, manifest, scopes and recovery-candidate entries.
     Everything else must be compatible under compare_r0_templates.
     """
     left = writable_template_projection(r0_template)
@@ -263,7 +264,7 @@ def stale_template_diff_ok(
             or len(left_containers) != 1 or len(right_containers) != 1
             or not isinstance(left_containers[0], dict) or not isinstance(right_containers[0], dict)):
         return False
-    stage = re.search(r"--(c[234])-[0-9a-f]{7}-[0-9]{1,8}$", stale_name)
+    stage = re.search("--" + LANE_CANDIDATE + "$", stale_name)
     if stage is None:
         return False
     if stage[1] == "c2":
@@ -279,7 +280,8 @@ def stale_template_diff_ok(
                     not isinstance(item, dict) or not isinstance(item.get("name"), str)
                     for item in env):
                 return False
-            ignored = {C3_DEPLOYMENTS} if stage[1] == "c4" else STALE_C3_ENV
+            ignored = {"c4": {C3_DEPLOYMENTS}, "repin": STALE_REPIN_ENV}.get(
+                stage[1], STALE_C3_ENV)
             container["env"] = [
                 item for item in env if item["name"].upper() not in ignored]
     return bool(compare_r0_templates(left, right)["compatible"])
@@ -302,12 +304,25 @@ def load_c3_contract(
 
 def _load_c3_contract(
     manifest_bytes: bytes, sidecar_bytes: bytes, api_identity_client_id: str,
+    *, rpin: bool = False,
 ) -> tuple[str, Any, ModuleType]:
+    """``rpin`` selects the derived shared-host pins; each pin set refuses the other."""
     manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
-    if C3_CLASSIFIED_MANIFESTS.get(manifest_digest) != "nonconfidential-operational":
-        raise ValueError("C3 manifest does not match the exact offline classification")
-    if hashlib.sha256(sidecar_bytes).hexdigest() != C3_SIDECAR_SHA256:
-        raise ValueError("C3 evidence sidecar digest does not match the pinned handoff")
+    sidecar_digest = hashlib.sha256(sidecar_bytes).hexdigest()
+    if rpin:
+        expected_base_url = shared_base_url()
+        if C3_DERIVED_SHARED_MANIFEST_SHA256 is None or C3_DERIVED_SHARED_SIDECAR_SHA256 is None:
+            raise ValueError("R requires the re-derived shared-host pins for the final placement")
+        if manifest_digest != C3_DERIVED_SHARED_MANIFEST_SHA256:
+            raise ValueError("R manifest does not match the pinned shared-host derivation")
+        if sidecar_digest != C3_DERIVED_SHARED_SIDECAR_SHA256:
+            raise ValueError("R evidence sidecar digest does not match the pinned derivation")
+    else:
+        if C3_CLASSIFIED_MANIFESTS.get(manifest_digest) != "nonconfidential-operational":
+            raise ValueError("C3 manifest does not match the exact offline classification")
+        if sidecar_digest != C3_SIDECAR_SHA256:
+            raise ValueError("C3 evidence sidecar digest does not match the pinned handoff")
+        expected_base_url = None
 
     loader_path = ROOT / "app" / "api" / "src" / "ai4ia_api" / "shared_gateway_contract.py"
     loader_bytes = loader_path.read_bytes()
@@ -353,6 +368,7 @@ def _load_c3_contract(
         or any(capability.enabled for capability in manifest.capabilities.values())
         or sidecar.get("callerClientId") != manifest.caller_client_id
         or sidecar.get("baseUrl") != manifest.base_url
+        or expected_base_url is not None and manifest.base_url != expected_base_url
     ):
         raise ValueError("C3 manifest or sidecar binding is not qualified for offline construction")
     return raw_manifest, manifest, module
@@ -402,13 +418,14 @@ def regenerate_shared_proxy_inputs(
     )
     if manifest.base_url != C3_DEDICATED_BASE_URL:
         raise ValueError("shared proxy regeneration requires the dedicated C3 base URL")
+    shared = shared_base_url()
     updated = copy.deepcopy(original)
-    updated["gateway"]["baseUrl"] = C3_SHARED_BASE_URL
-    updated["gateway"]["allowedHosts"] = [urlsplit(C3_SHARED_BASE_URL).hostname]
+    updated["gateway"]["baseUrl"] = shared
+    updated["gateway"]["allowedHosts"] = [urlsplit(shared).hostname]
     sidecar = json.loads(sidecar_bytes)
     if "sharedProxyTransition" in sidecar:
         raise ValueError("shared proxy transition metadata already exists")
-    sidecar["baseUrl"] = C3_SHARED_BASE_URL
+    sidecar["baseUrl"] = shared
     sidecar["sharedProxyTransition"] = {
         "sourceManifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "sourceSidecarSha256": hashlib.sha256(sidecar_bytes).hexdigest(),
@@ -428,7 +445,7 @@ def regenerate_shared_proxy_inputs(
     if (
         qualified.contract_version != "2.2.0" or qualified.status != "resolved"
         or any(capability.enabled for capability in qualified.capabilities.values())
-        or qualified.base_url != C3_SHARED_BASE_URL
+        or qualified.base_url != shared
         or qualified.caller_client_id != manifest.caller_client_id
     ):
         raise ValueError("shared proxy regenerated contract is not qualified")
@@ -452,6 +469,11 @@ def readiness_module() -> ModuleType:
         del sys.modules[name]
         raise
     return module
+
+
+def shared_base_url() -> str:
+    """The shared gateway base URL from the single reviewed PLACEMENT pin."""
+    return readiness_module().require_placement().base_url
 
 
 def admit_shared_readiness(
