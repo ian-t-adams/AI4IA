@@ -43,7 +43,7 @@ C3_SHARED_BASE_URL = (
 # sha256 of c2's private ai4ia-c2-shared-host-readiness/v1 artifact. None until a
 # reviewed pin commit lands; a stale artifact needs a new collection run and pin.
 C3_SHARED_READINESS_SHA256: str | None = None
-C3_QUALIFIED_LOADER_SHA256 = "93055893cec3d38864b7993610eeb038b5dd1fae"
+C3_QUALIFIED_LOADER_SHA256 = "cba0478a09c1aa5546878ad681e13fa82fc985f2"
 C3_MANIFEST_SECRET = "shared-gateway-activation-manifest"
 C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
 C3_DEPLOYMENTS = "AI4IA_SHARED_GATEWAY_DEPLOYMENTS"

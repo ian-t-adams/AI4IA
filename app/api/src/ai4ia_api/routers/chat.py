@@ -2828,8 +2828,11 @@ async def chat(
                             params=effective_params,
                             correlation_id=correlation_id,
                             api=api,
+                            # Keep the turn's lane: a streaming turn that is
+                            # legacy (MAI) must not fall back onto the shared lane.
                             **shared_gateway_options_for(
                                 gateway, deployment.deploymentName, api, scope="tool_loop",
+                                streaming=stream_tool_tokens,
                             ),
                         ))
                         await plain_continuation.finish_fallback()
@@ -3072,7 +3075,7 @@ async def chat(
                 or "tool_loop" in shared_settings.shared_gateway_scope_set
             ):
                 shared_gateway_options = {
-                    "shared_gateway_eligible": api in {"chat", "responses"},
+                    "shared_gateway_eligible": api in {"chat", "responses", "mai"},
                     "shared_gateway_sku": deployment.sku,
                 }
             result = await model_evidence.observe(gateway.complete(
