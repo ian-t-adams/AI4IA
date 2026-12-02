@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import re
@@ -22,12 +23,30 @@ C3_CLASSIFIED_MANIFESTS = {
         "nonconfidential-operational",
 }
 C3_SIDECAR_SHA256 = "f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4"
+# regenerate-c3-shared-proxy.py output for the pinned originals (the R-pin). Admitted
+# only by stage R (repin-api), and only together with an admitted c2 readiness
+# artifact; C3/C4 never accept these digests and R never accepts the originals.
+# None until the final shared placement is pinned in c2_shared_readiness.PLACEMENT
+# and the regeneration is re-run for that host; R refuses while either is unset.
+C3_DERIVED_SHARED_MANIFEST_SHA256: str | None = None
+C3_DERIVED_SHARED_SIDECAR_SHA256: str | None = None
+C3_DEDICATED_BASE_URL = (
+    "https://ca-ai4ia-prod-s7p.calmglacier-4f900afa.eastus2.azurecontainerapps.io"
+    "/ai4ia-prod/v1"
+)
+# The shared base URL is not repeated here: shared_base_url() reads the single
+# reviewed PLACEMENT pin in scripts/c2_shared_readiness.py (unset until c2 creates
+# the dedicated internal environment; every reader refuses placement-not-pinned).
+# sha256 of c2's private ai4ia-c2-shared-host-readiness/v1 artifact. None until a
+# reviewed pin commit lands; a stale artifact needs a new collection run and pin.
+C3_SHARED_READINESS_SHA256: str | None = None
 C3_QUALIFIED_LOADER_SHA256 = "cba0478a09c1aa5546878ad681e13fa82fc985f2"
 C3_MANIFEST_SECRET = "shared-gateway-activation-manifest"
 C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
 C3_DEPLOYMENTS = "AI4IA_SHARED_GATEWAY_DEPLOYMENTS"
 C3_MANIFEST = "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST"
 C3_SCOPES = "AI4IA_SHARED_GATEWAY_SCOPES"
+RECOVERY_CANDIDATE = "AI4IA_PRIVATE_RECOVERY_CANDIDATE"
 # Literal R2 env entries passed to the API's own Settings validators; anything
 # else is never read by validate_shared_gateway/validate_shared_gateway_catalog.
 C3_RUNTIME_FIELDS = {
@@ -219,12 +238,23 @@ def compare_r0_templates(left: dict[str, Any], right: dict[str, Any]) -> dict[st
 
 
 STALE_C3_ENV = frozenset({C3_SELECTOR, C3_DEPLOYMENTS, C3_MANIFEST})
+STALE_REPIN_ENV = frozenset({C3_DEPLOYMENTS, C3_MANIFEST, C3_SCOPES, RECOVERY_CANDIDATE})
+LANE_CANDIDATE = r"(c[234]|repin)-[0-9a-f]{7}-[0-9]{1,8}"
 
 
 def stale_candidate_name(app_name: str, name: object) -> bool:
-    """Only the release lane's own C2/C3/C4 candidate names (candidate_suffix form)."""
+    """Only the release lane's own C2/C3/C4/repin candidate names (candidate_suffix form)."""
     return isinstance(name, str) and re.fullmatch(
-        re.escape(app_name) + r"--c[234]-[0-9a-f]{7}-[0-9]{1,8}", name) is not None
+        re.escape(app_name) + "--" + LANE_CANDIDATE, name) is not None
+
+
+def acr_image_pattern(service: str) -> re.Pattern[str]:
+    """A digest-pinned image in the azd-managed ACR's ai4ia/<service>-<env> repository."""
+    return re.compile(
+        rf"(?P<registry>[a-z0-9]+\.azurecr\.io)/ai4ia/"
+        rf"(?P<repository>{service}-[a-z0-9]+(?:-[a-z0-9]+)*)"
+        r"@sha256:[0-9a-f]{64}"
+    )
 
 
 def stale_template_diff_ok(
@@ -233,6 +263,7 @@ def stale_template_diff_ok(
     """A stale lane candidate may differ from R0 only in what its own stage changes.
 
     C2: image. C3: its three env entries. C4: only the deployment allowlist.
+    repin: image plus the allowlist, manifest, scopes and recovery-candidate entries.
     Everything else must be compatible under compare_r0_templates.
     """
     left = writable_template_projection(r0_template)
@@ -242,14 +273,14 @@ def stale_template_diff_ok(
             or len(left_containers) != 1 or len(right_containers) != 1
             or not isinstance(left_containers[0], dict) or not isinstance(right_containers[0], dict)):
         return False
-    stage = re.search(r"--(c[234])-[0-9a-f]{7}-[0-9]{1,8}$", stale_name)
+    stage = re.search("--" + LANE_CANDIDATE + "$", stale_name)
     if stage is None:
         return False
-    if stage[1] == "c2":
+    if stage[1] in ("c2", "repin"):
         if "image" not in left_containers[0] or "image" not in right_containers[0]:
             return False
         right_containers[0]["image"] = left_containers[0]["image"]
-    else:
+    if stage[1] != "c2":
         for container in (left_containers[0], right_containers[0]):
             env = container.get("env")
             if env is None:
@@ -258,7 +289,8 @@ def stale_template_diff_ok(
                     not isinstance(item, dict) or not isinstance(item.get("name"), str)
                     for item in env):
                 return False
-            ignored = {C3_DEPLOYMENTS} if stage[1] == "c4" else STALE_C3_ENV
+            ignored = {"c4": {C3_DEPLOYMENTS}, "repin": STALE_REPIN_ENV}.get(
+                stage[1], STALE_C3_ENV)
             container["env"] = [
                 item for item in env if item["name"].upper() not in ignored]
     return bool(compare_r0_templates(left, right)["compatible"])
@@ -281,12 +313,25 @@ def load_c3_contract(
 
 def _load_c3_contract(
     manifest_bytes: bytes, sidecar_bytes: bytes, api_identity_client_id: str,
+    *, rpin: bool = False,
 ) -> tuple[str, Any, ModuleType]:
+    """``rpin`` selects the derived shared-host pins; each pin set refuses the other."""
     manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
-    if C3_CLASSIFIED_MANIFESTS.get(manifest_digest) != "nonconfidential-operational":
-        raise ValueError("C3 manifest does not match the exact offline classification")
-    if hashlib.sha256(sidecar_bytes).hexdigest() != C3_SIDECAR_SHA256:
-        raise ValueError("C3 evidence sidecar digest does not match the pinned handoff")
+    sidecar_digest = hashlib.sha256(sidecar_bytes).hexdigest()
+    if rpin:
+        expected_base_url = shared_base_url()
+        if C3_DERIVED_SHARED_MANIFEST_SHA256 is None or C3_DERIVED_SHARED_SIDECAR_SHA256 is None:
+            raise ValueError("R requires the re-derived shared-host pins for the final placement")
+        if manifest_digest != C3_DERIVED_SHARED_MANIFEST_SHA256:
+            raise ValueError("R manifest does not match the pinned shared-host derivation")
+        if sidecar_digest != C3_DERIVED_SHARED_SIDECAR_SHA256:
+            raise ValueError("R evidence sidecar digest does not match the pinned derivation")
+    else:
+        if C3_CLASSIFIED_MANIFESTS.get(manifest_digest) != "nonconfidential-operational":
+            raise ValueError("C3 manifest does not match the exact offline classification")
+        if sidecar_digest != C3_SIDECAR_SHA256:
+            raise ValueError("C3 evidence sidecar digest does not match the pinned handoff")
+        expected_base_url = None
 
     loader_path = ROOT / "app" / "api" / "src" / "ai4ia_api" / "shared_gateway_contract.py"
     loader_bytes = loader_path.read_bytes()
@@ -332,6 +377,7 @@ def _load_c3_contract(
         or any(capability.enabled for capability in manifest.capabilities.values())
         or sidecar.get("callerClientId") != manifest.caller_client_id
         or sidecar.get("baseUrl") != manifest.base_url
+        or expected_base_url is not None and manifest.base_url != expected_base_url
     ):
         raise ValueError("C3 manifest or sidecar binding is not qualified for offline construction")
     return raw_manifest, manifest, module
@@ -359,6 +405,129 @@ def load_c3_deployments(deployments_bytes: bytes, expected_sha256: str) -> str:
     if len({name.casefold() for name in names}) != len(names):
         raise ValueError("C3 deployment opt-in list is ambiguous")
     return value
+
+
+def regenerate_shared_proxy_inputs(
+    manifest_bytes: bytes, sidecar_bytes: bytes,
+) -> tuple[bytes, bytes]:
+    """Offline derivation only; the generated digests are not release admission pins."""
+    from urllib.parse import urlsplit
+
+    # Pin both inputs before parsing even the caller identity.
+    if (
+        C3_CLASSIFIED_MANIFESTS.get(hashlib.sha256(manifest_bytes).hexdigest())
+        != "nonconfidential-operational"
+        or hashlib.sha256(sidecar_bytes).hexdigest() != C3_SIDECAR_SHA256
+    ):
+        raise ValueError("shared proxy regeneration requires the pinned original inputs")
+    original = json.loads(manifest_bytes)
+    caller = original["auth"]["callerClientId"]
+    _, manifest, contract_module = _load_c3_contract(
+        manifest_bytes, sidecar_bytes, caller,
+    )
+    if manifest.base_url != C3_DEDICATED_BASE_URL:
+        raise ValueError("shared proxy regeneration requires the dedicated C3 base URL")
+    shared = shared_base_url()
+    updated = copy.deepcopy(original)
+    updated["gateway"]["baseUrl"] = shared
+    updated["gateway"]["allowedHosts"] = [urlsplit(shared).hostname]
+    sidecar = json.loads(sidecar_bytes)
+    if "sharedProxyTransition" in sidecar:
+        raise ValueError("shared proxy transition metadata already exists")
+    sidecar["baseUrl"] = shared
+    sidecar["sharedProxyTransition"] = {
+        "sourceManifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "sourceSidecarSha256": hashlib.sha256(sidecar_bytes).hexdigest(),
+        "evidenceScope": "historical-input-not-shared-proxy-readiness",
+    }
+
+    def encode(value: Any) -> bytes:
+        return (json.dumps(value, ensure_ascii=True, sort_keys=True,
+                           separators=(",", ":")) + "\n").encode("ascii")
+
+    updated_manifest = encode(updated)
+    # Reuse the checked loader bytes; no changed SDK/schema or dynamic import.
+    qualified = contract_module.load_shared_gateway_manifest(
+        updated_manifest.decode("ascii"), api_identity_client_id=caller,
+        require_api_identity=True, pilot_mode=False,
+    )
+    if (
+        qualified.contract_version != "2.2.0" or qualified.status != "resolved"
+        or any(capability.enabled for capability in qualified.capabilities.values())
+        or qualified.base_url != shared
+        or qualified.caller_client_id != manifest.caller_client_id
+    ):
+        raise ValueError("shared proxy regenerated contract is not qualified")
+    return updated_manifest, encode(sidecar)
+
+
+def readiness_module() -> ModuleType:
+    """The single c2 readiness parser (scripts/c2_shared_readiness.py); never a copy."""
+    import importlib.util
+
+    name = "_ai4ia_c2_shared_readiness"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / "c2_shared_readiness.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[name]
+        raise
+    return module
+
+
+def shared_base_url() -> str:
+    """The shared gateway base URL from the single reviewed PLACEMENT pin."""
+    return readiness_module().require_placement().base_url
+
+
+def require_repin_pins() -> None:
+    """The one repin source-pin gate, shared by Stage R and the hosted repin-api stage.
+
+    Reads only reviewed module constants: the readiness artifact pin, the single
+    placement pin and the re-derived R-pin. Raises ``ReadinessError`` with a fixed
+    reason code; no secret, file or network input is touched.
+    """
+    readiness = readiness_module()
+    if C3_SHARED_READINESS_SHA256 is None:
+        raise readiness.ReadinessError("readiness-not-pinned")
+    readiness.require_placement()
+    if not readiness.PINNED_BINDINGS:
+        raise readiness.ReadinessError("rpin-not-pinned")
+    if C3_DERIVED_SHARED_MANIFEST_SHA256 is None or C3_DERIVED_SHARED_SIDECAR_SHA256 is None:
+        raise readiness.ReadinessError("rpin-not-pinned")
+
+
+def admit_shared_readiness(
+    artifact_bytes: bytes, manifest_bytes: bytes, sidecar_bytes: bytes, t0: datetime,
+    pinned_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Admit c2's readiness artifact for the R-pin; returns digests only, never content.
+
+    ``activationReady`` is derived from checks that actually passed against bindings
+    re-derived from the consumed manifest/sidecar bytes; it is never read from a file.
+    Raises ``ReadinessError`` with a fixed reason code on any refusal.
+    """
+    readiness = readiness_module()
+    pin = C3_SHARED_READINESS_SHA256 if pinned_sha256 is None else pinned_sha256
+    if pin is None:
+        raise readiness.ReadinessError("readiness-not-pinned")
+    if hashlib.sha256(artifact_bytes).hexdigest() != pin:
+        raise readiness.ReadinessError("readiness-pin-mismatch")
+    result = readiness.admit(artifact_bytes, manifest_bytes, sidecar_bytes, t0)
+    binding = readiness.derive_bindings(manifest_bytes, sidecar_bytes)
+    return {
+        "readinessSha256": result.sha256,
+        "readinessBytes": result.byte_length,
+        "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "sidecarSha256": hashlib.sha256(sidecar_bytes).hexdigest(),
+        "qualifiedScopeSha256": binding.qualified_scope_sha256,
+        "activationReady": result.activation_ready,
+    }
 
 
 def validate_c3_runtime(env: list[dict[str, Any]], contract_module: ModuleType) -> None:
@@ -434,31 +603,51 @@ def build_payload(
     prior_deployments_sha256: str | None = None,
     stale_latest: str | None = None,
     stale_template: dict[str, Any] | None = None,
+    readiness_bytes: bytes | None = None,
+    t0: datetime | None = None,
+    recovery_candidate: bool | None = None,
+    admission_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Require a quiescent R0 snapshot, then pin it in the same request.
 
-    ``stale_latest`` (C2/C3 only) names an inactive, untrafficked lane candidate left
+    ``stale_latest`` (C2/C3/C4/R) names an inactive, untrafficked lane candidate left
     as latestRevisionName by an earlier unpromoted run; ``stale_template`` is its
     revision template. The default None keeps the strict latest == R0 rule.
+
+    Stage R (repin-api) builds a shared-host revision from the serving gateway-on C3
+    R0: new digest-pinned API image, the R-pin manifest, the C4 Stage A list and the
+    qualified surface scopes. ``recovery_candidate`` selects the worker-free 0%
+    canary twin (True) or the promotable twin (False); both share image and
+    manifest. ``admission_receipt``, when given, receives digests only.
     """
-    if stage not in ("C1", "C2", "C3", "C4"):
-        raise ValueError("stage must be C1, C2, C3 or C4")
+    if stage not in ("C1", "C2", "C3", "C4", "R"):
+        raise ValueError("stage must be C1, C2, C3, C4 or R")
+    if stage == "R":
+        # Refuse before reading any R0 field: no revision can be built without a
+        # reviewed readiness pin, the final placement and its re-derived R-pin.
+        require_repin_pins()
+    elif (
+        readiness_bytes is not None or t0 is not None or recovery_candidate is not None
+        or admission_receipt is not None
+    ):
+        raise ValueError("readiness inputs are accepted only for R")
     if (stale_latest is None) != (stale_template is None):
         raise ValueError("stale latest requires both its name and its revision template")
-    if stale_latest is not None and stage not in ("C2", "C3", "C4"):
-        raise ValueError("stale latest is accepted only for C2/C3")
+    if stale_latest is not None and stage not in ("C2", "C3", "C4", "R"):
+        raise ValueError("stale latest is accepted only for C2/C3/C4/R")
     if (
         service not in ("api", "web")
         or service == "web" and stage == "C3"
         or service == "web" and stage not in ("C1", "C2")
     ):
         raise ValueError("web service supports only C1 and C2 staging")
-    if stage not in ("C3", "C4") and (
+    if stage not in ("C3", "C4", "R") and (
         manifest_bytes is not None or classification_sidecar_bytes is not None
         or deployments_bytes is not None or deployments_sha256 is not None
     ):
         raise ValueError("manifest inputs are accepted only for C3")
-    if stage != "C4" and (prior_deployments_bytes is not None or prior_deployments_sha256 is not None):
+    if stage not in ("C4", "R") and (
+            prior_deployments_bytes is not None or prior_deployments_sha256 is not None):
         raise ValueError("prior deployment inputs are accepted only for C4")
     if (
         re.fullmatch(
@@ -560,6 +749,17 @@ def build_payload(
             raise ValueError(f"{name} must be absent or a literal false value")
 
     template["revisionSuffix"] = suffix
+    if stage == "R":
+        return _build_repin(
+            payload, template, containers[0]["image"], app["name"], r0, suffix,
+            api_image=api_image, web_image=web_image, existing_revisions=existing_revisions,
+            manifest_bytes=manifest_bytes, sidecar_bytes=classification_sidecar_bytes,
+            deployments_bytes=deployments_bytes, deployments_sha256=deployments_sha256,
+            prior_deployments_bytes=prior_deployments_bytes,
+            prior_deployments_sha256=prior_deployments_sha256,
+            readiness_bytes=readiness_bytes, t0=t0, recovery_candidate=recovery_candidate,
+            admission_receipt=admission_receipt,
+        )
     if stage in ("C3", "C4"):
         if (
             api_image or web_image or existing_revisions is None
@@ -658,11 +858,7 @@ def build_payload(
             require_disabled("AI4IA_CHAT_PILOT_ISOLATION_ENABLED")
             require_disabled("AI4IA_SHARED_GATEWAY_ENABLED")
         validate_revision_rows(existing_revisions, app["name"], r0, suffix)
-        acr_image = re.compile(
-            rf"(?P<registry>[a-z0-9]+\.azurecr\.io)/ai4ia/"
-            rf"(?P<repository>{service}-[a-z0-9]+(?:-[a-z0-9]+)*)"
-            r"@sha256:[0-9a-f]{64}"
-        )
+        acr_image = acr_image_pattern(service)
         old_image = containers[0]["image"]
         old_match = acr_image.fullmatch(old_image)
         new_match = acr_image.fullmatch(candidate_image)
@@ -692,12 +888,140 @@ def build_payload(
     raise ValueError("unsupported stage")
 
 
+def _build_repin(
+    payload: dict[str, Any], template: dict[str, Any], r0_image: str, app_name: str,
+    r0: str, suffix: str, *, api_image: str, web_image: str, existing_revisions: Any,
+    manifest_bytes: bytes | None, sidecar_bytes: bytes | None,
+    deployments_bytes: bytes | None, deployments_sha256: str | None,
+    prior_deployments_bytes: bytes | None, prior_deployments_sha256: str | None,
+    readiness_bytes: bytes | None, t0: datetime | None, recovery_candidate: bool | None,
+    admission_receipt: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Stage R: the serving gateway-on C3 R0 moved to the shared host (R-pin).
+
+    The deployment list and surface scopes are never caller inputs: they are the
+    frozen set in the reviewed R-pin binding, re-hashed from the consumed manifest
+    bytes, and must equal the C4 Stage A list and the four qualified scopes. This is
+    the deliberate extension of the C3/C4 empty-scope rule; it applies to R only.
+    """
+    readiness = readiness_module()
+    if (
+        web_image or not api_image or existing_revisions is None
+        or manifest_bytes is None or sidecar_bytes is None
+        or deployments_bytes is not None or deployments_sha256 is not None
+        or prior_deployments_bytes is None or prior_deployments_sha256 is None
+        or readiness_bytes is None or t0 is None
+        or type(recovery_candidate) is not bool
+    ):
+        raise ValueError(
+            "R requires only an API image, the R-pin manifest and sidecar, R0's reviewed "
+            "deployment list, the readiness artifact, t0, the candidate mode, suffix and "
+            "revision rows"
+        )
+    if re.fullmatch(r"repin-[0-9a-f]{7}-[0-9]{1,8}", suffix) is None:
+        raise ValueError("R candidate suffix must be repin-<sha7>-<n>")
+    validate_revision_rows(existing_revisions, app_name, r0, suffix)
+    env = template["containers"][0].get("env", [])
+    if not isinstance(env, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in env
+    ):
+        raise ValueError("R environment is malformed")
+    names = [item["name"] for item in env]
+    if len({name.upper() for name in names}) != len(names):
+        raise ValueError("duplicate environment variable")
+    lane_keys = {C3_SELECTOR, C3_DEPLOYMENTS, C3_MANIFEST, C3_SCOPES, RECOVERY_CANDIDATE,
+                 "AI4IA_CHAT_PILOT_ISOLATION_ENABLED"}
+    if any(name.upper() in lane_keys and name != name.upper() for name in names):
+        raise ValueError("R requires exact-case lane environment names")
+    by_name = {item["name"]: item for item in env}
+    if any("secretRef" in item and item["name"].upper().startswith("AI4IA_SHARED_GATEWAY_")
+           for item in env) or any(item.get("secretRef") == C3_MANIFEST_SECRET for item in env):
+        raise ValueError("R requires literal shared gateway entries without secret references")
+    identity = by_name.get("AZURE_CLIENT_ID")
+    if (
+        identity is None or set(identity) != {"name", "value"}
+        or not isinstance(identity["value"], str)
+    ):
+        raise ValueError("R requires one literal API managed identity client ID")
+
+    # R0 is the serving gateway-on C3 revision on the dedicated host: the exact
+    # reviewed C3 list, the classified original manifest, no scopes, no candidate.
+    prior = load_c3_deployments(prior_deployments_bytes, prior_deployments_sha256)
+    r0_manifest = by_name.get(C3_MANIFEST)
+    if (
+        by_name.get(C3_SELECTOR) != {"name": C3_SELECTOR, "value": "true"}
+        or by_name.get(C3_DEPLOYMENTS) != {"name": C3_DEPLOYMENTS, "value": prior}
+        or r0_manifest is None or set(r0_manifest) != {"name", "value"}
+        or not isinstance(r0_manifest["value"], str)
+        or C3_CLASSIFIED_MANIFESTS.get(
+            hashlib.sha256(r0_manifest["value"].encode("utf-8")).hexdigest()
+        ) != "nonconfidential-operational"
+    ):
+        raise ValueError("R requires the exact gateway-on C3 baseline on the dedicated host")
+    for name in (RECOVERY_CANDIDATE, "AI4IA_CHAT_PILOT_ISOLATION_ENABLED"):
+        item = by_name.get(name)
+        if item is not None and item != {"name": name, "value": "false"}:
+            raise ValueError(f"R requires R0 {name} absent or literally false")
+    scope_item = by_name.get(C3_SCOPES)
+    if scope_item is not None and scope_item != {"name": C3_SCOPES, "value": ""}:
+        raise ValueError(f"R requires R0 {C3_SCOPES} absent or literally empty")
+
+    acr_image = acr_image_pattern("api")
+    old_match = acr_image.fullmatch(r0_image)
+    new_match = acr_image.fullmatch(api_image)
+    if (
+        old_match is None or new_match is None
+        or old_match["registry"] != new_match["registry"]
+        or old_match["repository"] != new_match["repository"]
+        or r0_image == api_image
+    ):
+        raise ValueError("R image must be a new digest-pinned image in R0's exact api repository")
+
+    raw_manifest, _, contract_module = _load_c3_contract(
+        manifest_bytes, sidecar_bytes, identity["value"], rpin=True,
+    )
+    receipt = admit_shared_readiness(readiness_bytes, manifest_bytes, sidecar_bytes, t0)
+    if receipt["activationReady"] is not True:
+        raise readiness.ReadinessError("not-ready")
+    binding = readiness.derive_bindings(manifest_bytes, sidecar_bytes)
+    if (
+        tuple(binding.deployments) != tuple(readiness.STAGE_A_DEPLOYMENTS)
+        or tuple(sorted(binding.scopes)) != tuple(sorted(readiness.QUALIFIABLE_SCOPES))
+        or not set(prior.split(",")) <= set(binding.deployments)
+    ):
+        raise ValueError("R-pin frozen set must be the C4 Stage A list and qualified scopes")
+    deployments = ",".join(binding.deployments)
+    scopes = ",".join(sorted(binding.scopes))
+    if readiness.qualified_scope_sha256(
+        manifest_bytes, deployments.split(","), scopes.split(","),
+    ) != receipt["qualifiedScopeSha256"]:
+        raise readiness.ReadinessError("qualified-scope-mismatch")
+
+    for key, value in (
+        (C3_DEPLOYMENTS, deployments), (C3_MANIFEST, raw_manifest), (C3_SCOPES, scopes),
+        (RECOVERY_CANDIDATE, "true" if recovery_candidate else "false"),
+    ):
+        item = {"name": key, "value": value}
+        if key in by_name:
+            env[names.index(key)] = item
+        else:
+            env.append(item)
+    validate_c3_runtime(env, contract_module)
+    template["containers"][0]["env"] = env
+    template["containers"][0]["image"] = api_image
+    payload["properties"]["template"] = template
+    if admission_receipt is not None:
+        admission_receipt.update(receipt)
+        admission_receipt["recoveryCandidate"] = recovery_candidate
+    return payload
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--revision", type=Path, required=True)
     parser.add_argument("--resource-id", required=True)
-    parser.add_argument("--stage", choices=("C1", "C2", "C3"), required=True)
+    parser.add_argument("--stage", choices=("C1", "C2", "C3", "R"), required=True)
     parser.add_argument("--service", choices=("api", "web"), default="api")
     parser.add_argument("--suffix", default="")
     parser.add_argument("--api-image", default="")
@@ -716,9 +1040,39 @@ def main() -> int:
         "--existing-revisions", type=Path,
         help="JSON rows from private_revision_rows; this offline helper cannot prove pagination completeness",
     )
+    parser.add_argument(
+        "--prior-deployments", type=Path,
+        help="R only: R0's exact reviewed C3 AI4IA_SHARED_GATEWAY_DEPLOYMENTS value bytes",
+    )
+    parser.add_argument("--prior-deployments-sha256", help="R only: digest of --prior-deployments")
+    parser.add_argument(
+        "--readiness", type=Path,
+        help="R only: c2's private canonical readiness artifact (outside the repository)",
+    )
+    parser.add_argument("--t0", help="R only: admission time, UTC YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument(
+        "--recovery-candidate", choices=("true", "false"),
+        help="R only: true builds the worker-free 0%% canary, false the promotable twin",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
+        r_inputs = (
+            args.prior_deployments, args.prior_deployments_sha256, args.readiness,
+            args.t0, args.recovery_candidate,
+        )
+        if args.stage == "R":
+            if any(value is None for value in r_inputs) or (
+                args.manifest is None or args.classification_sidecar is None
+            ):
+                raise ValueError(
+                    "R requires the R-pin manifest and sidecar, R0's reviewed deployment "
+                    "list and digest, the readiness artifact, --t0 and --recovery-candidate"
+                )
+            if args.deployments is not None or args.deployments_sha256 is not None:
+                raise ValueError("R derives its deployment list from the reviewed R-pin")
+        elif any(value is not None for value in r_inputs):
+            raise ValueError("readiness and prior deployment inputs are accepted only for R")
         if args.stage == "C3" and (
             args.manifest is None or args.classification_sidecar is None
         ):
@@ -727,15 +1081,21 @@ def main() -> int:
             args.deployments is None or args.deployments_sha256 is None
         ):
             raise ValueError("C3 requires the reviewed deployment list and its digest")
-        if args.stage != "C3" and (
+        if args.stage not in ("C3", "R") and (
             args.manifest is not None or args.classification_sidecar is not None
             or args.deployments is not None or args.deployments_sha256 is not None
         ):
             raise ValueError("manifest inputs are accepted only for C3")
+        t0 = None
+        if args.t0 is not None:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", args.t0) is None:
+                raise ValueError("--t0 must be UTC YYYY-MM-DDTHH:MM:SSZ")
+            t0 = datetime.strptime(args.t0, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         private_paths = [
             path for path in (
                 args.app, args.revision, args.existing_revisions,
-                args.manifest, args.classification_sidecar, args.deployments, args.output,
+                args.manifest, args.classification_sidecar, args.deployments,
+                args.prior_deployments, args.readiness, args.output,
             )
             if path is not None
         ]
@@ -743,6 +1103,7 @@ def main() -> int:
             raise ValueError(
                 "snapshot, manifest, and payload files must stay outside the repository"
             )
+        receipt: dict[str, Any] | None = {} if args.stage == "R" else None
         payload = build_payload(
             json.loads(args.app.read_text(encoding="utf-8-sig")),
             json.loads(args.revision.read_text(encoding="utf-8-sig")),
@@ -763,10 +1124,24 @@ def main() -> int:
             ),
             deployments_bytes=args.deployments.read_bytes() if args.deployments else None,
             deployments_sha256=args.deployments_sha256,
+            prior_deployments_bytes=(
+                args.prior_deployments.read_bytes() if args.prior_deployments else None),
+            prior_deployments_sha256=args.prior_deployments_sha256,
+            readiness_bytes=args.readiness.read_bytes() if args.readiness else None,
+            t0=t0,
+            recovery_candidate=(
+                None if args.recovery_candidate is None else args.recovery_candidate == "true"),
+            admission_receipt=receipt,
         )
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(payload, output, indent=2)
             output.write("\n")
+        if receipt is not None:
+            # Digests and sizes only; never manifest, sidecar or artifact content.
+            print(json.dumps({key: receipt[key] for key in sorted(receipt)
+                              if key in ("readinessSha256", "readinessBytes", "manifestSha256",
+                                         "sidecarSha256", "qualifiedScopeSha256",
+                                         "activationReady", "recoveryCandidate")}))
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"Cutover payload refused: {exc}", file=sys.stderr)
         return 1

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import gzip
 import hashlib
@@ -605,6 +606,383 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(release.Refused):
             release.load_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": "x" * release.MANIFEST_SIZE})
 
+    def test_derived_shared_pair_is_unset_until_placement_and_never_admitted(self):
+        builder = release.cutover()
+        # The held placement is pinned, but the derived pair stays unset until c2's
+        # readback confirms it and regeneration is re-run for it.
+        self.assertEqual((builder.C3_DERIVED_SHARED_MANIFEST_SHA256,
+                          builder.C3_DERIVED_SHARED_SIDECAR_SHA256), (None, None))
+        self.assertIsNotNone(builder.readiness_module().PLACEMENT)
+        self.assertIsNone(builder.readiness_module().RPIN)
+        self.assertEqual(set(builder.C3_CLASSIFIED_MANIFESTS), {release.MANIFEST_SHA256})
+        self.assertEqual(builder.C3_SIDECAR_SHA256, release.SIDECAR_SHA256)
+        source = Path(release.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("C3_DERIVED_SHARED", source)
+        # The superseded redground derivation must not survive anywhere as a pin.
+        for retired in ("8dac7be40ac245d3", "f9b9b541ed1d0d2a", "redground"):
+            self.assertNotIn(retired, source)
+            self.assertNotIn(retired, release.STREAM_PROBE_PROGRAM)
+            self.assertNotIn(retired, Path(builder.__file__).read_text(encoding="utf-8"))
+        self.assertIn(repr(release.MANIFEST_SHA256), release.STREAM_PROBE_PROGRAM)
+
+    def test_loaders_refuse_derived_pair_and_keep_dedicated_pair(self):
+        dedicated, shared = b'{"dedicated":1}', b'{"shared":1}'
+        sidecars = (b'{"sidecar":"dedicated"}', b'{"sidecar":"shared"}')
+
+        def packed(data):
+            return {"AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64":
+                    base64.b64encode(gzip.compress(data, mtime=0)).decode()}
+
+        builder = release.cutover()
+        with mock.patch.object(release, "cutover", return_value=builder), mock.patch.multiple(
+            release, MANIFEST_SHA256=hashlib.sha256(dedicated).hexdigest(),
+            MANIFEST_SIZE=len(dedicated), SIDECAR_SHA256=hashlib.sha256(sidecars[0]).hexdigest(),
+            SIDECAR_SIZE=len(sidecars[0]),
+        ), mock.patch.multiple(
+            builder, C3_DERIVED_SHARED_MANIFEST_SHA256=hashlib.sha256(shared).hexdigest(),
+            C3_DERIVED_SHARED_SIDECAR_SHA256=hashlib.sha256(sidecars[1]).hexdigest(),
+        ):
+            self.assertEqual(release.load_manifest(
+                {"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": dedicated.decode()}), dedicated)
+            self.assertEqual(release.load_sidecar(packed(sidecars[0])), sidecars[0])
+            with self.assertRaisesRegex(release.Refused, "manifest"):
+                release.load_manifest({"AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": shared.decode()})
+            with self.assertRaisesRegex(release.Refused, "sidecar"):
+                release.load_sidecar(packed(sidecars[1]))
+
+
+class C3sPreflightTests(unittest.TestCase):
+    """c3s-api is read-only and must refuse at the quiet-window gate, never later."""
+
+    MANIFEST = C4FlowTests.MANIFEST
+
+    def setUp(self):
+        data = self.MANIFEST.encode()
+        p = mock.patch.multiple(release, MANIFEST_SIZE=len(data),
+                                MANIFEST_SHA256=hashlib.sha256(data).hexdigest())
+        p.start()
+        self.addCleanup(p.stop)
+
+    def serving(self, poll=None):
+        arm = C4FlowTests.serving(self)
+        if poll is not None:
+            arm.revisions[release.C3_REVISION]["properties"]["template"]["containers"][0][
+                "env"].append({"name": "AI4IA_CU_MAX_POLL_SECONDS", "value": poll})
+        return arm
+
+    def run_preflight(self, arm):
+        receipt = {"steps": []}
+        values = env(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+        runner = release.Release(arm, values, receipt, now=lambda: NOW)
+        with mock.patch.object(release, "_run_exec",
+                               side_effect=AssertionError("exec")) as exec_, \
+                self.assertRaises(release.Refused) as caught:
+            runner.run("c3s-api")
+        exec_.assert_not_called()
+        self.assertEqual(arm.writes, 0)
+        self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
+        return caught.exception, receipt
+
+    def test_admission_requires_c3_rollback_target(self):
+        self.assertEqual(release.validate_environment(env(
+            AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)), "c3s-api")
+        for rollback in ("", release.R1_REVISION, APP + "--x"):
+            with self.subTest(rollback=rollback), self.assertRaises(release.Refused):
+                release.validate_environment(env(AI4IA_RELEASE_STAGE="c3s-api",
+                                                 AI4IA_ROLLBACK_REVISION=rollback))
+
+    def test_qualified_baseline_still_refuses_at_quiet_window(self):
+        error, receipt = self.run_preflight(self.serving())
+        self.assertEqual(error.phase, "quiet-window-unavailable")
+        self.assertNotIsInstance(error, release.Uncertain)
+        self.assertEqual(error.detail["missing"], list(release.C3S_QUIET_WINDOW_SIGNALS))
+        self.assertEqual(receipt["c3s_recovery"], {
+            "cu_max_poll_seconds": 300, "source": "source-default-unverified",
+            "runtime_verified": False, "stale_seconds": 3600})
+        baseline = next(s for s in receipt["steps"] if s["step"] == "c3s-baseline")
+        self.assertTrue(all(baseline[k] for k in
+                            ("mode", "c3_traffic", "c3_gateway_on", "r1_gateway_off")))
+
+    def test_no_injectable_quiet_window_pass(self):
+        source = Path(release.__file__).read_text(encoding="utf-8")
+        body = source.split("def c3s_preflight", 1)[1].split("\n    def ", 1)[0]
+        self.assertNotIn("self.arm.write", body)
+        self.assertNotIn("_run_exec", body)
+        self.assertNotIn("getAuthToken", body)
+        self.assertNotIn("load_manifest", body)
+        self.assertNotIn("load_sidecar", body)
+        self.assertTrue(body.rstrip().endswith('"missing": list(C3S_QUIET_WINDOW_SIGNALS)})'))
+
+    def test_recovery_receipt_override_and_refusal(self):
+        _, receipt = self.run_preflight(self.serving("1800"))
+        self.assertEqual(receipt["c3s_recovery"], {
+            "cu_max_poll_seconds": 1800, "source": "template-observation-unverified",
+            "runtime_verified": False, "stale_seconds": 3600})
+        _, receipt = self.run_preflight(self.serving("4000.5"))
+        self.assertEqual(receipt["c3s_recovery"], {
+            "cu_max_poll_seconds": 4000.5, "source": "template-observation-unverified",
+            "runtime_verified": False, "stale_seconds": 4600})
+        for bad in ("", "abc", "-1", "1e9", "nan", "300s"):
+            with self.subTest(bad=bad):
+                error, receipt = self.run_preflight(self.serving(bad))
+                self.assertEqual(error.phase, "c3s-recovery-input")
+                self.assertNotIn("c3s_recovery", receipt)
+
+    def test_baseline_refusals(self):
+        def not_multiple(arm):
+            arm.app["properties"]["configuration"]["activeRevisionsMode"] = "Single"
+
+        def c3_partial(arm):
+            arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
+                {"revisionName": release.C3_REVISION, "weight": 90},
+                {"revisionName": release.R1_REVISION, "weight": 10}]
+
+        def c3_wrong_manifest(arm):
+            for item in arm.revisions[release.C3_REVISION]["properties"]["template"][
+                    "containers"][0]["env"]:
+                if item["name"] == "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST":
+                    item["value"] = '{"shared":"manifest"}'
+
+        def c3_unhealthy(arm):
+            arm.unready.add(release.C3_REVISION)
+
+        def r1_gateway_on(arm):
+            arm.revisions[release.R1_REVISION]["properties"]["template"]["containers"][0][
+                "env"].append({"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "true"})
+
+        def r1_labelled(arm):
+            arm.app["properties"]["configuration"]["ingress"]["traffic"].append(
+                {"revisionName": release.R1_REVISION, "weight": 0, "label": "r1"})
+
+        for change in (not_multiple, c3_partial, c3_wrong_manifest, c3_unhealthy,
+                       r1_gateway_on, r1_labelled):
+            with self.subTest(change=change.__name__):
+                arm = self.serving()
+                change(arm)
+                error, receipt = self.run_preflight(arm)
+                self.assertEqual(error.phase, "c3s-baseline")
+                self.assertNotIn("c3s_recovery", receipt)
+
+    def test_execute_receipt_has_no_secret_inputs_and_zero_writes(self):
+        arm = self.serving()
+        values = env(AI4IA_RELEASE_STAGE="c3s-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+        receipt = release.execute(values, token_source=lambda *_: "t",
+                                  arm_class=lambda _token: arm, now=lambda: NOW)
+        self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                         ("refused", "quiet-window-unavailable", 0))
+        self.assertNotIn("manifest_sha256", receipt)
+        self.assertNotIn("sidecar_sha256", receipt)
+
+    def test_workflow_does_not_offer_c3s(self):
+        workflow = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text(
+            encoding="utf-8")
+        self.assertNotIn("c3s", workflow)
+
+
+class RepinPreflightTests(unittest.TestCase):
+    """repin-api refuses on unset source pins before any credential, then read-only."""
+
+    MANIFEST = C4FlowTests.MANIFEST
+
+    def setUp(self):
+        data = self.MANIFEST.encode()
+        p = mock.patch.multiple(release, MANIFEST_SIZE=len(data),
+                                MANIFEST_SHA256=hashlib.sha256(data).hexdigest())
+        p.start()
+        self.addCleanup(p.stop)
+        self.cut = release.cutover()
+        self.readiness = self.cut.readiness_module()
+        p = mock.patch.object(release, "cutover", return_value=self.cut)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def pin(self, readiness=True, placement=True, rpin=True, derived=True, stack=None):
+        patches = [
+            mock.patch.object(self.cut, "C3_SHARED_READINESS_SHA256",
+                              "a" * 64 if readiness else None),
+            mock.patch.object(self.readiness, "PLACEMENT",
+                              self.readiness.PLACEMENT if placement else None),
+            mock.patch.object(self.readiness, "PINNED_BINDINGS",
+                              {"b" * 64: object()} if rpin else {}),
+            mock.patch.object(self.cut, "C3_DERIVED_SHARED_MANIFEST_SHA256",
+                              "c" * 64 if derived else None),
+            mock.patch.object(self.cut, "C3_DERIVED_SHARED_SIDECAR_SHA256",
+                              "d" * 64 if derived else None),
+        ]
+        for p in patches:
+            if stack is not None:
+                stack.enter_context(p)
+                continue
+            p.start()
+            self.addCleanup(p.stop)
+
+    def values(self):
+        return env(AI4IA_RELEASE_STAGE="repin-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+
+    def no_credential(self, *_):
+        raise AssertionError("credential")
+
+    def test_admission_requires_c3_rollback_target(self):
+        self.assertEqual(release.validate_environment(self.values()), "repin-api")
+        for rollback in ("", release.R1_REVISION, APP + "--x"):
+            with self.subTest(rollback=rollback), self.assertRaises(release.Refused):
+                release.validate_environment(env(AI4IA_RELEASE_STAGE="repin-api",
+                                                 AI4IA_ROLLBACK_REVISION=rollback))
+
+    def test_shipping_pins_refuse_before_any_credential(self):
+        receipt = release.execute(self.values(), token_source=self.no_credential,
+                                  arm_class=self.no_credential, now=lambda: NOW)
+        self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                         ("refused", "readiness-not-pinned", 0))
+        self.assertNotIn("manifest_sha256", receipt)
+        self.assertNotIn("sidecar_sha256", receipt)
+
+    def test_each_unset_pin_refuses_before_any_credential(self):
+        cases = ((dict(readiness=False), "readiness-not-pinned"),
+                 (dict(placement=False), "placement-not-pinned"),
+                 (dict(rpin=False), "rpin-not-pinned"),
+                 (dict(derived=False), "rpin-not-pinned"))
+        for unset, phase in cases:
+            with self.subTest(phase=phase, unset=unset), contextlib.ExitStack() as stack:
+                self.pin(stack=stack, **unset)
+                receipt = release.execute(self.values(), token_source=self.no_credential,
+                                          arm_class=self.no_credential, now=lambda: NOW)
+                self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                                 ("refused", phase, 0))
+
+    ACCEPTED = {**release.REPIN_OWNER_DECISION, "status": "accepted-by-owner",
+                "acceptor": "owner@example.test", "acceptedAt": "2026-12-01T00:00:00Z",
+                "decision": release.REPIN_DECISION_ACCEPTED}
+
+    def runner(self, arm, receipt, attempts=1):
+        gate = release.DtsGate(arm, now=lambda: NOW, attempts=attempts, wait=1)
+        return release.Release(arm, self.values(), receipt, gate=gate, now=lambda: NOW)
+
+    def dts_reads(self, arm):
+        return [c for c in arm.calls if c[1].endswith("/providers/Microsoft.Insights/metrics")]
+
+    def test_shipped_decision_is_pending_with_no_acceptance_values(self):
+        record = release.REPIN_OWNER_DECISION
+        self.assertEqual(record["status"], "pending-owner-decision")
+        for field in ("acceptor", "acceptedAt", "decision"):
+            self.assertIsNone(record[field])
+        self.assertFalse(release.repin_decision_accepted(record))
+        self.assertTrue(release.repin_decision_accepted(self.ACCEPTED))
+        for field, value in (("status", "pending-owner-decision"), ("acceptor", " "),
+                             ("acceptedAt", None), ("decision", "yes")):
+            with self.subTest(field=field):
+                self.assertFalse(release.repin_decision_accepted({**self.ACCEPTED, field: value}))
+        self.assertEqual(record["rollback"]["primary"]["target"], release.C3_REVISION)
+        self.assertEqual(record["rollback"]["alternative"]["target"], release.R1_REVISION)
+
+    def test_all_pins_set_reach_read_only_owner_decision_refusal(self):
+        self.pin()
+        arm = C4FlowTests.serving(self)
+        receipt = release.execute(self.values(), token_source=lambda *_: "t",
+                                  arm_class=lambda _token: arm, now=lambda: NOW)
+        self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                         ("refused", "owner-decision-pending", 0))
+        self.assertTrue(arm.calls)
+        self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
+        self.assertEqual(self.dts_reads(arm), [])
+        self.assertNotIn("manifest_sha256", receipt)
+        decision = receipt["owner_decision"]
+        self.assertFalse(decision["accepted"])
+        self.assertEqual((decision["status"], decision["acceptor"], decision["acceptedAt"],
+                          decision["decision"]), ("pending-owner-decision", None, None, None))
+        self.assertIn("dts-zero-is-a-point-in-time-sample-not-a-fence", decision["consequences"])
+
+    def test_run_rechecks_pins_and_refuses_pending_decision(self):
+        arm = C4FlowTests.serving(self)
+        runner = release.Release(arm, self.values(), {"steps": []}, now=lambda: NOW)
+        with self.assertRaises(release.Refused) as caught:
+            runner.run("repin-api")
+        self.assertEqual(caught.exception.phase, "readiness-not-pinned")
+        self.assertEqual(arm.calls, [])
+        self.pin()
+        receipt = {"steps": []}
+        with mock.patch.object(release, "_run_exec",
+                               side_effect=AssertionError("exec")) as exec_, \
+                self.assertRaises(release.Refused) as caught:
+            self.runner(arm, receipt).run("repin-api")
+        exec_.assert_not_called()
+        self.assertEqual(caught.exception.phase, "owner-decision-pending")
+        self.assertNotIsInstance(caught.exception, release.Uncertain)
+        self.assertEqual(caught.exception.detail, {"gate": "pre-create"})
+        self.assertEqual(arm.writes, 0)
+        self.assertEqual(self.dts_reads(arm), [])
+        baseline = next(s for s in receipt["steps"] if s["step"] == "repin-baseline")
+        self.assertTrue(all(baseline[k] for k in
+                            ("mode", "c3_traffic", "c3_gateway_on", "r1_gateway_off")))
+
+    def test_accepted_decision_samples_dts_then_still_refuses_creation(self):
+        self.pin()
+        stale = metrics(ZERO, at=NOW - timedelta(minutes=6))
+        nonzero = metrics({**ZERO, release.DTS_METRICS[0]: 1.0})
+        for values, phase in (([nonzero], "dts-gate"), ([stale], "dts-gate"),
+                              ([{"value": []}], "dts-gate"),
+                              ([metrics(ZERO)], "repin-create-unimplemented")):
+            with self.subTest(phase=phase, values=len(values)), \
+                    mock.patch.object(release, "REPIN_OWNER_DECISION", self.ACCEPTED):
+                arm = C4FlowTests.serving(self)
+                arm.gate_values = values
+                receipt = {"steps": []}
+                with self.assertRaises(release.Refused) as caught:
+                    self.runner(arm, receipt).run("repin-api")
+                self.assertEqual(caught.exception.phase, phase)
+                self.assertEqual(arm.writes, 0)
+                self.assertEqual(len(self.dts_reads(arm)), 1)
+                self.assertTrue(receipt["owner_decision"]["accepted"])
+                sampled = [s for s in receipt["steps"] if s["step"] == "dts-gate"]
+                if phase == "dts-gate":
+                    self.assertEqual(sampled, [])
+                else:
+                    self.assertEqual((sampled[0]["sample"], sampled[0]["fence"]),
+                                     ("point-in-time", False))
+    def test_baseline_refusals(self):
+        self.pin()
+
+        def c3_partial(arm):
+            arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
+                {"revisionName": release.C3_REVISION, "weight": 90},
+                {"revisionName": release.R1_REVISION, "weight": 10}]
+
+        def c3_unhealthy(arm):
+            arm.unready.add(release.C3_REVISION)
+
+        def r1_gateway_on(arm):
+            arm.revisions[release.R1_REVISION]["properties"]["template"]["containers"][0][
+                "env"].append({"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "true"})
+
+        for change in (c3_partial, c3_unhealthy, r1_gateway_on):
+            with self.subTest(change=change.__name__):
+                arm = C4FlowTests.serving(self)
+                change(arm)
+                runner = release.Release(arm, self.values(), {"steps": []}, now=lambda: NOW)
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run("repin-api")
+                self.assertEqual(caught.exception.phase, "repin-baseline")
+                self.assertEqual(arm.writes, 0)
+
+    def test_no_write_exec_or_secret_input_in_repin_paths(self):
+        source = Path(release.__file__).read_text(encoding="utf-8")
+        body = source.split("def repin_preflight", 1)[1].split("\n    def ", 1)[0]
+        gate = source.split("def require_repin_pins", 1)[1].split("\ndef ", 1)[0]
+        for text in (body, gate):
+            for forbidden in ("self.arm.write", "_run_exec", "getAuthToken", "load_manifest",
+                              "load_sidecar", "environ", "open("):
+                self.assertNotIn(forbidden, text)
+        self.assertTrue(body.rstrip().endswith('raise Refused("repin-create-unimplemented", detail={"gate": "pre-create"})'))
+
+    def test_workflow_offers_repin_without_secret_inputs(self):
+        workflow = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text(
+            encoding="utf-8")
+        options = next(line for line in workflow.splitlines() if "options:" in line)
+        self.assertIn("repin-api", options)
+        for line in workflow.splitlines():
+            if "secrets." in line:
+                self.assertNotIn("repin", line)
+
 
 class DtsGateTests(unittest.TestCase):
     def test_fresh_all_zero_is_admitted(self):
@@ -1196,6 +1574,23 @@ class StreamProbeTests(ReleaseFlowBase):
         self.assertEqual(steps["probe-readback"]["writes"], 0)
         self.assertNotIn(self.MANIFEST, json.dumps(receipt))
 
+    def test_derived_shared_manifest_is_refused_before_exec_while_dedicated_passes(self):
+        shared = '{"fake":"shared-manifest"}'
+        builder = release.cutover()
+        with mock.patch.object(release, "cutover", return_value=builder), mock.patch.object(
+                builder, "C3_DERIVED_SHARED_MANIFEST_SHA256",
+                hashlib.sha256(shared.encode()).hexdigest()):
+            arm = self.serving(c3_env=self.c3_env(AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST=shared))
+            rel, _, seen = self.probe(arm)
+            with self.assertRaisesRegex(release.Refused, "probe-bindings"):
+                rel.run("stream-probe-api")
+            self.assertEqual((seen, arm.writes), ([], 0))
+            control = self.serving()
+            rel, receipt, seen = self.probe(control)
+            rel.run("stream-probe-api")
+            self.assertEqual((len(seen), control.writes), (1, 0))
+            self.assertTrue(release.stream_probe_passed(receipt["stream_probe"]))
+
     def test_refuses_any_binding_drift_before_exec(self):
         manifest_bad = self.c3_env(AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST=self.MANIFEST + " ")
         cases = {
@@ -1288,7 +1683,7 @@ class StreamProbeProgramTests(unittest.TestCase):
         self.assertEqual(len(clean["calls"]), 4)
         self.assertEqual((clean["calls"][0]["usage"], clean["base"]), ("unknown", None))
 
-    def run_program(self, streams, *, streaming_enabled=True, manifest=None):
+    def run_program(self, streams, *, streaming_enabled=True, manifest=None, correlation=None):
         posts = []
         settings = types.SimpleNamespace(
             shared_gateway_enabled=True, chat_pilot_isolation_enabled=False,
@@ -1304,6 +1699,8 @@ class StreamProbeProgramTests(unittest.TestCase):
                 self.status_code, self.lines = status, lines
                 self.url = types.SimpleNamespace(host=host)
                 self.headers = {"content-type": ctype}
+                if correlation is not None:
+                    self.headers["x-S7P-ID"] = correlation
 
             async def aiter_lines(self):
                 for line in self.lines:
@@ -1390,6 +1787,20 @@ class StreamProbeProgramTests(unittest.TestCase):
         self.assertEqual(release.PROBE_BODY["max_completion_tokens"], 16)
         self.assertEqual(release.PROBE_BODY["reasoning_effort"], "none")
         self.assertNotIn("OK", json.dumps(result))
+
+    def test_correlation_is_bounded_hashed_and_not_backend_identity(self):
+        for value in ("correlation-only", None, "x" * 129, "\u00e9"):
+            with self.subTest(value=value):
+                result, _ = self.run_program([self.good() for _ in range(4)], correlation=value)
+                expected = hashlib.sha256(value.encode()).hexdigest() if value == "correlation-only" else None
+                self.assertEqual(result["calls"][0]["s7p_id_sha256"], expected)
+                clean = release.sanitize_stream_probe(result)
+                self.assertEqual(clean["calls"][0]["s7p_id_sha256"], expected)
+                self.assertTrue(release.stream_probe_passed(clean))
+                if value:
+                    self.assertNotIn(value, json.dumps(clean))
+        result["calls"][0]["s7p_id_sha256"] = "raw-untrusted-header"
+        self.assertIsNone(release.sanitize_stream_probe(result)["calls"][0]["s7p_id_sha256"])
 
     def test_stops_at_first_failure_and_reports_unknown(self):
         no_usage = (200, ['data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}',

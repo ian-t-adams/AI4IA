@@ -801,6 +801,27 @@ validation alone is not classification. It starts from C2's R1-OFF baseline,
 adds the selector, a hash-bound reviewed `--deployments` list and the manifest
 literal, and must pass the API shared-gateway validators; never hardcode the
 deployment list.
+`scripts/regenerate-c3-shared-proxy.py` is an offline, original-hash-anchored
+derivation only. Its new hashes (informational `C3_DERIVED_SHARED_*`) do not
+update classification or release pins. The single reviewed `PLACEMENT` pin in
+`scripts/c2_shared_readiness.py` names the shared host, private DNS zone and
+exact environment address. c2's readback confirmed it, but that admits nothing:
+`RPIN`, derived and readiness pins stay unset until reviewed. An unset placement refuses
+`placement-not-pinned`; the readiness artifact can never supply its own
+expected host, zone or address;
+retained sidecar evidence is historical, not shared-proxy readiness. Keep the
+original dedicated C3 binding and C2 rollback. A separately reviewed shared-path
+lane and mixed-worker/recovery gate are required before any 0%-traffic startup;
+cross-app isolation must pass before APIM caller overlap. See the deployment
+runbook's C3 dedicated-to-shared transition.
+The release script's `c3s-api` stage is a read-only baseline/recovery-input
+preflight. It always refuses `quiet-window-unavailable`, and it is not offered
+in the workflow. Both quiet-window gates stay unavailable until an authorized
+production-wide signal/freshness source is reviewed. Required signals include
+nonterminal runs, active owner handles and outstanding or unknown effects,
+including on terminal runs. Never add a bypass, manual override,
+production-replica exec, exec token or grant to make it pass. Admin or manual
+attestation is unproven, and the stage is not a migration.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
 the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
 smoke is not per-request backend-identity proof: promotion unconditionally
