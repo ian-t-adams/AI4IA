@@ -64,6 +64,63 @@ def test_factory_staging_denies_work_but_keeps_authenticated_options(monkeypatch
     assert worker.stop.await_count == (0 if candidate else 1)
 
 
+@pytest.mark.parametrize("candidate", [False, True])
+def test_candidate_never_registers_dts_run_or_schedule_work(monkeypatch, candidate):
+    """The real start path registers schedule ticks only on the gated DTS worker."""
+    from durabletask.azuremanaged import client as sdk_client
+    from durabletask.azuremanaged import worker as sdk_worker
+
+    from ai4ia_api.workflows.durable_automation import (
+        RUN_ORCHESTRATOR, SCHEDULE_ACTIVITY, SCHEDULE_ORCHESTRATOR,
+    )
+
+    workers: list = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def close(self):
+            pass
+
+    class Worker:
+        def __init__(self, **kwargs):
+            self.names: list[str] = []
+            self.started = 0
+            workers.append(self)
+
+        def add_orchestrator(self, function):
+            self.names.append(function.__name__)
+
+        def add_activity(self, function):
+            self.names.append(function.__name__)
+
+        def start(self):
+            self.started += 1
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(sdk_client, "AsyncDurableTaskSchedulerClient", Client)
+    monkeypatch.setattr(sdk_worker, "DurableTaskSchedulerWorker", Worker)
+    settings = make_settings(
+        private_recovery_candidate=candidate, durable_workflows_enabled=True,
+        durable_task_endpoint="https://scheduler.test", durable_task_hub_name="test",
+    )
+    app = main.create_app(settings)
+    with TestClient(app):
+        automation = app.state.workflow_automation
+        if candidate:
+            assert workers == []
+            assert app.state.durable_workflows is None
+            assert automation.host is None
+        else:
+            [worker] = workers
+            assert worker.started == 1
+            assert {RUN_ORCHESTRATOR, SCHEDULE_ORCHESTRATOR, SCHEDULE_ACTIVITY} <= set(worker.names)
+            assert automation.host is not None
+
+
 def test_candidate_websocket_never_reaches_relay():
     app = main.create_app(make_settings(private_recovery_candidate=True))
     with TestClient(app) as client:
