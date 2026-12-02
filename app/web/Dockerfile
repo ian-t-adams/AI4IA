@@ -87,6 +87,13 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=8080
 ENV HOSTNAME=0.0.0.0
 
+# libcrypto3/libssl3 repair CVE-2026-124709 (HIGH, OpenSSL): Alpine v3.24 main
+# publishes 3.5.10-r0, fixing this base's installed 3.5.9-r0. The runner stage
+# ships them (Node links libssl/libcrypto), so the upgrade applies here only.
+RUN apk add --no-cache \
+    libcrypto3=3.5.10-r0 \
+    libssl3=3.5.10-r0
+
 # The standalone server runs with `node server.js` and never uses a package
 # manager. The base image's global npm (still 10.9.9 in this digest) bundles
 # pacote, sigstore, ip-address, brace-expansion and picomatch versions that fail

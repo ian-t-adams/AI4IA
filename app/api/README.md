@@ -82,6 +82,9 @@ The official digest-pinned Python 3.12 Alpine base replaces Debian slim to avoid
 unfixed HIGH/CRITICAL Debian findings. Pinned APK updates repair the base's
 krb5 findings and retain the complete package inventory; `libstdc++` supplies
 native wheel dependencies and `tzdata` preserves system TZif calendar rules.
+`libcrypto3`/`libssl3` are pinned to the Alpine v3.24 fix for CVE-2026-124709
+(HIGH, OpenSSL); the web image's runner stage ships the same pair and pins the
+identical fixed versions.
 The dependency-only sync refuses
 source builds: every locked runtime dependency must have a supported wheel for
 the target platform. No glibc shim or alternative package vendor is used.
