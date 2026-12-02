@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import dataclasses
 import gzip
@@ -740,6 +741,295 @@ class SharedReadinessAdmissionTests(unittest.TestCase):
             self.refusal(artifact=failing, pin=hashlib.sha256(failing).hexdigest()),
             "not-ready:crossAppIsolation:isolation-not-refused",
         )
+
+
+class RepinBuilderTests(unittest.TestCase):
+    """Stage R: the gateway-on C3 R0 rebuilt on the pinned shared host (R-pin)."""
+
+    IMAGE = "example.azurecr.io/ai4ia/api-test@sha256:" + "b" * 64
+    PRIOR = ",".join(
+        f"gpt-5.4-mini-slurmfactory-{region}-{sku}"
+        for region in ("eastus2", "swedencentral") for sku in ("dz", "glbl")
+    ).encode()
+    SUFFIX = "repin-aaaaaaa-1"
+
+    def setUp(self):
+        from scripts.tests import test_c2_shared_readiness as fixtures
+
+        self.fx = fixtures
+        self.rm = CUTOVER.readiness_module()
+        self.placement = self.rm.GatewayPlacement(
+            host=SHARED_HOST, private_dns_zone="gw-placement.test",
+            gateway_subnet="10.40.2.0/24", private_address="10.40.2.9")
+
+    def inputs(self, *, deployments=None, scopes=None):
+        rm = self.rm
+        deployments = tuple(rm.STAGE_A_DEPLOYMENTS if deployments is None else deployments)
+        scopes = tuple(rm.QUALIFIABLE_SCOPES if scopes is None else scopes)
+        dedicated, _ = synthetic_c3_inputs()
+        manifest = json.loads(dedicated)
+        manifest["gateway"].update({
+            "baseUrl": self.placement.base_url, "allowedHosts": [self.placement.host],
+            "pathPrefix": self.placement.path_prefix,
+        })
+        manifest["models"] = {
+            name: {"kind": "deployment-name", "operations": ["/chat/completions", "/responses"],
+                   "targets": [{"deployment": name, "sku": "DataZoneStandard"
+                                if name.endswith("-dz") else "GlobalStandard"}]}
+            for name in rm.STAGE_A_DEPLOYMENTS
+        }
+        shared = json.dumps(manifest, indent=2).encode()
+        sidecar = json.dumps({
+            "activationReady": False, "applicationChanged": False, "modelRequests": 0,
+            "baseUrl": self.placement.base_url, "callerClientId": API_CLIENT_ID,
+        }, sort_keys=True).encode()
+        binding = rm.SharedHostBinding(
+            manifest_sha256=hashlib.sha256(shared).hexdigest(), manifest_bytes=len(shared),
+            sidecar_sha256=hashlib.sha256(sidecar).hexdigest(), gateway_host=self.placement.host,
+            private_dns_zone=self.placement.private_dns_zone, base_url=self.placement.base_url,
+            path_prefix=self.placement.path_prefix, caller_client_id=API_CLIENT_ID,
+            audience=manifest["auth"]["audience"], deployments=deployments, scopes=scopes,
+            qualified_scope_sha256=rm.qualified_scope_sha256(shared, deployments, scopes),
+        )
+        doc = self.fx.artifact(binding)
+        doc["checks"]["callerBinding"]["callerClientId"] = API_CLIENT_ID
+        zone = self.fx.SUB + "Microsoft.Network/privateDnsZones/" + self.placement.private_dns_zone
+        doc["checks"]["callerDnsLink"].update(
+            privateDnsZoneId=zone, linkId=zone + "/virtualNetworkLinks/caller")
+        return dedicated, shared, sidecar, binding, rm.canonical_json(doc)
+
+    def catalog(self, directory):
+        path = Path(directory) / "model_catalog.json"
+        path.write_text(json.dumps({"models": [{
+            "id": name + "-model", "displayName": name, "category": "chat", "format": "OpenAI",
+            "options": [{
+                "region": "swedencentral" if "-swedencentral-" in name else "eastus2",
+                "sku": "DataZoneStandard" if name.endswith("-dz") else "GlobalStandard",
+                "deploymentName": name,
+            }],
+        } for name in self.rm.STAGE_A_DEPLOYMENTS]}), encoding="utf-8")
+        return patch.object(runtime_catalog, "_PACKAGED", path)
+
+    def build(self, *, deployments=None, scopes=None, r0_env=None, pins=None, args=None,
+              app_override=None):
+        dedicated, shared, sidecar, binding, artifact = self.inputs(
+            deployments=deployments, scopes=scopes)
+        app, revision = c3_snapshot()
+        items = revision["properties"]["template"]["containers"][0]["env"]
+        for item in items:
+            if item["name"] == CUTOVER.C3_SELECTOR:
+                item["value"] = "true"
+        items.extend([
+            {"name": CUTOVER.C3_DEPLOYMENTS, "value": self.PRIOR.decode()},
+            {"name": CUTOVER.C3_MANIFEST, "value": dedicated.decode()}])
+        if r0_env is not None:
+            r0_env(items)
+        app["properties"]["template"] = copy.deepcopy(revision["properties"]["template"])
+        selected = {
+            "readiness": hashlib.sha256(artifact).hexdigest(),
+            "manifest": hashlib.sha256(shared).hexdigest(),
+            "sidecar": hashlib.sha256(sidecar).hexdigest(),
+            "placement": self.placement,
+            "bindings": {binding.manifest_sha256: binding},
+        }
+        selected.update(pins or {})
+        receipt = {}
+        call = dict(
+            resource_id=app["id"], stage="R", suffix=self.SUFFIX, api_image=self.IMAGE,
+            existing_revisions=revision_inventory(["api--r0"]), manifest_bytes=shared,
+            classification_sidecar_bytes=sidecar, prior_deployments_bytes=self.PRIOR,
+            prior_deployments_sha256=hashlib.sha256(self.PRIOR).hexdigest(),
+            readiness_bytes=artifact, t0=self.fx.T0, recovery_candidate=True,
+            admission_receipt=receipt)
+        call.update(args or {})
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            for name, value in (
+                ("C3_SHARED_READINESS_SHA256", selected["readiness"]),
+                ("C3_DERIVED_SHARED_MANIFEST_SHA256", selected["manifest"]),
+                ("C3_DERIVED_SHARED_SIDECAR_SHA256", selected["sidecar"]),
+                ("C3_CLASSIFIED_MANIFESTS",
+                 {hashlib.sha256(dedicated).hexdigest(): "nonconfidential-operational"}),
+            ):
+                stack.enter_context(patch.object(CUTOVER, name, value))
+            stack.enter_context(patch.object(self.rm, "PLACEMENT", selected["placement"]))
+            stack.enter_context(patch.dict(self.rm.PINNED_BINDINGS, selected["bindings"], clear=True))
+            stack.enter_context(self.catalog(directory))
+            before = copy.deepcopy(revision)
+            target = app if app_override is None else app_override
+            result = CUTOVER.build_payload(target, revision, **call)
+            self.assertEqual(before, revision)
+            return result, receipt, (shared, sidecar, artifact, binding)
+
+    def env_of(self, result):
+        return {item["name"]: item for item in result["properties"]["template"]["containers"][0]["env"]}
+
+    def test_both_twins_share_image_and_rpin_and_differ_only_in_candidate_flag(self):
+        twins = {}
+        for candidate in (True, False):
+            result, receipt, (shared, sidecar, artifact, binding) = self.build(
+                args={"recovery_candidate": candidate})
+            container = result["properties"]["template"]["containers"][0]
+            env = self.env_of(result)
+            self.assertEqual(container["image"], self.IMAGE)
+            self.assertEqual(result["properties"]["template"]["revisionSuffix"], self.SUFFIX)
+            self.assertEqual(result["properties"]["configuration"]["ingress"]["traffic"],
+                             [{"revisionName": "api--r0", "weight": 100}])
+            self.assertEqual(env[CUTOVER.C3_SELECTOR]["value"], "true")
+            self.assertEqual(env[CUTOVER.C3_DEPLOYMENTS]["value"],
+                             ",".join(self.rm.STAGE_A_DEPLOYMENTS))
+            self.assertEqual(len(self.rm.STAGE_A_DEPLOYMENTS), 22)
+            self.assertEqual(env[CUTOVER.C3_MANIFEST]["value"], shared.decode())
+            self.assertEqual(env[CUTOVER.C3_SCOPES]["value"],
+                             "document_processing,memory_planner,summarization,tool_loop")
+            self.assertEqual(env[CUTOVER.RECOVERY_CANDIDATE]["value"], str(candidate).lower())
+            # Digests only: the receipt never carries manifest, sidecar or artifact bytes.
+            self.assertEqual(receipt, {
+                "readinessSha256": hashlib.sha256(artifact).hexdigest(),
+                "readinessBytes": len(artifact),
+                "manifestSha256": hashlib.sha256(shared).hexdigest(),
+                "sidecarSha256": hashlib.sha256(sidecar).hexdigest(),
+                "qualifiedScopeSha256": binding.qualified_scope_sha256,
+                "activationReady": True,
+                "recoveryCandidate": candidate,
+            })
+            template = copy.deepcopy(result["properties"]["template"])
+            template["containers"][0]["env"] = [
+                item for item in template["containers"][0]["env"]
+                if item["name"] != CUTOVER.RECOVERY_CANDIDATE]
+            twins[candidate] = template
+        self.assertEqual(twins[True], twins[False])
+
+    def test_refuses_before_reading_r0_without_reviewed_pins(self):
+        cases = {
+            "readiness-not-pinned": {"readiness": None},
+            "placement-not-pinned": {"placement": None},
+            "rpin-not-pinned": {"bindings": {}},
+        }
+        for code, pins in cases.items():
+            with self.subTest(code=code), self.assertRaises(self.rm.ReadinessError) as caught:
+                # An empty app proves nothing in R0 was read before the refusal.
+                self.build(pins=pins, app_override={})
+            self.assertEqual(caught.exception.code, code)
+        for pins in ({"manifest": None}, {"sidecar": None}):
+            with self.subTest(pins=pins), self.assertRaisesRegex(ValueError, "re-derived"):
+                self.build(pins=pins, app_override={})
+
+    def test_refuses_mismatched_derived_pins_and_readiness_pin(self):
+        for pins, pattern in (
+            ({"manifest": "0" * 64}, "pinned shared-host derivation"),
+            ({"sidecar": "0" * 64}, "pinned derivation"),
+        ):
+            with self.subTest(pins=pins), self.assertRaisesRegex(ValueError, pattern):
+                self.build(pins=pins)
+        with self.assertRaises(self.rm.ReadinessError) as caught:
+            self.build(pins={"readiness": "0" * 64})
+        self.assertEqual(caught.exception.code, "readiness-pin-mismatch")
+
+    def test_failed_readiness_check_refuses(self):
+        _, shared, sidecar, binding, artifact = self.inputs()
+        doc = json.loads(artifact)
+        doc["checks"]["crossAppIsolation"]["negativeCasesRefused"] = 5
+        failing = self.rm.canonical_json(doc)
+        with self.assertRaises(self.rm.ReadinessError) as caught:
+            self.build(args={"readiness_bytes": failing},
+                       pins={"readiness": hashlib.sha256(failing).hexdigest()})
+        self.assertTrue(caught.exception.code.startswith("not-ready:crossAppIsolation"))
+
+    def test_refuses_malformed_inputs_suffix_and_image(self):
+        r0_image = "example.azurecr.io/ai4ia/api-test@sha256:" + "a" * 64
+        cases = {
+            "suffix": {"suffix": "c4-aaaaaaa-1"},
+            "candidate-missing": {"recovery_candidate": None},
+            "candidate-not-bool": {"recovery_candidate": 1},
+            "caller-deployments": {"deployments_bytes": self.PRIOR,
+                                   "deployments_sha256": hashlib.sha256(self.PRIOR).hexdigest()},
+            "no-readiness": {"readiness_bytes": None},
+            "no-t0": {"t0": None},
+            "web-image": {"web_image": r0_image},
+            "same-digest": {"api_image": r0_image},
+            "other-registry": {"api_image": "other.azurecr.io/ai4ia/api-test@sha256:" + "b" * 64},
+            "other-repository": {"api_image": "example.azurecr.io/ai4ia/api-next@sha256:" + "b" * 64},
+            "mutable-tag": {"api_image": "example.azurecr.io/ai4ia/api-test:latest"},
+            "prior-hash": {"prior_deployments_sha256": "0" * 64},
+        }
+        for name, args in cases.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.build(args=args)
+
+    def test_refuses_r0_that_is_not_the_gateway_on_c3_baseline(self):
+        def setter(name, value):
+            def mutate(items):
+                found = [item for item in items if item["name"] == name]
+                if found:
+                    found[0]["value"] = value
+                else:
+                    items.append({"name": name, "value": value})
+            return mutate
+
+        cases = {
+            "selector-off": setter(CUTOVER.C3_SELECTOR, "false"),
+            "prior-drift": setter(CUTOVER.C3_DEPLOYMENTS, "gpt-5.4-mini-slurmfactory-eastus2-dz"),
+            "unclassified-manifest": setter(CUTOVER.C3_MANIFEST, "{}"),
+            "already-candidate": setter(CUTOVER.RECOVERY_CANDIDATE, "true"),
+            "pilot-on": setter("AI4IA_CHAT_PILOT_ISOLATION_ENABLED", "true"),
+            "scopes-set": setter(CUTOVER.C3_SCOPES, "tool_loop"),
+            "case-variant": lambda items: items.append({"name": "ai4ia_shared_gateway_scopes", "value": ""}),
+            "secret-ref": lambda items: items.append(
+                {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "secretRef": "scopes"}),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.build(r0_env=mutate)
+        # Control: R0 explicitly carrying the disabled lane values is admitted.
+        result, _, _ = self.build(r0_env=lambda items: items.extend([
+            {"name": CUTOVER.RECOVERY_CANDIDATE, "value": "false"},
+            {"name": CUTOVER.C3_SCOPES, "value": ""}]))
+        self.assertEqual(self.env_of(result)[CUTOVER.RECOVERY_CANDIDATE]["value"], "true")
+
+    def test_frozen_set_must_be_stage_a_and_the_qualified_scopes(self):
+        narrower = self.rm.STAGE_A_DEPLOYMENTS[:-1]
+        for kwargs in ({"deployments": narrower}, {"scopes": ("tool_loop",)}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, "frozen set"):
+                self.build(**kwargs)
+
+    def test_prior_serving_deployments_must_stay_inside_the_frozen_set(self):
+        outside = b"gpt-5.4-mini-slurmfactory-westus3-glbl"
+        self.assertNotIn(outside.decode(), self.rm.STAGE_A_DEPLOYMENTS)
+
+        def r0(items):
+            for item in items:
+                if item["name"] == CUTOVER.C3_DEPLOYMENTS:
+                    item["value"] = outside.decode()
+
+        with self.assertRaisesRegex(ValueError, "frozen set"):
+            self.build(r0_env=r0, args={
+                "prior_deployments_bytes": outside,
+                "prior_deployments_sha256": hashlib.sha256(outside).hexdigest()})
+
+    def test_lane_rechecks_the_admission_receipt_it_consumes(self):
+        # Defense in depth beyond admit(): the lane never writes env from a receipt
+        # that is not ready or that names a different frozen scope set.
+        original = CUTOVER.admit_shared_readiness
+        for field, value, code in (
+            ("activationReady", False, "not-ready"),
+            ("qualifiedScopeSha256", "0" * 64, "qualified-scope-mismatch"),
+        ):
+            def tampered(*args, field=field, value=value, **kwargs):
+                return {**original(*args, **kwargs), field: value}
+
+            with self.subTest(field=field), \
+                    patch.object(CUTOVER, "admit_shared_readiness", tampered), \
+                    self.assertRaises(self.rm.ReadinessError) as caught:
+                self.build()
+            self.assertEqual(caught.exception.code, code)
+
+    def test_readiness_inputs_are_refused_outside_r(self):
+        app, revision = c3_snapshot()
+        for field, value in (("readiness_bytes", b"{}"), ("t0", datetime.now(UTC)),
+                             ("recovery_candidate", False), ("admission_receipt", {})):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "only for R"):
+                CUTOVER.build_payload(app, revision, resource_id=app["id"], stage="C1",
+                                      **{field: value})
 
 
 class CutoverTests(unittest.TestCase):
