@@ -18,6 +18,17 @@ One dispatch applies one stage to production through scoped ARM requests:
                     gpt-5.4-mini calls in-revision, stopping on the first failure. Not
                     read-only: exec needs POST getAuthToken by the write-capable release
                     identity, and each call is paid inference.
+  c3s-api           shared-proxy C3 preflight ONLY: ARM reads of the C3/R1 baseline and the
+                    C3 recovery-sweep inputs, then always refuses at the first quiet-window
+                    gate. No exec, no secrets, no candidate, no write. Not a workflow choice.
+  repin-api         shared-host repin admission ONLY: refuses before any credential while the
+                    readiness, placement or R-pin source pins are unset, then ARM reads of the
+                    C3/R1 baseline, records the owner-decision packet and refuses
+                    owner-decision-pending while REPIN_OWNER_DECISION has no explicit owner
+                    acceptance. With one, it takes a point-in-time DTS zero sample (not a
+                    fence) and refuses repin-create-unimplemented. No exec, no secrets, no
+                    candidate, no write; canary creation, origin probe and promotion need a
+                    reviewed change.
 
 Never sends configuration.secrets, never deletes, never replays an uncertain
 write, and never moves traffic back to a pre-release API revision automatically.
@@ -115,7 +126,51 @@ AUDIENCE = "api://AzureADTokenExchange"
 SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
-          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api")
+          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
+          "repin-api")
+# Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
+# source has been established, production-replica exec is vetoed, and DTS metrics alone
+# do not prove drain. Even complete counts would not stop a new schedule or admission
+# from racing the gate; the exact production-wide predicate is not established.
+C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal",
+                            "automation_handles_active_or_effects_unresolved",
+                            "documents_changed_last_15m")
+# The repin's worker-bearing revision starts DTS workers, the scheduler and document
+# recovery at creation, not at promotion. Nothing in source pauses C3's workers while C3
+# remains the untouched rollback target, so that risk needs an explicit owner decision.
+# This reviewed record ships PENDING with empty decision fields; repin-api refuses
+# `owner-decision-pending` until a separately reviewed source change records acceptance.
+# Never pre-fill, default or infer an acceptance.
+REPIN_DECISION_ACCEPTED = "accept-durable-worker-risk"
+REPIN_OWNER_DECISION: dict[str, Any] = {
+    "status": "pending-owner-decision",
+    "acceptor": None,
+    "acceptedAt": None,
+    "decision": None,
+    "consequences": (
+        "workers-start-at-revision-creation-not-promotion",
+        "mixed-worker-window-with-c3-until-deactivation",
+        "schedule-slots-missed-after-300s-not-backfilled",
+        "document-recovery-may-duplicate-or-lose-in-flight-analysis",
+        "dts-zero-is-a-point-in-time-sample-not-a-fence",
+    ),
+    "rollback": {
+        "primary": {"stage": "traffic-shift", "target": C3_REVISION,
+                    "path": "dedicated-proxy-gateway-on"},
+        "alternative": {"stage": "rollback-api", "target": R1_REVISION,
+                        "path": "pre-c3-gateway-off"},
+        "dedicated_proxy": "untouched-never-deleted",
+    },
+}
+
+
+def repin_decision_accepted(record: Any) -> bool:
+    """True only for a complete, explicit owner acceptance; anything else is pending."""
+    return (isinstance(record, dict) and record.get("status") == "accepted-by-owner"
+            and record.get("decision") == REPIN_DECISION_ACCEPTED
+            and isinstance(record.get("acceptor"), str) and bool(record["acceptor"].strip())
+            and isinstance(record.get("acceptedAt"), str) and bool(record["acceptedAt"].strip()))
+CU_MAX_POLL_DEFAULT = 300
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
 WEB_PROBE_MARK = "AI4IA_WEB" + "_PROBE_RESULT="
 # webBuildId() (app/web/build-id.mjs) of the exact bc58f551 app/web tree that built IMAGES["web"].
@@ -181,6 +236,20 @@ def _oidc():
 
 def cutover():
     return _load("_ai4ia_prepare_gateway_cutover", ROOT / "scripts" / "prepare-gateway-cutover.py")
+
+
+def require_repin_pins(module: Any = None) -> None:
+    """Refuse repin-api before any credential while a reviewed source pin is unset.
+
+    Delegates to the builder's single gate (``require_repin_pins`` in
+    prepare-gateway-cutover.py), which reads only reviewed module constants.
+    """
+    cut = cutover() if module is None else module
+    readiness = cut.readiness_module()
+    try:
+        cut.require_repin_pins()
+    except readiness.ReadinessError as e:
+        raise Refused(e.code) from None
 
 
 def _safe(fn: Any) -> bool | None:
@@ -341,9 +410,9 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api")) != bool(rollback):
+                  "stream-probe-api", "c3s-api", "repin-api")) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api") and rollback != C3_REVISION:
+    if stage in ("c4-api", "rollback-c4-api", "c3s-api", "repin-api") and rollback != C3_REVISION:
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
@@ -767,6 +836,25 @@ def gateway_on_template(revision: dict, deployments: str) -> bool:
             and hashlib.sha256(manifest.encode("utf-8")).hexdigest() == MANIFEST_SHA256)
 
 
+def c3s_recovery(revision: dict) -> dict:
+    """Startup stale-document cutoff a C3-derived revision would use (library/ingest.py).
+
+    Settings also read ``.env`` and the image-to-source mapping is unverified, so an
+    absent entry is only the source default and a present one a template observation;
+    neither is the effective runtime value.
+    """
+    raw = env_value(revision, "AI4IA_CU_MAX_POLL_SECONDS")
+    if raw is None:
+        poll, source = CU_MAX_POLL_DEFAULT, "source-default-unverified"
+    elif isinstance(raw, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,3})?", raw.strip()):
+        text = raw.strip()
+        poll, source = (float(text) if "." in text else int(text)), "template-observation-unverified"
+    else:
+        raise Refused("c3s-recovery-input")
+    return {"cu_max_poll_seconds": poll, "source": source, "runtime_verified": False,
+            "stale_seconds": max(3600, int(poll) + 600)}
+
+
 def template_matches(actual: Any, expected: Any) -> bool:
     if not isinstance(actual, dict) or not isinstance(expected, dict):
         return False
@@ -1178,6 +1266,9 @@ async def probe(http, gateway, GatewayRequest, deployment, base, row):
         row["status"] = response.status_code
         row["host"] = response.url.host == base
         row["sse"] = response.headers.get("content-type", "").split(";")[0].strip() == "text/event-stream"
+        correlation = response.headers.get("x-S7P-ID")
+        if isinstance(correlation, str) and 0 < len(correlation) <= 128 and correlation.isascii():
+            row["s7p_id_sha256"] = hashlib.sha256(correlation.encode("ascii")).hexdigest()
         if response.status_code != 200 or not row["host"] or not row["sse"]:
             return
         usage = []
@@ -1239,6 +1330,7 @@ async def run():
                 for deployment in sorted(EXPECTED):
                     row = {"deployment": deployment, "posted": False, "status": None,
                            "host": False, "sse": False, "done": False, "events": 0,
+                           "s7p_id_sha256": None,
                            "finish": None, "usage": "unknown", "prompt": None,
                            "completion": None, "total": None, "reasoning": None}
                     out["calls"].append(row)
@@ -1290,6 +1382,10 @@ def sanitize_stream_probe(result: Any) -> dict:
             "sse": call.get("sse") is True,
             "done": call.get("done") is True,
             "events": _count(call.get("events")),
+            "s7p_id_sha256": (
+                call["s7p_id_sha256"] if isinstance(call.get("s7p_id_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", call["s7p_id_sha256"]) else None
+            ),
             "finish": call.get("finish") if call.get("finish") in PROBE_FINISH else None,
             "usage": call.get("usage") if call.get("usage") in PROBE_USAGE else "unknown",
             **{k: _count(call.get(k)) for k in ("prompt", "completion", "total", "reasoning")},
@@ -2180,6 +2276,71 @@ class Release:
             raise Refused("stream-probe")
         self.step("probe-passed", revision=probe)
 
+    def c3s_preflight(self) -> None:
+        """Read-only C3 shared-proxy preflight; always refuses before any candidate.
+
+        Candidate creation, promotion and rollback-c3s are intentionally absent: the
+        quiet-window gates have no established authorized signal source, and there is no bypass.
+        """
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        c3 = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="read")
+        r1 = self.arm.get(f"{app_id}/revisions/{R1_REVISION}", phase="read")
+        facts = {
+            "mode": ((app.get("properties") or {}).get("configuration") or {}).get(
+                "activeRevisionsMode") == "Multiple",
+            "c3_traffic": traffic_is(app, C3_REVISION),
+            "c3_gateway_on": gateway_on_release(c3),
+            "r1_gateway_off": gateway_off_release(r1),
+        }
+        self.step("c3s-baseline", c3=C3_REVISION, r1=R1_REVISION, **facts)
+        if not all(facts.values()):
+            raise Refused("c3s-baseline")
+        self.receipt["c3s_recovery"] = c3s_recovery(c3)
+        self.step("c3s-quiet-window", gate="pre-create", available=False,
+                  missing=list(C3S_QUIET_WINDOW_SIGNALS))
+        raise Refused("quiet-window-unavailable",
+                      detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
+
+    def repin_preflight(self) -> None:
+        """Read-only repin baseline, owner-decision gate and DTS sample; never creates.
+
+        The worker-bearing repin revision would start workers at creation while C3 keeps
+        running its own. The stage refuses `owner-decision-pending` until the reviewed
+        REPIN_OWNER_DECISION records an explicit acceptance. Even then the DTS zero reading
+        is one point-in-time sample, not a fence, and canary creation, the caller-origin exec
+        probe and promotion stay absent until a reviewed change adds them.
+        """
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        c3 = self.arm.get(f"{app_id}/revisions/{C3_REVISION}", phase="read")
+        r1 = self.arm.get(f"{app_id}/revisions/{R1_REVISION}", phase="read")
+        facts = {
+            "mode": ((app.get("properties") or {}).get("configuration") or {}).get(
+                "activeRevisionsMode") == "Multiple",
+            "c3_traffic": traffic_is(app, C3_REVISION),
+            "c3_gateway_on": gateway_on_release(c3),
+            "r1_gateway_off": gateway_off_release(r1),
+        }
+        self.step("repin-baseline", c3=C3_REVISION, r1=R1_REVISION, **facts)
+        if not all(facts.values()):
+            raise Refused("repin-baseline")
+        record = REPIN_OWNER_DECISION
+        accepted = repin_decision_accepted(record)
+        self.receipt["owner_decision"] = {
+            "status": record.get("status"), "acceptor": record.get("acceptor"),
+            "acceptedAt": record.get("acceptedAt"), "decision": record.get("decision"),
+            "consequences": list(record.get("consequences") or ()),
+            "rollback": record.get("rollback"), "accepted": accepted,
+        }
+        self.step("repin-owner-decision", accepted=accepted, status=record.get("status"))
+        if not accepted:
+            raise Refused("owner-decision-pending", detail={"gate": "pre-create"})
+        self.gate.require()
+        self.step("dts-gate", observed=self.gate.observed.isoformat(), sample="point-in-time",
+                  fence=False)
+        raise Refused("repin-create-unimplemented", detail={"gate": "pre-create"})
+
     def run(self, stage: str) -> None:
         if stage in ("c1-web", "c1-api"):
             self.c1(stage[3:])
@@ -2220,6 +2381,11 @@ class Release:
             self.recover_deactivate(self.env["AI4IA_ROLLBACK_REVISION"])
         elif stage == "stream-probe-api":
             self.stream_probe(self.env["AI4IA_PROBE_REVISION"], self.env["AI4IA_ROLLBACK_REVISION"])
+        elif stage == "c3s-api":
+            self.c3s_preflight()
+        elif stage == "repin-api":
+            require_repin_pins()
+            self.repin_preflight()
         else:
             raise Refused("admission")
 
@@ -2290,6 +2456,8 @@ def execute(env: dict[str, str], *, token_source=acquire_arm_token, arm_class=Ar
         if stage in ("c3-api", "c4-api"):
             receipt.update(manifest_sha256=hashlib.sha256(load_manifest(env)).hexdigest(),
                            sidecar_sha256=hashlib.sha256(load_sidecar(env)).hexdigest())
+        if stage == "repin-api":
+            require_repin_pins()
         receipt["phase"] = "credential"
         with C4Budget() if stage == "c4-api" else nullcontext() as budget:
             arm = arm_class(token_source(env, time.time()))

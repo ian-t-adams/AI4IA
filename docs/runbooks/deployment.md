@@ -2810,6 +2810,40 @@ Both are size- and SHA-256-checked, and the sidecar is decompressed with a
 bound. The receipt records only their hashes. Payloads are built by the
 reviewed C1/C2/C3/C4 helper, including the API catalog's shared-gateway validation.
 
+The shared-host repin needs one more `production` secret,
+`AI4IA_C2_SHARED_READINESS_GZIP_B64`: c2's canonical readiness artifact,
+gzipped and then base64-encoded. It must be passed only to the repin stage,
+which decodes it in memory and admits it through
+`scripts/c2_shared_readiness.py`. The redacted receipt records only these
+values:
+
+- the artifact's SHA-256 and byte length;
+- the manifest and sidecar SHA-256 values the stage consumed;
+- `qualifiedScopeSha256` and `activationReady`.
+
+The secret is not set by this source change. Setting it, and overwriting the
+two secrets above with the R-pin manifest and sidecar derived for the final
+placement, are coordinator actions that require Ian's explicit approval. Those
+R-pin digests do not exist yet: see the
+[placement pin](c2-shared-readiness-v1.md#placement-pin). Agents and the
+lane never write secrets.
+
+To restore the dedicated C3 inputs, put the original bytes back into
+`AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` and
+`AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64`:
+
+- manifest
+  `94c2edf581b40a2677f3f90fad76eb2fc957478e5969c5007132d35040e72cb5`
+  (24,569 bytes);
+- sidecar
+  `f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4`
+  (120,445 uncompressed bytes).
+
+Their pins stay in `prepare-gateway-cutover.py`. Confirm both digests before
+dispatching any C3/C4 stage. Traffic rollback does not depend on these secrets:
+shifting traffic back to `--c3-d6f03ff-82642864` reuses that revision's
+existing template and makes no secret read.
+
 The R0 app/revision guard and candidate/restore `template_matches` checks share
 one comparison-only compatibility rule. They tolerate absent/null/empty dictionary
 entries while retaining list positions. Only at `scale.cooldownPeriod` and
@@ -2985,6 +3019,462 @@ The lane depends on these controls and limitations:
 
 The lane never changes schedules, recovery or worker flags, roles, the network,
 or secrets. A 403 is a stop, never a reason to broaden a grant.
+
+### C3 dedicated-to-shared proxy transition (source only)
+
+This transition covers only the four existing C3 `gpt-5.4-mini` chat deployments,
+not wave 2, GPT-6.2, C4, Claude, media, voice or the legacy fleet proxy.
+`scripts/regenerate-c3-shared-proxy.py` derives private inputs for
+`ca-pegw-eus2-s7p` from the original manifest and uncompressed binding sidecar:
+
+```powershell
+python scripts\regenerate-c3-shared-proxy.py `
+  --manifest "$private\original-manifest.json" `
+  --sidecar "$private\original-binding-sidecar.json" `
+  --output-directory "$private\shared-c3"
+```
+
+Use restricted ephemeral storage outside the repository. The operator must
+supply `$private`; the helper does not establish restrictive ACLs or secure
+erasure. It reads no cloud resources or secrets. Both original raw hashes must
+match the existing C3 pins before parsing. It changes only `gateway.baseUrl`,
+`gateway.allowedHosts` and the sidecar's top-level `baseUrl`, adding historical
+input hash/scope metadata to the sidecar. The shared host and its private DNS
+zone come only from the reviewed `PLACEMENT` pin in
+`scripts/c2_shared_readiness.py`; the path remains `/ai4ia-prod/v1`.
+Audience and caller identity remain unchanged. The pin currently names the
+readback-confirmed `thankfulbay` placement (see below); if it is unset, the helper refuses
+(`placement-not-pinned`).
+The qualified 2.2.0 loader checks the derived manifest offline; its disabled
+capabilities and every model/operation/SKU binding remain unchanged.
+Output is canonical ASCII JSON plus a deterministic gzip/base64 sidecar transport,
+with only output SHA-256 hashes printed. Existing output directories refuse.
+Retained sidecar evidence describes the original gateway, **not shared-path
+readiness**, and `activationReady=false` remains false.
+
+No new digest is admitted by this source change. The original manifest and
+sidecar pins remain valid for the dedicated rollback; no synthetic digest,
+wildcard host or arbitrary second pin is accepted. The
+`C3_DERIVED_SHARED_*` digests in `prepare-gateway-cutover.py` are unset until
+regeneration is re-run for the confirmed placement and reviewed. When set, they
+are informational, never classification or release pins, and regression tests
+require the constructor, release loaders and stream probe to refuse them. An
+earlier derivation for an abandoned external environment (manifest
+`8dac7be4…`, sidecar `f9b9b541…`) is superseded and never admitted. Original bytes must first be
+available inside an approved protected release lane, then the resulting exact
+manifest/sidecar/transport hashes need review. Generated inputs still refuse in
+the current constructor/release lane. Its `c3-api` requires serving R1-OFF, its
+stream probe requires the pinned original C3 at 100%, and it does not implement
+stepped shifts or a gateway-on C3 rollback. A separately reviewed shared-path
+staging/probe/promotion/rollback lane is therefore mandatory; do not repurpose C4
+or weaken v2.3/catalog guards to bypass those constraints. The current stream
+probe records a bounded SHA-256 of `x-S7P-ID` for correlation only, never backend
+identity or untrusted raw header text.
+
+#### c2 shared-host readiness gate
+
+Before any repin stage may enable the shared host, it must admit c2's readiness
+artifact. The schema, validator CLI and frozen-scope derivation are in
+[the readiness runbook](c2-shared-readiness-v1.md). `admit_shared_readiness`
+in `prepare-gateway-cutover.py` does the admission and refuses unless all of
+these hold:
+
+- the artifact's SHA-256 equals `C3_SHARED_READINESS_SHA256`. That pin is
+  absent in source today, so admission refuses with `readiness-not-pinned`;
+- every binding was derived from the manifest and sidecar bytes the stage
+  actually consumed;
+- every check passed within the freshness window.
+
+Pinning the artifact in source forces this order, all within 24 hours:
+
+1. c2 run;
+2. pin commit;
+3. review;
+4. merge;
+5. dispatch.
+
+A stale artifact needs a new c2 run and a new pin commit. It is never refreshed
+in place.
+
+The stage's own read-only AI4IA preflight still runs at `t0`. It does two
+things that c2's artifact does not cover:
+
+- it re-checks that the DTS drain is fresh;
+- it runs the caller-origin probe, which is not part of c2's artifact: a fixed,
+  DNS-only resolution of the exact shared FQDN by exec into the worker-free 0%
+  canary revision (never a serving C3 replica). Every address must be private
+  and equal the pinned environment address; the receipt records only
+  `resolvedPrivate`, the FQDN hash and the address count. See
+  [the readiness runbook](c2-shared-readiness-v1.md#caller-origin-resolution).
+
+The expected gateway host, private DNS zone and environment address come from
+the single reviewed `PLACEMENT` pin, which the artifact cannot supply or
+override. The shared candidate proxy runs in the new dedicated internal
+Container Apps environment `cae-pegw-eus2-shared` in `vnet-pegw-eus2` (subnet
+`10.250.3.64/26`). Its private DNS zone
+`thankfulbay-dd5d4573.eastus2.azurecontainerapps.io` (wildcard A
+`10.250.3.113`) is linked to the gateway VNet and to AI4IA's caller VNet
+(`10.241.0.0/25`); the host is
+`ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io`.
+c2's Slice 2 readback (2026-12-02) **confirmed** this pin: the host, the zone
+with its wildcard A record, and the zone's AI4IA and gateway VNet links (both
+`Completed`). Candidate ingress is deny-all until AI4IA activation.
+Confirmation admits nothing: `RPIN`, the derived digests and the readiness pin
+stay unset until the protected-lane derivation and a c2 readiness artifact are
+reviewed, so no R admission passes. An unset placement refuses
+`placement-not-pinned`. `callerDnsLink` must link exactly the pinned zone to
+the pinned caller VNet ARM ID and is never sufficient alone; the origin probe
+stays required and refuses any resolved address other than `10.250.3.113`
+(`origin-address-mismatch`).
+
+Candidate ingress starts closed. AI4IA is admitted only at its own activation,
+which captures c2's positive admission and cross-app negative evidence; nothing
+here opens it earlier or assumes pre-activation reachability.
+
+#### Repin durable-worker gate
+
+A 0%-traffic API revision is not passive. The API template sets
+`minReplicas: 1` (`infra/modules/api.bicep:1245`), so Container Apps starts a
+replica, and with it the FastAPI lifespan, **when a revision is created**,
+whatever its traffic weight. Unless `AI4IA_PRIVATE_RECOVERY_CANDIDATE` is true
+(`app/api/src/ai4ia_api/config.py:119`), that startup in
+`app/api/src/ai4ia_api/main.py`:
+
+- runs directory capture (`main.py:336-337`);
+- runs the stale-`analyzing` document recovery sweep and purge through
+  `recover_interrupted` (`main.py:355-363`);
+- starts `DurableWorkflowService` (`main.py:462-479`). Its `start()`
+  (`workflows/durable.py:258`) starts the DTS worker (`durable.py:292-297`) and
+  registers the automation and scheduler orchestrations (`durable.py:305`).
+
+A started worker can claim existing runs. For example,
+`workflows/automation_service.py` `advance` runs a step through the revision's
+own gateway factory. A due schedule slot is admitted within
+`MISSED_GRACE_SECONDS` (300, `workflows/automation_common.py:26`) and recorded
+as missed after that.
+
+`test_candidate_never_registers_dts_run_or_schedule_work` in
+`app/api/tests/test_private_recovery.py:67` builds the real app factory with the
+candidate flag and proves that none of the three startup paths runs:
+
+- the DTS worker never starts;
+- no automation or schedule work is registered;
+- document recovery and purge never run.
+
+It also proves that HTTP is refused (`main.py:549`). The WebSocket refusal is
+tested at `test_private_recovery.py:124`.
+
+The repin uses two revisions that share one digest-pinned image and the R-pin
+manifest:
+
+1. **Canary revision.** Created at 0% from the R1-OFF baseline with the R-pin
+   manifest, the Stage A deployments, the qualified scopes and
+   `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`. That row already exists in the C3
+   template, so this is a value change, not a new configuration surface. It
+   starts no worker, answers only `GET /health/live`, `GET /health/ready` and
+   `GET /api/decisions/options`, and cannot take traffic. The caller-origin
+   probe and the four-route probe run through exec in that replica.
+2. **Promotable revision.** The same template with only the candidate value
+   changed from `true` to `false`. Traffic would move in steps. At every step,
+   the stream-probe `base` must equal the SHA-256 of the pinned placement's
+   base URL (recomputed when the placement is pinned) and the shared-route
+   metric must be non-zero.
+
+**Mixed-worker window.** The promotable revision (candidate value `false`)
+starts its workers at creation, not at promotion. The window in which two image
+versions can run workers concurrently therefore begins when that revision is
+created at 0% and ends only when C3, or the new revision after a rollback, is
+deactivated. Traffic weight does not bound it.
+
+**No controllable fence exists.** The smallest quiescence that would close the
+window needs one of these, and none is available:
+
+- a global DTS-start or scheduler pause. No such switch exists;
+  `schedule_service.pause` (`workflows/schedule_service.py:154`) pauses one
+  owner's schedule;
+- a held C3 drain. Pausing C3's workers needs a C3 template or flag change, which
+  the lane never makes, because C3 is the rollback target;
+- a continuous signal. A DTS active/pending count of zero is a one-time sample,
+  not a fence: a new run, approval resume or schedule slot can start immediately
+  after it.
+
+The hosted `repin-api` stage (`scripts/hosted_gateway_release.py`) implements
+only the refusing part of this design today. It is offered by
+`hosted-gateway-release.yml` with the C3 rollback revision, receives no secret
+input, and creates no revision:
+
+1. Before any credential, it refuses `readiness-not-pinned`,
+   `placement-not-pinned` or `rpin-not-pinned` while the c2 readiness artifact
+   pin, the placement pin, the R-pin or the derived shared manifest/sidecar pins
+   are unset. It reads only source constants: no secret, manifest, sidecar or
+   readiness bytes. The Stage R builder repeats these checks.
+2. With every pin set, it makes ARM GETs of the app, C3 and R1 and refuses
+   `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off.
+3. It copies the source constant `REPIN_OWNER_DECISION` into the receipt's
+   `owner_decision` and refuses **`owner-decision-pending`** (gate `pre-create`)
+   unless that record has status `accepted-by-owner`, decision
+   `accept-durable-worker-risk`, and non-empty `acceptor` and `acceptedAt`.
+   The shipped record is `pending-owner-decision` with all three fields empty.
+   Only a reviewed source change by the owner can fill them; there is no input,
+   variable, flag or default that implies acceptance.
+4. Only after a recorded acceptance does it sample the DTS hub `ai4ia` through
+   the existing worker gate (active=0, pending=0, complete, at most 5 minutes
+   old). The receipt marks that sample `point-in-time` with `fence: false`.
+5. It then refuses `repin-create-unimplemented`. It makes no exec, no token
+   request against the app and no write.
+
+Creating the worker-free canary, the caller-origin exec probe, the four-route
+probe and stepped promotion are not implemented in the hosted lane. Only the
+offline Stage R payload builder (`_build_repin` in
+`scripts/prepare-gateway-cutover.py`) exists. The stage cannot proceed until a
+controllable fence exists in source and has been reviewed, or the owner makes
+the informed decision below, and a reviewed source change then adds those
+steps. The release identity's exec permission on the API app is unverified:
+such a change must fail closed without it, never add a role.
+
+**Consequences, pending owner decision.** If the promotable revision is created
+without a fence, these are the concrete consequences:
+
+- **Duplicate or competing work.** Both images' DTS workers poll the same task
+  hub. An in-flight orchestration or activity may resume on either image. A step
+  can call a model or tool through the other image's gateway configuration, and
+  a behavior difference between images can fail or alter that run.
+- **Schedule slots.** If workers are unavailable for more than 300 seconds
+  around a cutover or rollback, a due slot is recorded as missed, not
+  backfilled.
+- **Documents.** The new revision's recovery sweep can re-analyze a document
+  that C3 is still processing once it is older than the stale threshold
+  (`stale_seconds = max(3600, poll + 600)`), which duplicates Content
+  Understanding work and cost.
+- **Unknown drain.** A zero DTS count does not prove that sleeping timers,
+  pending approvals or schedule slots are drained.
+
+No acceptance of these risks is recorded. They remain **pending owner
+decision**, and `repin-api` refuses `owner-decision-pending` until a reviewed
+source change records it. The DTS sample narrows the starting point only: it is
+not a fence, and it does not close the mixed-worker window above.
+
+**Readiness input still required from c2.** All repin pins stay unset until a
+protected-lane derivation for the confirmed thankfulbay placement exists and
+has been reviewed. The earlier external-host derivation (manifest `8dac7be4…`,
+sidecar `f9b9b541…`, scope hash `8a491933…`, stream-probe base `a5c82e48…`) is
+refused and is never an acceptance value. c2 must supply:
+
+- the derived manifest and sidecar SHA-256 and byte length, produced inside the
+  protected lane from the pinned C3 originals by
+  `scripts/regenerate-c3-shared-proxy.py` (bytes are never committed), with the
+  sidecar `activationReady=true` at apply time;
+- a readiness artifact (`ai4ia-c2-shared-host-readiness/v1`) whose `bindings`
+  equal those pins, including `qualifiedScopeSha256`. That hash covers the
+  canonical `{models, operations, scopes}` set derived from the exact manifest
+  bytes, so a scope enters only when the manifest declares its operations;
+- passing `sharedIdentityAdmission` and `crossAppIsolation` test runs, which
+  c2 can capture only at AI4IA activation because candidate ingress stays
+  deny-all until then.
+
+The reviewed values become `RPIN`, the readiness pin and the derived pins.
+`callerOriginResolution` (private, exactly the pinned address) is not part of
+the artifact: the stage's own exec probe must prove it.
+
+**Deferred scopes.** Only `tool_loop`, `summarization`, `memory_planner` and
+`document_processing` are qualifiable today; `embeddings` qualifies only if the
+derived manifest declares `/embeddings`. `images`, `document_ocr`, `decision`,
+`mai_chat`, `speech`, `image_edits` and `transcription` are deferred: the
+readiness parser refuses them (`scope-unsupported`) until c2 confirms a mapping
+for their provider-native operations and offline plus live evidence qualifies
+them.
+
+**API image for the repin.** Use the existing private-image producer from the
+exact `main` SHA that contains the merged code:
+
+1. Record the current values of `AI4IA_DEPLOYMENT_ENABLED`,
+   `AI4IA_API_IMAGE_PRODUCER_ENABLED` and
+   `AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED`.
+2. Set `AI4IA_API_IMAGE_PRODUCER_ENABLED=true`. Leave the other two unchanged.
+3. Dispatch `deploy.yml` from `main` with `operation=private-image`,
+   `image_source_sha` equal to that run's `GITHUB_SHA` and `provision=false`.
+4. Accept only a producer receipt whose signed SLSA/SPDX verification
+   (`scripts/verify-image-provenance.py`) passed for the exact registry digest.
+5. Restore `AI4IA_API_IMAGE_PRODUCER_ENABLED` to its recorded value.
+
+See [Private-phase API image producer](#private-phase-api-image-producer). The
+digest is pinned by a reviewed change; it does not authorize the repin.
+
+**Executable rollback.** Rollback never reuses or modifies C3. In current
+source, `repin-api` creates no revision and traffic never leaves C3, so there is
+nothing to roll back: C3 keeps serving 100% on the dedicated proxy. When a
+future reviewed stage creates a repin canary, it must also extend
+`deactivate-api` (today limited to pinned C4 candidates) to that untrafficked
+`--repin-<sha>-<run>` revision while C3 serves 100%.
+
+A future reviewed promotion path must add both traffic rollbacks. Their
+behavior differs:
+
+1. Shift back to `--c3-d6f03ff-82642864`: gateway-on, dedicated proxy path,
+   R1-OFF baseline with the C3 manifest. Model traffic returns to
+   `ca-ai4ia-prod-s7p`. The existing `rollback-c4-api` admits only a qualified
+   C4 source, so it needs a reviewed repin equivalent.
+2. `rollback-api` with `AI4IA_ROLLBACK_REVISION=ca-api-private-slurmfactory--c2-019c61c-53282221`:
+   the C2 alternative, gateway-off. Model traffic returns to the pre-C3 path
+   and the shared-gateway selector is off.
+
+After either shift, `deactivate-api` for each untrafficked repin revision ends
+its workers. Until then the mixed-worker caveat still applies.
+
+Before creating each revision, before each traffic step and before rollback, the
+stage's own read-only preflight requires a fresh, complete DTS active/pending
+count of zero at `t0`. During the canary, any DTS active/pending count above zero
+is a stop condition. Never flip worker, recovery or scheduling feature flags as a
+shortcut. Stop and reconcile on an unknown write outcome; never replay. The
+dedicated proxy stays running and is never deleted.
+
+##### Exec permission for the caller-origin probe
+
+The probe uses the lane's existing exec transport: `POST getAuthToken`, then a
+replica WebSocket. The release identity's permission comes from its documented
+roles, subscription Contributor and Role Based Access Control Administrator
+([greenfield standup](greenfield-standup.md#2-create-the-deployment-identity-and-oidc-trust)). That is documentation, not a
+live-verified grant. If exec is refused, the stage fails closed with
+`origin-probe`; it never adds a role. The transport runs `/bin/sh` and feeds a
+fixed Python program through the pinned runner, so the program is fixed but the
+transport is not argv-only.
+
+##### Indirect egress (separate from worker safety)
+
+Tool, MCP and plugin calls that reach model endpoints through their own clients
+are not covered by the shared-gateway scopes. They are **not migrated** by the
+repin and remain unknown. This is a coverage gap, not a worker-safety control.
+#### `c3s-api` refusal-only preflight (not a migration)
+
+`scripts/hosted_gateway_release.py` adds a `c3s-api` stage that **cannot start
+or promote a candidate**. It is not offered by `hosted-gateway-release.yml`. It
+requires the C3 rollback target and performs ARM GETs only. Those reads check
+the baseline: Multiple mode, exactly `--c3-d6f03ff-82642864` at 100% and
+gateway-on, and R1 `--c2-019c61c-53282221` gateway-off and untrafficked. It
+then records the C3 recovery inputs and refuses an unparseable value. It
+records the parsed `AI4IA_CU_MAX_POLL_SECONDS` exactly as configured,
+including any fraction, and `stale_seconds = max(3600, int(poll) + 600)`,
+which matches `library/ingest.py`.
+
+These values are **not** the verified runtime setting. `Settings` also
+reads `.env`, and the mapping from serving image to source is unverified.
+An absent template entry is recorded as the source default of 300
+(`source-default-unverified`). A present entry is a template observation
+(`template-observation-unverified`). Both carry `runtime_verified: false`.
+
+The stage then **always** refuses with `quiet-window-unavailable` at the
+pre-create gate. There is no bypass, flag or manual override.
+
+It retrieves no GitHub or stored secret and outputs no secret or manifest
+value. It does inspect and hash the classified, nonconfidential operational
+manifest literal that the C3 revision ARM GET returns, through
+`gateway_on_release`. It derives no shared manifest or sidecar. It runs no exec,
+acquires no exec token, adds no grant, sends no model call and performs no ARM
+write. C3, R1/C2 and `deploy.yml` are untouched.
+
+Both quiet-window gates (pre-create and pre-promote) are **unavailable**. They
+require these fresh, production-wide signals:
+
+- documents in `analyzing` equal 0;
+- automation runs in any non-terminal state equal 0. Per
+  `app/api/src/ai4ia_api/workflows/automation_models.py`, those states are
+  `pending`, `acceptance_unknown`, `running`, `awaiting_approval`,
+  `reauthentication_required` and `accounting_pending`;
+- no active owner handle and no outstanding or unknown effect, including on
+  terminal runs. `workflows/automation_service.py` keeps `handle.active` true
+  after a terminal state while effects are dispatched or unknown, or usage is
+  undelivered. `workflows/run_controller.py` can record terminal
+  `outcome_unknown` while a dispatch is still unresolved. Cancellation can race
+  in-flight work (see `docs/workflow-automation.md`);
+- no document created or updated in the last 15 minutes.
+
+The exact production-wide predicate is not established. Even complete counts
+would not prove that a new schedule or admission cannot race a gate: an upload
+schedules enrichment (`app/api/src/ai4ia_api/routers/library.py`), and a due
+scheduler tick can claim a slot and launch a run
+(`app/api/src/ai4ia_api/workflows/schedule_service.py`). No production-wide
+admission fence has been established. No
+authorized source has been established that proves these signals and their
+freshness without exposing records, and production-replica exec is vetoed:
+
+- `/api/admin/*` requires a signed-in admin user.
+- `/health/*` exposes no counts.
+- Zero DTS metrics do not prove drain.
+- A production-replica exec counts program was rejected. A separately admitted
+  replica count on 2026-11-15 returned incomplete, and its one-use permission
+  was consumed.
+- `/api/library/summary` covers only the caller's accessible documents and
+  includes recent records by default.
+- `/api/workflows/automation/runs` is per-owner, returns records and truncates
+  to 20.
+- `/api/admin/metrics/operations` reports terminal document events, not current
+  `analyzing` or run state, and treats missing telemetry as partial.
+
+An admin or manual attestation is **unproven**. Recovery context:
+
+- `app/api/src/ai4ia_api/library/ingest.py` marks stale `analyzing` documents
+  failed and purges their retrieval chunks at startup.
+- `app/api/src/ai4ia_api/main.py` gates that sweep.
+- `app/api/src/ai4ia_api/library/cosmos_repo.py` refreshes `updatedAt` on every
+  patch.
+
+That recovery context and same-image scale-out describe design, not runtime
+proof. Mixed-worker safety and indirect tool, MCP or plugin egress remain
+unknown.
+
+Coverage would be partial: C3's four `gpt-5.4-mini` chat routes only.
+
+- The durable/automation runner, `agents/streaming`, automatic memory
+  planning, embeddings (including memory's `GatewayEmbedder`), images, Decision
+  and other chat deployments stay on the legacy model-proxy path. This is source
+  evidence, not observed traffic.
+- Workflow MCP handlers call configured remote endpoints; their downstream
+  egress, including any model destination, is unknown.
+- Realtime/voice and Code Interpreter use their separate APIM paths.
+- Claude is separate and out of scope.
+- Content Understanding and Search are direct control/data-plane calls, not the
+  legacy model proxy.
+
+The safe next step is a separately reviewed, authorized counts/freshness source,
+or another approved design. Only after that can a candidate-creating lane and
+`rollback-c3s-api` be reviewed. The new revision would carry its manifest as a
+per-revision literal env value. The lane never sends `configuration.secrets`, so
+C3's template and manifest stay unchanged by construction.
+
+After separate execution approval, the canary sequence is:
+
+1. Gateway owner c2 proves the shared caller allowlist, header/status parity and
+   negative cross-app/path isolation tests. **Only then** add the APIM caller
+   overlap, retaining the dedicated caller.
+2. Capture exact C3 and C2 rollback templates, manifests and active/healthy
+   revision evidence. Before creating a 0%-traffic API revision, clear the
+   established mixed-worker/recovery safety review: production startup runs DTS
+   workers and document recovery even at 0%. Preserve worker/recovery/scheduling
+   flags; never flip them as a shortcut. Fresh, complete zero DTS metrics remain
+   required before creation, promotion and rollback, but do not prove sleeping
+   schedules, approvals, timers or document recovery are drained. If that broader
+   gate is unresolved, stop before startup or exec.
+3. Under the reviewed new lane, keep the exact dedicated C3 serving at 100% and
+   create the shared-path revision at 0%, preserving its image and protected
+   template. Run a new, separately reviewed candidate-targeted four-route probe in
+   that revision via approved exec, not a public revision label. The existing
+   `stream-probe-api` stays dedicated-only and refuses a 0% candidate; do not
+   relax its 100%-traffic binding. The new probe must bind C3 at exactly 100%, the
+   untrafficked candidate and an unchanged projection before and after exec, and
+   its passed receipt gates any shift. Correlate hashed `x-S7P-ID` with
+   gateway-side evidence; prove egress reachability, not merely advertisement.
+4. Shift traffic in separately reviewed steps with fresh worker/state gates,
+   health and four-route evidence at each step. Unknown write outcomes stop for
+   reconciliation, never replay. Preserve both active rollback targets:
+   `--c3-d6f03ff-82642864` keeps the selector on and the original dedicated
+   manifest/path; `--c2-019c61c-53282221` turns the selector off and uses its
+   unchanged legacy gateway behavior, not the shared C3 path. Existing
+   `rollback-api` supports only the latter. Gateway-on C3 restoration needs the
+   new reviewed lane and intact original binding evidence.
+5. Remove the dedicated APIM caller **last**, only after the rollback window is
+   explicitly closed. A later dedicated C3 rollback must restore that overlap
+   before sending traffic. Keep the dedicated proxy running; never delete it or
+   remove the legacy proxy as part of this four-route transition.
 
 ### Release freeze sequence
 

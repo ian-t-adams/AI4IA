@@ -39,6 +39,7 @@ window.AI4IA_DOCS = {
       group: "Runbooks",
       docs: [
         { path: "docs/runbooks/deployment.md", title: "Routine deployment", desc: "Exact-digest promotion, capture-before-provision ordering, verification, rollback limits, and current deployment troubleshooting." },
+        { path: "docs/runbooks/c2-shared-readiness-v1.md", title: "Shared-host readiness artifact (v1)", desc: "The c2 readiness schema, validator CLI, frozen qualified-scope hash, freshness and pin ordering, and private ingestion for the shared-proxy repin." },
         { path: "docs/runbooks/feature-enablement.md", title: "Feature enablement", desc: "The authoritative flag list and how to safely turn features on/off." },
         { path: "docs/runbooks/conversation-deletion.md", title: "Resumable conversation deletion", desc: "Opt-in new-conversation lifecycle, transactional write fences, explicit owner resumptions, uncertain uploads, retention and approved rollout boundaries." },
         { path: "docs/runbooks/key-rotation.md", title: "Key rotation", desc: "Zero-downtime rotation of the proxy-ingress credential using the proxy's dual-key accept, with verification at every step." },

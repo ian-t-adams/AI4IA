@@ -14,10 +14,10 @@ on:
       stage:
         description: "Exactly one release stage"
         type: choice
-        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api]
+        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api, repin-api]
         required: true
       rollback_revision:
-        description: "Recovery target; c4-api / rollback-c4-api: exact C3; deactivate-api: untrafficked candidate"
+        description: "Recovery target; c4-api / rollback-c4-api / repin-api: exact C3; deactivate-api: untrafficked candidate"
         type: string
         default: ""
       probe_revision:
