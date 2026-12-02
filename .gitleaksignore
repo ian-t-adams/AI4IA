@@ -3,3 +3,8 @@
 # credential and current source uses an empty string. The fingerprint binds the
 # exception to one commit, one patched file, one rule, and one line.
 f80974f2aaeab53a3b329a7b518aea43a5248cb6:proxy/SimpleL7Proxy/Config/ProxyConfig.cs:generic-api-key:80
+
+# Exact fingerprint for an Entra application (client) ID test fixture added in #668.
+# REGISTERED_API_APP_ID is a public identifier, not a credential. The fingerprint
+# binds the exception to one commit, one test file, one rule, and one line.
+acb259e92fba446d697e020db76c6b43d9df5689:app/api/tests/test_auth_entra.py:generic-api-key:36
