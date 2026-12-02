@@ -84,7 +84,10 @@ krb5 findings and retain the complete package inventory; `libstdc++` supplies
 native wheel dependencies and `tzdata` preserves system TZif calendar rules.
 `libcrypto3`/`libssl3` are pinned to the Alpine v3.24 fix for CVE-2026-124709
 (HIGH, OpenSSL); the web image's runner stage ships the same pair and pins the
-identical fixed versions.
+identical fixed versions. `busybox`/`busybox-binsh`/`ssl_client` are likewise
+pinned to the Alpine v3.24 fix for CVE-2026-140044 (HIGH); the web image's
+runner stage ships the same three packages and pins the identical fixed
+versions.
 The dependency-only sync refuses
 source builds: every locked runtime dependency must have a supported wheel for
 the target platform. No glibc shim or alternative package vendor is used.

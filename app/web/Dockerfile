@@ -90,9 +90,14 @@ ENV HOSTNAME=0.0.0.0
 # libcrypto3/libssl3 repair CVE-2026-124709 (HIGH, OpenSSL): Alpine v3.24 main
 # publishes 3.5.10-r0, fixing this base's installed 3.5.9-r0. The runner stage
 # ships them (Node links libssl/libcrypto), so the upgrade applies here only.
+# busybox/busybox-binsh/ssl_client repair CVE-2026-140044 (HIGH): Alpine v3.24
+# main publishes 1.37.0-r32, fixing this base's installed 1.37.0-r31.
 RUN apk add --no-cache \
+    busybox=1.37.0-r32 \
+    busybox-binsh=1.37.0-r32 \
     libcrypto3=3.5.10-r0 \
-    libssl3=3.5.10-r0
+    libssl3=3.5.10-r0 \
+    ssl_client=1.37.0-r32
 
 # The standalone server runs with `node server.js` and never uses a package
 # manager. The base image's global npm (still 10.9.9 in this digest) bundles
