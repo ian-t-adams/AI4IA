@@ -415,17 +415,18 @@ prefix: `gateway.pathPrefix` must match `/<dns-label>/v1` (for production,
 the gateway object carries only `baseUrl`, `allowedHosts` and `pathPrefix`,
 and both capability families stay disabled with no models. 2.0/2.1 keep the
 `/openai/v1` prefix; the isolated pilot rejects 2.2.0. The API posts to
-`{baseUrl}/chat/completions` or `{baseUrl}/responses`, so the proxy route must
+`{baseUrl}/chat/completions`, `{baseUrl}/responses` or explicitly enabled
+`{baseUrl}/embeddings`, so the proxy route must
 forward the prefix unchanged (strip-prefix off) to a separate APIM API.
 
 Outside the pilot, ON also requires `AI4IA_SHARED_GATEWAY_DEPLOYMENTS`
 (Bicep `sharedGatewayDeployments`), a comma-separated list of exact,
 case-sensitive catalog deployment names. Each must resolve to a manifest
 model (lowercased `deployment-name` key with the case-preserved target, or one
-unique alias), and at API startup to exactly one eligible catalog chat or
-Responses option with that SKU and operation; otherwise preprovision or startup
+unique alias), and at API startup to exactly one eligible catalog chat,
+Responses or embedding option with that SKU and operation; otherwise preprovision or startup
 refuses. Unlisted deployments, stateful Responses (`store` not `false`, or
-`previous_response_id`, `background`, `conversation`), Claude, embeddings,
+`previous_response_id`, `background`, `conversation`), Claude,
 images, audio and realtime stay on the existing proxy by configuration; a
 gateway failure never falls back to it. Setting the list while the selector is
 OFF fails validation. Empty (the default) emits no variable.
@@ -434,13 +435,56 @@ Expansion is explicit, never inferred from static catalog text: the operator
 supplies the versioned resolved manifest and the exact opt-in deployment list.
 Preprovision/startup first reject unresolved opt-ins; startup then requires each
 listed deployment to resolve to exactly one eligible catalog option and its
-manifest binding by exact deployment, SKU, and chat/Responses operation.
+manifest binding by exact deployment, SKU, and chat/Responses/embedding operation.
 Dispatch repeats the model/operation/SKU check and additionally enforces that
 operation's stream permission. The initial four-key canary remains a separate
 small allowlist; matching 71 static text keys to a catalog is not a manifest,
 capacity/entitlement observation, or streaming proof and does not expand that
 canary. Every later addition needs its own resolved manifest and exact runtime
 validation.
+
+Coverage is source-only and default-off. An opted-in deployment by itself moves
+only the ordinary chat router's stateless final chat/Responses dispatch for a
+turn that ran no tool loop, exactly as before this scope setting existed. Every
+other caller stays on its exact legacy path, including the post-tool-loop plain
+answer, unless the API-only setting `AI4IA_SHARED_GATEWAY_SCOPES` (a
+comma-separated list, empty by default) names its scope:
+
+| Scope | Callers |
+| --- | --- |
+| `tool_loop` | agent/workflow/automation tool loops, streaming tool loops and the chat post-tool-loop plain answer |
+| `summarization` | conversation summarization |
+| `memory_planner` | automatic memory planning |
+| `document_processing` | document processing |
+| `embeddings` | `embed()` (also requires the manifest operation below) |
+
+Startup refuses an unknown scope, any scope while the selector is off or pilot
+isolation is on, and a listed embedding deployment without `embeddings`. The
+setting is not wired through Bicep, azd or `deploy.yml`; adding it to a release
+needs its own reviewed change, attestation and canary. Opted-in callers use the
+same exact catalog SKU binding. With `tool_loop`, a pre-dispatch tool
+preparation failure can still use the ordinary completion path; an attempted
+shared tool call that fails or returns no answer never triggers an application
+retry or legacy fallback. Stateful
+Responses retain their legacy route. The isolated pilot remains chat-only and
+does not gain background-call eligibility.
+
+JSON embeddings additionally require an explicit
+`{"method":"POST","path":"/embeddings","stream":"forbidden"}` operation and
+`/embeddings` in that model key's operation list, plus the exact opted-in catalog
+deployment and SKU. The adapter translates the existing deployment-in-path
+request to `{baseUrl}/embeddings` with the manifest model key in the JSON body.
+Old manifests stay valid and keep embeddings on the legacy route, as does an
+omitted `embeddings` scope; adding a
+top-level operation alone never admits a model. Shared embeddings refuse
+no-replay dispatches before token acquisition, disable redirects and have no
+application retry or fallback. Images, audio, OCR, Decision, Claude, video,
+multipart, realtime and avatars are not added to shared routing.
+
+This source change supplies no deployment, resolved manifest, secret or gateway
+mapping. Activation requires separately reviewed c2 APIM mappings, a resolved
+operation/model/SKU manifest, an attested release and operator approval; none is
+proved by offline tests.
 
 `AI4IA_API_ACTIVE_REVISIONS_MODE` (Bicep `apiActiveRevisionsMode`) defaults to
 `Single`. `Multiple` exists only for a reviewed staged traffic cutover while

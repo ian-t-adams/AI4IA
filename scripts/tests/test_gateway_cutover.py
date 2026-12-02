@@ -232,6 +232,23 @@ def synthetic_runtime_catalog(directory, *, category="chat", sku="GlobalStandard
     return patch.object(runtime_catalog, "_PACKAGED", path)
 
 
+# Every nonempty, secret-backed or case-variant surface-scope env is refused by
+# C3/C4: the reviewed cutover covers only the ordinary chat router.
+SCOPE_ENV_REFUSALS = {
+    "valid-tool-loop": {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "value": "tool_loop"},
+    "valid-multiple": {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "value": "embeddings,tool_loop"},
+    "unknown": {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "value": "unknown_scope"},
+    "whitespace": {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "value": " "},
+    "secret-ref": {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "secretRef": "scopes"},
+    "value-and-secret": {
+        "name": "AI4IA_SHARED_GATEWAY_SCOPES", "value": "", "secretRef": "scopes",
+    },
+    "non-string": {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "value": None},
+    "case-empty": {"name": "ai4ia_shared_gateway_scopes", "value": ""},
+    "case-tool-loop": {"name": "Ai4ia_Shared_Gateway_Scopes", "value": "tool_loop"},
+}
+
+
 def c3_snapshot(*, selector=True, extra_env=()):
     """C2's unchanged R1-OFF output: no opt-in list and no manifest reference."""
     app, revision = snapshot("Multiple")
@@ -517,7 +534,7 @@ class C4ProgramTests(unittest.TestCase):
 
 
 class C4BuilderTests(unittest.TestCase):
-    def build(self, *, drift=None, exclude=False):
+    def build(self, *, drift=None, exclude=False, scope_env=None):
         manifest_bytes, sidecar = synthetic_c3_inputs()
         manifest = json.loads(manifest_bytes)
         manifest["models"]["example-second-deployment"] = {
@@ -541,6 +558,8 @@ class C4BuilderTests(unittest.TestCase):
             items.extend([
                 {"name": CUTOVER.C3_DEPLOYMENTS, "value": C3_DEPLOYMENTS.decode()},
                 {"name": CUTOVER.C3_MANIFEST, "value": manifest_bytes.decode()}])
+            if scope_env is not None:
+                items.append(copy.deepcopy(scope_env))
             app["properties"]["template"] = copy.deepcopy(revision["properties"]["template"])
             before = copy.deepcopy(revision)
             selected = C3_DEPLOYMENTS if exclude else C3_DEPLOYMENTS + b",example-second-deployment"
@@ -589,6 +608,16 @@ class C4BuilderTests(unittest.TestCase):
                 self.build(drift=drift)
         with self.assertRaises(ValueError):
             self.build(exclude=True)
+
+    def test_scope_env_must_be_absent_or_literally_empty(self):
+        empty = {"name": CUTOVER.C3_SCOPES, "value": ""}
+        result, _, _ = self.build(scope_env=empty)
+        self.assertIn(empty, result["properties"]["template"]["containers"][0]["env"])
+        for control, item in SCOPE_ENV_REFUSALS.items():
+            with self.subTest(control=control), self.assertRaisesRegex(
+                ValueError, "absent or literally empty",
+            ):
+                self.build(scope_env=item)
 
 
 class SharedReadinessAdmissionTests(unittest.TestCase):
@@ -1140,6 +1169,38 @@ class CutoverTests(unittest.TestCase):
             with self.subTest(control=control), self.assertRaises(ValueError):
                 self.build_c3(app, revision)
 
+    def test_c3_scope_env_must_be_absent_or_literally_empty(self):
+        empty = {"name": "AI4IA_SHARED_GATEWAY_SCOPES", "value": ""}
+        app, revision = c3_snapshot(extra_env=[empty])
+        payload = self.build_c3(app, revision)
+        self.assertIn(empty, payload["properties"]["template"]["containers"][0]["env"])
+        for control, item in SCOPE_ENV_REFUSALS.items():
+            app, revision = c3_snapshot(extra_env=[item])
+            with self.subTest(control=control), self.assertRaisesRegex(
+                ValueError, "absent or literally empty",
+            ):
+                self.build_c3(app, revision)
+
+    def test_scope_refusal_is_needed_beyond_actual_startup_settings(self):
+        # Actual startup accepts a known scope (broadening routing beyond the chat
+        # router) and rejects only unknown ones, so the builder must refuse both.
+        from ai4ia_api.config import Settings
+
+        class LiteralSettings(Settings):
+            @classmethod
+            def settings_customise_sources(cls, settings_cls, init_settings, **_sources):
+                return (init_settings,)
+
+        self.assertEqual(
+            LiteralSettings(shared_gateway_scopes="tool_loop").shared_gateway_scope_set,
+            frozenset({"tool_loop"}),
+        )
+        with self.assertRaisesRegex(RuntimeError, "unknown scope"):
+            LiteralSettings(shared_gateway_scopes="unknown_scope").validate_shared_gateway()
+        self.assertEqual(
+            CUTOVER.C3_RUNTIME_FIELDS[CUTOVER.C3_SCOPES], "shared_gateway_scopes",
+        )
+
     def test_c3_reuses_runtime_catalog_and_manifest_validation(self):
         for control, kwargs in {
             "not-in-manifest": {"deployments": b"example-chat-deployment,unlisted"},
@@ -1210,7 +1271,7 @@ class CutoverTests(unittest.TestCase):
         loader_path = ROOT / "app" / "api" / "src" / "ai4ia_api" / "shared_gateway_contract.py"
         self.assertEqual(
             CUTOVER.git_blob_sha1(loader_path.read_bytes()),
-            "cd89beaffe81acb0dd344ddd8a81d1a0c78e890e",
+            "93055893cec3d38864b7993610eeb038b5dd1fae",
         )
 
     def test_c3_ignores_preloaded_unqualified_loader(self):

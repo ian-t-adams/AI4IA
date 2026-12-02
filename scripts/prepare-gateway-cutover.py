@@ -43,11 +43,12 @@ C3_SHARED_BASE_URL = (
 # sha256 of c2's private ai4ia-c2-shared-host-readiness/v1 artifact. None until a
 # reviewed pin commit lands; a stale artifact needs a new collection run and pin.
 C3_SHARED_READINESS_SHA256: str | None = None
-C3_QUALIFIED_LOADER_SHA256 = "cd89beaffe81acb0dd344ddd8a81d1a0c78e890e"
+C3_QUALIFIED_LOADER_SHA256 = "93055893cec3d38864b7993610eeb038b5dd1fae"
 C3_MANIFEST_SECRET = "shared-gateway-activation-manifest"
 C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
 C3_DEPLOYMENTS = "AI4IA_SHARED_GATEWAY_DEPLOYMENTS"
 C3_MANIFEST = "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST"
+C3_SCOPES = "AI4IA_SHARED_GATEWAY_SCOPES"
 # Literal R2 env entries passed to the API's own Settings validators; anything
 # else is never read by validate_shared_gateway/validate_shared_gateway_catalog.
 C3_RUNTIME_FIELDS = {
@@ -59,6 +60,7 @@ C3_RUNTIME_FIELDS = {
     "AI4IA_SHARED_GATEWAY_VIDEO_JOBS_ENABLED": "shared_gateway_video_jobs_enabled",
     C3_MANIFEST: "shared_gateway_activation_manifest",
     C3_DEPLOYMENTS: "shared_gateway_deployments",
+    C3_SCOPES: "shared_gateway_scopes",
     "AZURE_CLIENT_ID": "AZURE_CLIENT_ID",
     "AI4IA_DATA_RESIDENCY": "data_residency",
     "AI4IA_CLAUDE_ENABLED": "claude_enabled",
@@ -729,6 +731,15 @@ def build_payload(
             set(pilot) != {"name", "value"} or pilot["value"] != "false"
         ):
             raise ValueError("C3 requires chat pilot isolation to remain disabled")
+        # The reviewed C3/C4 cutover covers only the ordinary chat router. Any
+        # additional surface scope needs its own reviewed rollout contract, so the
+        # scope env must be absent or the exact literal empty value.
+        scope_items = [item for item in env if item["name"].upper() == C3_SCOPES]
+        if scope_items and scope_items[0] != {"name": C3_SCOPES, "value": ""}:
+            raise ValueError(
+                f"{stage} requires {C3_SCOPES} absent or literally empty; "
+                "surface scopes need a separately reviewed rollout"
+            )
         if stage == "C3" and (any(
             name.upper() in (C3_DEPLOYMENTS, C3_MANIFEST) for name in names
         ) or any(item.get("secretRef") == C3_MANIFEST_SECRET for item in env)):

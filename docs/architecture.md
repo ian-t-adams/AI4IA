@@ -79,17 +79,23 @@ that header. A browser-supplied development identity is not trusted in productio
 
 ### Credential map
 
-The shared-gateway route is an explicit, default-OFF selector on only the
-ordinary chat router's final stateless HTTP/SSE model dispatch. A resolved v2
+The shared-gateway route is an explicit, default-OFF selector for opted-in
+stateless HTTP/SSE chat/Responses callers and explicitly bound JSON embeddings.
+A resolved v2
 manifest binds the private HTTPS endpoint, managed-identity audience and app
 client ID, exact operations, and lowercase deployment/alias plus SKU mapping;
 startup also matches the manifest caller ID to `AZURE_CLIENT_ID`. The existing factory base URL is
 unchanged, and a selected shared request never silently falls back to it.
-Tool-capable turns and their empty/error completion fallback stay on the
-existing gateway route for the whole turn; only standalone no-tools dispatches
-can select the shared gateway.
+Tool loops, workflows/automation, summarization, memory planning and document
+processing share exact catalog SKU eligibility outside the isolated chat pilot.
+An attempted shared tool call never triggers an empty/error completion retry;
+pre-dispatch tool preparation failure can still use the ordinary completion
+path. JSON embeddings require the explicit nonstreaming `/embeddings` operation
+on both the manifest and model key, in addition to deployment/SKU opt-in. Older
+manifests leave embeddings on the existing route. The isolated pilot remains
+chat-only, with no background eligibility.
 Stateful Responses (`store=true`, prior response, background, or conversation),
-embeddings, images, speech, Anthropic, realtime/Voice Live, Agent Service, CU,
+images, speech, Anthropic, realtime/Voice Live, Agent Service, CU,
 Search, and specialist routes remain on their existing paths.
 
 The gateway owns retries. AI4IA makes one attempt and closes SSE when the caller
