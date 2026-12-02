@@ -102,7 +102,7 @@ def _manifest(*, status: str = "resolved", terminal_usage: str = "unverified") -
 
 def _settings(
     *, enabled: bool = True, manifest: dict | None = None,
-    deployments: str | None = DEPLOYMENT,
+    deployments: str | None = DEPLOYMENT, scopes: str | None = None,
 ):
     return make_settings(
         env="dev",
@@ -113,6 +113,7 @@ def _settings(
         model_gateway_allowed_hosts="existing-gateway.example.invalid",
         shared_gateway_enabled=enabled,
         shared_gateway_deployments=deployments if enabled else None,
+        shared_gateway_scopes=scopes if enabled else None,
         shared_gateway_activation_manifest=(
             json.dumps(manifest) if manifest is not None else None
         ),

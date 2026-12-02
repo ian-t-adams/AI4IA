@@ -742,6 +742,15 @@ acceptance case rather than adding a retry/probe loop.
 
 ### Shared gateway canary
 
+The default-off source adapter covers opted-in chat/Responses callers, including
+tool loops and background services, and explicitly manifest-bound nonstreaming
+JSON embeddings. Existing manifests do not enable embeddings. See the coverage
+and exact operation/SKU rules below the
+[selector contract](../configuration-reference.md#shared-gateway-canary-default-off).
+This is not activation: c2 APIM mappings, a resolved manifest, an attested release
+and operator approval are required separately. No images, audio, OCR, Decision,
+Claude, video, multipart, realtime or avatar shared routes are supplied.
+
 The [shared-gateway configuration reference](../configuration-reference.md#shared-gateway-canary-default-off)
 documents the default-OFF stateless selector, manifest requirements, exclusions,
 retry/timeout/cancellation contract and rollback. Do not set
@@ -754,7 +763,13 @@ The preprovision validator rejects an enabled flag without a resolved manifest
 `AI4IA_SHARED_GATEWAY_DEPLOYMENTS` whose every name resolves in the manifest;
 a list with the flag off is rejected. API startup rechecks the contract, the
 opt-in list against the model catalog, and the caller managed-identity client
-ID against the API's existing `AZURE_CLIENT_ID`.
+ID against the API's existing `AZURE_CLIENT_ID`. The opt-in list alone moves only
+the ordinary chat router's stateless final dispatch; tool loops, summarization,
+memory planning, document processing, embeddings and the provider-native
+image, OCR, Decision, MAI chat, speech, image-edit and transcription routes additionally need their named scope in the API-only `AI4IA_SHARED_GATEWAY_SCOPES`, which is not wired
+through Bicep or `deploy.yml` and needs its own reviewed release and canary (see
+the configuration reference). The C3/C4 cutover builder refuses that env unless it is absent or the
+exact literal empty value, including secret-backed and case-variant names.
 
 The resolved manifest's `gateway.baseUrl` must be the reachable dedicated
 bearer-validating SimpleL7Proxy endpoint. It must not point directly to APIM or

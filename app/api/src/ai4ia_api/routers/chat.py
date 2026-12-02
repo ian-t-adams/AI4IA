@@ -32,7 +32,9 @@ from ..chat_timing import ChatTiming, bind_chat_timing
 from ..request_constraints import arm_fresh_dispatch, constrain_request, conversation_tools_check, tools_allowed
 from ..citations import RetrievedSource, attest_message
 from ..conversations.policy import resolve_conversation_policy
-from ..gateway.client import TOOL_CALLING_APIS, ModelGatewayClient, ModelGatewayError
+from ..gateway.client import (
+    TOOL_CALLING_APIS, ModelGatewayClient, ModelGatewayError, shared_gateway_options_for,
+)
 from ..logging_setup import emit_custom_event, emit_security_block, get_correlation_id
 from ..sessions.models import (
     Document,
@@ -2826,6 +2828,12 @@ async def chat(
                             params=effective_params,
                             correlation_id=correlation_id,
                             api=api,
+                            # Keep the turn's lane: a streaming turn that is
+                            # legacy (MAI) must not fall back onto the shared lane.
+                            **shared_gateway_options_for(
+                                gateway, deployment.deploymentName, api, scope="tool_loop",
+                                streaming=stream_tool_tokens,
+                            ),
                         ))
                         await plain_continuation.finish_fallback()
                         return (
@@ -3061,12 +3069,13 @@ async def chat(
             if continuation is not None:
                 await continuation.begin_fallback()
             shared_gateway_options: dict[str, Any] = {}
-            if (
-                request.app.state.settings.shared_gateway_enabled
-                and not plain_tool_loop_attempted
+            shared_settings = request.app.state.settings
+            if shared_settings.shared_gateway_enabled and (
+                not plain_tool_loop_attempted
+                or "tool_loop" in shared_settings.shared_gateway_scope_set
             ):
                 shared_gateway_options = {
-                    "shared_gateway_eligible": api in {"chat", "responses"},
+                    "shared_gateway_eligible": api in {"chat", "responses", "mai"},
                     "shared_gateway_sku": deployment.sku,
                 }
             result = await model_evidence.observe(gateway.complete(

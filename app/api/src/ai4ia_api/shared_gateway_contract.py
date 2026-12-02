@@ -8,13 +8,30 @@ import re
 from urllib.parse import urlparse, urlsplit
 
 
-_PATHS = frozenset({"/chat/completions", "/responses"})
+_PATHS = frozenset({"/chat/completions", "/responses", "/embeddings"})
+# 2.2.0 lane only: provider-native JSON operations under the native deployment
+# path. The literal ``{deployment}`` token is substituted by the client with the
+# manifest's exact deployment-name target; streaming is never allowed.
+PROVIDER_PATHS = frozenset({
+    "/deployments/{deployment}/chat/completions",
+    "/deployments/{deployment}/images/generations",
+    "/deployments/{deployment}/document/ocr",
+    "/deployments/{deployment}/systemone",
+    "/deployments/{deployment}/audio/speech",
+    "/deployments/{deployment}/images/edits",
+    "/deployments/{deployment}/audio/transcriptions",
+})
+# Provider paths whose body is multipart/form-data; forwarded unparsed.
+MULTIPART_PATHS = frozenset({
+    "/deployments/{deployment}/images/edits",
+    "/deployments/{deployment}/audio/transcriptions",
+})
 _MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _HOST = re.compile(r"^[a-z0-9.-]+$")
 _BASE_URL = re.compile(r"^https://[a-z0-9.-]+(?::[0-9]+)?/openai/v1$")
 # 2.2.0 dedicated lane: one lowercase DNS-label segment followed by /v1. No dots, so
-# no traversal; the client appends only /chat/completions or /responses.
+# no traversal; the client appends only allowlisted operation paths.
 _PATH_PREFIX_V22 = re.compile(r"^/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/v1$")
 _BASE_URL_V22 = re.compile(
     r"^https://[a-z0-9.-]+(?::[0-9]+)?(/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/v1)$"
@@ -316,9 +333,14 @@ def _load_common(
         if (
             item["method"] != "POST"
             or not isinstance(item["path"], str)
-            or item["path"] not in _PATHS
+            or not (
+                item["path"] in _PATHS
+                or lane_path_prefix and item["path"] in PROVIDER_PATHS
+            )
             or not isinstance(item["stream"], str)
             or item["stream"] not in {"forbidden", "allowed"}
+            or item["path"] not in {"/chat/completions", "/responses"}
+            and item["stream"] != "forbidden"
             or item["path"] in operations
         ):
             raise SharedGatewayManifestError("Shared gateway operation allowlist is unsupported.")

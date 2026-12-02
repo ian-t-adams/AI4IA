@@ -43,7 +43,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..gateway.client import ModelGatewayError
+from ..gateway.client import ModelGatewayError, shared_gateway_options_for
 from ..safety import MessageSafety, merge_safety, parse_safety
 
 logger = logging.getLogger(__name__)
@@ -237,6 +237,9 @@ async def stream_iteration(
         messages=messages,
         params=params,
         correlation_id=correlation_id,
+        **shared_gateway_options_for(
+            gateway, deployment, api, scope="tool_loop", streaming=True,
+        ),
     )
     if api != "chat":
         stream_kwargs["api"] = api
