@@ -15,9 +15,10 @@ longer exists in source.
 
 ## Sources and evidence labels
 
-- **main** `5bb9a313adf1011a30d714e81de8addef1d76e07` and **C3**
+- **main** `60a417034c6ef3011ab9325e8eaab9be35043ee3` and **C3**
   `--c3-d6f03ff-82642864` (commit `d6f03ff265deed38af6fe48b8b1b13422737f3c4`).
   C3's catalog has the same models and deployment names as main (source).
+  Statuses, counts and scope mappings describe merged source on main.
 - Every claim carries one label: `source` (read from this repository), `offline`
   (exercised by local tests), `deployed` (observed in Azure configuration) or
   `live` (observed traffic). This inventory makes no `live` claims. The only
@@ -29,53 +30,42 @@ longer exists in source.
   names are **candidates**, not requirements: an existing native APIM mapping
   may suffice. c2 creates a new Option C deployment only where it confirms no
   mapping exists, as a separately evidenced decision. None is assumed to exist.
-- Callsites that unmerged #716 would change carry
-  `source: #716 (unmerged); offline: #716 tests; deployed/live: none`
-  in the JSON `pendingChange` field, plus the `AI4IA_SHARED_GATEWAY_SCOPES` entry
-  that would admit it in `pendingScope` (scopes are empty by default). The mappings come
-  from the author's source inspection of #716 at `ee43543e`, recorded in `sources.pr716`
-  (the earlier `07056807` inspection is kept as `previousInspectedHead`; the delta
-  touches only the C3 cutover script, its test and runbook, so no mapping changed).
-  Independent review was targeted, not full PR approval: the pre-dispatch fallback fix
-  at `07056807`, and the C3/C4 scope-preview finding, confirmed addressed at
-  `ee43543e`. There is no live qualification, and this inventory makes no deployed or
-  live claim for any #716 surface.
-- Unmerged #718 (stacked on #716's branch; at its inspected head it contains #716 at `ee43543e`) adds
-  default-off provider-native shared routes on the 2.2.0 lane only: image
-  generation (`images`), Mistral OCR (`document_ocr`), Decision `systemone`
-  (`decision`), TTS (`speech`) and non-streaming MAI chat (`mai_chat`). Image
-  edits (multipart), transcription and streaming MAI stay legacy in #718.
-  Affected callsites and models carry
-  `source: #718 (unmerged); offline: targeted #718 review; deployed/live: none`
-  in `pendingChange718`, with `pendingScope718` (and `pendingOperation718` on
-  models). The mappings come from the author's source inspection of #718 at
-  `43db3ece`, recorded in `sources.pr718` (the earlier `5e62dfdd` inspection is
-  kept as `previousInspectedHead`; the delta changes error handling and OCR
-  accounting only, so no mapping changed). The coordinator's targeted offline
-  review found the previously reported blockers addressed; it is not full PR
-  approval. There is no deployed, live or provider qualification evidence.
-  Statuses and counts below describe main and C3, so #718 changes none of them:
-  its rows stay `qualification-required` or `app-gap` until merged, deployed and
-  qualified.
-- Unmerged #719 (stacked on #718's branch, not this inventory's; at its inspected
-  head it contains #718 at `43db3ece`) adds default-off multipart shared routes on
-  the same lane: image edits (`image_edits`, only image rows that declare
-  `imageEditing`) and REST transcription (`transcription`). Multipart bodies are
-  forwarded unparsed. Affected callsites and models carry
-  `source: #719 (unmerged); offline: targeted #719 review; deployed/live: none`
-  in `pendingChange719`, with `pendingScope719` (and `pendingOperation719` on
-  models), from the author's source inspection of #719 at `04f7254c`, recorded in
-  `sources.pr719`. Evidence is the same as #718's: a targeted offline review found
-  the previously reported blockers addressed, not full PR approval, and no
-  deployed, live or provider qualification. Statuses and counts are unchanged.
+- #716, #718 and #719 are squash-merged into main as `f471e2a5`, `520fdad9` and
+  `69a74b2a` (final PR heads `570e8654`, `5bd419af` and `de0439e8`). Every shared
+  scope they add is default off: `AI4IA_SHARED_GATEWAY_SCOPES` is empty and the
+  deployment selector is off. Scope mappings were re-read from main. Affected
+  callsites and models carry
+  `source: main (merged #7xx as <merge>); offline: #7xx tests on main; deployed/live: none`
+  in `scopeSource716`/`718`/`719`, with `sharedScope716`/`718`/`719` (and
+  `sharedOperation718`/`719` on models).
+- `sources.pr716`/`pr718`/`pr719` keep the earlier evidence as provenance: the
+  author's source inspection at `ee43543e`, `43db3ece` and `04f7254c`, and the
+  coordinator's targeted offline reviews there, which found the previously
+  reported blockers addressed (including #716's C3/C4 scope-preview finding).
+  Those were not full PR approval, and the final merged heads were not separately
+  reviewed by this inventory. There is no deployed, live or provider
+  qualification evidence for any #716, #718 or #719 surface.
+- Scopes on main: `tool_loop` (agent loop, agent stream, post-tool-loop answer),
+  `summarization`, `memory_planner`, `document_processing`, `embeddings` (also
+  needs `/embeddings` on the owner manifest and the model key) from #716;
+  `images`, `document_ocr`, `decision`, `speech` and `mai_chat` (non-streaming
+  MAI only) from #718; `image_edits` (only image rows that declare
+  `imageEditing`; multipart forwarded unparsed) and `transcription` from #719.
+  The #718/#719 provider-native scopes need a 2.2.0 lane manifest with a
+  `deployment-name` key. With no scope listed, only the chat router's stateless
+  no-tool-loop final dispatch can select shared.
+- Merged #710 (`60a41703`) pins the confirmed private placement and offers
+  `repin-api`, which is refusal-only pending the owner decision. The R-pin and the
+  derived shared-host pins are unset, so no shared-host manifest is admitted.
+  #715 remains open.
 
 ## Counts
 
 | Status | Count | Meaning |
 |---|---|---|
 | `compatible-existing-proxy` | 22 | stateless chat/Responses the shared contract and existing proxy already carry |
-| `app-gap` | 8 | AI4IA source change needed to select shared (fixable offline in AI4IA) |
-| `qualification-required` | 15 | existing proxy carries the HTTP operation; needs a c2 contract/APIM operation mapping plus offline and live evidence; not a proxy-source claim |
+| `app-gap` | 6 | AI4IA source change needed to select shared (fixable offline in AI4IA) |
+| `qualification-required` | 17 | existing proxy carries the HTTP operation; needs an owner-manifest operation, a c2 APIM operation mapping plus offline and live evidence; not a proxy-source claim |
 | `proxy-feature-request` | 5 | needs new SimpleL7Proxy source |
 | `held` | 1 | runtime or policy hold (retired or held alias) |
 | `no-app-caller` | 1 | provisioned, but no application consumer exists to move |
@@ -84,9 +74,17 @@ longer exists in source.
 Counts cover the 52 catalog models plus the 8 non-model services. The four
 transports (two `proxy-feature-request`, two `qualification-required`) are
 listed separately below. `qualification-required` rows need no proxy source:
-they need a c2 contract path and APIM operation mapping, then offline and live
-evidence. The shared contract admits only `/chat/completions` and `/responses`
-today.
+they need an owner-manifest operation, a c2 APIM operation mapping, then offline
+and live evidence.
+
+Change from the previous revision (main `5bb9a313`): `text-embedding-3-large`
+and `embed-v-4-0` move from `app-gap` to `qualification-required` (app-gap 8 to
+6, qualification-required 15 to 17), because merged #716 adds the default-off
+`embeddings` scope. No other status changed. On main the shared contract admits
+`/chat/completions`, `/responses` and `/embeddings`, plus the provider-native
+`PROVIDER_PATHS` operations on the 2.2.0 lane only. MAI reasoning stays `app-gap`:
+streaming MAI, the ordinary chat path, stays legacy. The Claude rows stay
+`app-gap`.
 
 ## Per-model table
 
@@ -124,8 +122,8 @@ today.
 | `FLUX.2-flex` | BFL image generation | legacy-proxy | qualification-required | `flux-2-flex` |
 | `mistral-document-ai-2512` | Mistral OCR | legacy-proxy | qualification-required | `mistral-document-ai-2512` |
 | `mistral-ocr-4-0` | Mistral OCR | legacy-proxy | qualification-required | `mistral-ocr-4-0` |
-| `text-embedding-3-large` | embeddings | legacy-proxy | app-gap | `text-embedding-3-large`, `text-embedding-3-large-dz` |
-| `embed-v-4-0` | embeddings | legacy-proxy | app-gap | `embed-v-4-0` |
+| `text-embedding-3-large` | embeddings | legacy-proxy | qualification-required | `text-embedding-3-large`, `text-embedding-3-large-dz` |
+| `embed-v-4-0` | embeddings | legacy-proxy | qualification-required | `embed-v-4-0` |
 | `gpt-realtime` | realtime / Voice Live | relay-apim-websocket | proxy-feature-request | `gpt-realtime` |
 | `gpt-realtime-2` | realtime / Voice Live | relay-apim-websocket | held | `gpt-realtime-2` |
 | `gpt-realtime-1.5` | realtime / Voice Live | relay-apim-websocket | proxy-feature-request | `gpt-realtime-1-5` |
@@ -150,14 +148,14 @@ JSON. Claude rows are external-target deployments (`infra/claude-target.bicep`).
 
 ## Coverage limits even for compatible models
 
-On main, shared selection applies only to the chat router's final stateless
-dispatch (source). Tool loops, workflow/automation runs, durable work, the
-post-tool fallback, summarization, the memory planner, document processing and
-all embeddings stay on the legacy factory base URL. Unmerged #716 would let
-those callers select shared for opt-in listed deployments through
-`shared_gateway_options_for`; its owner is adding a default-preserving per-scope
-reduction. Those callsites are labeled `source: #716 (unmerged); offline: #716
-tests; deployed/live: none`. Moving them is group G2/G4 below.
+On main, with no scope listed, shared selection applies only to the chat
+router's stateless final dispatch for a turn with no tool loop (source). Tool
+loops (including the post-tool-loop answer), summarization, the memory planner,
+document processing, embeddings and the provider-native and multipart operations
+stay on the legacy factory base URL unless their scope is listed in
+`AI4IA_SHARED_GATEWAY_SCOPES` and their deployment is selected through
+`shared_gateway_options_for`. All of these are default off and have no deployed or
+live evidence. Moving them is group G2/G4 below.
 
 ## Held aliases and transports
 
@@ -223,11 +221,11 @@ stepped traffic. There is no bypass.
 
 | Group | Action | Worker/recovery impact | Stop conditions | Rollback |
 |---|---|---|---|---|
-| G0 | The four C3 `gpt-5.4-mini` routes via the c3s lane (#715) | A 0%-traffic revision still runs durable/background workers; apply the established worker/recovery safeguards | Missing Option C deployment, c2 negatives not passed, absent or stale attestation, smoke/stream failure | Traffic back to C3 `--c3-d6f03ff-82642864` (dedicated path) or C2 `--c2-019c61c-53282221` |
+| G0 | The four C3 `gpt-5.4-mini` routes via the release lane (merged #710 `repin-api`, refusal-only pending the owner decision; #715 open) | A 0%-traffic revision still runs durable/background workers; apply the established worker/recovery safeguards | Missing Option C deployment, c2 negatives not passed, absent or stale attestation, smoke/stream failure | Traffic back to C3 `--c3-d6f03ff-82642864` (dedicated path) or C2 `--c2-019c61c-53282221` |
 | G1 | Widen the shared deployment list to the other 21 compatible models | Same as G0; one new revision | Any target deployment or mapping missing on read-only GET; any canary failure | Same as G0 |
-| G2 | After #716 merges, opt in its stateless background scopes (summarization, memory planner, document processing, embeddings) | Memory planning, document processing and embeddings run in workers; failures surface as unavailable, never a legacy retry | Startup validation refusal; elevated helper failures; `/embeddings` absent from the owner manifest | Remove the opt-in in a new revision |
-| G3 | Qualify images, OCR, audio, Decision and photo-avatar REST (c2 contract path, APIM operation mapping, offline then live evidence); close the MAI chat and Claude app gaps; then app routing for those operations | Embeddings feed document indexing and memory; partial failure is unavailable, never an empty success | c2 contract not published; any operation negative failing | Remove operations from the shared list in a new revision |
-| G4 | Route tool loops, workflows and the fallback through #716's selector | Highest impact: in-flight runs, approvals and unknown-outcome effects; requires the quiet-window attestation | Any active or unknown-effect run; no proven no-replay for the path | Revert to the prior revision; no replay of accepted work |
+| G2 | Opt in merged #716's stateless background scopes (summarization, memory planner, document processing, embeddings) | Memory planning, document processing and embeddings run in workers; failures surface as unavailable, never a legacy retry | Startup validation refusal; elevated helper failures; `/embeddings` absent from the owner manifest | Remove the opt-in in a new revision |
+| G3 | Qualify images, OCR, audio, Decision and photo-avatar REST (c2 contract path, APIM operation mapping, offline then live evidence); close the streaming MAI chat and Claude app gaps; then list the merged #718/#719 scopes for those operations | Embeddings feed document indexing and memory; partial failure is unavailable, never an empty success | c2 contract not published; any operation negative failing | Remove operations from the shared list in a new revision |
+| G4 | Route tool loops, workflows and the post-tool-loop answer through the merged `tool_loop` scope | Highest impact: in-flight runs, approvals and unknown-outcome effects; requires the quiet-window attestation | Any active or unknown-effect run; no proven no-replay for the path | Revert to the prior revision; no replay of accepted work |
 | G5 | Realtime, Voice Live and avatars | None; they stay on the relay | n/a | n/a (FR-1) |
 
 ### c2 prerequisites

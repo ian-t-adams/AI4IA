@@ -3,8 +3,9 @@
   "generatedBy": "scripts/gen-shared-proxy-coverage.py",
   "sources": {
     "main": {
-      "commit": "5bb9a313adf1011a30d714e81de8addef1d76e07",
-      "catalog": "app/api/src/ai4ia_api/data/model_catalog.json"
+      "commit": "60a417034c6ef3011ab9325e8eaab9be35043ee3",
+      "catalog": "app/api/src/ai4ia_api/data/model_catalog.json",
+      "note": "statuses, counts and scope mappings describe merged source on main; every shared scope is default off (AI4IA_SHARED_GATEWAY_SCOPES empty, deployments selector off); no #716/#718/#719 surface has deployed or live evidence"
     },
     "c3": {
       "revision": "--c3-d6f03ff-82642864",
@@ -13,44 +14,54 @@
       "note": "source: C3's catalog at its commit has the same models and deployment names as main"
     },
     "pr716": {
+      "mergeCommit": "f471e2a58eb6a8ce6be02cc7358c3b1637781ab5",
+      "finalHead": "570e86541ba8ea9a5fcae2642e30b83b7117fe63",
       "sourceInspectedHead": "ee43543e009cbf56be4ffc060856a023ea043646",
       "evidence": {
-        "authorSourceInspection": "pendingScope mappings read from #716 source at this head",
-        "independentReview": "targeted offline assessments, not full PR approval: the pre-dispatch fallback fix at 07056807, and the C3/C4 scope-preview finding confirmed addressed at this head",
+        "authorSourceInspection": "scope mappings re-read from merged source on main",
+        "independentReview": "targeted offline assessments at inspected heads, not full PR approval: the pre-dispatch fallback fix at 07056807, and the C3/C4 scope-preview finding confirmed addressed at ee43543e; the final head was not independently assessed here",
         "resolvedBlockers": [
-          "C3/C4 scope preview: addressed at this head (targeted independent review)"
+          "C3/C4 scope preview: addressed at ee43543e (targeted independent review)"
         ],
         "fullReview": "not completed",
         "deployed": "none",
         "liveQualification": "none"
       },
       "previousInspectedHead": "07056807ab2b4d139fd82c13883b525f07f028d3",
-      "note": "not a completed review of #716; this inventory is not rebased onto it"
+      "note": "merged and default off; not deployed"
     },
     "pr718": {
+      "mergeCommit": "520fdad9dd9792175b5ada1616fbc9d2835c4151",
+      "finalHead": "5bd419afff2b051d960f82ac5f0fa24af1fbd5af",
       "sourceInspectedHead": "43db3ecefa5900ba6e36113577023814c293b064",
-      "contains": "#716 at ee43543e009cbf56be4ffc060856a023ea043646 (ancestor of this head)",
+      "contains": "#716 at ee43543e009cbf56be4ffc060856a023ea043646 (ancestor of the inspected head)",
       "evidence": {
-        "authorSourceInspection": "pendingScope718/pendingOperation718 read from #718 source at this head",
-        "independentReview": "targeted offline review found the previously reported blockers addressed; not full PR approval",
+        "authorSourceInspection": "sharedScope718/sharedOperation718 re-read from merged source on main",
+        "independentReview": "targeted offline review at the inspected head found the previously reported blockers addressed; not full PR approval",
         "deployed": "none",
         "live": "none",
         "providerQualification": "none"
       },
       "previousInspectedHead": "5e62dfddb25eda890d73305be7e8455e8aea8501",
-      "note": "unmerged and not deployed; statuses and counts below describe main and C3, not #718; this inventory is not rebased onto it"
+      "note": "merged and default off; not deployed; provider qualification none"
     },
     "pr719": {
+      "mergeCommit": "69a74b2a4da2b2bd8cc59952f4b7e38a840141a6",
+      "finalHead": "de0439e893065026fedb11ea5c06f994b2bb9f17",
       "sourceInspectedHead": "04f7254c76b319e1909ba0267624d0a71bc2fe26",
-      "contains": "#718 at 43db3ecefa5900ba6e36113577023814c293b064 (ancestor of this head)",
+      "contains": "#718 at 43db3ecefa5900ba6e36113577023814c293b064 (ancestor of the inspected head)",
       "evidence": {
-        "authorSourceInspection": "pendingScope719/pendingOperation719 read from #719 source at this head",
-        "independentReview": "targeted offline review found the previously reported blockers addressed; not full PR approval",
+        "authorSourceInspection": "sharedScope719/sharedOperation719 re-read from merged source on main",
+        "independentReview": "targeted offline review at the inspected head found the previously reported blockers addressed; not full PR approval",
         "deployed": "none",
         "live": "none",
         "providerQualification": "none"
       },
-      "note": "unmerged and not deployed; stacked on #718's branch, not this inventory's; statuses and counts below describe main and C3, not #719"
+      "note": "merged and default off; not deployed; provider qualification none"
+    },
+    "pr710": {
+      "mergeCommit": "60a417034c6ef3011ab9325e8eaab9be35043ee3",
+      "note": "source only: confirmed private placement pinned (thankfulbay host); repin-api is offered but refusal-only (owner-decision-pending); RPIN and the derived shared-host pins are unset, so no shared-host manifest is admitted; deployed and live: none. #715 remains open and unmerged."
     },
     "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative"
   },
@@ -91,8 +102,8 @@
   "candidateSharedRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
   "counts": {
     "compatible-existing-proxy": 22,
-    "app-gap": 8,
-    "qualification-required": 15,
+    "app-gap": 6,
+    "qualification-required": 17,
     "proxy-feature-request": 5,
     "held": 1,
     "no-app-caller": 1,
@@ -160,7 +171,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -168,10 +179,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-6.1-sol",
@@ -243,7 +254,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -251,10 +262,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-6-sol",
@@ -326,7 +337,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -334,10 +345,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-6-luna",
@@ -409,7 +420,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -417,10 +428,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.6-sol",
@@ -492,7 +503,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -500,10 +511,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.6-terra",
@@ -575,7 +586,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -583,10 +594,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.6-luna",
@@ -658,7 +669,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -666,10 +677,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.5",
@@ -741,7 +752,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -749,10 +760,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.4",
@@ -824,7 +835,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -832,10 +843,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.2",
@@ -898,7 +909,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -906,10 +917,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "grok-4.7",
@@ -963,7 +974,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -971,10 +982,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "grok-4-1-fast-reasoning",
@@ -1037,7 +1048,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1045,10 +1056,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.4-pro",
@@ -1102,7 +1113,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1110,10 +1121,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.3-codex",
@@ -1176,7 +1187,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1184,10 +1195,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "Mistral-Large-3",
@@ -1259,7 +1270,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1267,10 +1278,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.4-mini",
@@ -1342,7 +1353,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1350,14 +1361,14 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         },
         {
           "label": "deployed",
           "note": "C3 revision --c3-d6f03ff-82642864 routes the four gpt-5.4-mini chat routes to the dedicated proxy (coordinator read-only readiness note, 2026-11-30)"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5.4-nano",
@@ -1420,7 +1431,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1428,10 +1439,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-5-mini",
@@ -1503,7 +1514,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1511,10 +1522,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "model-router",
@@ -1586,7 +1597,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1594,10 +1605,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "DeepSeek-V3.2",
@@ -1651,7 +1662,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1659,10 +1670,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "DeepSeek-V4-Flash",
@@ -1707,7 +1718,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -1715,10 +1726,10 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy on main (see #716)"
+      "blocker": "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision); per-route widening review; tool loops/background helpers stay legacy unless their scope is listed"
     },
     {
       "id": "gpt-image-1.5",
@@ -1778,11 +1789,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "image operations are legacy-only gateway methods"
+          "note": "image generation ('images', merged #718) and edits ('image_edits', merged #719) stay legacy unless their scope is listed"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "offline",
@@ -1790,20 +1801,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) is #719's separate 'image_edits' scope. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         },
         {
           "label": "source",
-          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+          "note": "main (merged #719) routes POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
-      "pendingScope719": "image_edits",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedOperation719": "POST /deployments/{deployment}/images/edits",
+      "sharedScope719": "image_edits",
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
     },
     {
       "id": "gpt-image-2",
@@ -1845,11 +1856,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "image operations are legacy-only gateway methods"
+          "note": "image generation ('images', merged #718) and edits ('image_edits', merged #719) stay legacy unless their scope is listed"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "offline",
@@ -1857,20 +1868,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) is #719's separate 'image_edits' scope. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         },
         {
           "label": "source",
-          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+          "note": "main (merged #719) routes POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
-      "pendingScope719": "image_edits",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedOperation719": "POST /deployments/{deployment}/images/edits",
+      "sharedScope719": "image_edits",
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
     },
     {
       "id": "gpt-image-2.5-flare",
@@ -1903,11 +1914,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "image operations are legacy-only gateway methods"
+          "note": "image generation ('images', merged #718) and edits ('image_edits', merged #719) stay legacy unless their scope is listed"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "offline",
@@ -1915,20 +1926,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) is #719's separate 'image_edits' scope. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         },
         {
           "label": "source",
-          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+          "note": "main (merged #719) routes POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
-      "pendingScope719": "image_edits",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedOperation719": "POST /deployments/{deployment}/images/edits",
+      "sharedScope719": "image_edits",
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
     },
     {
       "id": "gpt-image-2.5-sunburst",
@@ -1961,11 +1972,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "image operations are legacy-only gateway methods"
+          "note": "image generation ('images', merged #718) and edits ('image_edits', merged #719) stay legacy unless their scope is listed"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "offline",
@@ -1973,20 +1984,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) is #719's separate 'image_edits' scope. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         },
         {
           "label": "source",
-          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+          "note": "main (merged #719) routes POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
-      "pendingScope719": "image_edits",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedOperation719": "POST /deployments/{deployment}/images/edits",
+      "sharedScope719": "image_edits",
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
     },
     {
       "id": "gpt-image-1-mini",
@@ -2028,11 +2039,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "image operations are legacy-only gateway methods"
+          "note": "image generation ('images', merged #718) and edits ('image_edits', merged #719) stay legacy unless their scope is listed"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "offline",
@@ -2040,20 +2051,20 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) stays legacy-only in #718 (#719 adds it). source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; images/edits (multipart) is #719's separate 'image_edits' scope. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         },
         {
           "label": "source",
-          "note": "#719 would route POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+          "note": "main (merged #719) routes POST /deployments/{deployment}/images/edits over the 2.2.0 shared lane only with the 'image_edits' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed; only rows with imageEditing; generation stays #718's 'images' scope. source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingOperation719": "POST /deployments/{deployment}/images/edits",
-      "pendingScope719": "image_edits",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedOperation719": "POST /deployments/{deployment}/images/edits",
+      "sharedScope719": "image_edits",
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
     },
     {
       "id": "MAI-Image-2.6",
@@ -2085,21 +2096,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "MAI image provider route is legacy-only"
+          "note": "MAI image generation stays legacy unless the 'images' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "MAI-Image-2.6-Flash",
@@ -2131,21 +2142,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "MAI image provider route is legacy-only"
+          "note": "MAI image generation stays legacy unless the 'images' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "FLUX.2-pro",
@@ -2186,21 +2197,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "BFL provider route is legacy-only"
+          "note": "BFL image generation stays legacy unless the 'images' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "FLUX.2-flex",
@@ -2241,21 +2252,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "BFL provider route is legacy-only"
+          "note": "BFL image generation stays legacy unless the 'images' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/images/generations over the 2.2.0 shared lane only with the 'images' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/images/generations",
-      "pendingScope718": "images",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/images/generations",
+      "sharedScope718": "images",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "mistral-document-ai-2512",
@@ -2296,21 +2307,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "analyze_document is a legacy-only gateway method"
+          "note": "analyze_document stays legacy unless the 'document_ocr' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/document/ocr over the 2.2.0 shared lane only with the 'document_ocr' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/document/ocr over the 2.2.0 shared lane only with the 'document_ocr' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/document/ocr",
-      "pendingScope718": "document_ocr",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/document/ocr",
+      "sharedScope718": "document_ocr",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "mistral-ocr-4-0",
@@ -2351,21 +2362,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "analyze_document is a legacy-only gateway method"
+          "note": "analyze_document stays legacy unless the 'document_ocr' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/document/ocr over the 2.2.0 shared lane only with the 'document_ocr' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/document/ocr over the 2.2.0 shared lane only with the 'document_ocr' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/document/ocr",
-      "pendingScope718": "document_ocr",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/document/ocr",
+      "sharedScope718": "document_ocr",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "text-embedding-3-large",
@@ -2423,18 +2434,18 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
-          "note": "embed is a legacy-only gateway method on main (memory and library background ingestion)"
+          "note": "merged #716 routes embeddings shared only for listed deployments with the 'embeddings' scope set and /embeddings on both the owner manifest and the model key; otherwise legacy (memory and library background ingestion). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         },
         {
           "label": "source",
-          "note": "#716 routes embeddings shared only for listed deployments with the 'embeddings' scope set and /embeddings on the owner manifest and model key; otherwise legacy. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim"
     },
     {
       "id": "embed-v-4-0",
@@ -2474,18 +2485,18 @@
       ],
       "currentRoute": "legacy-proxy",
       "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "app-gap",
+      "status": "qualification-required",
       "evidence": [
         {
           "label": "source",
-          "note": "embed is a legacy-only gateway method on main (memory and library background ingestion)"
+          "note": "merged #716 routes embeddings shared only for listed deployments with the 'embeddings' scope set and /embeddings on both the owner manifest and the model key; otherwise legacy (memory and library background ingestion). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         },
         {
           "label": "source",
-          "note": "#716 routes embeddings shared only for listed deployments with the 'embeddings' scope set and /embeddings on the owner manifest and model key; otherwise legacy. source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim"
     },
     {
       "id": "gpt-realtime",
@@ -2812,11 +2823,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "transcribe is a legacy-only gateway method"
+          "note": "transcribe stays legacy unless the 'transcription' scope is listed (merged #719)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "offline",
@@ -2824,13 +2835,13 @@
         },
         {
           "label": "source",
-          "note": "#719 would route POST /deployments/{deployment}/audio/transcriptions over the 2.2.0 shared lane only with the 'transcription' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed. source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+          "note": "main (merged #719) routes POST /deployments/{deployment}/audio/transcriptions over the 2.2.0 shared lane only with the 'transcription' scope, a listed deployment and a manifest operation for the same model key; default off, no fallback or retry once selected; multipart forwarded unparsed. source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation719": "POST /deployments/{deployment}/audio/transcriptions",
-      "pendingScope719": "transcription",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation719": "POST /deployments/{deployment}/audio/transcriptions",
+      "sharedScope719": "transcription",
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
     },
     {
       "id": "gpt-4o-mini-tts",
@@ -2862,21 +2873,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "synthesize_speech is a legacy-only gateway method"
+          "note": "synthesize_speech stays legacy unless the 'speech' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/audio/speech over the 2.2.0 shared lane only with the 'speech' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; binary audio passed through byte-for-byte. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/audio/speech over the 2.2.0 shared lane only with the 'speech' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; binary audio passed through byte-for-byte. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/audio/speech",
-      "pendingScope718": "speech",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/audio/speech",
+      "sharedScope718": "speech",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "tts-hd",
@@ -2908,21 +2919,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "synthesize_speech is a legacy-only gateway method"
+          "note": "synthesize_speech stays legacy unless the 'speech' scope is listed (merged #718)"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/audio/speech over the 2.2.0 shared lane only with the 'speech' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; binary audio passed through byte-for-byte. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/audio/speech over the 2.2.0 shared lane only with the 'speech' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; binary audio passed through byte-for-byte. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/audio/speech",
-      "pendingScope718": "speech",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/audio/speech",
+      "sharedScope718": "speech",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "o3-deep-research",
@@ -2967,7 +2978,7 @@
         },
         {
           "label": "source",
-          "note": "on main, agent/tool loops, durable workflows, the plain-continuation fallback, summarization, the memory planner and document processing always use the legacy proxy; only the chat router final dispatch may select shared"
+          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
         },
         {
           "label": "offline",
@@ -2975,7 +2986,7 @@
         },
         {
           "label": "source",
-          "note": "#716 would let tool loops, the post-tool fallback, summarization, the memory planner and document processing select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes or scopes with the selector off). source: #716 (unmerged); offline: #716 tests; deployed/live: none"
+          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
         }
       ],
       "blocker": "long-running research latency through the shared proxy is unverified; single westus deployment; c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision)"
@@ -3028,21 +3039,21 @@
       "evidence": [
         {
           "label": "source",
-          "note": "api=mai is not chat/responses, so shared_gateway_eligible is false"
+          "note": "non-streaming MAI chat may select shared with the 'mai_chat' scope (merged #718), but streaming MAI, the ordinary chat UI path, stays on the legacy factory base URL"
         },
         {
           "label": "source",
-          "note": "the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS); the gateway client forwards this operation only through the legacy factory base URL"
+          "note": "the shared contract has no selectable path for this operation on this route (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); the gateway client forwards it only through the legacy factory base URL"
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/chat/completions over the 2.2.0 shared lane only with the 'mai_chat' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; non-streaming only; streaming MAI (including tool-loop streams) stays legacy. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/chat/completions over the 2.2.0 shared lane only with the 'mai_chat' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected; non-streaming only; streaming MAI (including tool-loop streams) stays legacy. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "needs an owner-manifest contract path addition and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path",
-      "pendingOperation718": "POST /deployments/{deployment}/chat/completions",
-      "pendingScope718": "mai_chat",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "needs an owner-manifest contract path/operation and APIM operation from c2, then an AI4IA adapter change; the existing proxy already carries this HTTP operation on the legacy path",
+      "sharedOperation718": "POST /deployments/{deployment}/chat/completions",
+      "sharedScope718": "mai_chat",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
       "id": "claude-opus-5",
@@ -3355,11 +3366,11 @@
       "evidence": [
         {
           "label": "source",
-          "note": "decide is a legacy-only gateway method; one backend attempt, no proxy requeue; needs a c2 contract/APIM operation mapping for systemone"
+          "note": "decide stays legacy unless the 'decision' scope is listed (merged #718); one backend attempt, no proxy requeue; needs a c2 contract/APIM operation mapping for systemone"
         },
         {
           "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; the shared contract allows only /chat/completions and /responses (shared_gateway_contract.py _PATHS)"
+          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
         },
         {
           "label": "offline",
@@ -3367,13 +3378,13 @@
         },
         {
           "label": "source",
-          "note": "#718 would route POST /deployments/{deployment}/systemone over the 2.2.0 shared lane only with the 'decision' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+          "note": "main (merged #718) routes POST /deployments/{deployment}/systemone over the 2.2.0 shared lane only with the 'decision' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         }
       ],
-      "blocker": "qualification: c2 contract path + APIM operation mapping plus offline and live evidence, then an AI4IA adapter change; no proxy-source claim",
-      "pendingOperation718": "POST /deployments/{deployment}/systemone",
-      "pendingScope718": "decision",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
+      "sharedOperation718": "POST /deployments/{deployment}/systemone",
+      "sharedScope718": "decision",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     }
   ],
   "heldAliases": [
@@ -3525,51 +3536,51 @@
     {
       "id": "chat-final",
       "path": "app/api/src/ai4ia_api/routers/chat.py",
-      "line": 3072,
+      "line": 3081,
       "anchor": "result = await model_evidence.observe(gateway.complete(",
-      "description": "Ordinary chat final dispatch (shared-eligible for chat/responses)",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "mai_chat (non-streaming MAI only)"
+      "description": "Ordinary chat final dispatch (shared-eligible for chat/responses; MAI non-streaming with mai_chat)",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "mai_chat (non-streaming MAI only)"
     },
     {
       "id": "chat-shared-select",
       "path": "app/api/src/ai4ia_api/routers/chat.py",
-      "line": 3069,
-      "anchor": "\"shared_gateway_eligible\": api in {\"chat\", \"responses\"},",
-      "description": "Ordinary chat shared-gateway eligibility",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "mai_chat (non-streaming MAI only)"
+      "line": 3078,
+      "anchor": "\"shared_gateway_eligible\": api in {\"chat\", \"responses\", \"mai\"},",
+      "description": "Ordinary chat shared-gateway eligibility (post-tool-loop answer needs tool_loop)",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "mai_chat (non-streaming MAI only)"
     },
     {
       "id": "chat-fallback",
       "path": "app/api/src/ai4ia_api/routers/chat.py",
-      "line": 2823,
+      "line": 2825,
       "anchor": "res = await fallback_evidence.observe(gateway.complete(",
-      "description": "Plain-continuation fallback (legacy only)",
-      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "tool_loop",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "tool_loop + mai_chat (non-streaming MAI only)"
+      "description": "Plain-continuation fallback (shared only with the tool_loop scope)",
+      "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
+      "sharedScope716": "tool_loop",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "tool_loop + mai_chat (non-streaming MAI only)"
     },
     {
       "id": "agent-loop",
       "path": "app/api/src/ai4ia_api/agents/runtime.py",
-      "line": 772,
+      "line": 785,
       "anchor": "result = await evidence.observe(gateway.complete(**complete_kwargs))",
       "description": "Agent/tool loop non-streaming call (also durable workflows)",
-      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "tool_loop",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "tool_loop + mai_chat (non-streaming MAI only)"
+      "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
+      "sharedScope716": "tool_loop",
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "tool_loop + mai_chat (non-streaming MAI only)"
     },
     {
       "id": "agent-stream",
       "path": "app/api/src/ai4ia_api/agents/streaming.py",
-      "line": 243,
+      "line": 246,
       "anchor": "async for chunk in gateway.stream(**stream_kwargs):",
       "description": "Agent/tool loop streaming call",
-      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "tool_loop"
+      "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
+      "sharedScope716": "tool_loop"
     },
     {
       "id": "workflow-runner",
@@ -3581,11 +3592,11 @@
     {
       "id": "summarization",
       "path": "app/api/src/ai4ia_api/agents/summarization.py",
-      "line": 181,
+      "line": 182,
       "anchor": "result = await gateway.complete(",
       "description": "Conversation summarization helper",
-      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "summarization"
+      "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
+      "sharedScope716": "summarization"
     },
     {
       "id": "summarize-command",
@@ -3600,8 +3611,8 @@
       "line": 115,
       "anchor": "result = await self._gateway.complete(",
       "description": "Automatic memory planner",
-      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "memory_planner"
+      "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
+      "sharedScope716": "memory_planner"
     },
     {
       "id": "document-processing",
@@ -3609,8 +3620,8 @@
       "line": 191,
       "anchor": "result = await self._gateway.complete(",
       "description": "Document processing completion",
-      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "document_processing"
+      "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
+      "sharedScope716": "document_processing"
     },
     {
       "id": "embedder",
@@ -3618,8 +3629,8 @@
       "line": 22,
       "anchor": "return await self._gateway.embed(",
       "description": "GatewayEmbedder (memory and library)",
-      "pendingChange": "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
-      "pendingScope": "embeddings"
+      "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
+      "sharedScope716": "embeddings"
     },
     {
       "id": "memory-embedder",
@@ -3648,8 +3659,8 @@
       "line": 206,
       "anchor": "result = await self._gateway.generate_image(",
       "description": "Image generation",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "images"
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "images"
     },
     {
       "id": "image-edit",
@@ -3657,17 +3668,17 @@
       "line": 238,
       "anchor": "result = await self._gateway.edit_image(",
       "description": "Image editing (multipart, forwarded unparsed)",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none",
-      "pendingScope719": "image_edits"
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none",
+      "sharedScope719": "image_edits"
     },
     {
       "id": "ocr",
       "path": "app/api/src/ai4ia_api/library/mistral_document.py",
-      "line": 60,
+      "line": 61,
       "anchor": "raw = await self._gateway.analyze_document(",
       "description": "Mistral document OCR",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "document_ocr"
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "document_ocr"
     },
     {
       "id": "tts",
@@ -3675,8 +3686,8 @@
       "line": 246,
       "anchor": "audio = await gateway.synthesize_speech(",
       "description": "REST text-to-speech",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "speech"
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "speech"
     },
     {
       "id": "stt",
@@ -3684,8 +3695,8 @@
       "line": 371,
       "anchor": "result = await gateway.transcribe(",
       "description": "REST transcription (multipart)",
-      "pendingChange719": "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none",
-      "pendingScope719": "transcription"
+      "scopeSource719": "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none",
+      "sharedScope719": "transcription"
     },
     {
       "id": "decision",
@@ -3693,13 +3704,13 @@
       "line": 83,
       "anchor": "request.app.state.gateway.decide(",
       "description": "Decision playground native systemone POST",
-      "pendingChange718": "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none",
-      "pendingScope718": "decision"
+      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
+      "sharedScope718": "decision"
     },
     {
       "id": "claude-adapter",
       "path": "app/api/src/ai4ia_api/gateway/client.py",
-      "line": 502,
+      "line": 504,
       "anchor": "if api == \"chat\" and is_anthropic_messages_deployment(deployment)",
       "description": "Anthropic Messages adapter selection (chat/agent callers)"
     },

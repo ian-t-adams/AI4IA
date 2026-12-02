@@ -29,7 +29,7 @@ CATALOG = ROOT / "app/api/src/ai4ia_api/data/model_catalog.json"
 OUTPUT = ROOT / "docs/shared-proxy-coverage.json"
 API = "app/api/src/ai4ia_api/"
 
-MAIN_COMMIT = "5bb9a313adf1011a30d714e81de8addef1d76e07"
+MAIN_COMMIT = "60a417034c6ef3011ab9325e8eaab9be35043ee3"
 C3_COMMIT = "d6f03ff265deed38af6fe48b8b1b13422737f3c4"
 C3_REVISION = "--c3-d6f03ff-82642864"
 
@@ -52,12 +52,17 @@ STATUS_MEANINGS = {
     "no-app-caller": "provisioned, but no application consumer exists to move",
     "out-of-scope-non-model": "non-model control/data plane",
 }
+# #716, #718 and #719 are squash-merged into main. The merged source on main is the
+# authority for every scope mapping below; the inspected PR heads are kept as provenance
+# for the earlier targeted reviews, which did not cover the final merged heads.
 PR716_HEAD = "ee43543e009cbf56be4ffc060856a023ea043646"
 # #716 head previously inspected; its delta to PR716_HEAD touches only the C3 cutover
-# script, its test and runbook, so no pendingScope mapping changed.
+# script, its test and runbook, so no scope mapping changed.
 PR716_PREVIOUS_HEAD = "07056807ab2b4d139fd82c13883b525f07f028d3"
-PR716 = "source: #716 (unmerged); offline: #716 tests; deployed/live: none"
-# Callsites #716 would make shared-eligible through shared_gateway_options_for, each only
+PR716_FINAL_HEAD = "570e86541ba8ea9a5fcae2642e30b83b7117fe63"
+PR716_MERGE = "f471e2a58eb6a8ce6be02cc7358c3b1637781ab5"
+PR716 = "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
+# Callsites #716 made shared-eligible through shared_gateway_options_for, each only
 # when its AI4IA_SHARED_GATEWAY_SCOPES entry is listed (empty by default).
 PR716_SCOPES = {
     "chat-fallback": "tool_loop",
@@ -69,15 +74,16 @@ PR716_SCOPES = {
     "embedder": "embeddings",
 }
 PR716_SITES = set(PR716_SCOPES)
-# #718 is stacked on #716's branch and, at PR718_HEAD, contains #716 at PR716_HEAD; its own delta adds
-# default-off provider-native shared routes on the 2.2.0 lane contract only.
+# #718 added default-off provider-native shared routes on the 2.2.0 lane contract only.
 PR718_HEAD = "43db3ecefa5900ba6e36113577023814c293b064"
 # Earlier inspected #718 head; its delta to PR718_HEAD changes error handling and OCR
 # accounting only, not a scope name or scope-to-callsite mapping.
 PR718_PREVIOUS_HEAD = "5e62dfddb25eda890d73305be7e8455e8aea8501"
-PR718 = "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
-# Callsites #718 would make shared-eligible, each only with its listed scope(s) and a
-# listed deployment whose manifest declares the provider operation (deployment-name key).
+PR718_FINAL_HEAD = "5bd419afff2b051d960f82ac5f0fa24af1fbd5af"
+PR718_MERGE = "520fdad9dd9792175b5ada1616fbc9d2835c4151"
+PR718 = "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
+# Callsites #718 made shared-eligible, each only with its listed scope(s) and a listed
+# deployment whose manifest declares the provider operation (deployment-name key).
 PR718_SCOPES = {
     "image-generate": "images",
     "ocr": "document_ocr",
@@ -89,12 +95,12 @@ PR718_SCOPES = {
     "agent-loop": "tool_loop + mai_chat (non-streaming MAI only)",
 }
 PR718_SITES = set(PR718_SCOPES)
-# Per (category, api): the provider-native operation #718 would carry over the shared
-# lane, its scope, and what it leaves on the legacy path. Status is unchanged: pending.
+# Per (category, api): the provider-native operation #718 carries over the shared lane
+# when selected, its scope, and what it leaves on the legacy path.
 PR718_OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("image", "chat"): (
         "POST /deployments/{deployment}/images/generations", "images",
-        "images/edits (multipart) stays legacy-only in #718 (#719 adds it)",
+        "images/edits (multipart) is #719's separate 'image_edits' scope",
     ),
     ("image", "mai"): ("POST /deployments/{deployment}/images/generations", "images", ""),
     ("image", "bfl"): ("POST /deployments/{deployment}/images/generations", "images", ""),
@@ -109,10 +115,11 @@ PR718_OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
         "non-streaming only; streaming MAI (including tool-loop streams) stays legacy",
     ),
 }
-# #719 is stacked on #718's branch and, at PR719_HEAD, contains #718 at PR718_HEAD; its own
-# delta adds default-off multipart shared routes on the same 2.2.0 lane contract.
+# #719 added default-off multipart shared routes on the same 2.2.0 lane contract.
 PR719_HEAD = "04f7254c76b319e1909ba0267624d0a71bc2fe26"
-PR719 = "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+PR719_FINAL_HEAD = "de0439e893065026fedb11ea5c06f994b2bb9f17"
+PR719_MERGE = "69a74b2a4da2b2bd8cc59952f4b7e38a840141a6"
+PR719 = "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
 PR719_SCOPES = {"image-edit": "image_edits", "stt": "transcription"}
 PR719_SITES = set(PR719_SCOPES)
 # Image edits apply only to Azure OpenAI image rows that declare imageEditing; the
@@ -153,15 +160,15 @@ SHARED = "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p"
 CALLSITES: dict[str, tuple[str, str, str]] = {
     "chat-final": (
         "routers/chat.py", "result = await model_evidence.observe(gateway.complete(",
-        "Ordinary chat final dispatch (shared-eligible for chat/responses)",
+        "Ordinary chat final dispatch (shared-eligible for chat/responses; MAI non-streaming with mai_chat)",
     ),
     "chat-shared-select": (
-        "routers/chat.py", '"shared_gateway_eligible": api in {"chat", "responses"},',
-        "Ordinary chat shared-gateway eligibility",
+        "routers/chat.py", '"shared_gateway_eligible": api in {"chat", "responses", "mai"},',
+        "Ordinary chat shared-gateway eligibility (post-tool-loop answer needs tool_loop)",
     ),
     "chat-fallback": (
         "routers/chat.py", "res = await fallback_evidence.observe(gateway.complete(",
-        "Plain-continuation fallback (legacy only)",
+        "Plain-continuation fallback (shared only with the tool_loop scope)",
     ),
     "agent-loop": (
         "agents/runtime.py", "result = await evidence.observe(gateway.complete(**complete_kwargs))",
@@ -259,16 +266,17 @@ CHAT_SITES = [
 ]
 
 TOOL_LOOP_NOTE = (
-    "on main, agent/tool loops, durable workflows, the plain-continuation fallback, "
-    "summarization, the memory planner and document processing always use the legacy "
-    "proxy; only the chat router final dispatch may select shared"
+    "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's "
+    "stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, "
+    "durable workflows, the post-tool-loop fallback, summarization, the memory planner and "
+    "document processing stay legacy unless their scope is listed"
 )
 PR716_NOTE = (
-    "#716 would let tool loops, the post-tool fallback, summarization, the memory planner "
-    "and document processing select shared for listed deployments via "
-    "shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES "
-    "entry is set (empty by default; startup refuses unknown scopes or scopes with the "
-    "selector off). " + PR716
+    "merged #716 lets tool loops (tool_loop), summarization, the memory planner "
+    "(memory_planner) and document processing (document_processing) select shared for "
+    "listed deployments via shared_gateway_options_for, each only when its API-only "
+    "AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown "
+    "scopes, or any scope with the selector off or pilot isolation on). " + PR716
 )
 OPTION_C_BLOCKER = (
     "c2 APIM mapping for this deployment (an existing native mapping may suffice; a new "
@@ -299,7 +307,7 @@ CHAT_COMPAT = _rule(
         ("source", PR716_NOTE),
     ],
     blocker=OPTION_C_BLOCKER + "; per-route widening review; tool loops/background helpers "
-            "stay legacy on main (see #716)",
+            "stay legacy unless their scope is listed",
 )
 RESPONSES_COMPAT = dict(
     CHAT_COMPAT,
@@ -323,11 +331,11 @@ def _gap(operation: str, protocol: str, sites: list[str], why: str, *, current: 
         status="app-gap",
         evidence=[
             ("source", why),
-            ("source", "the shared contract allows only /chat/completions and /responses "
-                       "(shared_gateway_contract.py _PATHS); the gateway client forwards this "
-                       "operation only through the legacy factory base URL"),
+            ("source", "the shared contract has no selectable path for this operation on this "
+                       "route (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); the gateway "
+                       "client forwards it only through the legacy factory base URL"),
         ],
-        blocker="needs an owner-manifest contract path addition and APIM operation from c2, "
+        blocker="needs an owner-manifest contract path/operation and APIM operation from c2, "
                 "then an AI4IA adapter change; the existing proxy already carries this HTTP "
                 "operation on the legacy path",
     )
@@ -337,8 +345,9 @@ def _qualify(operation: str, protocol: str, sites: list[str], why: str, extra: s
     evidence = [
         ("source", why),
         ("source", "the existing proxy already carries this HTTP operation on the legacy path; "
-                   "the shared contract allows only /chat/completions and /responses "
-                   "(shared_gateway_contract.py _PATHS)"),
+                   "main's shared contract admits it only when its scope is listed, its deployment "
+                   "is listed and the owner manifest declares the operation (shared_gateway_contract.py "
+                   "_PATHS / PROVIDER_PATHS); all default off"),
     ]
     if extra:
         evidence.append(("offline", extra))
@@ -350,8 +359,9 @@ def _qualify(operation: str, protocol: str, sites: list[str], why: str, extra: s
         candidate=SHARED,
         status="qualification-required",
         evidence=evidence,
-        blocker="qualification: c2 contract path + APIM operation mapping plus offline and live "
-                "evidence, then an AI4IA adapter change; no proxy-source claim",
+        blocker="qualification: owner-manifest operation (and deployment-name key where required), "
+                "c2 APIM operation mapping, plus offline and live evidence; the default-off app "
+                "source is on main; no proxy-source claim",
     )
 
 
@@ -376,7 +386,8 @@ RULES: dict[tuple[str, str], Rule] = {
     ),
     ("reasoning", "mai"): _gap(
         "MAI chat (provider path /mai/v1)", "HTTPS JSON + SSE", CHAT_SITES,
-        "api=mai is not chat/responses, so shared_gateway_eligible is false",
+        "non-streaming MAI chat may select shared with the 'mai_chat' scope (merged #718), but "
+        "streaming MAI, the ordinary chat UI path, stays on the legacy factory base URL",
     ),
     ("reasoning", "anthropic"): _rule(
         operation="Anthropic Messages",
@@ -394,47 +405,44 @@ RULES: dict[tuple[str, str], Rule] = {
     ),
     ("image", "chat"): _qualify(
         "images/generations + images/edits", "HTTPS JSON; multipart edits",
-        ["image-generate", "image-edit"], "image operations are legacy-only gateway methods",
+        ["image-generate", "image-edit"],
+        "image generation ('images', merged #718) and edits ('image_edits', merged #719) stay "
+        "legacy unless their scope is listed",
         MULTIPART_NOTE,
     ),
     ("image", "mai"): _qualify(
         "MAI images/generations", "HTTPS JSON", ["image-generate"],
-        "MAI image provider route is legacy-only",
+        "MAI image generation stays legacy unless the 'images' scope is listed (merged #718)",
     ),
     ("image", "bfl"): _qualify(
         "BFL image generation", "HTTPS JSON", ["image-generate"],
-        "BFL provider route is legacy-only",
+        "BFL image generation stays legacy unless the 'images' scope is listed (merged #718)",
     ),
     ("document-ocr", "mistral_ocr"): _qualify(
-        "Mistral OCR", "HTTPS JSON", ["ocr"], "analyze_document is a legacy-only gateway method",
+        "Mistral OCR", "HTTPS JSON", ["ocr"],
+        "analyze_document stays legacy unless the 'document_ocr' scope is listed (merged #718)",
     ),
-    ("embedding", "chat"): dict(
-        _gap(
-            "embeddings", "HTTPS JSON",
-            ["embedder", "memory-embedder", "library-embedder", "library-embed-call"],
-            "embed is a legacy-only gateway method on main (memory and library background ingestion)",
-        ),
-        evidence=[
-            ("source", "embed is a legacy-only gateway method on main (memory and library "
-                       "background ingestion)"),
-            ("source", "#716 routes embeddings shared only for listed deployments with the "
-                       "'embeddings' scope set and /embeddings on the owner manifest and model "
-                       "key; otherwise legacy. " + PR716),
-        ],
+    ("embedding", "chat"): _qualify(
+        "embeddings", "HTTPS JSON",
+        ["embedder", "memory-embedder", "library-embedder", "library-embed-call"],
+        "merged #716 routes embeddings shared only for listed deployments with the 'embeddings' "
+        "scope set and /embeddings on both the owner manifest and the model key; otherwise legacy "
+        "(memory and library background ingestion). " + PR716,
     ),
     ("transcription", "chat"): _qualify(
         "audio/transcriptions", "HTTPS multipart", ["stt"],
-        "transcribe is a legacy-only gateway method", MULTIPART_NOTE,
+        "transcribe stays legacy unless the 'transcription' scope is listed (merged #719)",
+        MULTIPART_NOTE,
     ),
     ("tts", "chat"): _qualify(
         "audio/speech", "HTTPS JSON -> binary audio", ["tts"],
-        "synthesize_speech is a legacy-only gateway method",
+        "synthesize_speech stays legacy unless the 'speech' scope is listed (merged #718)",
     ),
     ("decision", "decision"): _qualify(
         "Decision POST /deployments/{d}/systemone (no api-version)",
         "HTTPS JSON, one non-SSE POST <=64 KiB, single attempt", ["decision"],
-        "decide is a legacy-only gateway method; one backend attempt, no proxy requeue; needs a "
-        "c2 contract/APIM operation mapping for systemone",
+        "decide stays legacy unless the 'decision' scope is listed (merged #718); one backend "
+        "attempt, no proxy requeue; needs a c2 contract/APIM operation mapping for systemone",
         "coordinator-reported local frozen-worker transport check passed; not live qualification",
     ),
     ("realtime", "chat"): _rule(
@@ -596,14 +604,14 @@ def _site(site_id: str) -> dict[str, Any]:
         raise SystemExit(f"callsite anchor not found: {site_id} in {rel}")
     site = {"id": site_id, "path": API + rel, "line": hits[0], "anchor": anchor, "description": description}
     if site_id in PR716_SITES:
-        site["pendingChange"] = PR716
-        site["pendingScope"] = PR716_SCOPES[site_id]
+        site["scopeSource716"] = PR716
+        site["sharedScope716"] = PR716_SCOPES[site_id]
     if site_id in PR718_SITES:
-        site["pendingChange718"] = PR718
-        site["pendingScope718"] = PR718_SCOPES[site_id]
+        site["scopeSource718"] = PR718
+        site["sharedScope718"] = PR718_SCOPES[site_id]
     if site_id in PR719_SITES:
-        site["pendingChange719"] = PR719
-        site["pendingScope719"] = PR719_SCOPES[site_id]
+        site["scopeSource719"] = PR719
+        site["sharedScope719"] = PR719_SCOPES[site_id]
     return site
 
 
@@ -629,25 +637,25 @@ def build() -> dict[str, Any]:
             evidence.append({"label": "source", "note": GA_ONLY_NOTE})
         if model["category"] == "realtime":
             realtime_ids.append(model["id"])
-        pending718 = PR718_OPERATIONS.get(key)
-        if pending718 is not None:
-            operation718, scope718, limit718 = pending718
+        shared718 = PR718_OPERATIONS.get(key)
+        if shared718 is not None:
+            operation718, scope718, limit718 = shared718
             note = (
-                f"#718 would route {operation718} over the 2.2.0 shared lane only with the "
+                f"main (merged #718) routes {operation718} over the 2.2.0 shared lane only with the "
                 f"'{scope718}' scope, a listed deployment and a manifest deployment-name key; "
                 "default off, no fallback or retry once selected"
             )
             if limit718:
                 note += f"; {limit718}"
             evidence.append({"label": "source", "note": note + ". " + PR718})
-        pending719 = PR719_OPERATIONS.get(key)
-        if pending719 is not None and key == ("image", "chat") and not model.get("imageEditing"):
-            pending719 = None
-        if pending719 is not None:
-            operation719, scope719, limit719 = pending719
+        shared719 = PR719_OPERATIONS.get(key)
+        if shared719 is not None and key == ("image", "chat") and not model.get("imageEditing"):
+            shared719 = None
+        if shared719 is not None:
+            operation719, scope719, limit719 = shared719
             evidence.append({
                 "label": "source",
-                "note": f"#719 would route {operation719} over the 2.2.0 shared lane only with the "
+                "note": f"main (merged #719) routes {operation719} over the 2.2.0 shared lane only with the "
                         f"'{scope719}' scope, a listed deployment and a manifest operation for the same "
                         f"model key; default off, no fallback or retry once selected; {limit719}. {PR719}",
             })
@@ -691,14 +699,14 @@ def build() -> dict[str, Any]:
             "evidence": evidence,
             "blocker": blocker,
         })
-        if pending718 is not None:
-            models[-1]["pendingOperation718"] = pending718[0]
-            models[-1]["pendingScope718"] = pending718[1]
-            models[-1]["pendingChange718"] = PR718
-        if pending719 is not None:
-            models[-1]["pendingOperation719"] = pending719[0]
-            models[-1]["pendingScope719"] = pending719[1]
-            models[-1]["pendingChange719"] = PR719
+        if shared718 is not None:
+            models[-1]["sharedOperation718"] = shared718[0]
+            models[-1]["sharedScope718"] = shared718[1]
+            models[-1]["scopeSource718"] = PR718
+        if shared719 is not None:
+            models[-1]["sharedOperation719"] = shared719[0]
+            models[-1]["sharedScope719"] = shared719[1]
+            models[-1]["scopeSource719"] = PR719
     for entry in (*TRANSPORTS, *NON_MODEL_SERVICES):
         used_sites.update(entry["sites"])
     feature_requests = json.loads(json.dumps(FEATURE_REQUESTS))
@@ -711,7 +719,13 @@ def build() -> dict[str, Any]:
         "schemaVersion": 1,
         "generatedBy": "scripts/gen-shared-proxy-coverage.py",
         "sources": {
-            "main": {"commit": MAIN_COMMIT, "catalog": "app/api/src/ai4ia_api/data/model_catalog.json"},
+            "main": {
+                "commit": MAIN_COMMIT,
+                "catalog": "app/api/src/ai4ia_api/data/model_catalog.json",
+                "note": "statuses, counts and scope mappings describe merged source on main; every "
+                        "shared scope is default off (AI4IA_SHARED_GATEWAY_SCOPES empty, deployments "
+                        "selector off); no #716/#718/#719 surface has deployed or live evidence",
+            },
             "c3": {
                 "revision": C3_REVISION,
                 "commit": C3_COMMIT,
@@ -719,48 +733,62 @@ def build() -> dict[str, Any]:
                 "note": "source: C3's catalog at its commit has the same models and deployment names as main",
             },
             "pr716": {
+                "mergeCommit": PR716_MERGE,
+                "finalHead": PR716_FINAL_HEAD,
                 "sourceInspectedHead": PR716_HEAD,
                 "evidence": {
-                    "authorSourceInspection": "pendingScope mappings read from #716 source at this head",
-                    "independentReview": "targeted offline assessments, not full PR approval: the pre-dispatch "
-                                         f"fallback fix at {PR716_PREVIOUS_HEAD[:8]}, and the C3/C4 scope-preview "
-                                         "finding confirmed addressed at this head",
-                    "resolvedBlockers": ["C3/C4 scope preview: addressed at this head (targeted independent review)"],
+                    "authorSourceInspection": "scope mappings re-read from merged source on main",
+                    "independentReview": "targeted offline assessments at inspected heads, not full PR "
+                                         f"approval: the pre-dispatch fallback fix at {PR716_PREVIOUS_HEAD[:8]}, "
+                                         "and the C3/C4 scope-preview finding confirmed addressed at "
+                                         f"{PR716_HEAD[:8]}; the final head was not independently assessed here",
+                    "resolvedBlockers": [
+                        f"C3/C4 scope preview: addressed at {PR716_HEAD[:8]} (targeted independent review)",
+                    ],
                     "fullReview": "not completed",
                     "deployed": "none",
                     "liveQualification": "none",
                 },
                 "previousInspectedHead": PR716_PREVIOUS_HEAD,
-                "note": "not a completed review of #716; this inventory is not rebased onto it",
+                "note": "merged and default off; not deployed",
             },
             "pr718": {
+                "mergeCommit": PR718_MERGE,
+                "finalHead": PR718_FINAL_HEAD,
                 "sourceInspectedHead": PR718_HEAD,
-                "contains": f"#716 at {PR716_HEAD} (ancestor of this head)",
+                "contains": f"#716 at {PR716_HEAD} (ancestor of the inspected head)",
                 "evidence": {
-                    "authorSourceInspection": "pendingScope718/pendingOperation718 read from #718 source at this head",
-                    "independentReview": "targeted offline review found the previously reported blockers "
-                                         "addressed; not full PR approval",
+                    "authorSourceInspection": "sharedScope718/sharedOperation718 re-read from merged source on main",
+                    "independentReview": "targeted offline review at the inspected head found the previously "
+                                         "reported blockers addressed; not full PR approval",
                     "deployed": "none",
                     "live": "none",
                     "providerQualification": "none",
                 },
                 "previousInspectedHead": PR718_PREVIOUS_HEAD,
-                "note": "unmerged and not deployed; statuses and counts below describe main and C3, "
-                        "not #718; this inventory is not rebased onto it",
+                "note": "merged and default off; not deployed; provider qualification none",
             },
             "pr719": {
+                "mergeCommit": PR719_MERGE,
+                "finalHead": PR719_FINAL_HEAD,
                 "sourceInspectedHead": PR719_HEAD,
-                "contains": f"#718 at {PR718_HEAD} (ancestor of this head)",
+                "contains": f"#718 at {PR718_HEAD} (ancestor of the inspected head)",
                 "evidence": {
-                    "authorSourceInspection": "pendingScope719/pendingOperation719 read from #719 source at this head",
-                    "independentReview": "targeted offline review found the previously reported blockers "
-                                         "addressed; not full PR approval",
+                    "authorSourceInspection": "sharedScope719/sharedOperation719 re-read from merged source on main",
+                    "independentReview": "targeted offline review at the inspected head found the previously "
+                                         "reported blockers addressed; not full PR approval",
                     "deployed": "none",
                     "live": "none",
                     "providerQualification": "none",
                 },
-                "note": "unmerged and not deployed; stacked on #718's branch, not this inventory's; "
-                        "statuses and counts below describe main and C3, not #719",
+                "note": "merged and default off; not deployed; provider qualification none",
+            },
+            "pr710": {
+                "mergeCommit": MAIN_COMMIT,
+                "note": "source only: confirmed private placement pinned (thankfulbay host); repin-api "
+                        "is offered but refusal-only (owner-decision-pending); RPIN and the derived "
+                        "shared-host pins are unset, so no shared-host manifest is admitted; deployed "
+                        "and live: none. #715 remains open and unmerged.",
             },
             "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative",
         },

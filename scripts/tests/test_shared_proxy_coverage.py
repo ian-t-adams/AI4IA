@@ -113,20 +113,20 @@ class SharedProxyCoverageTests(unittest.TestCase):
                 self.assertEqual(model["currentRoute"], "relay-apim-websocket", model["id"])
 
     def test_pr716_surfaces_make_no_deployed_or_live_claim(self) -> None:
-        labeled = {site["id"] for site in COVERAGE["callsites"] if "pendingChange" in site}
+        labeled = {site["id"] for site in COVERAGE["callsites"] if "scopeSource716" in site}
         self.assertEqual(labeled, gen.PR716_SITES)
         for site in COVERAGE["callsites"]:
             if site["id"] in labeled:
                 self.assertEqual(
-                    site["pendingChange"],
-                    "source: #716 (unmerged); offline: #716 tests; deployed/live: none",
+                    site["scopeSource716"],
+                    "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
                 )
                 self.assertIn(
-                    site["pendingScope"],
+                    site["sharedScope716"],
                     {"tool_loop", "summarization", "memory_planner", "document_processing", "embeddings"},
                 )
             else:
-                self.assertNotIn("pendingScope", site)
+                self.assertNotIn("sharedScope716", site)
         pr716 = COVERAGE["sources"]["pr716"]
         self.assertNotIn("reviewedHead", pr716)
         self.assertEqual(pr716["sourceInspectedHead"], gen.PR716_HEAD)
@@ -137,22 +137,54 @@ class SharedProxyCoverageTests(unittest.TestCase):
         self.assertEqual(pr716["previousInspectedHead"], gen.PR716_PREVIOUS_HEAD)
         self.assertNotEqual(gen.PR716_HEAD, gen.PR716_PREVIOUS_HEAD)
 
-    def test_pr718_is_pending_source_without_status_or_deployed_claims(self) -> None:
-        label = "source: #718 (unmerged); offline: targeted #718 review; deployed/live: none"
+    def test_merged_sources_keep_inspection_provenance_separate(self) -> None:
+        sources = COVERAGE["sources"]
+        self.assertEqual(sources["main"]["commit"], gen.MAIN_COMMIT)
+        for key, merge, final, inspected in (
+            ("pr716", gen.PR716_MERGE, gen.PR716_FINAL_HEAD, gen.PR716_HEAD),
+            ("pr718", gen.PR718_MERGE, gen.PR718_FINAL_HEAD, gen.PR718_HEAD),
+            ("pr719", gen.PR719_MERGE, gen.PR719_FINAL_HEAD, gen.PR719_HEAD),
+        ):
+            source = sources[key]
+            self.assertEqual(source["mergeCommit"], merge, key)
+            self.assertEqual(source["finalHead"], final, key)
+            self.assertEqual(source["sourceInspectedHead"], inspected, key)
+            self.assertNotEqual(final, inspected, key)
+            self.assertIn(merge[:8], getattr(gen, key.upper()), key)
+            self.assertIn("not deployed", source["note"], key)
+        pr710 = sources["pr710"]
+        self.assertEqual(pr710["mergeCommit"], gen.MAIN_COMMIT)
+        self.assertIn("refusal-only", pr710["note"])
+        self.assertIn("deployed and live: none", pr710["note"])
+
+    def test_embeddings_are_qualification_required_after_merged_scope(self) -> None:
+        embeddings = [m for m in COVERAGE["models"] if m["category"].startswith("embedding")]
+        self.assertEqual(
+            {m["id"] for m in embeddings}, {"text-embedding-3-large", "embed-v-4-0"},
+        )
+        for model in embeddings:
+            self.assertEqual(model["status"], "qualification-required", model["id"])
+            self.assertFalse(
+                [e for e in model["evidence"] if e["label"] in {"deployed", "live"}],
+                model["id"],
+            )
+
+    def test_pr718_is_merged_source_without_status_or_deployed_claims(self) -> None:
+        label = "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
         sites = {site["id"]: site for site in COVERAGE["callsites"]}
         self.assertEqual(
-            {sid for sid, site in sites.items() if "pendingChange718" in site}, gen.PR718_SITES,
+            {sid for sid, site in sites.items() if "scopeSource718" in site}, gen.PR718_SITES,
         )
         for sid in gen.PR718_SITES:
-            self.assertEqual(sites[sid]["pendingChange718"], label)
-        self.assertEqual(sites["image-generate"]["pendingScope718"], "images")
-        self.assertNotIn("pendingScope718", sites["image-edit"])
-        self.assertNotIn("pendingScope718", sites["agent-stream"])
-        self.assertNotIn("pendingScope718", sites["stt"])
-        pending = [m for m in COVERAGE["models"] if "pendingChange718" in m]
+            self.assertEqual(sites[sid]["scopeSource718"], label)
+        self.assertEqual(sites["image-generate"]["sharedScope718"], "images")
+        self.assertNotIn("sharedScope718", sites["image-edit"])
+        self.assertNotIn("sharedScope718", sites["agent-stream"])
+        self.assertNotIn("sharedScope718", sites["stt"])
+        pending = [m for m in COVERAGE["models"] if "scopeSource718" in m]
         self.assertTrue(pending)
         for model in pending:
-            self.assertEqual(model["pendingChange718"], label)
+            self.assertEqual(model["scopeSource718"], label)
             self.assertNotEqual(model["currentRoute"], "dedicated-c3-proxy", model["id"])
             self.assertNotIn(model["status"], {"compatible-existing-proxy"}, model["id"])
             self.assertFalse(
@@ -166,30 +198,30 @@ class SharedProxyCoverageTests(unittest.TestCase):
         for field in ("deployed", "live", "providerQualification"):
             self.assertEqual(pr718["evidence"][field], "none")
 
-    def test_pr719_is_pending_multipart_source_without_status_or_deployed_claims(self) -> None:
-        label = "source: #719 (unmerged); offline: targeted #719 review; deployed/live: none"
+    def test_pr719_is_merged_multipart_source_without_status_or_deployed_claims(self) -> None:
+        label = "source: main (merged #719 as 69a74b2a); offline: #719 tests on main; deployed/live: none"
         sites = {site["id"]: site for site in COVERAGE["callsites"]}
         self.assertEqual(
-            {sid for sid, site in sites.items() if "pendingChange719" in site}, gen.PR719_SITES,
+            {sid for sid, site in sites.items() if "scopeSource719" in site}, gen.PR719_SITES,
         )
-        self.assertEqual(sites["image-edit"]["pendingScope719"], "image_edits")
-        self.assertEqual(sites["stt"]["pendingScope719"], "transcription")
-        self.assertNotIn("pendingScope719", sites["image-generate"])
+        self.assertEqual(sites["image-edit"]["sharedScope719"], "image_edits")
+        self.assertEqual(sites["stt"]["sharedScope719"], "transcription")
+        self.assertNotIn("sharedScope719", sites["image-generate"])
         models = {m["id"]: m for m in COVERAGE["models"]}
-        pending = {mid for mid, m in models.items() if "pendingChange719" in m}
+        pending = {mid for mid, m in models.items() if "scopeSource719" in m}
         expected = {
             mid for mid, m in models.items()
             if (m["category"], m["api"]) == ("transcription", "chat")
             or (m["category"], m["api"]) == ("image", "chat")
         }
         self.assertEqual(pending, expected)
-        self.assertNotIn("pendingChange719", models["MAI-Image-2.6"])
-        self.assertEqual(models["whisper"]["pendingScope719"], "transcription")
-        self.assertEqual(models["gpt-image-2"]["pendingScope719"], "image_edits")
-        self.assertEqual(models["gpt-image-2"]["pendingScope718"], "images")
+        self.assertNotIn("scopeSource719", models["MAI-Image-2.6"])
+        self.assertEqual(models["whisper"]["sharedScope719"], "transcription")
+        self.assertEqual(models["gpt-image-2"]["sharedScope719"], "image_edits")
+        self.assertEqual(models["gpt-image-2"]["sharedScope718"], "images")
         for mid in pending:
             model = models[mid]
-            self.assertEqual(model["pendingChange719"], label)
+            self.assertEqual(model["scopeSource719"], label)
             self.assertNotEqual(model["status"], "compatible-existing-proxy", mid)
             self.assertFalse(
                 [e for e in model["evidence"] if e["label"] in {"deployed", "live"}], mid,
