@@ -850,18 +850,49 @@ class RepinPreflightTests(unittest.TestCase):
                 self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
                                  ("refused", phase, 0))
 
-    def test_all_pins_set_reach_read_only_quiet_window_refusal(self):
+    ACCEPTED = {**release.REPIN_OWNER_DECISION, "status": "accepted-by-owner",
+                "acceptor": "owner@example.test", "acceptedAt": "2026-12-01T00:00:00Z",
+                "decision": release.REPIN_DECISION_ACCEPTED}
+
+    def runner(self, arm, receipt, attempts=1):
+        gate = release.DtsGate(arm, now=lambda: NOW, attempts=attempts, wait=1)
+        return release.Release(arm, self.values(), receipt, gate=gate, now=lambda: NOW)
+
+    def dts_reads(self, arm):
+        return [c for c in arm.calls if c[1].endswith("/providers/Microsoft.Insights/metrics")]
+
+    def test_shipped_decision_is_pending_with_no_acceptance_values(self):
+        record = release.REPIN_OWNER_DECISION
+        self.assertEqual(record["status"], "pending-owner-decision")
+        for field in ("acceptor", "acceptedAt", "decision"):
+            self.assertIsNone(record[field])
+        self.assertFalse(release.repin_decision_accepted(record))
+        self.assertTrue(release.repin_decision_accepted(self.ACCEPTED))
+        for field, value in (("status", "pending-owner-decision"), ("acceptor", " "),
+                             ("acceptedAt", None), ("decision", "yes")):
+            with self.subTest(field=field):
+                self.assertFalse(release.repin_decision_accepted({**self.ACCEPTED, field: value}))
+        self.assertEqual(record["rollback"]["primary"]["target"], release.C3_REVISION)
+        self.assertEqual(record["rollback"]["alternative"]["target"], release.R1_REVISION)
+
+    def test_all_pins_set_reach_read_only_owner_decision_refusal(self):
         self.pin()
         arm = C4FlowTests.serving(self)
         receipt = release.execute(self.values(), token_source=lambda *_: "t",
                                   arm_class=lambda _token: arm, now=lambda: NOW)
         self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
-                         ("refused", "quiet-window-unavailable", 0))
+                         ("refused", "owner-decision-pending", 0))
         self.assertTrue(arm.calls)
         self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
+        self.assertEqual(self.dts_reads(arm), [])
         self.assertNotIn("manifest_sha256", receipt)
+        decision = receipt["owner_decision"]
+        self.assertFalse(decision["accepted"])
+        self.assertEqual((decision["status"], decision["acceptor"], decision["acceptedAt"],
+                          decision["decision"]), ("pending-owner-decision", None, None, None))
+        self.assertIn("dts-zero-is-a-point-in-time-sample-not-a-fence", decision["consequences"])
 
-    def test_run_rechecks_pins_and_refuses_at_quiet_window(self):
+    def test_run_rechecks_pins_and_refuses_pending_decision(self):
         arm = C4FlowTests.serving(self)
         runner = release.Release(arm, self.values(), {"steps": []}, now=lambda: NOW)
         with self.assertRaises(release.Refused) as caught:
@@ -870,21 +901,44 @@ class RepinPreflightTests(unittest.TestCase):
         self.assertEqual(arm.calls, [])
         self.pin()
         receipt = {"steps": []}
-        runner = release.Release(arm, self.values(), receipt, now=lambda: NOW)
         with mock.patch.object(release, "_run_exec",
                                side_effect=AssertionError("exec")) as exec_, \
                 self.assertRaises(release.Refused) as caught:
-            runner.run("repin-api")
+            self.runner(arm, receipt).run("repin-api")
         exec_.assert_not_called()
-        self.assertEqual(caught.exception.phase, "quiet-window-unavailable")
+        self.assertEqual(caught.exception.phase, "owner-decision-pending")
         self.assertNotIsInstance(caught.exception, release.Uncertain)
-        self.assertEqual(caught.exception.detail,
-                         {"gate": "pre-create", "missing": ["controllable-worker-fence"]})
+        self.assertEqual(caught.exception.detail, {"gate": "pre-create"})
         self.assertEqual(arm.writes, 0)
+        self.assertEqual(self.dts_reads(arm), [])
         baseline = next(s for s in receipt["steps"] if s["step"] == "repin-baseline")
         self.assertTrue(all(baseline[k] for k in
                             ("mode", "c3_traffic", "c3_gateway_on", "r1_gateway_off")))
 
+    def test_accepted_decision_samples_dts_then_still_refuses_creation(self):
+        self.pin()
+        stale = metrics(ZERO, at=NOW - timedelta(minutes=6))
+        nonzero = metrics({**ZERO, release.DTS_METRICS[0]: 1.0})
+        for values, phase in (([nonzero], "dts-gate"), ([stale], "dts-gate"),
+                              ([{"value": []}], "dts-gate"),
+                              ([metrics(ZERO)], "repin-create-unimplemented")):
+            with self.subTest(phase=phase, values=len(values)), \
+                    mock.patch.object(release, "REPIN_OWNER_DECISION", self.ACCEPTED):
+                arm = C4FlowTests.serving(self)
+                arm.gate_values = values
+                receipt = {"steps": []}
+                with self.assertRaises(release.Refused) as caught:
+                    self.runner(arm, receipt).run("repin-api")
+                self.assertEqual(caught.exception.phase, phase)
+                self.assertEqual(arm.writes, 0)
+                self.assertEqual(len(self.dts_reads(arm)), 1)
+                self.assertTrue(receipt["owner_decision"]["accepted"])
+                sampled = [s for s in receipt["steps"] if s["step"] == "dts-gate"]
+                if phase == "dts-gate":
+                    self.assertEqual(sampled, [])
+                else:
+                    self.assertEqual((sampled[0]["sample"], sampled[0]["fence"]),
+                                     ("point-in-time", False))
     def test_baseline_refusals(self):
         self.pin()
 
@@ -918,13 +972,16 @@ class RepinPreflightTests(unittest.TestCase):
             for forbidden in ("self.arm.write", "_run_exec", "getAuthToken", "load_manifest",
                               "load_sidecar", "environ", "open("):
                 self.assertNotIn(forbidden, text)
-        self.assertTrue(body.rstrip().endswith(
-            '"missing": list(REPIN_QUIET_WINDOW_MISSING)})'))
+        self.assertTrue(body.rstrip().endswith('raise Refused("repin-create-unimplemented", detail={"gate": "pre-create"})'))
 
-    def test_workflow_does_not_offer_repin(self):
+    def test_workflow_offers_repin_without_secret_inputs(self):
         workflow = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text(
             encoding="utf-8")
-        self.assertNotIn("repin", workflow)
+        options = next(line for line in workflow.splitlines() if "options:" in line)
+        self.assertIn("repin-api", options)
+        for line in workflow.splitlines():
+            if "secrets." in line:
+                self.assertNotIn("repin", line)
 
 
 class DtsGateTests(unittest.TestCase):

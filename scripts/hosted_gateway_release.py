@@ -23,9 +23,12 @@ One dispatch applies one stage to production through scoped ARM requests:
                     gate. No exec, no secrets, no candidate, no write. Not a workflow choice.
   repin-api         shared-host repin admission ONLY: refuses before any credential while the
                     readiness, placement or R-pin source pins are unset, then ARM reads of the
-                    C3/R1 baseline and always refuses quiet-window-unavailable (no controllable
-                    worker fence). No exec, no secrets, no candidate, no write. Not a workflow
-                    choice; canary creation, origin probe and promotion need a reviewed change.
+                    C3/R1 baseline, records the owner-decision packet and refuses
+                    owner-decision-pending while REPIN_OWNER_DECISION has no explicit owner
+                    acceptance. With one, it takes a point-in-time DTS zero sample (not a
+                    fence) and refuses repin-create-unimplemented. No exec, no secrets, no
+                    candidate, no write; canary creation, origin probe and promotion need a
+                    reviewed change.
 
 Never sends configuration.secrets, never deletes, never replays an uncertain
 write, and never moves traffic back to a pre-release API revision automatically.
@@ -134,8 +137,39 @@ C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal"
                             "documents_changed_last_15m")
 # The repin's worker-bearing revision starts DTS workers, the scheduler and document
 # recovery at creation, not at promotion. Nothing in source pauses C3's workers while C3
-# remains the untouched rollback target, so repin-api has no admissible pre-create gate.
-REPIN_QUIET_WINDOW_MISSING = ("controllable-worker-fence",)
+# remains the untouched rollback target, so that risk needs an explicit owner decision.
+# This reviewed record ships PENDING with empty decision fields; repin-api refuses
+# `owner-decision-pending` until a separately reviewed source change records acceptance.
+# Never pre-fill, default or infer an acceptance.
+REPIN_DECISION_ACCEPTED = "accept-durable-worker-risk"
+REPIN_OWNER_DECISION: dict[str, Any] = {
+    "status": "pending-owner-decision",
+    "acceptor": None,
+    "acceptedAt": None,
+    "decision": None,
+    "consequences": (
+        "workers-start-at-revision-creation-not-promotion",
+        "mixed-worker-window-with-c3-until-deactivation",
+        "schedule-slots-missed-after-300s-not-backfilled",
+        "document-recovery-may-duplicate-or-lose-in-flight-analysis",
+        "dts-zero-is-a-point-in-time-sample-not-a-fence",
+    ),
+    "rollback": {
+        "primary": {"stage": "traffic-shift", "target": C3_REVISION,
+                    "path": "dedicated-proxy-gateway-on"},
+        "alternative": {"stage": "rollback-api", "target": R1_REVISION,
+                        "path": "pre-c3-gateway-off"},
+        "dedicated_proxy": "untouched-never-deleted",
+    },
+}
+
+
+def repin_decision_accepted(record: Any) -> bool:
+    """True only for a complete, explicit owner acceptance; anything else is pending."""
+    return (isinstance(record, dict) and record.get("status") == "accepted-by-owner"
+            and record.get("decision") == REPIN_DECISION_ACCEPTED
+            and isinstance(record.get("acceptor"), str) and bool(record["acceptor"].strip())
+            and isinstance(record.get("acceptedAt"), str) and bool(record["acceptedAt"].strip()))
 CU_MAX_POLL_DEFAULT = 300
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
 WEB_PROBE_MARK = "AI4IA_WEB" + "_PROBE_RESULT="
@@ -2269,11 +2303,13 @@ class Release:
                       detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
 
     def repin_preflight(self) -> None:
-        """Read-only repin baseline; always refuses before any revision is created.
+        """Read-only repin baseline, owner-decision gate and DTS sample; never creates.
 
         The worker-bearing repin revision would start workers at creation while C3 keeps
-        running its own, and no controllable fence exists. Canary creation, the caller-origin
-        exec probe and promotion are intentionally absent until a reviewed change adds them.
+        running its own. The stage refuses `owner-decision-pending` until the reviewed
+        REPIN_OWNER_DECISION records an explicit acceptance. Even then the DTS zero reading
+        is one point-in-time sample, not a fence, and canary creation, the caller-origin exec
+        probe and promotion stay absent until a reviewed change adds them.
         """
         app_id = APPS["api"]
         app = self.arm.get(app_id, phase="read")
@@ -2289,10 +2325,21 @@ class Release:
         self.step("repin-baseline", c3=C3_REVISION, r1=R1_REVISION, **facts)
         if not all(facts.values()):
             raise Refused("repin-baseline")
-        self.step("repin-quiet-window", gate="pre-create", available=False,
-                  missing=list(REPIN_QUIET_WINDOW_MISSING))
-        raise Refused("quiet-window-unavailable",
-                      detail={"gate": "pre-create", "missing": list(REPIN_QUIET_WINDOW_MISSING)})
+        record = REPIN_OWNER_DECISION
+        accepted = repin_decision_accepted(record)
+        self.receipt["owner_decision"] = {
+            "status": record.get("status"), "acceptor": record.get("acceptor"),
+            "acceptedAt": record.get("acceptedAt"), "decision": record.get("decision"),
+            "consequences": list(record.get("consequences") or ()),
+            "rollback": record.get("rollback"), "accepted": accepted,
+        }
+        self.step("repin-owner-decision", accepted=accepted, status=record.get("status"))
+        if not accepted:
+            raise Refused("owner-decision-pending", detail={"gate": "pre-create"})
+        self.gate.require()
+        self.step("dts-gate", observed=self.gate.observed.isoformat(), sample="point-in-time",
+                  fence=False)
+        raise Refused("repin-create-unimplemented", detail={"gate": "pre-create"})
 
     def run(self, stage: str) -> None:
         if stage in ("c1-web", "c1-api"):

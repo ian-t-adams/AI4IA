@@ -3199,19 +3199,29 @@ window needs one of these, and none is available:
   after it.
 
 The hosted `repin-api` stage (`scripts/hosted_gateway_release.py`) implements
-only the refusing part of this design today. It is not a workflow choice and
-creates no revision:
+only the refusing part of this design today. It is offered by
+`hosted-gateway-release.yml` with the C3 rollback revision, receives no secret
+input, and creates no revision:
 
 1. Before any credential, it refuses `readiness-not-pinned`,
    `placement-not-pinned` or `rpin-not-pinned` while the c2 readiness artifact
    pin, the placement pin, the R-pin or the derived shared manifest/sidecar pins
    are unset. It reads only source constants: no secret, manifest, sidecar or
    readiness bytes. The Stage R builder repeats these checks.
-2. With every pin set, it makes ARM GETs of the app, C3 and R1, refuses
-   `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off, and
-   then always **refuses with `quiet-window-unavailable`**
-   (`missing: controllable-worker-fence`). There is no bypass, flag or manual
-   override. It makes no exec, no token request against the app and no write.
+2. With every pin set, it makes ARM GETs of the app, C3 and R1 and refuses
+   `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off.
+3. It copies the source constant `REPIN_OWNER_DECISION` into the receipt's
+   `owner_decision` and refuses **`owner-decision-pending`** (gate `pre-create`)
+   unless that record has status `accepted-by-owner`, decision
+   `accept-durable-worker-risk`, and non-empty `acceptor` and `acceptedAt`.
+   The shipped record is `pending-owner-decision` with all three fields empty.
+   Only a reviewed source change by the owner can fill them; there is no input,
+   variable, flag or default that implies acceptance.
+4. Only after a recorded acceptance does it sample the DTS hub `ai4ia` through
+   the existing worker gate (active=0, pending=0, complete, at most 5 minutes
+   old). The receipt marks that sample `point-in-time` with `fence: false`.
+5. It then refuses `repin-create-unimplemented`. It makes no exec, no token
+   request against the app and no write.
 
 Creating the worker-free canary, the caller-origin exec probe, the four-route
 probe and stepped promotion are not implemented in the hosted lane. Only the
@@ -3240,7 +3250,55 @@ without a fence, these are the concrete consequences:
   pending approvals or schedule slots are drained.
 
 No acceptance of these risks is recorded. They remain **pending owner
-decision**.
+decision**, and `repin-api` refuses `owner-decision-pending` until a reviewed
+source change records it. The DTS sample narrows the starting point only: it is
+not a fence, and it does not close the mixed-worker window above.
+
+**Readiness input still required from c2.** All repin pins stay unset until a
+protected-lane derivation for the confirmed thankfulbay placement exists and
+has been reviewed. The earlier external-host derivation (manifest `8dac7be4…`,
+sidecar `f9b9b541…`, scope hash `8a491933…`, stream-probe base `a5c82e48…`) is
+refused and is never an acceptance value. c2 must supply:
+
+- the derived manifest and sidecar SHA-256 and byte length, produced inside the
+  protected lane from the pinned C3 originals by
+  `scripts/regenerate-c3-shared-proxy.py` (bytes are never committed), with the
+  sidecar `activationReady=true` at apply time;
+- a readiness artifact (`ai4ia-c2-shared-host-readiness/v1`) whose `bindings`
+  equal those pins, including `qualifiedScopeSha256`. That hash covers the
+  canonical `{models, operations, scopes}` set derived from the exact manifest
+  bytes, so a scope enters only when the manifest declares its operations;
+- passing `sharedIdentityAdmission` and `crossAppIsolation` test runs, which
+  c2 can capture only at AI4IA activation because candidate ingress stays
+  deny-all until then.
+
+The reviewed values become `RPIN`, the readiness pin and the derived pins.
+`callerOriginResolution` (private, exactly the pinned address) is not part of
+the artifact: the stage's own exec probe must prove it.
+
+**Deferred scopes.** Only `tool_loop`, `summarization`, `memory_planner` and
+`document_processing` are qualifiable today; `embeddings` qualifies only if the
+derived manifest declares `/embeddings`. `images`, `document_ocr`, `decision`,
+`mai_chat`, `speech`, `image_edits` and `transcription` are deferred: the
+readiness parser refuses them (`scope-unsupported`) until c2 confirms a mapping
+for their provider-native operations and offline plus live evidence qualifies
+them.
+
+**API image for the repin.** Use the existing private-image producer from the
+exact `main` SHA that contains the merged code:
+
+1. Record the current values of `AI4IA_DEPLOYMENT_ENABLED`,
+   `AI4IA_API_IMAGE_PRODUCER_ENABLED` and
+   `AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED`.
+2. Set `AI4IA_API_IMAGE_PRODUCER_ENABLED=true`. Leave the other two unchanged.
+3. Dispatch `deploy.yml` from `main` with `operation=private-image`,
+   `image_source_sha` equal to that run's `GITHUB_SHA` and `provision=false`.
+4. Accept only a producer receipt whose signed SLSA/SPDX verification
+   (`scripts/verify-image-provenance.py`) passed for the exact registry digest.
+5. Restore `AI4IA_API_IMAGE_PRODUCER_ENABLED` to its recorded value.
+
+See [Private-phase API image producer](#private-phase-api-image-producer). The
+digest is pinned by a reviewed change; it does not authorize the repin.
 
 **Executable rollback.** Rollback never reuses or modifies C3. In current
 source, `repin-api` creates no revision and traffic never leaves C3, so there is
