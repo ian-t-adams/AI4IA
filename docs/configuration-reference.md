@@ -424,10 +424,11 @@ Outside the pilot, ON also requires `AI4IA_SHARED_GATEWAY_DEPLOYMENTS`
 case-sensitive catalog deployment names. Each must resolve to a manifest
 model (lowercased `deployment-name` key with the case-preserved target, or one
 unique alias), and at API startup to exactly one eligible catalog chat,
-Responses or embedding option with that SKU and operation; otherwise preprovision or startup
-refuses. Unlisted deployments, stateful Responses (`store` not `false`, or
-`previous_response_id`, `background`, `conversation`), Claude,
-images, audio and realtime stay on the existing proxy by configuration; a
+Responses, embedding or provider-native route option with that SKU and operation;
+otherwise preprovision or startup refuses. Unlisted deployments, stateful
+Responses (`store` not `false`, or `previous_response_id`, `background`,
+`conversation`), Claude, multipart/binary audio, image edits, video and realtime
+stay on the existing proxy by configuration; a
 gateway failure never falls back to it. Setting the list while the selector is
 OFF fails validation. Empty (the default) emits no variable.
 
@@ -435,7 +436,8 @@ Expansion is explicit, never inferred from static catalog text: the operator
 supplies the versioned resolved manifest and the exact opt-in deployment list.
 Preprovision/startup first reject unresolved opt-ins; startup then requires each
 listed deployment to resolve to exactly one eligible catalog option and its
-manifest binding by exact deployment, SKU, and chat/Responses/embedding operation.
+manifest binding by exact deployment, SKU, and chat/Responses/embedding or
+provider operation.
 Dispatch repeats the model/operation/SKU check and additionally enforces that
 operation's stream permission. The initial four-key canary remains a separate
 small allowlist; matching 71 static text keys to a catalog is not a manifest,
@@ -457,6 +459,11 @@ comma-separated list, empty by default) names its scope:
 | `memory_planner` | automatic memory planning |
 | `document_processing` | document processing |
 | `embeddings` | `embed()` (also requires the manifest operation below) |
+| `images` | image generation for OpenAI, MAI and BFL image rows |
+| `document_ocr` | Mistral document OCR |
+| `decision` | the Decision playground |
+| `mai_chat` | nonstreaming MAI chat completions, only for a caller whose own scope (or the plain chat turn) is also selected |
+| `speech` | text-to-speech (`tts` rows), binary audio response |
 
 Startup refuses an unknown scope, any scope while the selector is off or pilot
 isolation is on, and a listed embedding deployment without `embeddings`. The
@@ -478,8 +485,47 @@ Old manifests stay valid and keep embeddings on the legacy route, as does an
 omitted `embeddings` scope; adding a
 top-level operation alone never admits a model. Shared embeddings refuse
 no-replay dispatches before token acquisition, disable redirects and have no
-application retry or fallback. Images, audio, OCR, Decision, Claude, video,
-multipart, realtime and avatars are not added to shared routing.
+application retry or fallback.
+
+Provider-native JSON routes exist only on a 2.2.0 dedicated-lane manifest. Its
+operation allowlist may declare these nonstreaming paths, and only a
+`deployment-name` model key may bind them:
+
+| Scope | Shared path |
+| --- | --- |
+| `images` | `/deployments/{deployment}/images/generations` |
+| `document_ocr` | `/deployments/{deployment}/document/ocr` |
+| `decision` | `/deployments/{deployment}/systemone` |
+| `mai_chat` | `/deployments/{deployment}/chat/completions` |
+| `speech` | `/deployments/{deployment}/audio/speech` |
+
+The adapter sends to `{baseUrl}` plus that path with the native deployment
+name. It keeps the legacy request body and query string, including the BFL and
+Mistral `api-version`. Shared MAI chat sets the body `model` to the native
+deployment because the provider requires it; MAI streaming stays legacy.
+A streaming MAI tool turn's non-stream fallback (after an error, empty or
+unknown-outcome stream, or a pre-dispatch failure) also stays legacy.
+`mai_chat` never opts a surface in by itself: summarization, memory planning,
+document processing and tool loops also need their own scope, and a shared MAI
+dispatch that times out, fails or returns no answer is terminal, never replayed
+without tools or on the legacy route. Shared image generation and OCR keep the
+configured image timeout rather than the shared HTTP client's default.
+Decision keeps `Accept-Encoding: identity`. Shared speech keeps the legacy
+JSON body (including `model`), the audio `api-version` and the audio timeout,
+and returns the response bytes unchanged; the voice router's existing empty,
+size and audio-signature checks still run. Offline tests use a synthetic
+non-UTF-8 payload through a mock transport; they do not prove that the deployed
+proxy, APIM or provider preserves binary audio. Older manifests, the pilot,
+`stream: allowed`, alias keys, a missing scope or an unlisted deployment refuse
+at load or startup, or leave the route legacy. A route is never selected
+implicitly from a deployment listed for chat. Shared provider routes refuse
+no-replay dispatches before token acquisition, never follow redirects, return a
+sanitized error and have no retry or legacy fallback. The shared lane does not
+recreate the legacy cross-region `glbl` failover. Every provider route stays
+hard-disabled at the gateway until its account binding and proofs are complete.
+
+Image edits and transcription (multipart), Claude Messages, video, realtime, Voice Live and avatars (WebSocket) are not added to
+shared routing.
 
 This source change supplies no deployment, resolved manifest, secret or gateway
 mapping. Activation requires separately reviewed c2 APIM mappings, a resolved

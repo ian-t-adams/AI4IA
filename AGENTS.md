@@ -61,8 +61,13 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
    final dispatch (no tool loop ran). Every other caller stays legacy unless the
    API-only, startup-validated `AI4IA_SHARED_GATEWAY_SCOPES` names its scope:
    `tool_loop` (agent/workflow loops, streaming loops and the post-tool-loop
-   plain answer), `summarization`, `memory_planner`, `document_processing` or
-   `embeddings`. Unknown scopes, or any scope with the selector off or pilot
+   plain answer), `summarization`, `memory_planner`, `document_processing`,
+   `embeddings`, `images`, `document_ocr`, `decision`, `mai_chat` or `speech`. The
+   last five are nonstreaming provider-native paths (JSON requests; speech
+   returns the unchanged binary audio), accepted only on a 2.2.0
+   lane manifest with a `deployment-name` key. They keep the legacy body and
+   query (MAI chat adds the native `model`) and get no legacy glbl failover.
+   Unknown scopes, or any scope with the selector off or pilot
    isolation on, refuse startup; each callsite names its scope in
    `shared_gateway_options_for`, and opted-in callers share exact catalog SKU
    binding. JSON embeddings additionally require an explicit nonstreaming
@@ -71,7 +76,8 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
    Responses require `store=false` and no stateful fields. The factory base URL remains
    unchanged; no automatic fallback or app retry is permitted, and the gateway
    owns retries. Stateful/background Responses, realtime/Voice Live, Agent Service,
-   CU/Search, media, specialist and other endpoints stay on their current paths.
+   CU/Search, multipart/binary media, Claude, video and other endpoints stay
+   on their current paths.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent

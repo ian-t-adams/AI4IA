@@ -33,9 +33,10 @@ class MistralDocumentError(RuntimeError):
         *,
         deployment: DeploymentOption,
         pages: int | None,
+        provider_completed: bool = True,
     ) -> None:
         super().__init__(detail)
-        self.provider_completed = True
+        self.provider_completed = provider_completed
         self.deployment = deployment
         self.pages = pages
 
@@ -68,6 +69,10 @@ class MistralDocumentClient:
                 f"Mistral document request failed (status={exc.status_code}).",
                 deployment=deployment,
                 pages=None,
+                # Legacy errors here always carry a provider HTTP response. A
+                # shared pre-dispatch or unknown-outcome failure is not proof the
+                # provider ran, so it must not be recorded as completed.
+                provider_completed=not exc.shared_gateway or exc.provider_responded,
             ) from None
         pages = raw.get("pages")
         if not isinstance(pages, list):

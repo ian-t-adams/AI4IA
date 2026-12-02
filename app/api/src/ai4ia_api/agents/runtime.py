@@ -725,7 +725,7 @@ async def run_agent_turn(
         shared_options: dict[str, Any] = {}
         try:
             shared_options = shared_gateway_options_for(
-                gateway, deployment, api, scope="tool_loop",
+                gateway, deployment, api, scope="tool_loop", streaming=stream_tokens,
             )
             if ctx.prepare_model_context is not None:
                 await ctx.prepare_model_context(convo)
