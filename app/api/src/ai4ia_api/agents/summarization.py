@@ -27,6 +27,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from ..sessions.models import Message, MessageRole
+from ..gateway.client import shared_gateway_options_for
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..gateway.client import ModelGatewayClient
@@ -184,6 +185,7 @@ class SummarizationService:
             params=self._params(),
             correlation_id=correlation_id,
             api=api,
+            **shared_gateway_options_for(gateway, deployment, api, scope="summarization"),
         )
         if result.get("_responses_status") == "incomplete":
             raise RuntimeError("summarization returned an incomplete response")

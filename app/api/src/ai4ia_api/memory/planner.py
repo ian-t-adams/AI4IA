@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..gateway.client import ModelGatewayClient
+from ..gateway.client import ModelGatewayClient, shared_gateway_options_for
 from .models import MemoryRecord
 
 _MAX_INPUT_CHARS = 4_000
@@ -131,6 +131,9 @@ class MemoryPlanner:
                 },
             },
             api=self._api,
+            **shared_gateway_options_for(
+                self._gateway, self._deployment, self._api, scope="memory_planner",
+            ),
         )
         if result.get("_responses_status") == "incomplete":
             raise MemoryPlanError("memory planner returned an incomplete response")

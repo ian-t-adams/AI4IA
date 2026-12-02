@@ -253,11 +253,22 @@ def test_v21_duplicate_nested_family_keys_refuse(family):
         load_shared_gateway_manifest(raw, api_identity_client_id=value["auth"]["callerClientId"])
 
 
-def test_v21_does_not_expand_existing_openai_operations():
+@pytest.mark.parametrize("path", ["/images/generations", "/audio/speech", "/messages", "/jobs"])
+def test_v21_does_not_expand_other_model_operations(path):
     value = example()
-    value["operations"].append({"method": "POST", "path": "/embeddings", "stream": "forbidden"})
+    value["operations"].append({"method": "POST", "path": path, "stream": "forbidden"})
     with pytest.raises(SharedGatewayManifestError, match="operation"):
         load(value)
+
+
+def test_v21_accepts_explicit_nonstreaming_embeddings_metadata():
+    value = example()
+    value["operations"].append({"method": "POST", "path": "/embeddings", "stream": "forbidden"})
+    key = next(iter(value["models"]))
+    value["models"][key]["operations"].append("/embeddings")
+    parsed = load(value)
+    assert parsed.operations["/embeddings"] is False
+    assert "/embeddings" in parsed.model_operations[key]
 
 
 @pytest.mark.parametrize(
