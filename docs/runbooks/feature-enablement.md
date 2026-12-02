@@ -766,7 +766,7 @@ opt-in list against the model catalog, and the caller managed-identity client
 ID against the API's existing `AZURE_CLIENT_ID`. The opt-in list alone moves only
 the ordinary chat router's stateless final dispatch; tool loops, summarization,
 memory planning, document processing, embeddings and the provider-native
-image, OCR, Decision, MAI chat and speech routes additionally need their named scope in the API-only `AI4IA_SHARED_GATEWAY_SCOPES`, which is not wired
+image, OCR, Decision, MAI chat, speech, image-edit and transcription routes additionally need their named scope in the API-only `AI4IA_SHARED_GATEWAY_SCOPES`, which is not wired
 through Bicep or `deploy.yml` and needs its own reviewed release and canary (see
 the configuration reference). The C3/C4 cutover builder refuses that env unless it is absent or the
 exact literal empty value, including secret-backed and case-variant names.

@@ -89,6 +89,7 @@ def _csv_items(
 SHARED_GATEWAY_SCOPES = frozenset({
     "tool_loop", "summarization", "memory_planner", "document_processing", "embeddings",
     "images", "document_ocr", "decision", "mai_chat", "speech",
+    "image_edits", "transcription",
 })
 
 
@@ -110,12 +111,28 @@ def shared_gateway_route(entry: ModelEntry | None) -> tuple[str, str | None] | N
         return "/deployments/{deployment}/systemone", "decision"
     if entry.category == "tts" and entry.api == "chat":
         return "/deployments/{deployment}/audio/speech", "speech"
+    if entry.category == "transcription" and entry.api == "chat":
+        return "/deployments/{deployment}/audio/transcriptions", "transcription"
     if not entry.conversational:
         return None
     if entry.api == "mai":
         return "/deployments/{deployment}/chat/completions", "mai_chat"
     path = {"chat": "/chat/completions", "responses": "/responses"}.get(entry.api)
     return (path, None) if path is not None else None
+
+
+def shared_gateway_edit_route(entry: ModelEntry | None) -> tuple[str, str] | None:
+    """The secondary multipart image-edit route of an editing-capable image row.
+
+    It never replaces the row's generation route: an image deployment is listed
+    once and the ``image_edits`` scope separately admits its edits operation.
+    """
+    if (
+        entry is not None and entry.category == "image" and entry.api == "chat"
+        and entry.imageEditing
+    ):
+        return "/deployments/{deployment}/images/edits", "image_edits"
+    return None
 
 
 class SessionStoreKind(str, Enum):
@@ -1205,6 +1222,18 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     f"Shared gateway deployment {deployment!r} requires "
                     f"AI4IA_SHARED_GATEWAY_SCOPES to include {scope!r}."
+                )
+            edit_route = shared_gateway_edit_route(entry)
+            if (
+                edit_route is not None
+                and edit_route[1] in self.shared_gateway_scope_set
+                and manifest.resolve_shared_model_key(
+                    deployment, options[0].sku, edit_route[0],
+                ) != model_key
+            ):
+                raise RuntimeError(
+                    f"Shared gateway deployment {deployment!r} requires the manifest "
+                    "to declare its image-edit operation for the same model key."
                 )
 
     def _validate_model_gateway_posture(self) -> None:
