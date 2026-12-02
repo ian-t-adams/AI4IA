@@ -3102,6 +3102,62 @@ According to c2's readback, readiness currently fails `callerDnsLink`: the only
 observed caller DNS link is for the dedicated proxy's environment zone, not the
 shared host's zone.
 
+#### Repin durable-worker gate
+
+A 0%-traffic API revision is not passive. In `app/api/src/ai4ia_api/main.py`,
+startup does the following unless `AI4IA_PRIVATE_RECOVERY_CANDIDATE` is true:
+
+- starts the DTS worker, which carries durable runs, approvals and the
+  scheduler;
+- runs the stale-`analyzing` document recovery sweep;
+- runs directory capture.
+
+A started worker can claim existing runs. For example,
+`workflows/automation_service.py` `advance` runs a step through the revision's
+own gateway factory. A due schedule slot is admitted within
+`MISSED_GRACE_SECONDS` (300) and recorded as missed after that.
+
+The repin therefore uses two revisions, the fewest that never starts an
+unproven worker:
+
+1. **Canary revision.** Created at 0% from the R1-OFF baseline with the R-pin
+   manifest, the Stage A deployments, the qualified scopes and
+   `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`. That row already exists in the C3
+   template, so this is a value change, not a new configuration surface. The
+   candidate:
+   - starts no DTS worker, scheduler, document recovery or directory capture;
+   - answers only `GET /health/live`, `GET /health/ready` and
+     `GET /api/decisions/options`, and refuses every other HTTP route and all
+     WebSockets.
+
+   The four-route probe and the per-scope canary run through exec in that
+   replica, not through HTTP, so the candidate refusal doesn't block them. The
+   candidate cannot take traffic.
+2. **Promotable revision.** The same template with only the candidate value
+   changed from `true` to `false`, created at 0% after the canary receipt
+   passes. Its startup is an ordinary API startup, the same thing every release
+   does. The traffic shift then proceeds in steps.
+
+Before creating each revision, before each traffic step and before rollback, the
+stage's own read-only preflight requires a fresh, complete DTS active/pending
+count of zero at `t0`. During the canary, any DTS active/pending count above zero
+is a stop condition. Never flip worker, recovery or scheduling feature flags as a
+shortcut.
+
+Residual risk, recorded rather than resolved:
+
+- From the moment the promotable revision starts until C3 has no traffic, two
+  image versions can run workers at the same time.
+- A zero DTS count does not prove that sleeping timers, pending approvals or
+  schedule slots are drained.
+- A schedule slot whose due time falls during an outage of more than 300 seconds
+  is recorded as missed, not backfilled.
+- Indirect tool, MCP or plugin egress is unknown.
+
+Stop and reconcile on an unknown write outcome; never replay. Rollback shifts
+traffic back to `--c3-d6f03ff-82642864`, which stays untouched, as does the
+dedicated proxy.
+
 #### `c3s-api` refusal-only preflight (not a migration)
 
 `scripts/hosted_gateway_release.py` adds a `c3s-api` stage that **cannot start
