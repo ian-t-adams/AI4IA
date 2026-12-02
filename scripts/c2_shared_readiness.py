@@ -139,20 +139,33 @@ AI4IA_CALLER_VNET_ID = (
 
 @dataclass(frozen=True)
 class GatewayPlacement:
-    """The one reviewed shared-gateway placement: host plus its private DNS zone.
+    """The one reviewed shared-gateway placement.
 
-    ``static_ip`` is informational only; no check compares an address to it.
+    ``host`` sits directly in ``private_dns_zone``. ``private_address`` is the
+    environment's internal static IP (the zone's wildcard A record) and must lie in
+    ``gateway_subnet``; the stage's origin probe requires every resolved address to
+    equal it exactly.
     """
 
     host: str
     private_dns_zone: str
+    gateway_subnet: str
+    private_address: str
     path_prefix: str = "/ai4ia-prod/v1"
-    static_ip: str | None = None
 
     def __post_init__(self) -> None:
         if (HOST_NAME.fullmatch(self.host) is None or HOST_NAME.fullmatch(self.private_dns_zone) is None
                 or not self.host.endswith("." + self.private_dns_zone)
                 or "." in self.host[: -len(self.private_dns_zone) - 1]):
+            raise ValueError("gateway placement is inconsistent")
+        try:
+            subnet = ipaddress.IPv4Network(self.gateway_subnet, strict=True)
+            address = ipaddress.IPv4Address(self.private_address)
+        except ValueError:
+            raise ValueError("gateway placement is inconsistent") from None
+        if (str(subnet) != self.gateway_subnet or str(address) != self.private_address
+                or not subnet.is_private or address not in subnet
+                or address in (subnet.network_address, subnet.broadcast_address)):
             raise ValueError("gateway placement is inconsistent")
 
     @property
@@ -161,13 +174,20 @@ class GatewayPlacement:
 
 
 # The single reviewed placement pin, read by both the c2 ``validate`` CLI and lane
-# admission; an artifact can never supply or override it. UNSET: the shared
-# candidate proxy will run in a new dedicated internal Container Apps environment in
-# vnet-pegw-eus2 with its own private DNS zone, whose name and host c2 has not yet
-# created. Every consumer refuses ``placement-not-pinned`` until this is set.
-# Setting it is one edit here, then a new regenerate-c3-shared-proxy.py derivation,
-# new RPIN and C3_DERIVED_SHARED_* pins and a new c2 readiness artifact.
-PLACEMENT: GatewayPlacement | None = None
+# admission; an artifact can never supply or override it. HELD, not final: c2 created
+# the dedicated internal environment cae-pegw-eus2-shared (vnet-pegw-eus2, subnet
+# 10.250.3.64/26) with its own private DNS zone (wildcard A -> 10.250.3.113), to be
+# linked to the AI4IA caller VNet. c2 Slice 2 has not yet confirmed the zone, the
+# AI4IA link or the app host by what-if/readback, so RPIN, C3_DERIVED_SHARED_* and
+# the readiness pin stay unset and every R admission still refuses. Changing this pin
+# requires a new regenerate-c3-shared-proxy.py derivation, new RPIN and
+# C3_DERIVED_SHARED_* pins and a new c2 readiness artifact.
+PLACEMENT: GatewayPlacement | None = GatewayPlacement(
+    host="ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io",
+    private_dns_zone="thankfulbay-dd5d4573.eastus2.azurecontainerapps.io",
+    gateway_subnet="10.250.3.64/26",
+    private_address="10.250.3.113",
+)
 
 
 def require_placement() -> GatewayPlacement:
@@ -207,8 +227,9 @@ class SharedHostBinding:
 
 # The R-pin: the shared-host manifest/sidecar derived offline from the pinned C3
 # originals by scripts/regenerate-c3-shared-proxy.py for PLACEMENT. Pins only; bytes
-# stay private. UNSET with the placement: the earlier derivation (manifest 8dac7be4…,
-# sidecar f9b9b541…) bound an abandoned external host and is never admitted.
+# stay private. UNSET until c2 Slice 2 confirms the placement: the earlier derivation
+# (manifest 8dac7be4…, sidecar f9b9b541…) bound an abandoned external host and is
+# never admitted.
 RPIN: SharedHostBinding | None = None
 PINNED_BINDINGS: dict[str, SharedHostBinding] = {} if RPIN is None else {RPIN.manifest_sha256: RPIN}
 
@@ -717,9 +738,12 @@ def verify_origin_probe(result: Any) -> dict[str, Any]:
     sanitized classification is returned; addresses never reach a receipt.
     Every address must be a private (RFC 1918/ULA) unicast address: a public,
     loopback, link-local or unspecified answer means the caller is not resolving
-    the shared environment's private zone, so it refuses.
+    the shared environment's private zone, so it refuses. Every address must also
+    equal the pinned environment static IP exactly; a different private answer
+    (another environment, a stale record) refuses.
     """
-    gateway_host = require_placement().host
+    placement = require_placement()
+    gateway_host = placement.host
     if not isinstance(result, dict) or set(result) != {"addresses", "fqdn", "phase"}:
         raise ReadinessError("origin-probe-shape")
     if result["phase"] != "complete":
@@ -738,6 +762,8 @@ def verify_origin_probe(result: Any) -> dict[str, Any]:
         if (not address.is_private or address.is_loopback or address.is_link_local
                 or address.is_unspecified or address.is_multicast or address.is_reserved):
             raise ReadinessError("origin-not-private")
+        if address != ipaddress.ip_address(placement.private_address):
+            raise ReadinessError("origin-address-mismatch")
     return {
         "resolvedPrivate": True,
         "fqdnSha256": hashlib.sha256(gateway_host.encode("ascii")).hexdigest(),
@@ -769,8 +795,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "scope":
-        if PLACEMENT is None or RPIN is None:
+        if PLACEMENT is None:
             print(json.dumps({"refused": "placement-not-pinned"}, sort_keys=True))
+            return 2
+        if RPIN is None:
+            print(json.dumps({"refused": "rpin-not-pinned"}, sort_keys=True))
             return 2
         print(json.dumps({
             "manifestSha256": RPIN.manifest_sha256,

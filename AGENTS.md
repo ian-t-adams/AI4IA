@@ -802,11 +802,13 @@ adds the selector, a hash-bound reviewed `--deployments` list and the manifest
 literal, and must pass the API shared-gateway validators; never hardcode the
 deployment list.
 `scripts/regenerate-c3-shared-proxy.py` is an offline, original-hash-anchored
-derivation only. Its new hashes (informational `C3_DERIVED_SHARED_*`, unset
-until the single reviewed `PLACEMENT` pin in `scripts/c2_shared_readiness.py`
-names the shared host and private DNS zone) do not update classification or
-release pins. An unset placement refuses `placement-not-pinned`; the readiness
-artifact can never supply its own expected host or zone;
+derivation only. Its new hashes (informational `C3_DERIVED_SHARED_*`) do not
+update classification or release pins. The single reviewed `PLACEMENT` pin in
+`scripts/c2_shared_readiness.py` names the shared host, private DNS zone and
+exact environment address; it is held until c2 readback confirms it, so `RPIN`,
+derived and readiness pins stay unset. An unset placement refuses
+`placement-not-pinned`; the readiness artifact can never supply its own
+expected host, zone or address;
 retained sidecar evidence is historical, not shared-proxy readiness. Keep the
 original dedicated C3 binding and C2 rollback. A separately reviewed shared-path
 lane and mixed-worker/recovery gate are required before any 0%-traffic startup;

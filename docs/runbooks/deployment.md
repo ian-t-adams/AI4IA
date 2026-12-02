@@ -3042,8 +3042,9 @@ match the existing C3 pins before parsing. It changes only `gateway.baseUrl`,
 input hash/scope metadata to the sidecar. The shared host and its private DNS
 zone come only from the reviewed `PLACEMENT` pin in
 `scripts/c2_shared_readiness.py`; the path remains `/ai4ia-prod/v1`.
-Audience and caller identity remain unchanged. While that pin is unset, the
-helper refuses (`placement-not-pinned`).
+Audience and caller identity remain unchanged. The pin currently names the
+held `thankfulbay` placement (see below); if it is unset, the helper refuses
+(`placement-not-pinned`).
 The qualified 2.2.0 loader checks the derived manifest offline; its disabled
 capabilities and every model/operation/SKU binding remain unchanged.
 Output is canonical ASCII JSON plus a deterministic gzip/base64 sidecar transport,
@@ -3055,7 +3056,7 @@ No new digest is admitted by this source change. The original manifest and
 sidecar pins remain valid for the dedicated rollback; no synthetic digest,
 wildcard host or arbitrary second pin is accepted. The
 `C3_DERIVED_SHARED_*` digests in `prepare-gateway-cutover.py` are unset until
-the final placement is pinned and regeneration re-run for it. When set, they
+c2's Slice 2 confirms the held placement and regeneration is re-run for it. When set, they
 are informational, never classification or release pins, and regression tests
 require the constructor, release loaders and stream probe to refuse them. An
 earlier derivation for an abandoned external environment (manifest
@@ -3101,19 +3102,27 @@ things that c2's artifact does not cover:
 - it re-checks that the DTS drain is fresh;
 - it runs the caller-origin probe, which is not part of c2's artifact: a fixed,
   DNS-only resolution of the exact shared FQDN by exec into the worker-free 0%
-  canary revision (never a serving C3 replica). Every address must be private;
-  the receipt records only `resolvedPrivate`, the FQDN hash and the address
-  count. See [the readiness runbook](c2-shared-readiness-v1.md#caller-origin-resolution).
+  canary revision (never a serving C3 replica). Every address must be private
+  and equal the pinned environment address; the receipt records only
+  `resolvedPrivate`, the FQDN hash and the address count. See
+  [the readiness runbook](c2-shared-readiness-v1.md#caller-origin-resolution).
 
-The expected gateway host and private DNS zone come from the single reviewed
-`PLACEMENT` pin, which the artifact cannot supply or override. The shared
-candidate proxy runs in a new dedicated internal Container Apps environment in
-`vnet-pegw-eus2`, whose private DNS zone is linked to the gateway VNet and to
-AI4IA's caller VNet (`10.241.0.0/25`). Until c2 creates it and its zone and
-host are pinned, the validator, admission, regeneration and origin probe all
-refuse `placement-not-pinned`. `callerDnsLink` must link exactly the pinned
-zone to the pinned caller VNet ARM ID and is never sufficient alone; the
-origin probe stays required. The static IP is informational only.
+The expected gateway host, private DNS zone and environment address come from
+the single reviewed `PLACEMENT` pin, which the artifact cannot supply or
+override. The shared candidate proxy runs in the new dedicated internal
+Container Apps environment `cae-pegw-eus2-shared` in `vnet-pegw-eus2` (subnet
+`10.250.3.64/26`). Its private DNS zone
+`thankfulbay-dd5d4573.eastus2.azurecontainerapps.io` (wildcard A
+`10.250.3.113`) is linked to the gateway VNet and to AI4IA's caller VNet
+(`10.241.0.0/25`); the host is
+`ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io`.
+This pin is **held**: c2's Slice 2 has not confirmed the zone, the AI4IA link
+or the host by what-if/readback, so `RPIN`, the derived digests and the
+readiness pin stay unset and no R admission passes. An unset placement refuses
+`placement-not-pinned`. `callerDnsLink` must link exactly the pinned zone to
+the pinned caller VNet ARM ID and is never sufficient alone; the origin probe
+stays required and refuses any resolved address other than `10.250.3.113`
+(`origin-address-mismatch`).
 
 Candidate ingress starts closed. AI4IA is admitted only at its own activation,
 which captures c2's positive admission and cross-app negative evidence; nothing

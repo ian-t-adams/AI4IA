@@ -32,7 +32,10 @@ VNET = r.AI4IA_CALLER_VNET_ID
 ZONE = SUB + "Microsoft.Network/privateDnsZones/example.invalid"
 T0 = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
 DEPLOYMENTS = ("dep-a", "dep-b")
-TEST_PLACEMENT = r.GatewayPlacement(host=HOST, private_dns_zone="example.invalid", path_prefix="/p/v1")
+TEST_PLACEMENT = r.GatewayPlacement(host=HOST, private_dns_zone="example.invalid", path_prefix="/p/v1",
+                                    gateway_subnet="10.40.2.0/24", private_address="10.40.2.9")
+REDGROUND_HOST = "ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io"
+REDGROUND_ZONE = "redground-a483b716.eastus2.azurecontainerapps.io"
 _placement = mock.patch.object(r, "PLACEMENT", TEST_PLACEMENT)
 
 
@@ -317,6 +320,24 @@ class ReadinessValidationTests(unittest.TestCase):
         self.assertEqual(result.checks["callerDnsLink"], "placement-not-pinned")
         self.assertFalse(result.activation_ready)
 
+    def test_dns_link_refuses_the_abandoned_redground_zone(self):
+        zone_id = SUB + f"Microsoft.Network/privateDnsZones/{REDGROUND_ZONE}"
+        doc = artifact(self.binding)
+        doc["checks"]["callerDnsLink"].update(privateDnsZoneId=zone_id,
+                                              linkId=zone_id + "/virtualNetworkLinks/caller")
+        result = r.validate_artifact(r.canonical_json(doc), self.binding, T0)
+        self.assertEqual(result.checks["callerDnsLink"], "dns-zone-not-gateway-domain")
+        self.assertFalse(result.activation_ready)
+        # Even a binding that names redground refuses under the reviewed placement.
+        binding = dataclasses.replace(self.binding, gateway_host=REDGROUND_HOST,
+                                      private_dns_zone=REDGROUND_ZONE,
+                                      base_url=f"https://{REDGROUND_HOST}/p/v1")
+        doc = artifact(binding)
+        doc["checks"]["callerDnsLink"].update(privateDnsZoneId=zone_id,
+                                              linkId=zone_id + "/virtualNetworkLinks/caller")
+        result = r.validate_artifact(r.canonical_json(doc), binding, T0)
+        self.assertEqual(result.checks["callerDnsLink"], "dns-zone-not-gateway-domain")
+
     def test_dns_zone_is_exactly_the_pinned_zone_not_any_enclosing_domain(self):
         def with_zone(domain):
             doc = artifact(self.binding)
@@ -387,6 +408,23 @@ class ReadinessValidationTests(unittest.TestCase):
         moved = dataclasses.replace(TEST_PLACEMENT, host="gw2.example.invalid")
         with mock.patch.object(r, "PLACEMENT", moved), self.assertRaises(r.ReadinessError) as caught:
             r.verify_origin_probe(good)
+        self.assertEqual(caught.exception.code, "origin-probe-fqdn")
+        # A private answer that is not the pinned environment address refuses, and the
+        # identical answer passes once the pin names it (non-vacuity control).
+        for other in (["10.40.2.10"], ["10.40.2.9", "10.40.2.10"], ["10.241.0.5"]):
+            with self.subTest(other=other), self.assertRaises(r.ReadinessError) as caught:
+                r.verify_origin_probe({**good, "addresses": other})
+            self.assertEqual(caught.exception.code, "origin-address-mismatch")
+        repinned = dataclasses.replace(TEST_PLACEMENT, private_address="10.40.2.10")
+        with mock.patch.object(r, "PLACEMENT", repinned):
+            self.assertTrue(r.verify_origin_probe({**good, "addresses": ["10.40.2.10"]})["resolvedPrivate"])
+            with self.assertRaises(r.ReadinessError) as caught:
+                r.verify_origin_probe(good)
+            self.assertEqual(caught.exception.code, "origin-address-mismatch")
+
+    def test_origin_probe_refuses_the_abandoned_redground_host(self):
+        with self.assertRaises(r.ReadinessError) as caught:
+            r.verify_origin_probe({"phase": "complete", "fqdn": REDGROUND_HOST, "addresses": ["10.40.2.9"]})
         self.assertEqual(caught.exception.code, "origin-probe-fqdn")
 
     def test_freshness_window_is_symmetric_and_bounded(self):
@@ -480,11 +518,23 @@ class ScopeSetTests(unittest.TestCase):
         doc["operations"].append({"method": "POST", "path": "/embeddings", "stream": "forbidden"})
         r.qualified_scope_set(r.canonical_json(doc), DEPLOYMENTS, ("embeddings",))
 
-    def test_placement_and_rpin_are_unset_until_the_final_placement(self):
+    def test_placement_is_held_and_rpin_unset_until_c2_readback(self):
         with _placement_restored():
-            self.assertIsNone(r.PLACEMENT)
+            placement = r.PLACEMENT
+        assert placement is not None
+        self.assertEqual(placement.host,
+                         "ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io")
+        self.assertEqual(placement.private_dns_zone, "thankfulbay-dd5d4573.eastus2.azurecontainerapps.io")
+        self.assertEqual((placement.gateway_subnet, placement.private_address),
+                         ("10.250.3.64/26", "10.250.3.113"))
+        self.assertEqual(placement.base_url,
+                         f"https://{placement.host}/ai4ia-prod/v1")
+        # Held: no R-pin, so no binding can be admitted for it yet.
         self.assertIsNone(r.RPIN)
         self.assertEqual(r.PINNED_BINDINGS, {})
+        with _placement_restored(), self.assertRaises(r.ReadinessError) as caught:
+            r.pinned_binding("0" * 64, "0" * 64)
+        self.assertEqual(caught.exception.code, "manifest-not-pinned")
         self.assertEqual(len(r.STAGE_A_DEPLOYMENTS), 22)
         self.assertEqual(r.QUALIFIABLE_SCOPES,
                          ("document_processing", "memory_planner", "summarization", "tool_loop"))
@@ -500,16 +550,27 @@ class ScopeSetTests(unittest.TestCase):
                     {"host": "GW.example.invalid", "private_dns_zone": "example.invalid"},
                     {"host": "example.invalid", "private_dns_zone": "example.invalid"}):
             with self.subTest(**bad), self.assertRaises(ValueError):
-                r.GatewayPlacement(**bad)
-        static = r.GatewayPlacement(host=HOST, private_dns_zone="example.invalid", static_ip="10.9.9.9")
-        self.assertNotIn("static", json.dumps(dataclasses.asdict(binding_for()), default=str))
-        self.assertEqual(static.base_url, "https://gw.example.invalid/ai4ia-prod/v1")
+                r.GatewayPlacement(**bad, gateway_subnet="10.40.2.0/24", private_address="10.40.2.9")
+        # The pinned address must be a usable host inside a canonical private subnet.
+        for subnet, address in (("10.40.2.0/24", "10.40.3.9"), ("10.40.2.1/24", "10.40.2.9"),
+                                ("20.40.2.0/24", "20.40.2.9"), ("10.40.2.0/24", "10.40.2.0"),
+                                ("10.40.2.0/24", "10.40.2.255"), ("10.40.2.0/24", "010.40.2.9"),
+                                ("10.40.2.0/24", "host")):
+            with self.subTest(subnet=subnet, address=address), self.assertRaises(ValueError):
+                r.GatewayPlacement(host=HOST, private_dns_zone="example.invalid",
+                                   gateway_subnet=subnet, private_address=address)
+        self.assertNotIn("10.40.2.9", json.dumps(dataclasses.asdict(binding_for()), default=str))
 
     def test_scope_cli_refuses_while_unpinned(self):
         out = io.StringIO()
         with unpinned(), contextlib.redirect_stdout(out):
             self.assertEqual(r.main(["scope"]), 2)
         self.assertEqual(json.loads(out.getvalue()), {"refused": "placement-not-pinned"})
+        # The held placement alone is not enough: no R-pin, no scope.
+        out = io.StringIO()
+        with _placement_restored(), contextlib.redirect_stdout(out):
+            self.assertEqual(r.main(["scope"]), 2)
+        self.assertEqual(json.loads(out.getvalue()), {"refused": "rpin-not-pinned"})
 
 
 @contextlib.contextmanager
@@ -559,7 +620,8 @@ class BindingDerivationTests(unittest.TestCase):
                 target()
             self.assertEqual(caught.exception.code, "placement-not-pinned")
         other_zone = r.GatewayPlacement(host="gw.other.invalid", private_dns_zone="other.invalid",
-                                        path_prefix="/p/v1")
+                                        path_prefix="/p/v1", gateway_subnet="10.40.2.0/24",
+                                        private_address="10.40.2.9")
         with mock.patch.object(r, "PLACEMENT", other_zone), self.assertRaises(r.ReadinessError) as caught:
             r.derive_bindings(self.data, SIDECAR)
         self.assertEqual(caught.exception.code, "placement-binding-mismatch")

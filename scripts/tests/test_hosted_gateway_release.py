@@ -607,10 +607,12 @@ class InputTests(unittest.TestCase):
 
     def test_derived_shared_pair_is_unset_until_placement_and_never_admitted(self):
         builder = release.cutover()
-        # Unset until the final placement is pinned and regeneration re-run for it.
+        # The held placement is pinned, but the derived pair stays unset until c2's
+        # readback confirms it and regeneration is re-run for it.
         self.assertEqual((builder.C3_DERIVED_SHARED_MANIFEST_SHA256,
                           builder.C3_DERIVED_SHARED_SIDECAR_SHA256), (None, None))
-        self.assertIsNone(builder.readiness_module().PLACEMENT)
+        self.assertIsNotNone(builder.readiness_module().PLACEMENT)
+        self.assertIsNone(builder.readiness_module().RPIN)
         self.assertEqual(set(builder.C3_CLASSIFIED_MANIFESTS), {release.MANIFEST_SHA256})
         self.assertEqual(builder.C3_SIDECAR_SHA256, release.SIDECAR_SHA256)
         source = Path(release.__file__).read_text(encoding="utf-8")

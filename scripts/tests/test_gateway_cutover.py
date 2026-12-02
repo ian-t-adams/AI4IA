@@ -89,8 +89,8 @@ def pin_synthetic_c3_inputs(manifest_bytes, sidecar_bytes):
     )
 
 
-# Synthetic placement only; the reviewed PLACEMENT pin stays unset until c2's final
-# environment exists, so every shared-host path below must patch it explicitly.
+# Synthetic placement only; the reviewed PLACEMENT pin is held (unconfirmed by c2), so
+# every shared-host path below patches its own placement explicitly.
 SHARED_HOST = "shared-s7p.gw-placement.test"
 SHARED_BASE_URL = f"https://{SHARED_HOST}/ai4ia-prod/v1"
 
@@ -99,6 +99,7 @@ def shared_placement():
     readiness = CUTOVER.readiness_module()
     return patch.object(readiness, "PLACEMENT", readiness.GatewayPlacement(
         host=SHARED_HOST, private_dns_zone="gw-placement.test",
+        gateway_subnet="10.40.2.0/24", private_address="10.40.2.9",
     ))
 
 

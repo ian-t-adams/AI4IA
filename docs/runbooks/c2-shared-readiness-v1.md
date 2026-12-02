@@ -93,14 +93,32 @@ source pin, `PLACEMENT` in `scripts/c2_shared_readiness.py`. Both the
 override these expected values: a binding for any other host, zone or path is
 refused with `placement-binding-mismatch`.
 
-`PLACEMENT` is **unset** until c2 creates the environment and reports its zone
-and host. While it is unset, `validate`, `scope`, binding derivation, lane
-admission, manifest regeneration and the caller-origin probe all refuse with
-`placement-not-pinned`. The host must be exactly one label under the zone.
-The environment's static IP may be recorded in the pin, but it is
-informational only: no check compares an address to it.
+`PLACEMENT` is **pinned but held**. It names the environment c2 created,
+`cae-pegw-eus2-shared` (subnet `10.250.3.64/26`):
 
-Pinning the placement is a single edit, followed by a fresh derivation for it:
+| Field | Pinned value |
+|---|---|
+| `host` | `ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io` |
+| `private_dns_zone` | `thankfulbay-dd5d4573.eastus2.azurecontainerapps.io` |
+| `gateway_subnet` | `10.250.3.64/26` |
+| `private_address` | `10.250.3.113` (the zone's wildcard A record) |
+
+c2's Slice 2 has not yet confirmed the zone, the AI4IA link or the app host by
+what-if or readback, so the pin is prepared, not final. `RPIN`, the
+`C3_DERIVED_SHARED_*` digests and the readiness pin stay unset, so every R
+admission still refuses (`rpin-not-pinned`, `manifest-not-pinned` or
+`readiness-not-pinned`). If the pin is set back to `None`, `validate`, `scope`,
+binding derivation, lane admission, manifest regeneration and the caller-origin
+probe all refuse with `placement-not-pinned`.
+
+The pin validates itself at import: the host must be exactly one label under
+the zone, the subnet must be a canonical private IPv4 network, and the address
+must be a usable host inside it. The address is not just a record: the
+caller-origin probe requires every resolved address to equal it exactly
+(`origin-address-mismatch`). The abandoned external `redground` environment is
+not the placement; its zone and host are refused like any other.
+
+Changing the placement is a single edit, followed by a fresh derivation for it:
 
 1. regenerate the manifest and sidecar with
    `scripts/regenerate-c3-shared-proxy.py`;
@@ -175,7 +193,9 @@ output is parsed only into the sanitized classification:
 
 - `resolvedPrivate`: every returned address is private unicast. A public,
   loopback, link-local, unspecified or unparsable answer refuses
-  (`origin-not-private` or `origin-probe-addresses`).
+  (`origin-not-private` or `origin-probe-addresses`). Every address must also
+  equal the pinned `private_address` exactly; any other private answer, such as
+  another environment or a stale record, refuses (`origin-address-mismatch`).
 - `fqdnSha256` and `addressCount`. Addresses are never recorded.
 
 If exec is unavailable or the probe fails, the stage deactivates the canary and
@@ -302,7 +322,8 @@ The lane's redacted receipt records only these values:
 Reason codes are fixed kebab-case strings such as `placement-not-pinned`,
 `placement-binding-mismatch`, `binding-gateway-host`,
 `apim-principal-is-apim-principal`, `dns-zone-not-gateway-domain`,
-`dns-link-not-caller-vnet`, `origin-not-private`, `observed-stale` and
+`dns-link-not-caller-vnet`, `origin-not-private`, `origin-address-mismatch`,
+`rpin-not-pinned`, `observed-stale` and
 `generated-future`. The code says
 which rule failed and never includes the value that failed it. The full set is
 defined in `scripts/c2_shared_readiness.py`, and its tests exercise each
