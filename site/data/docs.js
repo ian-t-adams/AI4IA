@@ -19,6 +19,7 @@ window.AI4IA_DOCS = {
       group: "Reference",
       docs: [
         { path: "docs/configuration-reference.md", title: "Configuration reference", desc: "Every feature/env/parameter mapping across bicep, params, workflow vars and app env." },
+        { path: "docs/shared-proxy-coverage.md", title: "Shared-proxy model coverage", desc: "Generated per-model inventory of routes to the shared SimpleL7Proxy, app gaps, proxy feature requests, held aliases and the staged activation plan." },
         { path: "docs/hard-quota-admission.md", title: "Hard admission source contract", desc: "Default-off atomic reservations, metered dispatch coverage, conservative unknown holds, Cosmos isolation, and the owner-approved request-count activation contract." },
         { path: "docs/workflow-automation.md", title: "Resumable workflow automation", desc: "Exact-call approvals, durable owner inbox, finite safe-only schedules, calendar rules, recovery and activation boundaries." },
         { path: "docs/region-capability-matrix.md", title: "Region & capability map", desc: "Resource location versus inference residency, region strategy, shared quota pools, model capabilities and lifecycle discipline." },

@@ -496,6 +496,15 @@ jobs:
           # learns a variable exists.
           python3 -m unittest scripts.tests.test_markdown_tables
 
+      - name: Run shared-proxy coverage inventory tests
+        run: |
+          set -euo pipefail
+          # docs/shared-proxy-coverage.json must cover every catalog model and
+          # deployment exactly once, with anchored callsites; it is an inventory,
+          # never routing authority. Regenerate with:
+          # python scripts/gen-shared-proxy-coverage.py
+          python3 -m unittest scripts.tests.test_shared_proxy_coverage
+
       - name: Run base image pin tests
         run: |
           set -euo pipefail
