@@ -113,8 +113,6 @@ def artifact(binding: r.SharedHostBinding) -> dict:
             "callerDnsLink": check(linkId=ZONE + "/virtualNetworkLinks/caller",
                                    privateDnsZoneId=ZONE, provisioningState="Succeeded",
                                    virtualNetworkId=VNET, virtualNetworkLinkState="Completed"),
-            "callerOriginResolution": check("c2-test-run", fqdn=HOST, originVirtualNetworkId=VNET,
-                                            resolvedPrivate=True, unauthenticatedRefused=True),
         },
     }
 
@@ -253,13 +251,6 @@ class ReadinessValidationTests(unittest.TestCase):
                                "linkId": SUB + "Microsoft.Network/privateDnsZones/other.invalid"
                                                "/virtualNetworkLinks/caller"},
              "dns-zone-not-gateway-domain"),
-            ("callerOriginResolution", {"fqdn": "other.invalid"}, "origin-fqdn"),
-            ("callerOriginResolution", {"originVirtualNetworkId": "vnet"}, "origin-network-id"),
-            ("callerOriginResolution", {"originVirtualNetworkId": VNET + "-other"},
-             "origin-not-caller-network"),
-            ("callerOriginResolution", {"resolvedPrivate": False}, "origin-not-private"),
-            ("callerOriginResolution", {"unauthenticatedRefused": False},
-             "origin-unauthenticated-admitted"),
         ]
         for name, fields, code in cases:
             with self.subTest(check=name, code=code):
@@ -295,17 +286,43 @@ class ReadinessValidationTests(unittest.TestCase):
         self.assertEqual(result.checks["callerDnsLink"], "dns-zone-not-gateway-domain")
         self.assertFalse(result.activation_ready)
 
-    def test_dns_link_metadata_alone_does_not_satisfy_readiness(self):
+    def test_artifact_has_seven_checks_and_rejects_an_origin_check(self):
+        self.assertEqual(len(r.CHECKS), 7)
+        self.assertNotIn("callerOriginResolution", r.CHECKS)
         doc = copy.deepcopy(self.doc)
-        doc["checks"]["callerOriginResolution"]["passed"] = False
+        doc["checks"]["callerOriginResolution"] = dict(doc["checks"]["crossAppIsolation"])
         result = self.run_doc(doc)
-        self.assertIsNone(result.checks["callerDnsLink"])
         self.assertFalse(result.activation_ready)
+        self.assertEqual(result.checks["callerDnsLink"], "check-set")
+        self.assertTrue(self.run_doc(self.doc).activation_ready)
 
-    def test_origin_probe_source_is_accepted(self):
-        doc = copy.deepcopy(self.doc)
-        doc["checks"]["callerOriginResolution"]["evidenceSource"] = "ai4ia-origin-probe"
-        self.assertTrue(self.run_doc(doc).activation_ready)
+    def test_origin_probe_requires_private_resolution_of_the_exact_host(self):
+        good = {"phase": "complete", "fqdn": HOST, "addresses": ["10.40.2.9", "10.40.2.9"]}
+        out = r.verify_origin_probe(good, HOST)
+        self.assertEqual(out, {"resolvedPrivate": True, "addressCount": 1,
+                               "fqdnSha256": hashlib.sha256(HOST.encode()).hexdigest()})
+        self.assertNotIn("10.40.2.9", json.dumps(out))
+        cases = [
+            ({"addresses": ["20.1.2.3"]}, "origin-not-private"),
+            ({"addresses": ["10.40.2.9", "52.1.2.3"]}, "origin-not-private"),
+            ({"addresses": ["127.0.0.1"]}, "origin-not-private"),
+            ({"addresses": ["169.254.1.1"]}, "origin-not-private"),
+            ({"addresses": ["0.0.0.0"]}, "origin-not-private"),
+            ({"addresses": []}, "origin-probe-addresses"),
+            ({"addresses": ["host"]}, "origin-probe-addresses"),
+            ({"addresses": ["10.0.0.1"] * 17}, "origin-probe-addresses"),
+            ({"fqdn": "ca-ai4ia-prod-s7p.calmglacier-4f900afa.eastus2.azurecontainerapps.io"},
+             "origin-probe-fqdn"),
+            ({"phase": "resolve"}, "origin-probe-incomplete"),
+            ({"extra": 1}, "origin-probe-shape"),
+        ]
+        for change, code in cases:
+            with self.subTest(code=code, change=change):
+                with self.assertRaises(r.ReadinessError) as caught:
+                    r.verify_origin_probe({**good, **change}, HOST)
+                self.assertEqual(caught.exception.code, code)
+        with self.assertRaises(r.ReadinessError):
+            r.verify_origin_probe(None, HOST)
 
     def test_freshness_window_is_symmetric_and_bounded(self):
         lower = T0 - r.FRESHNESS_WINDOW

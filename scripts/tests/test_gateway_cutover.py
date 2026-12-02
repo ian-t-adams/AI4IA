@@ -672,11 +672,11 @@ class SharedReadinessAdmissionTests(unittest.TestCase):
     def test_pin_mismatch_and_failed_checks_refuse(self):
         self.assertEqual(self.refusal(pin="0" * 64), "readiness-pin-mismatch")
         doc = json.loads(self.artifact)
-        doc["checks"]["callerOriginResolution"]["resolvedPrivate"] = False
+        doc["checks"]["crossAppIsolation"]["negativeCasesRefused"] = 5
         failing = self.rm.canonical_json(doc)
         self.assertEqual(
             self.refusal(artifact=failing, pin=hashlib.sha256(failing).hexdigest()),
-            "not-ready:callerOriginResolution:origin-not-private",
+            "not-ready:crossAppIsolation:isolation-not-refused",
         )
 
 

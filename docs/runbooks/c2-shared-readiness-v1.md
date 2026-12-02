@@ -59,7 +59,7 @@ set's hash and counts for the pinned binding.
 | `generatedAt` | UTC `YYYY-MM-DDTHH:MM:SSZ`. See [Freshness](#freshness). |
 | `producer` | `owner` exactly `c2`; `reviewedCommit` is a 40-hex commit; `runId` is a bounded reference. |
 | `bindings` | Exact equality with the pinned binding. See [Bindings](#bindings). |
-| `checks` | Exactly the eight checks below. |
+| `checks` | Exactly the seven checks below. Any other check, including `callerOriginResolution`, is refused. |
 
 ## Bindings
 
@@ -105,7 +105,6 @@ derived only from metadata is never accepted as proof.
 | `crossAppIsolation` | `c2-test-run` | `negativeCases` is an integer from 1 to 1000, and `negativeCasesRefused` equals it. |
 | `peerings` | `arm-get` | `items` holds 1–8 unique peerings, each `Connected` and `FullyInSync`, with a valid ARM peering ID and remote VNet ID. |
 | `callerDnsLink` | `arm-get` | Valid zone, link and VNet IDs; the link belongs to the zone. The zone name must equal the gateway host's environment domain (`redground-a483b716.eastus2.azurecontainerapps.io`), and any other zone is refused. Also requires `Completed` and `Succeeded`. |
-| `callerOriginResolution` | `ai4ia-origin-probe` or `c2-test-run` | `fqdn` equals `gatewayHost`; `originVirtualNetworkId` equals the `callerDnsLink` VNet; `resolvedPrivate` and `unauthenticatedRefused` are `true`. |
 
 ### Identities
 
@@ -138,16 +137,32 @@ ARM `Completed`/`Succeeded` on `callerDnsLink` is metadata. It does not show
 that the shared host resolves and is reachable from AI4IA's caller, so
 `callerDnsLink` can never satisfy readiness by itself.
 
-`callerOriginResolution` is required and cannot be substituted. It records a
-resolution of the exact shared FQDN to a private address from inside AI4IA's
-environment network, plus an unauthenticated request that the gateway refuses.
+Caller-origin resolution is therefore not an artifact check. c2 attests only to
+c2-owned resources, and it cannot observe AI4IA's caller before the artifact
+exists (every `observedAt` must precede `generatedAt`). The repin stage owns the
+probe instead, and admission requires both the c2 artifact and this probe.
 
-Today no AI4IA-origin probe exists that can run without creating a revision. The
-repin stage's own t0 preflight therefore provides the probe. It execs into the
-serving C3 replica through the existing release exec transport, which creates
-no revision and makes no ARM write. It records the result as
-`ai4ia-origin-probe`, and any failure stops the stage. A `c2-test-run` value is
-accepted only if c2 runs from that same caller network.
+The probe runs at t0 inside the stage's 0%-traffic canary revision, which has
+`AI4IA_PRIVATE_RECOVERY_CANDIDATE=true` and so starts no workers. It execs
+through the existing release exec transport into that revision's `api`
+container, in AI4IA's environment network. The fixed program only calls
+`socket.getaddrinfo` on the exact shared FQDN. It takes no input, uses no token,
+sends no request, writes nothing and is bounded by the transport timeout. Its
+output is parsed only into the sanitized classification:
+
+- `resolvedPrivate`: every returned address is private unicast. A public,
+  loopback, link-local, unspecified or unparsable answer refuses
+  (`origin-not-private` or `origin-probe-addresses`).
+- `fqdnSha256` and `addressCount`. Addresses are never recorded.
+
+If exec is unavailable or the probe fails, the stage deactivates the canary and
+stops before the worker-bearing revision is created. The
+release identity's exec permission is lane practice (the stream probe uses the
+same transport); no role grants it in a reviewed document. If exec is refused,
+the stage fails closed and no role is added.
+
+The probe makes no unauthenticated request. Refusal of unadmitted callers is
+proved only by c2's `crossAppIsolation` negatives, not by AI4IA.
 
 The only caller DNS link observed so far is for the dedicated proxy's
 environment zone, not the shared host's `redground` zone. Readiness fails
@@ -247,7 +262,9 @@ The lane's redacted receipt records only these values:
 - `readinessBytes`;
 - `manifestSha256` and `sidecarSha256`, the bytes actually consumed;
 - `qualifiedScopeSha256`;
-- `activationReady`.
+- `activationReady`;
+- `originProbe`: `resolvedPrivate`, `fqdnSha256` and `addressCount` from the
+  stage's own caller-origin probe.
 
 ## Refusal codes
 

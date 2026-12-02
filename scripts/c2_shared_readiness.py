@@ -18,6 +18,7 @@ import binascii
 import gzip
 import hashlib
 import io
+import ipaddress
 import json
 import re
 import sys
@@ -106,11 +107,11 @@ CHECKS: dict[str, dict[str, Any]] = {
         "fields": ("linkId", "privateDnsZoneId", "provisioningState",
                    "virtualNetworkId", "virtualNetworkLinkState"),
     },
-    "callerOriginResolution": {
-        "sources": ("ai4ia-origin-probe", "c2-test-run"),
-        "fields": ("fqdn", "originVirtualNetworkId", "resolvedPrivate", "unauthenticatedRefused"),
-    },
 }
+# callerOriginResolution is not an artifact check: c2 cannot observe AI4IA's caller
+# before the artifact exists. The repin stage owns it (``verify_origin_probe``), and
+# admission requires both this artifact and that probe.
+ORIGIN_PROBE_MAX_ADDRESSES = 16
 TOP_LEVEL = ("bindings", "checks", "generatedAt", "producer", "schema")
 PRODUCER = ("owner", "reviewedCommit", "runId")
 BINDINGS = ("audience", "baseUrl", "callerClientId", "gatewayHost", "manifestBytes",
@@ -502,20 +503,6 @@ def _verify_check(name: str, check: dict[str, Any], binding: SharedHostBinding,
             raise ReadinessError("dns-zone-not-gateway-domain")
         if check["virtualNetworkLinkState"] != "Completed" or check["provisioningState"] != "Succeeded":
             raise ReadinessError("dns-link-state")
-    elif name == "callerOriginResolution":
-        if check["fqdn"] != binding.gateway_host:
-            raise ReadinessError("origin-fqdn")
-        origin = check["originVirtualNetworkId"]
-        if not isinstance(origin, str) or VNET_ID.fullmatch(origin) is None:
-            raise ReadinessError("origin-network-id")
-        link = checks.get("callerDnsLink")
-        if not isinstance(link, dict) or not isinstance(link.get("virtualNetworkId"), str) \
-                or origin.casefold() != link["virtualNetworkId"].casefold():
-            raise ReadinessError("origin-not-caller-network")
-        if not _is_true(check["resolvedPrivate"]):
-            raise ReadinessError("origin-not-private")
-        if not _is_true(check["unauthenticatedRefused"]):
-            raise ReadinessError("origin-unauthenticated-admitted")
     if not _is_true(check["passed"]):
         raise ReadinessError("check-not-passed")
 
@@ -655,6 +642,44 @@ def admit(data: bytes, manifest_bytes: bytes, sidecar_bytes: bytes, t0: datetime
     if not result.activation_ready:
         raise ReadinessError(f"not-ready:{result.first_failure()}")
     return result
+
+
+# ------------------------------------------------------------ stage-owned origin probe
+
+
+def verify_origin_probe(result: Any, gateway_host: str) -> dict[str, Any]:
+    """Classify the AI4IA-origin DNS resolution of the exact shared host.
+
+    ``result`` is the parsed output of the fixed in-replica resolver program:
+    ``{"phase": "complete", "fqdn": <host>, "addresses": [...]}``. Only the
+    sanitized classification is returned; addresses never reach a receipt.
+    Every address must be a private (RFC 1918/ULA) unicast address: a public,
+    loopback, link-local or unspecified answer means the caller is not resolving
+    the shared environment's private zone, so it refuses.
+    """
+    if not isinstance(result, dict) or set(result) != {"addresses", "fqdn", "phase"}:
+        raise ReadinessError("origin-probe-shape")
+    if result["phase"] != "complete":
+        raise ReadinessError("origin-probe-incomplete")
+    if result["fqdn"] != gateway_host:
+        raise ReadinessError("origin-probe-fqdn")
+    addresses = result["addresses"]
+    if (not isinstance(addresses, list) or not 1 <= len(addresses) <= ORIGIN_PROBE_MAX_ADDRESSES
+            or not all(isinstance(a, str) and len(a) <= 64 for a in addresses)):
+        raise ReadinessError("origin-probe-addresses")
+    for raw in addresses:
+        try:
+            address = ipaddress.ip_address(raw)
+        except ValueError:
+            raise ReadinessError("origin-probe-addresses") from None
+        if (not address.is_private or address.is_loopback or address.is_link_local
+                or address.is_unspecified or address.is_multicast or address.is_reserved):
+            raise ReadinessError("origin-not-private")
+    return {
+        "resolvedPrivate": True,
+        "fqdnSha256": hashlib.sha256(gateway_host.encode("ascii")).hexdigest(),
+        "addressCount": len(set(addresses)),
+    }
 
 
 # --------------------------------------------------------------------------- CLI

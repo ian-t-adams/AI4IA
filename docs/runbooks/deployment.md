@@ -3094,9 +3094,11 @@ The stage's own read-only AI4IA preflight still runs at `t0`. It does two
 things that c2's artifact does not cover:
 
 - it re-checks that the DTS drain is fresh;
-- it supplies the caller-origin probe. It resolves the exact shared FQDN to a
-  private address and gets an unauthenticated refusal, both from the serving
-  C3 replica. This creates no revision.
+- it runs the caller-origin probe, which is not part of c2's artifact: a fixed,
+  DNS-only resolution of the exact shared FQDN by exec into the worker-free 0%
+  canary revision (never a serving C3 replica). Every address must be private;
+  the receipt records only `resolvedPrivate`, the FQDN hash and the address
+  count. See [the readiness runbook](c2-shared-readiness-v1.md#caller-origin-resolution).
 
 According to c2's readback, readiness currently fails `callerDnsLink`: the only
 observed caller DNS link is for the dedicated proxy's environment zone, not the
