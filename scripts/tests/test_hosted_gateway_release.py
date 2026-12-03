@@ -781,7 +781,7 @@ class C3sPreflightTests(unittest.TestCase):
 
 
 class RepinPreflightTests(unittest.TestCase):
-    """repin-api refuses on unset source pins before any credential, then read-only."""
+    """R0/R1 refuse on unset source pins before any credential, then read-only gates."""
 
     MANIFEST = C4FlowTests.MANIFEST
 
@@ -823,36 +823,71 @@ class RepinPreflightTests(unittest.TestCase):
 
     IMAGE = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "e" * 64
 
-    def values(self, **overrides):
-        return env(**{"AI4IA_RELEASE_STAGE": "repin-api", "AI4IA_ROLLBACK_REVISION": release.C3_REVISION,
-                      "AI4IA_REPIN_API_IMAGE": self.IMAGE, **overrides})
+    R0 = "repin-create-pending-api"
+    R1 = "repin-qualify-api"
+    STAGES = (R0, R1)
+    CANARY = APP + "--repin-abcdef0-42"
+    TEMPLATE_SHA = "9" * 64
+
+    def values(self, stage=R0, **overrides):
+        qualify = {"AI4IA_REPIN_CANDIDATE_REVISION": self.CANARY,
+                   "AI4IA_REPIN_CANARY_TEMPLATE_SHA256": self.TEMPLATE_SHA} if stage == self.R1 else {}
+        return env(**{"AI4IA_RELEASE_STAGE": stage, "AI4IA_ROLLBACK_REVISION": release.C3_REVISION,
+                      "AI4IA_REPIN_API_IMAGE": self.IMAGE, **qualify, **overrides})
 
     def no_credential(self, *_):
         raise AssertionError("credential")
 
     def test_admission_requires_c3_rollback_target(self):
-        self.assertEqual(release.validate_environment(self.values()), "repin-api")
-        for rollback in ("", release.R1_REVISION, APP + "--x"):
-            with self.subTest(rollback=rollback), self.assertRaises(release.Refused):
-                release.validate_environment(self.values(AI4IA_ROLLBACK_REVISION=rollback))
+        for stage in self.STAGES:
+            self.assertEqual(release.validate_environment(self.values(stage)), stage)
+            for rollback in ("", release.R1_REVISION, APP + "--x"):
+                with self.subTest(stage=stage, rollback=rollback), self.assertRaises(release.Refused):
+                    release.validate_environment(self.values(stage, AI4IA_ROLLBACK_REVISION=rollback))
+
+    def test_admission_binds_the_exact_pending_canary_to_qualify_only(self):
+        canary = {"AI4IA_REPIN_CANDIDATE_REVISION": self.CANARY,
+                  "AI4IA_REPIN_CANARY_TEMPLATE_SHA256": self.TEMPLATE_SHA}
+        # R0 creates the canary; it must never be handed one.
+        for key, value in canary.items():
+            with self.subTest(stage=self.R0, key=key), self.assertRaises(release.Refused):
+                release.validate_environment(self.values(self.R0, **{key: value}))
+        bad = (("AI4IA_REPIN_CANDIDATE_REVISION", ""), ("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", ""),
+               ("AI4IA_REPIN_CANDIDATE_REVISION", release.C3_REVISION),
+               ("AI4IA_REPIN_CANDIDATE_REVISION", release.R1_REVISION),
+               ("AI4IA_REPIN_CANDIDATE_REVISION", APP + "--c4-abcdef0-42"),
+               ("AI4IA_REPIN_CANDIDATE_REVISION", "other-app--repin-abcdef0-42"),
+               ("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", "9" * 63),
+               ("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", "G" * 64))
+        for key, value in bad:
+            with self.subTest(stage=self.R1, key=key, value=value), self.assertRaises(release.Refused):
+                release.validate_environment(self.values(self.R1, **{key: value}))
+        for stage in ("c4-api", "deactivate-api"):
+            with self.subTest(stage=stage), self.assertRaises(release.Refused):
+                release.validate_environment(env(AI4IA_RELEASE_STAGE=stage,
+                                                 AI4IA_ROLLBACK_REVISION=release.C3_REVISION, **canary))
 
     def test_admission_requires_a_new_digest_pinned_image_for_repin_only(self):
         wrong = ("", release.IMAGES["api"], "evil.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "e" * 64,
                  "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/api-slurmfactory:latest")
         for image in wrong:
-            with self.subTest(image=image), self.assertRaises(release.Refused):
-                release.validate_environment(self.values(AI4IA_REPIN_API_IMAGE=image))
+            for stage in self.STAGES:
+                with self.subTest(stage=stage, image=image), self.assertRaises(release.Refused):
+                    release.validate_environment(self.values(stage, AI4IA_REPIN_API_IMAGE=image))
         with self.assertRaises(release.Refused):
             release.validate_environment(env(AI4IA_REPIN_API_IMAGE=self.IMAGE))
         self.assertEqual(release.validate_environment(env()), "c2-api")
 
     def test_shipping_pins_refuse_before_any_credential(self):
-        receipt = release.execute(self.values(), token_source=self.no_credential,
-                                  arm_class=self.no_credential, now=lambda: NOW)
-        self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
-                         ("refused", "readiness-not-pinned", 0))
-        self.assertNotIn("manifest_sha256", receipt)
-        self.assertNotIn("sidecar_sha256", receipt)
+        # R0 never asks for c2's readiness pin: the shipped unset R-pin stops it first.
+        for stage, phase in ((self.R0, "rpin-not-pinned"), (self.R1, "readiness-not-pinned")):
+            with self.subTest(stage=stage):
+                receipt = release.execute(self.values(stage), token_source=self.no_credential,
+                                          arm_class=self.no_credential, now=lambda: NOW)
+                self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                                 ("refused", phase, 0))
+                self.assertNotIn("manifest_sha256", receipt)
+                self.assertNotIn("sidecar_sha256", receipt)
 
     def test_each_unset_pin_refuses_before_any_credential(self):
         cases = ((dict(readiness=False), "readiness-not-pinned"),
@@ -861,21 +896,39 @@ class RepinPreflightTests(unittest.TestCase):
                  (dict(derived=False), "rpin-not-pinned"),
                  (dict(image=False), "repin-image-not-pinned"),
                  (dict(sizes=False), "rpin-not-pinned"))
-        for unset, phase in cases:
-            with self.subTest(phase=phase, unset=unset), contextlib.ExitStack() as stack:
-                self.pin(stack=stack, **unset)
-                receipt = release.execute(self.values(), token_source=self.no_credential,
-                                          arm_class=self.no_credential, now=lambda: NOW)
-                self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
-                                 ("refused", phase, 0))
+        for stage in self.STAGES:
+            for unset, phase in cases:
+                if stage == self.R0 and unset == dict(readiness=False):
+                    continue
+                with self.subTest(stage=stage, phase=phase, unset=unset), contextlib.ExitStack() as stack:
+                    self.pin(stack=stack, **unset)
+                    receipt = release.execute(self.values(stage), token_source=self.no_credential,
+                                              arm_class=self.no_credential, now=lambda: NOW)
+                    self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
+                                     ("refused", phase, 0))
+
+    def test_r0_pin_gate_never_requires_readiness_and_r1_requires_all_of_it(self):
+        with contextlib.ExitStack() as stack:
+            self.pin(stack=stack, readiness=False)
+            release.require_stage_pins(self.R0)
+            with self.assertRaises(release.Refused) as caught:
+                release.require_stage_pins(self.R1)
+            self.assertEqual(caught.exception.phase, "readiness-not-pinned")
+        with contextlib.ExitStack() as stack:
+            self.pin(stack=stack)
+            stack.enter_context(mock.patch.object(release, "REPIN_READINESS_SIZE", None))
+            release.require_stage_pins(self.R0)
+            with self.assertRaises(release.Refused) as caught:
+                release.require_stage_pins(self.R1)
+            self.assertEqual(caught.exception.phase, "rpin-not-pinned")
 
     ACCEPTED = {**release.REPIN_OWNER_DECISION, "status": "accepted-by-owner",
                 "acceptor": "owner@example.test", "acceptedAt": "2026-12-01T00:00:00Z",
                 "decision": release.REPIN_DECISION_ACCEPTED}
 
-    def runner(self, arm, receipt, attempts=1):
+    def runner(self, arm, receipt, attempts=1, stage=R0):
         gate = release.DtsGate(arm, now=lambda: NOW, attempts=attempts, wait=1)
-        return release.Release(arm, self.values(), receipt, gate=gate, now=lambda: NOW,
+        return release.Release(arm, self.values(stage), receipt, gate=gate, now=lambda: NOW,
                                budget=RepinCreateTests.Budget())
 
     def dts_reads(self, arm):
@@ -900,7 +953,7 @@ class RepinPreflightTests(unittest.TestCase):
 
     def test_all_pins_set_reach_read_only_owner_decision_refusal(self):
         self.pin()
-        arm = C4FlowTests.serving(self)
+        C4FlowTests.serving(self)
 
         class Budget(RepinCreateTests.Budget):
             def __enter__(self):
@@ -909,8 +962,14 @@ class RepinPreflightTests(unittest.TestCase):
             def __exit__(self, *_):
                 return False
 
-        with mock.patch.object(release, "C4Budget", Budget):
-            receipt = release.execute(self.values(), token_source=lambda *_: "t",
+        for stage in self.STAGES:
+            with self.subTest(stage=stage):
+                self._owner_decision_refusal(stage, Budget)
+
+    def _owner_decision_refusal(self, stage, budget):
+        arm = C4FlowTests.serving(self)
+        with mock.patch.object(release, "C4Budget", budget):
+            receipt = release.execute(self.values(stage), token_source=lambda *_: "t",
                                       arm_class=lambda _token: arm, now=lambda: NOW)
         self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
                          ("refused", "owner-decision-pending", 0))
@@ -925,18 +984,26 @@ class RepinPreflightTests(unittest.TestCase):
         self.assertIn("dts-zero-is-a-point-in-time-sample-not-a-fence", decision["consequences"])
 
     def test_run_rechecks_pins_and_refuses_pending_decision(self):
-        arm = C4FlowTests.serving(self)
-        runner = release.Release(arm, self.values(), {"steps": []}, now=lambda: NOW)
-        with self.assertRaises(release.Refused) as caught:
-            runner.run("repin-api")
-        self.assertEqual(caught.exception.phase, "readiness-not-pinned")
-        self.assertEqual(arm.calls, [])
+        for stage, phase in ((self.R0, "rpin-not-pinned"), (self.R1, "readiness-not-pinned")):
+            with self.subTest(stage=stage):
+                arm = C4FlowTests.serving(self)
+                runner = release.Release(arm, self.values(stage), {"steps": []}, now=lambda: NOW)
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run(stage)
+                self.assertEqual(caught.exception.phase, phase)
+                self.assertEqual(arm.calls, [])
         self.pin()
+        for stage in self.STAGES:
+            with self.subTest(stage=stage, pinned=True):
+                self._pending_decision(stage)
+
+    def _pending_decision(self, stage):
+        arm = C4FlowTests.serving(self)
         receipt = {"steps": []}
         with mock.patch.object(release, "_run_exec",
                                side_effect=AssertionError("exec")) as exec_, \
                 self.assertRaises(release.Refused) as caught:
-            self.runner(arm, receipt).run("repin-api")
+            self.runner(arm, receipt, stage=stage).run(stage)
         exec_.assert_not_called()
         self.assertEqual(caught.exception.phase, "owner-decision-pending")
         self.assertNotIsInstance(caught.exception, release.Uncertain)
@@ -951,15 +1018,17 @@ class RepinPreflightTests(unittest.TestCase):
         self.pin()
         stale = metrics(ZERO, at=NOW - timedelta(minutes=6))
         nonzero = metrics({**ZERO, release.DTS_METRICS[0]: 1.0})
-        for values, phase in (([nonzero], "dts-gate"), ([stale], "dts-gate"),
-                              ([{"value": []}], "dts-gate"), ([metrics(ZERO)], "repin-manifest")):
-            with self.subTest(phase=phase, values=len(values)), \
+        cases = [(stage, values, phase) for stage in self.STAGES for values, phase in (
+            ([nonzero], "dts-gate"), ([stale], "dts-gate"), ([{"value": []}], "dts-gate"),
+            ([metrics(ZERO)], "repin-manifest"))]
+        for stage, values, phase in cases:
+            with self.subTest(stage=stage, phase=phase, values=values), \
                     mock.patch.object(release, "REPIN_OWNER_DECISION", self.ACCEPTED):
                 arm = C4FlowTests.serving(self)
                 arm.gate_values = values
                 receipt = {"steps": []}
                 with self.assertRaises(release.Refused) as caught:
-                    self.runner(arm, receipt).run("repin-api")
+                    self.runner(arm, receipt, stage=stage).run(stage)
                 self.assertEqual(caught.exception.phase, phase)
                 self.assertEqual(arm.writes, 0)
                 self.assertEqual(len(self.dts_reads(arm)), 1)
@@ -986,60 +1055,75 @@ class RepinPreflightTests(unittest.TestCase):
             arm.revisions[release.R1_REVISION]["properties"]["template"]["containers"][0][
                 "env"].append({"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "true"})
 
-        for change in (c3_partial, c3_unhealthy, r1_gateway_on):
-            with self.subTest(change=change.__name__):
-                arm = C4FlowTests.serving(self)
-                change(arm)
-                runner = release.Release(arm, self.values(), {"steps": []}, now=lambda: NOW)
-                with self.assertRaises(release.Refused) as caught:
-                    runner.run("repin-api")
-                self.assertEqual(caught.exception.phase, "repin-baseline")
-                self.assertEqual(arm.writes, 0)
+        for stage in self.STAGES:
+            for change in (c3_partial, c3_unhealthy, r1_gateway_on):
+                with self.subTest(stage=stage, change=change.__name__):
+                    arm = C4FlowTests.serving(self)
+                    change(arm)
+                    runner = release.Release(arm, self.values(stage), {"steps": []}, now=lambda: NOW)
+                    with self.assertRaises(release.Refused) as caught:
+                        runner.run(stage)
+                    self.assertEqual(caught.exception.phase, "repin-baseline")
+                    self.assertEqual(arm.writes, 0)
 
     def test_no_write_exec_or_secret_input_in_repin_paths(self):
         source = Path(release.__file__).read_text(encoding="utf-8")
         body = source.split("def repin_preflight", 1)[1].split("\n    def ", 1)[0]
-        gate = source.split("def require_repin_pins", 1)[1].split("\ndef ", 1)[0]
-        for text in (body, gate):
+        gates = [source.split(f"def {name}", 1)[1].split("\ndef ", 1)[0]
+                 for name in ("require_repin_pins", "require_repin_create_pins", "require_stage_pins")]
+        for text in (body, *gates):
             for forbidden in ("self.arm.write", "_run_exec", "getAuthToken", "load_manifest",
                               "load_sidecar", "environ", "open("):
                 self.assertNotIn(forbidden, text)
-        self.assertTrue(body.rstrip().endswith("self.repin_create()"))
+        self.assertIn("self.repin_create_pending()", body)
+        self.assertIn("self.repin_qualify()", body)
+        self.assertTrue(body.rstrip().endswith('raise Refused("admission")'))
         self.assertNotIn("repin-create-unimplemented", source)
 
-    def test_workflow_offers_repin_with_stage_scoped_secrets(self):
+    def test_workflow_offers_both_repin_stages_with_stage_scoped_secrets(self):
         workflow = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text(
             encoding="utf-8")
         options = next(line for line in workflow.splitlines() if "options:" in line)
-        self.assertIn("repin-api", options)
+        for stage in self.STAGES:
+            self.assertIn(stage, options)
+        self.assertNotIn("repin-api,", options)
         inputs = workflow.split("permissions:", 1)[0]
         self.assertNotIn("secrets.", inputs)
-        self.assertIn("repin_api_image:", inputs)
+        for name in ("repin_api_image:", "repin_candidate_revision:", "repin_canary_template_sha256:"):
+            self.assertIn(name, inputs)
         repin = [line for line in workflow.splitlines()
                  if "secrets." in line and ("REPIN" in line or "C2_SHARED_READINESS" in line)]
         self.assertEqual(len(repin), 3)
+        both = "(inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api')"
         for line in repin:
             name = line.split(":", 1)[0].strip()
-            self.assertIn(f"${{{{ inputs.stage == 'repin-api' && secrets.{name} || '' }}}}", line)
+            # c2's readiness artifact only exists after R0; R0 never receives it.
+            condition = ("inputs.stage == 'repin-qualify-api'"
+                         if name == "AI4IA_C2_SHARED_READINESS_GZIP_B64" else both)
+            self.assertEqual(line.split(":", 1)[1].strip(),
+                             f"${{{{ {condition} && secrets.{name} || '' }}}}")
         for line in workflow.splitlines():
             if "secrets." in line and line not in repin:
                 self.assertNotIn("repin", line.lower())
 
 
 class RepinCreateTests(unittest.TestCase):
-    """Accepted repin-api: one 0% worker-free candidate, origin probe, one smoke, stop."""
+    """R0 creates one pending 0% worker-free canary; R1 qualifies that exact canary."""
 
     MANIFEST = C4FlowTests.MANIFEST
     setUp = RepinPreflightTests.setUp
     serving = C4FlowTests.serving
     IMAGE = RepinPreflightTests.IMAGE
     ACCEPTED = RepinPreflightTests.ACCEPTED
+    R0 = RepinPreflightTests.R0
+    R1 = RepinPreflightTests.R1
     SHARED = '{"synthetic":"shared-manifest"}'
     SIDECAR = b'{"synthetic":"sidecar"}'
     READINESS = b'{"synthetic":"readiness"}'
 
     def pin_inputs(self):
         readiness = self.readiness
+        self.qualified = []
         patches = [
             mock.patch.object(self.cut, "C3_SHARED_READINESS_SHA256",
                               hashlib.sha256(self.READINESS).hexdigest()),
@@ -1054,22 +1138,32 @@ class RepinCreateTests(unittest.TestCase):
                                 REPIN_READINESS_SIZE=len(self.READINESS),
                                 REPIN_OWNER_DECISION=self.ACCEPTED),
             mock.patch.object(release, "build_payload", self.build),
+            mock.patch.object(self.cut, "qualify_repin", self.qualify_ok),
         ]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
         self.host = readiness.require_placement().host
 
-    def values(self):
-        packed = {name: base64.b64encode(gzip.compress(data, mtime=0)).decode() for name, data in (
-            ("AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64", self.SIDECAR),
-            ("AI4IA_C2_SHARED_READINESS_GZIP_B64", self.READINESS))}
-        return env(AI4IA_RELEASE_STAGE="repin-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
-                   AI4IA_REPIN_API_IMAGE=self.IMAGE, AI4IA_REPIN_SHARED_MANIFEST=self.SHARED, **packed)
+    @staticmethod
+    def packed(data):
+        return base64.b64encode(gzip.compress(data, mtime=0)).decode()
+
+    def values(self, stage=R0, candidate=None, template_sha=None, **overrides):
+        base = dict(AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                    AI4IA_REPIN_API_IMAGE=self.IMAGE, AI4IA_REPIN_SHARED_MANIFEST=self.SHARED,
+                    AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64=self.packed(self.SIDECAR))
+        if stage == self.R1:
+            base.update(AI4IA_C2_SHARED_READINESS_GZIP_B64=self.packed(self.READINESS),
+                        AI4IA_REPIN_CANDIDATE_REVISION=candidate,
+                        AI4IA_REPIN_CANARY_TEMPLATE_SHA256=template_sha)
+        return env(**{**base, **overrides})
 
     def build(self, app, rev, *, suffix, api_image, recovery_candidate, admission_receipt,
-              manifest_bytes, readiness_bytes, **_kwargs):
-        self.assertEqual((manifest_bytes, readiness_bytes), (self.SHARED.encode(), self.READINESS))
+              manifest_bytes, qualification=None, readiness_bytes=None, **_kwargs):
+        # R0 never carries c2's readiness artifact: it does not exist until R0's canary does.
+        self.assertEqual((manifest_bytes, readiness_bytes, qualification),
+                         (self.SHARED.encode(), None, "pending"))
         template = copy.deepcopy(rev["properties"]["template"])
         template["revisionSuffix"] = suffix
         container = template["containers"][0]
@@ -1082,11 +1176,17 @@ class RepinCreateTests(unittest.TestCase):
         }
         container["env"] = [i for i in container["env"] if i["name"] not in replaced] + [
             {"name": k, "value": v} for k, v in replaced.items()]
-        admission_receipt.update(activationReady=True, recoveryCandidate=recovery_candidate,
-                                 manifestSha256="c" * 64)
+        admission_receipt.update(qualification="pending", activationReady=None,
+                                 recoveryCandidate=recovery_candidate, manifestSha256="c" * 64)
         return {"location": app["location"], "properties": {
             "configuration": {"ingress": {"traffic": [
                 {"revisionName": rev["name"], "weight": 100}]}}, "template": template}}
+
+    def qualify_ok(self, manifest_bytes, sidecar_bytes, readiness_bytes, _t0):
+        self.qualified.append((manifest_bytes, sidecar_bytes, readiness_bytes))
+        return {"activationReady": True, "readinessSha256": hashlib.sha256(readiness_bytes).hexdigest(),
+                "readinessBytes": len(readiness_bytes), "manifestSha256": "c" * 64,
+                "sidecarSha256": "d" * 64, "qualifiedScopeSha256": "e" * 64}
 
     def origin_ok(self, *_args):
         return {"phase": "complete", "fqdn": self.host, "addresses": ["10.250.3.113"]}
@@ -1103,7 +1203,7 @@ class RepinCreateTests(unittest.TestCase):
         def cleanup(self):
             self.cleanups += 1
 
-    def run_create(self, arm, origin=None, smoke=None, budget=None):
+    def runner(self, arm, values, origin=None, smoke=None, budget=None):
         receipt = {"steps": []}
         calls = {"origin": [], "smoke": []}
 
@@ -1118,17 +1218,30 @@ class RepinCreateTests(unittest.TestCase):
             return (smoke or self.smoke_ok)(*args)
 
         gate = release.DtsGate(arm, now=lambda: NOW, attempts=1, wait=1)
-        runner = release.Release(arm, self.values(), receipt, gate=gate, now=lambda: NOW,
+        runner = release.Release(arm, values, receipt, gate=gate, now=lambda: NOW,
                                  origin_probe=origin_probe, repin_smoke=repin_smoke,
                                  budget=self.Budget() if budget is None else budget)
         return runner, receipt, calls
 
-    def test_creates_one_worker_free_candidate_probes_smokes_once_and_stops(self):
+    def run_create(self, arm, **kwargs):
+        return self.runner(arm, self.values(), **kwargs)
+
+    def staged(self, arm):
+        runner, receipt, _ = self.run_create(arm)
+        runner.run(self.R0)
+        return receipt["candidate"], receipt
+
+    def run_qualify(self, arm, candidate, template_sha, **kwargs):
+        return self.runner(arm, self.values(self.R1, candidate, template_sha), **kwargs)
+
+    # ------------------------------------------------------------------ R0
+
+    def test_r0_creates_one_pending_canary_without_smoke_or_traffic(self):
         self.pin_inputs()
         arm = self.serving()
         before = copy.deepcopy(arm.revisions[release.C3_REVISION])
         runner, receipt, calls = self.run_create(arm)
-        runner.run("repin-api")
+        runner.run(self.R0)
         candidate = receipt["candidate"]
         self.assertRegex(candidate, re.escape(APP) + r"--repin-aaaaaaa-\d{1,8}$")
         self.assertEqual([(r[0], r[3]) for r in arm.requests], [("PATCH", "create")])
@@ -1139,13 +1252,17 @@ class RepinCreateTests(unittest.TestCase):
                                            "AI4IA_PRIVATE_RECOVERY_CANDIDATE"), "true")
         self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
         self.assertEqual(arm.revisions[release.C3_REVISION], before)
-        self.assertEqual((calls["origin"], calls["smoke"]), ([candidate], [candidate]))
-        self.assertEqual(receipt["smoke"]["s7p_id_sha256"], "f" * 64)
-        self.assertEqual(receipt["smoke"]["sends"], 1)
+        self.assertEqual((calls["origin"], calls["smoke"]), ([candidate], []))
+        self.assertEqual(self.qualified, [])
+        self.assertEqual((receipt["qualification"], receipt["smoke"], receipt["traffic_shift"],
+                          receipt["serving"]),
+                         ("qualification-pending", None, "not-authorized", release.C3_REVISION))
+        self.assertEqual((receipt["admission"]["qualification"], receipt["admission"]["activationReady"]),
+                         ("pending", None))
+        self.assertEqual(receipt["canary_template_sha256"], self.cut.canary_template_sha256(
+            arm.revisions[candidate]["properties"]["template"]))
         self.assertTrue(receipt["origin_probe"]["resolvedPrivate"])
         self.assertNotIn("10.250.3.113", json.dumps(receipt))
-        self.assertEqual((receipt["serving"], receipt["traffic_shift"]),
-                         (release.C3_REVISION, "not-authorized"))
         self.assertEqual(receipt["rollbacks"]["primary"],
                          {"stage": "deactivate-api", "target": candidate, "serving": release.C3_REVISION})
         self.assertEqual(receipt["rollbacks"]["promoted"], "held-until-promotion")
@@ -1153,10 +1270,24 @@ class RepinCreateTests(unittest.TestCase):
         names = [s["step"] for s in receipt["steps"]]
         self.assertLess(names.index("repin-owner-decision"), names.index("dts-gate"))
         self.assertLess(names.index("dts-gate"), names.index("create"))
-        self.assertEqual(names[-1], "candidate-staged-awaiting-traffic-authorization")
+        self.assertNotIn("smoke-passed", names)
+        self.assertEqual(names[-1], "candidate-pending-qualification")
+        self.assertFalse(receipt["steps"][-1]["smoke"])
+        self.assertEqual(receipt["steps"][-1]["traffic"], 0)
         self.assertTrue(runner.repin_candidate(arm.revisions[candidate], APP))
+        self.assertFalse(runner.repin_candidate(arm.revisions[release.C3_REVISION], APP))
 
-    def test_bad_origin_or_smoke_deactivates_candidate_and_keeps_c3(self):
+    def test_r0_refuses_any_readiness_input_before_any_write(self):
+        self.pin_inputs()
+        arm = self.serving()
+        values = self.values(AI4IA_C2_SHARED_READINESS_GZIP_B64=self.packed(self.READINESS))
+        runner, _, calls = self.runner(arm, values)
+        with self.assertRaises(release.Refused) as caught:
+            runner.run(self.R0)
+        self.assertEqual((caught.exception.phase, arm.writes), ("repin-readiness", 0))
+        self.assertEqual(calls, {"origin": [], "smoke": []})
+
+    def test_r0_bad_origin_deactivates_canary_and_keeps_c3(self):
         def public(*_a):
             return {**self.origin_ok(), "addresses": ["20.1.2.3"]}
 
@@ -1165,6 +1296,208 @@ class RepinCreateTests(unittest.TestCase):
 
         def wrong_host(*_a):
             return {**self.origin_ok(), "fqdn": "ca-ai4ia-prod-s7p.example"}
+
+        self.pin_inputs()
+        for origin, phase in ((public, "origin-not-private"), (other_private, "origin-address-mismatch"),
+                              (wrong_host, "origin-probe-fqdn")):
+            with self.subTest(phase=phase):
+                arm = self.serving()
+                runner, receipt, calls = self.run_create(arm, origin=origin)
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run(self.R0)
+                self.assertEqual(caught.exception.phase, phase)
+                self.assertEqual(calls["smoke"], [])
+                self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
+                self.assertFalse(arm.revisions[receipt["candidate"]]["properties"]["active"])
+                self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+                self.assertNotIn("qualification", receipt)
+
+    def test_uncertain_create_is_never_replayed_or_cleaned_up(self):
+        self.pin_inputs()
+        arm = self.serving()
+        arm.fail["create"] = release.Uncertain("create")
+        runner, _, calls = self.run_create(arm)
+        with self.assertRaises(release.Uncertain):
+            runner.run(self.R0)
+        self.assertEqual([r[3] for r in arm.requests], ["create"])
+        self.assertEqual(calls, {"origin": [], "smoke": []})
+
+    def test_r0_input_and_admission_refusals_write_nothing(self):
+        self.pin_inputs()
+        for change in ("manifest", "sidecar", "ready", "not-pending", "not-recovery"):
+            with self.subTest(change=change):
+                arm = self.serving()
+                runner, _, _ = self.run_create(arm)
+                if change in ("manifest", "sidecar"):
+                    key = {"manifest": "AI4IA_REPIN_SHARED_MANIFEST",
+                           "sidecar": "AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64"}[change]
+                    wrong = "x" if change == "manifest" else self.packed(b'{"other":1}')
+                    runner.env = {**runner.env, key: wrong}
+                    expected = "repin-" + change
+                    ctx = contextlib.nullcontext()
+                else:
+                    flag, value = {"ready": ("activationReady", True),
+                                   "not-pending": ("qualification", "qualified"),
+                                   "not-recovery": ("recoveryCandidate", False)}[change]
+                    build = self.build
+
+                    def broken(*a, _flag=flag, _value=value, _build=build, **k):
+                        result = _build(*a, **k)
+                        k["admission_receipt"][_flag] = _value
+                        return result
+
+                    expected = "repin-admission"
+                    ctx = mock.patch.object(release, "build_payload", broken)
+                with ctx, self.assertRaises(release.Refused) as caught:
+                    runner.run(self.R0)
+                self.assertEqual(caught.exception.phase, expected)
+                self.assertEqual(arm.writes, 0)
+
+    # ------------------------------------------------------------------ R1
+
+    def test_r1_qualifies_the_exact_pending_canary_with_one_smoke_and_no_create(self):
+        self.pin_inputs()
+        arm = self.serving()
+        candidate, staged = self.staged(arm)
+        created = len(arm.requests)
+        runner, receipt, calls = self.run_qualify(arm, candidate, staged["canary_template_sha256"])
+        runner.run(self.R1)
+        self.assertEqual(arm.requests[created:], [])
+        self.assertEqual(len([r for r in arm.requests if r[3] == "create"]), 1)
+        self.assertEqual((calls["origin"], calls["smoke"]), ([candidate], [candidate]))
+        self.assertEqual(len(self.qualified), 1)
+        self.assertEqual(self.qualified[0][2], self.READINESS)
+        self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+        self.assertEqual((receipt["qualification"], receipt["candidate"], receipt["serving"],
+                          receipt["traffic_shift"]),
+                         ("qualified", candidate, release.C3_REVISION, "not-authorized"))
+        self.assertEqual(receipt["canary_template_sha256"], staged["canary_template_sha256"])
+        self.assertEqual((receipt["smoke"]["s7p_id_sha256"], receipt["smoke"]["sends"]), ("f" * 64, 1))
+        self.assertTrue(receipt["admission"]["activationReady"])
+        names = [s["step"] for s in receipt["steps"]]
+        self.assertLess(names.index("repin-owner-decision"), names.index("dts-gate"))
+        self.assertLess(names.index("dts-gate"), names.index("canary-recognition"))
+        self.assertLess(names.index("canary-recognition"), names.index("smoke-passed"))
+        self.assertEqual(names[-1], "candidate-staged-awaiting-traffic-authorization")
+
+    def test_r1_refuses_without_a_ready_readiness_artifact(self):
+        self.pin_inputs()
+        arm = self.serving()
+        candidate, staged = self.staged(arm)
+        sha = staged["canary_template_sha256"]
+        writes = arm.writes
+
+        def raises(code):
+            def qualify(*_a):
+                raise self.readiness.ReadinessError(code)
+            return qualify
+
+        def unready(*a):
+            return {**self.qualify_ok(*a), "activationReady": False}
+
+        def mismatch(*_a):
+            raise ValueError("bytes")
+
+        cases = (("missing", {"AI4IA_C2_SHARED_READINESS_GZIP_B64": ""}, None, "repin-readiness"),
+                 ("other", {"AI4IA_C2_SHARED_READINESS_GZIP_B64": self.packed(b'{"other":"x"}')},
+                  None, "repin-readiness"),
+                 ("not-ready", {}, raises("not-ready"), "not-ready"),
+                 ("scope", {}, raises("qualified-scope-mismatch"), "qualified-scope-mismatch"),
+                 ("derived-false", {}, unready, "repin-admission"),
+                 ("bytes", {}, mismatch, "repin-admission"))
+        for name, overrides, qualify, phase in cases:
+            with self.subTest(case=name), contextlib.ExitStack() as stack:
+                if qualify is not None:
+                    stack.enter_context(mock.patch.object(self.cut, "qualify_repin", qualify))
+                runner, _, calls = self.runner(arm, self.values(self.R1, candidate, sha, **overrides))
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run(self.R1)
+                self.assertEqual(caught.exception.phase, phase)
+                self.assertEqual(arm.writes, writes)
+                self.assertEqual(calls, {"origin": [], "smoke": []})
+                self.assertTrue(arm.revisions[candidate]["properties"]["active"])
+
+    def test_r1_refuses_a_non_pending_or_unrecognized_candidate_without_cleanup(self):
+        self.pin_inputs()
+
+        def promotable(arm, candidate):
+            for item in arm.revisions[candidate]["properties"]["template"]["containers"][0]["env"]:
+                if item["name"] == "AI4IA_PRIVATE_RECOVERY_CANDIDATE":
+                    item["value"] = "false"
+
+        def trafficked(arm, candidate):
+            arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
+                {"revisionName": release.C3_REVISION, "weight": 90},
+                {"revisionName": candidate, "weight": 10}]
+
+        def inactive(arm, candidate):
+            arm.revisions[candidate]["properties"]["active"] = False
+
+        def unhealthy(arm, candidate):
+            arm.unready.add(candidate)
+
+        def other_image(arm, candidate):
+            arm.revisions[candidate]["properties"]["template"]["containers"][0]["image"] = (
+                self.IMAGE[:-64] + "d" * 64)
+
+        for change in (promotable, trafficked, inactive, unhealthy, other_image):
+            with self.subTest(change=change.__name__):
+                arm = self.serving()
+                candidate, staged = self.staged(arm)
+                change(arm, candidate)
+                writes = arm.writes
+                runner, _, calls = self.run_qualify(arm, candidate, staged["canary_template_sha256"])
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run(self.R1)
+                # A trafficked canary means C3 no longer serves 100%: the read-only baseline
+                # refuses before recognition is even reached.
+                expected = "repin-baseline" if change is trafficked else "repin-candidate"
+                self.assertEqual(caught.exception.phase, expected)
+                self.assertEqual(arm.writes, writes)
+                self.assertEqual(calls, {"origin": [], "smoke": []})
+
+    def test_r1_refuses_template_drift_from_r0_receipt(self):
+        self.pin_inputs()
+        for drift in ("env", "receipt"):
+            with self.subTest(drift=drift):
+                arm = self.serving()
+                candidate, staged = self.staged(arm)
+                sha = staged["canary_template_sha256"]
+                if drift == "env":
+                    arm.revisions[candidate]["properties"]["template"]["containers"][0]["env"].append(
+                        {"name": "AI4IA_UNREVIEWED", "value": "1"})
+                else:
+                    sha = "0" * 64
+                writes = arm.writes
+                runner, _, calls = self.run_qualify(arm, candidate, sha)
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run(self.R1)
+                self.assertEqual(caught.exception.phase, "canary-drift")
+                self.assertEqual(arm.writes, writes)
+                self.assertEqual(calls, {"origin": [], "smoke": []})
+
+    def test_neither_stage_accepts_c3_or_r1_as_the_candidate(self):
+        self.pin_inputs()
+        arm = self.serving()
+        candidate, staged = self.staged(arm)
+        self.assertNotIn(candidate, (release.C3_REVISION, release.R1_REVISION))
+        for rev in (release.C3_REVISION, release.R1_REVISION):
+            self.assertFalse(release.Release.repin_candidate(arm.revisions[rev], APP))
+            values = self.values(self.R1, rev, staged["canary_template_sha256"])
+            with self.subTest(revision=rev), self.assertRaises(release.Refused):
+                release.validate_environment(values)
+            # Even past admission, the runner itself refuses before any read or write.
+            writes, reads = arm.writes, len(arm.calls)
+            runner, _, calls = self.runner(arm, values)
+            with self.assertRaises(release.Refused) as caught:
+                runner.repin_qualify()
+            self.assertEqual((caught.exception.phase, arm.writes, len(arm.calls)),
+                             ("repin-candidate", writes, reads))
+            self.assertEqual(calls, {"origin": [], "smoke": []})
+
+    def test_r1_bad_origin_or_smoke_deactivates_the_canary_and_keeps_c3(self):
+        def public(*_a):
+            return {**self.origin_ok(), "addresses": ["20.1.2.3"]}
 
         def two_sends(*_a):
             return {**self.smoke_ok(), "sends": 2}
@@ -1178,70 +1511,30 @@ class RepinCreateTests(unittest.TestCase):
         def disconnected(*_a):
             raise release.Refused("smoke-disconnected")
 
+        def hashless(value):
+            return lambda *_a: {**self.smoke_ok(), "s7p_id_sha256": value}
+
         self.pin_inputs()
-        cases = ((public, None, "origin-not-private", 0),
-                 (other_private, None, "origin-address-mismatch", 0),
-                 (wrong_host, None, "origin-probe-fqdn", 0),
-                 (None, two_sends, "smoke", 1), (None, wrong_base, "smoke", 1),
-                 (None, failed, "smoke", 1), (None, disconnected, "smoke-disconnected", 1))
+        cases = [(public, None, "origin-not-private", 0), (None, two_sends, "smoke", 1),
+                 (None, wrong_base, "smoke", 1), (None, failed, "smoke", 1),
+                 (None, disconnected, "smoke-disconnected", 1)]
+        cases += [(None, hashless(v), "smoke", 1) for v in (None, "", "F" * 64, "f" * 63)]
         for origin, smoke, phase, smokes in cases:
             with self.subTest(phase=phase, origin=origin, smoke=smoke):
                 arm = self.serving()
-                runner, receipt, calls = self.run_create(arm, origin=origin, smoke=smoke)
+                candidate, staged = self.staged(arm)
+                runner, receipt, calls = self.run_qualify(
+                    arm, candidate, staged["canary_template_sha256"], origin=origin, smoke=smoke)
                 with self.assertRaises(release.Refused) as caught:
-                    runner.run("repin-api")
+                    runner.run(self.R1)
                 self.assertEqual(caught.exception.phase, phase)
                 self.assertEqual(len(calls["smoke"]), smokes)
                 self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
-                self.assertFalse(arm.revisions[receipt["candidate"]]["properties"]["active"])
+                self.assertFalse(arm.revisions[candidate]["properties"]["active"])
                 self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
                 self.assertNotIn("serving", receipt)
 
-    def test_uncertain_create_is_never_replayed_or_cleaned_up(self):
-        self.pin_inputs()
-        arm = self.serving()
-        arm.fail["create"] = release.Uncertain("create")
-        runner, _, calls = self.run_create(arm)
-        with self.assertRaises(release.Uncertain):
-            runner.run("repin-api")
-        self.assertEqual([r[3] for r in arm.requests], ["create"])
-        self.assertEqual(calls, {"origin": [], "smoke": []})
-
-    def test_input_and_admission_refusals_write_nothing(self):
-        self.pin_inputs()
-        for change in ("manifest", "sidecar", "readiness", "not-ready", "not-recovery"):
-            with self.subTest(change=change):
-                arm = self.serving()
-                runner, _, _ = self.run_create(arm)
-                if change in ("manifest", "sidecar", "readiness"):
-                    key = {"manifest": "AI4IA_REPIN_SHARED_MANIFEST",
-                           "sidecar": "AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64",
-                           "readiness": "AI4IA_C2_SHARED_READINESS_GZIP_B64"}[change]
-                    wrong = "x" if change == "manifest" else base64.b64encode(
-                        gzip.compress(b'{"other":1}', mtime=0)).decode()
-                    runner.env = {**runner.env, key: wrong}
-                    expected = "repin-" + change
-                    ctx = contextlib.nullcontext()
-                else:
-                    flag = "activationReady" if change == "not-ready" else "recoveryCandidate"
-                    build = self.build
-
-                    def broken(*a, _flag=flag, _build=build, **k):
-                        result = _build(*a, **k)
-                        k["admission_receipt"][_flag] = False
-                        return result
-
-                    expected = "repin-admission"
-                    ctx = mock.patch.object(release, "build_payload", broken)
-                with ctx, self.assertRaises(release.Refused) as caught:
-                    runner.run("repin-api")
-                self.assertEqual(caught.exception.phase, expected)
-                self.assertEqual(arm.writes, 0)
-
-    def staged(self, arm):
-        runner, receipt, _ = self.run_create(arm)
-        runner.run("repin-api")
-        return receipt["candidate"]
+    # ------------------------------------------------------- shared limits
 
     def test_rollback_c4_refuses_a_repin_revision_until_promotion_defines_one(self):
         # The worker-free canary is never a promotion target, and the promotable twin
@@ -1251,7 +1544,7 @@ class RepinCreateTests(unittest.TestCase):
         for flag in ("true", "false"):
             with self.subTest(recovery_candidate=flag):
                 arm = self.serving()
-                candidate = self.staged(arm)
+                candidate, _ = self.staged(arm)
                 for item in arm.revisions[candidate]["properties"]["template"]["containers"][0]["env"]:
                     if item["name"] == "AI4IA_PRIVATE_RECOVERY_CANDIDATE":
                         item["value"] = flag
@@ -1265,35 +1558,45 @@ class RepinCreateTests(unittest.TestCase):
                 self.assertEqual(arm.writes, writes)
                 self.assertTrue(release.traffic_is(arm.app, candidate))
 
-    def test_recover_deactivate_accepts_only_this_source_repin_candidate(self):
+    def test_deactivate_api_covers_the_pending_canary(self):
         self.pin_inputs()
         arm = self.serving()
-        candidate = self.staged(arm)
-        values = env(AI4IA_RELEASE_STAGE="deactivate-api", AI4IA_ROLLBACK_REVISION=candidate)
+        candidate, _ = self.staged(arm)
         other = env(AI4IA_RELEASE_STAGE="deactivate-api", AI4IA_ROLLBACK_REVISION=candidate,
                     GITHUB_SHA="b" * 40, AI4IA_REVIEWED_SHA="b" * 40)
-        with self.assertRaisesRegex(release.Refused, "deactivate-target"):
-            release.Release(arm, other, {"steps": []}, now=lambda: NOW).recover_deactivate(candidate)
-        self.assertEqual(arm.writes, 1)
-        release.Release(arm, values, {"steps": []}, now=lambda: NOW).recover_deactivate(candidate)
+        # A repin canary is recognized by its reviewed pins, not by the run's source SHA.
+        release.Release(arm, other, {"steps": []}, now=lambda: NOW).recover_deactivate(candidate)
         self.assertFalse(arm.revisions[candidate]["properties"]["active"])
         self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
-
+        # A pending canary without the reviewed image is not a deactivation target.
+        arm = self.serving()
+        candidate, _ = self.staged(arm)
+        arm.revisions[candidate]["properties"]["template"]["containers"][0]["image"] = (
+            self.IMAGE[:-64] + "d" * 64)
+        values = env(AI4IA_RELEASE_STAGE="deactivate-api", AI4IA_ROLLBACK_REVISION=candidate)
+        with self.assertRaisesRegex(release.Refused, "deactivate-target"):
+            release.Release(arm, values, {"steps": []}, now=lambda: NOW).recover_deactivate(candidate)
+        self.assertTrue(arm.revisions[candidate]["properties"]["active"])
 
     def test_image_must_equal_the_reviewed_pin_for_staging_and_recognition(self):
         self.pin_inputs()
         other = self.IMAGE[:-64] + "d" * 64
-        # A well-formed but unreviewed dispatch image refuses before any write.
+        for stage in (self.R0, self.R1):
+            with self.subTest(stage=stage):
+                arm = self.serving()
+                if stage == self.R0:
+                    runner, _, calls = self.run_create(arm)
+                else:
+                    candidate, staged = self.staged(arm)
+                    runner, _, calls = self.run_qualify(arm, candidate, staged["canary_template_sha256"])
+                writes = arm.writes
+                runner.env = {**runner.env, "AI4IA_REPIN_API_IMAGE": other}
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run(stage)
+                self.assertEqual((caught.exception.phase, arm.writes), ("repin-image", writes))
+                self.assertEqual(calls, {"origin": [], "smoke": []})
         arm = self.serving()
-        runner, _, calls = self.run_create(arm)
-        runner.env = {**runner.env, "AI4IA_REPIN_API_IMAGE": other}
-        with self.assertRaises(release.Refused) as caught:
-            runner.run("repin-api")
-        self.assertEqual((caught.exception.phase, arm.writes), ("repin-image", 0))
-        self.assertEqual(calls, {"origin": [], "smoke": []})
-        # A staged candidate is recognized only while it carries the pinned image.
-        arm = self.serving()
-        candidate = self.staged(arm)
+        candidate, _ = self.staged(arm)
         rev = arm.revisions[candidate]
         self.assertTrue(release.Release.repin_candidate(rev, APP))
         rev["properties"]["template"]["containers"][0]["image"] = other
@@ -1302,45 +1605,48 @@ class RepinCreateTests(unittest.TestCase):
         with mock.patch.object(self.cut, "REPIN_API_IMAGE", None):
             self.assertFalse(release.Release.repin_candidate(rev, APP))
 
-    def test_create_without_runner_budget_refuses_before_any_write(self):
+    def test_both_stages_refuse_without_runner_budget_before_any_write(self):
         self.pin_inputs()
         arm = self.serving()
         runner, _, calls = self.run_create(arm)
         runner.budget = None
         with self.assertRaises(release.Refused) as caught:
-            runner.repin_create()
+            runner.repin_create_pending()
         self.assertEqual((caught.exception.phase, arm.writes), ("c4-budget-unavailable", 0))
+        candidate, staged = self.staged(arm)
+        writes = arm.writes
+        runner, _, calls = self.run_qualify(arm, candidate, staged["canary_template_sha256"])
+        runner.budget = None
+        with self.assertRaises(release.Refused) as caught:
+            runner.repin_qualify()
+        self.assertEqual((caught.exception.phase, arm.writes), ("c4-budget-unavailable", writes))
         self.assertEqual(calls, {"origin": [], "smoke": []})
 
-    def test_runner_deadline_during_probe_or_smoke_enters_cleanup_and_deactivates(self):
+    def test_runner_deadline_enters_cleanup_and_deactivates_in_both_stages(self):
         def expire(*_a):
             raise release.C4DeadlineExpired()
 
         self.pin_inputs()
-        for origin, smoke in ((expire, None), (None, expire)):
-            with self.subTest(origin=origin, smoke=smoke):
+        for stage, origin, smoke in ((self.R0, expire, None), (self.R1, expire, None),
+                                     (self.R1, None, expire)):
+            with self.subTest(stage=stage, origin=origin, smoke=smoke):
                 arm = self.serving()
                 budget = self.Budget()
-                runner, receipt, _ = self.run_create(arm, origin=origin, smoke=smoke, budget=budget)
+                if stage == self.R0:
+                    runner, receipt, _ = self.run_create(arm, origin=origin, budget=budget)
+                    method = runner.repin_create_pending
+                else:
+                    candidate, staged = self.staged(arm)
+                    runner, receipt, _ = self.run_qualify(
+                        arm, candidate, staged["canary_template_sha256"], origin=origin, smoke=smoke,
+                        budget=budget)
+                    method = runner.repin_qualify
                 with self.assertRaises(release.C4DeadlineExpired):
-                    runner.repin_create()
+                    method()
                 self.assertEqual(budget.cleanups, 1)
                 self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
                 self.assertFalse(arm.revisions[receipt["candidate"]]["properties"]["active"])
                 self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
-
-    def test_smoke_without_one_usable_correlation_hash_fails_and_deactivates(self):
-        self.pin_inputs()
-        for value in (None, "", "F" * 64, "f" * 63):
-            with self.subTest(value=value):
-                arm = self.serving()
-                runner, receipt, _ = self.run_create(
-                    arm, smoke=lambda *_a, _v=value: {**self.smoke_ok(), "s7p_id_sha256": _v})
-                with self.assertRaises(release.Refused) as caught:
-                    runner.run("repin-api")
-                self.assertEqual(caught.exception.phase, "smoke")
-                self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
-                self.assertIsNone(receipt["smoke"]["s7p_id_sha256"])
 
 
 class RepinProbeSourceTests(unittest.TestCase):
@@ -1563,7 +1869,8 @@ class C4BudgetTests(unittest.TestCase):
     def test_work_cleanup_step_job_and_holder_budgets_are_ordered(self):
         text = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text()
         budgets = [int(value) for value in re.findall(
-            r"timeout-minutes: \$\{\{ \(inputs.stage == 'c4-api' \|\| inputs.stage == 'repin-api'\) "
+            r"timeout-minutes: \$\{\{ \(inputs.stage == 'c4-api' \|\| inputs.stage == 'repin-create-pending-api' "
+            r"\|\| inputs.stage == 'repin-qualify-api'\) "
             r"&& (\d+) \|\| 60 \}\}", text)]
         job, checkout, python, install, apply, upload = budgets
         self.assertLess(release.C4Budget.WORK_SECONDS + release.C4Budget.CLEANUP_SECONDS, apply * 60)
@@ -3037,7 +3344,7 @@ class WebProbeTests(unittest.TestCase):
         finally:
             for server in servers:
                 server.shutdown()
-        line = [l for l in out.stdout.splitlines() if l.startswith(release.WEB_PROBE_MARK)]
+        line = [row for row in out.stdout.splitlines() if row.startswith(release.WEB_PROBE_MARK)]
         self.assertEqual(len(line), 1)
         return json.loads(line[0][len(release.WEB_PROBE_MARK):]), calls
 

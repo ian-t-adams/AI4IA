@@ -55,8 +55,9 @@ longer exists in source.
   `deployment-name` key. With no scope listed, only the chat router's stateless
   no-tool-loop final dispatch can select shared.
 - Merged #710 (`60a41703`) pins the confirmed private placement and offers
-  `repin-api`, which is refusal-only pending the owner decision. The R-pin and the
-  derived shared-host pins are unset, so no shared-host manifest is admitted.
+  `repin-api`. This change splits it into `repin-create-pending-api` (R0) and
+  `repin-qualify-api` (R1); both refuse pending the owner decision. The R-pin and
+  the derived shared-host pins are unset, so no shared-host manifest is admitted.
   #715 remains open.
 
 ## Counts
@@ -221,7 +222,7 @@ stepped traffic. There is no bypass.
 
 | Group | Action | Worker/recovery impact | Stop conditions | Rollback |
 |---|---|---|---|---|
-| G0 | The four C3 `gpt-5.4-mini` routes via the release lane (merged #710 `repin-api`, refusal-only pending the owner decision; #715 open) | A 0%-traffic revision still runs durable/background workers; apply the established worker/recovery safeguards | Missing Option C deployment, c2 negatives not passed, absent or stale attestation, smoke/stream failure | Traffic back to C3 `--c3-d6f03ff-82642864` (dedicated path) or C2 `--c2-019c61c-53282221` |
+| G0 | The four C3 `gpt-5.4-mini` routes via the release lane (R0 `repin-create-pending-api` and R1 `repin-qualify-api`, refusal-only pending the owner decision; #715 open) | A 0%-traffic revision still runs durable/background workers; apply the established worker/recovery safeguards | Missing Option C deployment, c2 negatives not passed, absent or stale attestation, smoke/stream failure | Traffic back to C3 `--c3-d6f03ff-82642864` (dedicated path) or C2 `--c2-019c61c-53282221` |
 | G1 | Widen the shared deployment list to the other 21 compatible models | Same as G0; one new revision | Any target deployment or mapping missing on read-only GET; any canary failure | Same as G0 |
 | G2 | Opt in merged #716's stateless background scopes (summarization, memory planner, document processing, embeddings) | Memory planning, document processing and embeddings run in workers; failures surface as unavailable, never a legacy retry | Startup validation refusal; elevated helper failures; `/embeddings` absent from the owner manifest | Remove the opt-in in a new revision |
 | G3 | Qualify images, OCR, audio, Decision and photo-avatar REST (c2 contract path, APIM operation mapping, offline then live evidence); close the streaming MAI chat and Claude app gaps; then list the merged #718/#719 scopes for those operations | Embeddings feed document indexing and memory; partial failure is unavailable, never an empty success | c2 contract not published; any operation negative failing | Remove operations from the shared list in a new revision |

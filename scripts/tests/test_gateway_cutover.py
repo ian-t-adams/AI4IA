@@ -1037,6 +1037,100 @@ class RepinBuilderTests(unittest.TestCase):
                 self.build()
             self.assertEqual(caught.exception.code, code)
 
+    def pending(self, **kwargs):
+        args = {"readiness_bytes": None, "t0": None, "qualification": "pending"}
+        args.update(kwargs.pop("args", {}))
+        return self.build(args=args, **kwargs)
+
+    def test_r0_pending_builds_the_worker_free_canary_without_readiness(self):
+        # Even with the readiness pin unset, R0 builds: it can never require c2's artifact.
+        result, receipt, (shared, sidecar, _, binding) = self.pending(pins={"readiness": None})
+        env = self.env_of(result)
+        self.assertEqual(result["properties"]["template"]["containers"][0]["image"], self.IMAGE)
+        self.assertEqual(env[CUTOVER.RECOVERY_CANDIDATE]["value"], "true")
+        self.assertEqual(env[CUTOVER.C3_MANIFEST]["value"], shared.decode())
+        self.assertEqual(result["properties"]["configuration"]["ingress"]["traffic"],
+                         [{"revisionName": "api--r0", "weight": 100}])
+        self.assertEqual(receipt, {
+            "qualification": "pending", "activationReady": None,
+            "manifestSha256": hashlib.sha256(shared).hexdigest(),
+            "sidecarSha256": hashlib.sha256(sidecar).hexdigest(),
+            "qualifiedScopeSha256": binding.qualified_scope_sha256,
+            "recoveryCandidate": True,
+        })
+        # Same canary template as the qualified build: R1 recognizes R0's canary exactly.
+        qualified, _, _ = self.build()
+        self.assertEqual(result["properties"]["template"], qualified["properties"]["template"])
+
+    def test_r0_pending_refuses_readiness_inputs_and_the_promotable_twin(self):
+        _, _, _, _, artifact = self.inputs()
+        for args in ({"readiness_bytes": artifact}, {"t0": self.fx.T0},
+                     {"recovery_candidate": False}):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.pending(args=args)
+
+    def test_r0_pending_still_requires_the_create_pins(self):
+        for pins, code in (({"placement": None}, "placement-not-pinned"),
+                           ({"bindings": {}}, "rpin-not-pinned"),
+                           ({"manifest": None}, "rpin-not-pinned"),
+                           ({"image": None}, "repin-image-not-pinned")):
+            with self.subTest(code=code, pins=pins), \
+                    self.assertRaises(self.rm.ReadinessError) as caught:
+                self.pending(pins=pins, app_override={})
+            self.assertEqual(caught.exception.code, code)
+
+    def test_qualification_is_only_pending_and_only_for_r(self):
+        app, revision = c3_snapshot()
+        for stage, value in (("R", "qualified"), ("C3", "pending")):
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "qualification"):
+                CUTOVER.build_payload(app, revision, resource_id=app["id"], stage=stage,
+                                      qualification=value)
+
+    def qualify(self, *, pins=None, artifact=None):
+        _, shared, sidecar, binding, ready = self.inputs()
+        artifact = ready if artifact is None else artifact
+        selected = {"readiness": hashlib.sha256(artifact).hexdigest(),
+                    "manifest": hashlib.sha256(shared).hexdigest(),
+                    "sidecar": hashlib.sha256(sidecar).hexdigest(), "image": self.IMAGE}
+        selected.update(pins or {})
+        with contextlib.ExitStack() as stack:
+            for name, key in (("C3_SHARED_READINESS_SHA256", "readiness"),
+                              ("C3_DERIVED_SHARED_MANIFEST_SHA256", "manifest"),
+                              ("C3_DERIVED_SHARED_SIDECAR_SHA256", "sidecar"),
+                              ("REPIN_API_IMAGE", "image")):
+                stack.enter_context(patch.object(CUTOVER, name, selected[key]))
+            stack.enter_context(patch.object(self.rm, "PLACEMENT", self.placement))
+            stack.enter_context(patch.dict(
+                self.rm.PINNED_BINDINGS, {binding.manifest_sha256: binding}, clear=True))
+            return CUTOVER.qualify_repin(shared, sidecar, artifact, self.fx.T0), binding
+
+    def test_r1_qualify_admits_only_a_pinned_ready_artifact(self):
+        receipt, binding = self.qualify()
+        self.assertTrue(receipt["activationReady"])
+        self.assertEqual(receipt["qualifiedScopeSha256"], binding.qualified_scope_sha256)
+        with self.assertRaises(self.rm.ReadinessError) as caught:
+            self.qualify(pins={"readiness": None})
+        self.assertEqual(caught.exception.code, "readiness-not-pinned")
+        _, _, _, _, ready = self.inputs()
+        doc = json.loads(ready)
+        doc["checks"]["crossAppIsolation"]["negativeCasesRefused"] = 5
+        failing = self.rm.canonical_json(doc)
+        with self.assertRaises(self.rm.ReadinessError) as caught:
+            self.qualify(artifact=failing)
+        self.assertTrue(caught.exception.code.startswith("not-ready:crossAppIsolation"))
+        with self.assertRaisesRegex(ValueError, "exact pinned R-pin"):
+            self.qualify(pins={"manifest": "0" * 64})
+
+    def test_canary_template_digest_tracks_writable_template_only(self):
+        result, _, _ = self.pending()
+        template = result["properties"]["template"]
+        digest = CUTOVER.canary_template_sha256(template)
+        self.assertRegex(digest, "^[0-9a-f]{64}$")
+        self.assertEqual(digest, CUTOVER.canary_template_sha256(copy.deepcopy(template)))
+        drifted = copy.deepcopy(template)
+        drifted["containers"][0]["image"] = drifted["containers"][0]["image"][:-1] + "0"
+        self.assertNotEqual(digest, CUTOVER.canary_template_sha256(drifted))
+
     def test_readiness_inputs_are_refused_outside_r(self):
         app, revision = c3_snapshot()
         for field, value in (("readiness_bytes", b"{}"), ("t0", datetime.now(UTC)),

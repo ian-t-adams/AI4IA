@@ -61,7 +61,7 @@
     },
     "pr710": {
       "mergeCommit": "60a417034c6ef3011ab9325e8eaab9be35043ee3",
-      "note": "source only: confirmed private placement pinned (thankfulbay host); repin-api is offered but refusal-only (owner-decision-pending); RPIN and the derived shared-host pins are unset, so no shared-host manifest is admitted; deployed and live: none. #715 remains open and unmerged."
+      "note": "source only: confirmed private placement pinned (thankfulbay host); repin-create-pending-api and repin-qualify-api are offered but refusal-only (owner-decision-pending); RPIN and the derived shared-host pins are unset, so no shared-host manifest is admitted; deployed and live: none. #715 remains open and unmerged."
     },
     "lineNumbers": "informational, refreshed on regeneration; anchors are authoritative"
   },

@@ -785,8 +785,9 @@ def build() -> dict[str, Any]:
             },
             "pr710": {
                 "mergeCommit": MAIN_COMMIT,
-                "note": "source only: confirmed private placement pinned (thankfulbay host); repin-api "
-                        "is offered but refusal-only (owner-decision-pending); RPIN and the derived "
+                "note": "source only: confirmed private placement pinned (thankfulbay host); repin-create-pending-api "
+                        "and repin-qualify-api are offered but refusal-only (owner-decision-pending); "
+                        "RPIN and the derived "
                         "shared-host pins are unset, so no shared-host manifest is admitted; deployed "
                         "and live: none. #715 remains open and unmerged.",
             },

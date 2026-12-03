@@ -21,16 +21,25 @@ One dispatch applies one stage to production through scoped ARM requests:
   c3s-api           shared-proxy C3 preflight ONLY: ARM reads of the C3/R1 baseline and the
                     C3 recovery-sweep inputs, then always refuses at the first quiet-window
                     gate. No exec, no secrets, no candidate, no write. Not a workflow choice.
-  repin-api         shared-host repin candidate at 0%: refuses before any credential while the
-                    readiness, placement or R-pin source pins are unset, then ARM reads of the
+  repin-create-pending-api
+                    R0: shared-host repin canary at 0%, qualification pending. Refuses before
+                    any credential while the placement, R-pin, derived-digest, image or size
+                    pins are unset (c2's readiness pin is NOT required), then ARM reads of the
                     C3/R1 baseline, records the owner-decision packet and refuses
                     owner-decision-pending while REPIN_OWNER_DECISION has no explicit owner
                     acceptance. With one, it takes a point-in-time DTS zero sample (not a
-                    fence), admits the pinned stage-R inputs, creates one worker-free
-                    (AI4IA_PRIVATE_RECOVERY_CANDIDATE=true) candidate at 0%, runs the
-                    caller-origin resolution probe and one non-stream smoke call, then stops
-                    with C3 at 100%. Any failure deactivates the candidate. Traffic shift
-                    is a separate, explicitly authorized step.
+                    fence), admits the pinned R-pin inputs, creates one worker-free
+                    (AI4IA_PRIVATE_RECOVERY_CANDIDATE=true) canary at 0% and runs the
+                    caller-origin resolution probe. No smoke call, no traffic. The receipt
+                    says qualification-pending and records the canary's template digest.
+                    Any failure deactivates the canary.
+  repin-qualify-api R1: requires every pin including c2's readiness artifact, re-checks the
+                    owner decision and DTS sample, recognizes only the exact named pending
+                    canary (never C3/R1, untrafficked, template digest equal to R0's
+                    receipt), admits readiness (activationReady from checks), re-runs the
+                    origin probe, sends one non-stream smoke call and stops with C3 at 100%.
+                    Never creates a revision. Any failure deactivates the canary. Traffic
+                    shift is a separate, explicitly authorized step.
 
 Never sends configuration.secrets, never deletes, never replays an uncertain
 write, and never moves traffic back to a pre-release API revision automatically.
@@ -129,7 +138,8 @@ SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
           "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
-          "repin-api")
+          "repin-create-pending-api", "repin-qualify-api")
+REPIN_STAGES = ("repin-create-pending-api", "repin-qualify-api")
 # Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
 # source has been established, production-replica exec is vetoed, and DTS metrics alone
 # do not prove drain. Even complete counts would not stop a new schedule or admission
@@ -140,7 +150,7 @@ C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal"
 # The repin's worker-bearing revision starts DTS workers, the scheduler and document
 # recovery at creation, not at promotion. Nothing in source pauses C3's workers while C3
 # remains the untouched rollback target, so that risk needs an explicit owner decision.
-# This reviewed record ships PENDING with empty decision fields; repin-api refuses
+# This reviewed record ships PENDING with empty decision fields; both repin stages refuse
 # `owner-decision-pending` until a separately reviewed source change records acceptance.
 # Never pre-fill, default or infer an acceptance.
 REPIN_DECISION_ACCEPTED = "accept-durable-worker-risk"
@@ -177,7 +187,8 @@ def repin_decision_accepted(record: Any) -> bool:
 
 # Byte-length pins for the stage-R inputs, set together with prepare-gateway-cutover's
 # R-pin digests and readiness pin in one reviewed derivation commit. Both length and
-# SHA-256 must match; repin-api refuses rpin-not-pinned while any of these is None.
+# SHA-256 must match; the repin stages refuse rpin-not-pinned while a pin they need is
+# None (R0 needs the manifest/sidecar sizes, R1 also the readiness size).
 REPIN_MANIFEST_SIZE: int | None = None
 REPIN_SIDECAR_SIZE: int | None = None
 REPIN_READINESS_SIZE: int | None = None
@@ -266,11 +277,11 @@ def cutover():
 
 
 def require_repin_pins(module: Any = None) -> None:
-    """Refuse repin-api before any credential while a reviewed source pin is unset.
+    """Refuse repin-qualify-api (R1) before any credential while a reviewed pin is unset.
 
-    Delegates to the builder's single gate (``require_repin_pins`` in
+    Delegates to the builder's full gate (``require_repin_pins`` in
     prepare-gateway-cutover.py: readiness, placement, R-pin digests and the reviewed
-    REPIN_API_IMAGE), then requires this module's byte-length pins. Reads only reviewed
+    REPIN_API_IMAGE), then requires all three byte-length pins. Reads only reviewed
     module constants.
     """
     cut = cutover() if module is None else module
@@ -281,6 +292,29 @@ def require_repin_pins(module: Any = None) -> None:
         raise Refused(e.code) from None
     if REPIN_MANIFEST_SIZE is None or REPIN_SIDECAR_SIZE is None or REPIN_READINESS_SIZE is None:
         raise Refused("rpin-not-pinned")
+
+
+def require_repin_create_pins(module: Any = None) -> None:
+    """Refuse repin-create-pending-api (R0) before any credential while a pin is unset.
+
+    The same gate without c2's readiness artifact, which only exists after c2 qualifies
+    the canary R0 creates: placement, R-pin digests, image, manifest/sidecar sizes.
+    """
+    cut = cutover() if module is None else module
+    readiness = cut.readiness_module()
+    try:
+        cut.require_repin_create_pins()
+    except readiness.ReadinessError as e:
+        raise Refused(e.code) from None
+    if REPIN_MANIFEST_SIZE is None or REPIN_SIDECAR_SIZE is None:
+        raise Refused("rpin-not-pinned")
+
+
+def require_stage_pins(stage: str) -> None:
+    if stage == "repin-create-pending-api":
+        require_repin_create_pins()
+    elif stage == "repin-qualify-api":
+        require_repin_pins()
 
 
 def _safe(fn: Any) -> bool | None:
@@ -441,9 +475,9 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api", "c3s-api", "repin-api")) != bool(rollback):
+                  "stream-probe-api", "c3s-api", *REPIN_STAGES)) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api", "c3s-api", "repin-api") and rollback != C3_REVISION:
+    if stage in ("c4-api", "rollback-c4-api", "c3s-api", *REPIN_STAGES) and rollback != C3_REVISION:
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
@@ -452,9 +486,19 @@ def validate_environment(env: dict[str, str]) -> str:
     if (stage == "stream-probe-api") != bool(env.get("AI4IA_PROBE_REVISION", "")):
         raise Refused("admission")
     image = env.get("AI4IA_REPIN_API_IMAGE", "")
-    if (stage == "repin-api") != bool(image):
+    if (stage in REPIN_STAGES) != bool(image):
         raise Refused("admission")
     if image and (not REPIN_IMAGE.fullmatch(image) or image == IMAGES["api"]):
+        raise Refused("admission")
+    canary = env.get("AI4IA_REPIN_CANDIDATE_REVISION", "")
+    canary_sha = env.get("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", "")
+    if (stage == "repin-qualify-api") != bool(canary) or bool(canary) != bool(canary_sha):
+        raise Refused("admission")
+    if canary and (
+            re.fullmatch(re.escape(APPS["api"].rsplit("/", 1)[-1])
+                         + r"--repin-[0-9a-f]{7}-[0-9]{1,8}", canary) is None
+            or canary in (C3_REVISION, R1_REVISION)
+            or re.fullmatch(r"[0-9a-f]{64}", canary_sha) is None):
         raise Refused("admission")
     denied = {
         "http_proxy", "https_proxy", "all_proxy", "no_proxy", "requests_ca_bundle",
@@ -525,15 +569,22 @@ def _repin_gunzip(raw: str, size: int, code: str) -> bytes:
     return data
 
 
-def load_repin_inputs(env: dict[str, str]) -> dict[str, bytes]:
-    """The stage-R manifest, sidecar and c2 readiness bytes, each pinned by length+SHA-256.
+def load_repin_inputs(env: dict[str, str], *, readiness: bool) -> dict[str, bytes]:
+    """The stage-R manifest and sidecar (and, for R1, c2 readiness) pinned by length+SHA-256.
 
-    The digests live in the reviewed builder (``repin_pins``) and the lengths in the
-    constants above; every input refuses before any ARM write when it differs.
+    The digests live in the reviewed builder (``repin_create_pins``/``repin_pins``) and
+    the lengths in the constants above; every input refuses before any ARM write when it
+    differs. R0 (``readiness=False``) never reads a readiness input and refuses one.
     """
-    require_repin_pins()
-    pins = cutover().repin_pins()
-    if REPIN_MANIFEST_SIZE is None or REPIN_SIDECAR_SIZE is None or REPIN_READINESS_SIZE is None:
+    if readiness:
+        require_repin_pins()
+        pins = cutover().repin_pins()
+    else:
+        require_repin_create_pins()
+        pins = cutover().repin_create_pins()
+        if env.get("AI4IA_C2_SHARED_READINESS_GZIP_B64", ""):
+            raise Refused("repin-readiness")
+    if REPIN_MANIFEST_SIZE is None or REPIN_SIDECAR_SIZE is None:
         raise Refused("rpin-not-pinned")
     manifest = env.get("AI4IA_REPIN_SHARED_MANIFEST", "").encode("utf-8")
     if len(manifest) != REPIN_MANIFEST_SIZE or hashlib.sha256(manifest).hexdigest() != pins["manifest"]:
@@ -542,13 +593,18 @@ def load_repin_inputs(env: dict[str, str]) -> dict[str, bytes]:
                             REPIN_SIDECAR_SIZE, "repin-sidecar")
     if hashlib.sha256(sidecar).hexdigest() != pins["sidecar"]:
         raise Refused("repin-sidecar")
-    readiness = _repin_gunzip(env.get("AI4IA_C2_SHARED_READINESS_GZIP_B64", ""),
-                              REPIN_READINESS_SIZE, "repin-readiness")
-    if hashlib.sha256(readiness).hexdigest() != pins["readiness"]:
-        raise Refused("repin-readiness")
     if env.get("AI4IA_REPIN_API_IMAGE", "") != pins["image"]:
         raise Refused("repin-image")
-    return {"manifest": manifest, "sidecar": sidecar, "readiness": readiness}
+    inputs = {"manifest": manifest, "sidecar": sidecar}
+    if readiness:
+        if REPIN_READINESS_SIZE is None:
+            raise Refused("rpin-not-pinned")
+        artifact = _repin_gunzip(env.get("AI4IA_C2_SHARED_READINESS_GZIP_B64", ""),
+                                 REPIN_READINESS_SIZE, "repin-readiness")
+        if hashlib.sha256(artifact).hexdigest() != pins["readiness"]:
+            raise Refused("repin-readiness")
+        inputs["readiness"] = artifact
+    return inputs
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -2536,8 +2592,9 @@ class Release:
                 or not (
                     (self.c4_candidate(candidate, app["name"]) and target.startswith(
                         app["name"] + "--c4-" + self.env["GITHUB_SHA"][:7] + "-"))
-                    or (self.repin_candidate(candidate, app["name"]) and target.startswith(
-                        app["name"] + "--repin-" + self.env["GITHUB_SHA"][:7] + "-")))
+                    # A pending repin canary outlives its R0 run (R1 or c2 follow later), so it
+                    # is recognized by its exact reviewed pins, not by this run's source SHA.
+                    or self.repin_candidate(candidate, app["name"]))
                 or not traffic_is(app, serving) or traffic_references(app, target)
                 or not gateway_on_release(rev)
                 or not cutover().stale_template_diff_ok(
@@ -2632,12 +2689,12 @@ class Release:
         raise Refused("quiet-window-unavailable",
                       detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
 
-    def repin_preflight(self) -> None:
-        """Read-only repin baseline, owner-decision gate and DTS sample, then creation.
+    def repin_preflight(self, stage: str) -> None:
+        """Read-only repin baseline, owner-decision gate and DTS sample, then R0 or R1.
 
-        The stage refuses `owner-decision-pending` until the reviewed REPIN_OWNER_DECISION
+        Both stages refuse `owner-decision-pending` until the reviewed REPIN_OWNER_DECISION
         records an explicit acceptance. The DTS zero reading is one point-in-time sample,
-        not a fence. Only after both does ``repin_create`` write anything; promotion stays
+        not a fence. Only after both does R0 create or R1 exec anything; promotion stays
         absent.
         """
         app_id = APPS["api"]
@@ -2666,20 +2723,60 @@ class Release:
         if not accepted:
             raise Refused("owner-decision-pending", detail={"gate": "pre-create"})
         self.gate.require()
+        self.gate.require_fresh()
         self.step("dts-gate", observed=self.gate.observed.isoformat(), sample="point-in-time",
                   fence=False)
-        self.repin_create()
+        if stage == "repin-create-pending-api":
+            self.repin_create_pending()
+        elif stage == "repin-qualify-api":
+            self.repin_qualify()
+        else:
+            raise Refused("admission")
 
-    def repin_create(self) -> None:
-        """Create the worker-free repin candidate at 0%, prove origin + one call, then stop.
+    def _repin_cleanup(self, candidate: str) -> None:
+        """Guarded cleanup: deactivate the untrafficked canary; never repeat an uncertain write."""
+        try:
+            if self.budget is not None:
+                self.budget.cleanup()
+            self.deactivate("api", candidate, "deactivate-unpromoted", C3_REVISION)
+        except Uncertain:
+            raise
+        except Refused as cleanup:
+            self.step("cleanup-refused", phase=cleanup.phase, revision=candidate)
 
-        Traffic is never moved here: C3 keeps 100% and promotion is a separate,
-        explicitly authorized step. Any refusal after the create PATCH deactivates the
-        candidate under the guarded cleanup; an uncertain write is never repeated.
+    def _repin_origin(self, readiness: Any, app_id: str, candidate: str, host: str) -> dict:
+        try:
+            origin = readiness.verify_origin_probe(self.origin_probe(self.arm, app_id, candidate, host))
+        except readiness.ReadinessError as e:
+            self.step("origin-probe", passed=False, code=e.code)
+            raise Refused(e.code) from None
+        self.receipt["origin_probe"] = origin
+        self.step("origin-probe", passed=True, **origin)
+        return origin
+
+    def _repin_rollbacks(self, candidate: str) -> dict:
+        # C3 keeps 100%, so the only rollback either stage needs is deactivating its own
+        # untrafficked canary. Rolling back a promoted shared revision (the later
+        # promotable twin with RECOVERY_CANDIDATE=false) has no reviewed recognizer yet;
+        # it is held until the promotion stage defines one.
+        return {
+            "primary": {"stage": "deactivate-api", "target": candidate, "serving": C3_REVISION},
+            "alternative": {"stage": "rollback-api", "target": R1_REVISION},
+            "promoted": "held-until-promotion",
+        }
+
+    def repin_create_pending(self) -> None:
+        """R0: create the worker-free canary at 0% with qualification pending, then stop.
+
+        No readiness artifact is read (c2 can only author it after qualifying this
+        canary), no smoke call is sent and traffic is never moved: C3 keeps 100%. The
+        receipt records the canary's writable-template digest, which R1 must match
+        exactly. Any refusal after the create PATCH deactivates the canary under the
+        guarded cleanup; an uncertain write is never repeated.
         """
         if self.budget is None:
             raise Refused("c4-budget-unavailable")
-        inputs = load_repin_inputs(self.env)
+        inputs = load_repin_inputs(self.env, readiness=False)
         readiness = cutover().readiness_module()
         try:
             host = readiness.require_placement().host
@@ -2701,18 +2798,18 @@ class Release:
             api_image=image, existing_revisions=revision_rows(self.arm, app_id, self.now()),
             manifest_bytes=inputs["manifest"], classification_sidecar_bytes=inputs["sidecar"],
             prior_deployments_bytes=DEPLOYMENTS_BYTES, prior_deployments_sha256=DEPLOYMENTS_SHA256,
-            readiness_bytes=inputs["readiness"], t0=self.now(), recovery_candidate=True,
+            qualification="pending", recovery_candidate=True,
             admission_receipt=admission, stale_rev=stale)
-        if admission.get("activationReady") is not True or admission.get("recoveryCandidate") is not True:
+        if (admission.get("qualification") != "pending" or admission.get("activationReady") is not None
+                or admission.get("recoveryCandidate") is not True):
             raise Refused("repin-admission")
         self.receipt["admission"] = {key: admission.get(key) for key in (
-            "readinessSha256", "readinessBytes", "manifestSha256", "sidecarSha256",
-            "qualifiedScopeSha256", "activationReady", "recoveryCandidate")}
+            "qualification", "manifestSha256", "sidecarSha256", "qualifiedScopeSha256",
+            "activationReady", "recoveryCandidate")}
         self.record_template_comparison(app, rev, stale)
         self.gate.require_fresh()
         self.guarded_patch("api", projection(app), payload, "create")
         desired_template = payload["properties"]["template"]
-        manifest_sha = hashlib.sha256(inputs["manifest"]).hexdigest()
         try:
             candidate_rev = self.wait_ready("api", candidate)
             after = self.arm.get(app_id, phase="readback")
@@ -2727,14 +2824,90 @@ class Release:
                 raise Refused("traffic-drift")
             self.step("candidate-ready", revision=candidate, traffic=0, recovery_candidate=True)
             writes = self.arm.writes
-            try:
-                origin = readiness.verify_origin_probe(
-                    self.origin_probe(self.arm, app_id, candidate, host))
-            except readiness.ReadinessError as e:
-                self.step("origin-probe", passed=False, code=e.code)
-                raise Refused(e.code) from None
-            self.receipt["origin_probe"] = origin
-            self.step("origin-probe", passed=True, **origin)
+            self._repin_origin(readiness, app_id, candidate, host)
+            current = self.arm.get(app_id, phase="reread")
+            candidate_now = self.arm.get(f"{app_id}/revisions/{candidate}", phase="reread")
+            if (self.arm.writes != writes or projection(current) != projection(after)
+                    or not traffic_is(current, C3_REVISION) or not ready(candidate_now)
+                    or traffic_references(current, candidate)
+                    or candidate_now.get("properties", {}).get("template")
+                    != candidate_rev.get("properties", {}).get("template")):
+                raise Refused("concurrent-change")
+            template_sha = cutover().canary_template_sha256(candidate_now["properties"]["template"])
+        except Uncertain:
+            raise
+        except (Exception, C4DeadlineExpired):  # Cleanup is guarded; re-raise the original failure.
+            self._repin_cleanup(candidate)
+            raise
+        self.receipt.update(serving=C3_REVISION, traffic_shift="not-authorized", smoke=None,
+                            qualification="qualification-pending",
+                            canary_template_sha256=template_sha,
+                            rollbacks=self._repin_rollbacks(candidate))
+        self.step("candidate-pending-qualification", revision=candidate, serving=C3_REVISION,
+                  canary_template_sha256=template_sha, smoke=False, traffic=0)
+
+    def repin_qualify(self) -> None:
+        """R1: admit c2's readiness for the exact pending canary, one smoke call, then stop.
+
+        Never creates a revision. The named canary must be a reviewed pending repin
+        canary (never C3/R1), active, ready, untrafficked, with C3 still at 100%, and its
+        writable-template digest must equal R0's receipt. Readiness must validate with
+        activationReady derived from its checks. Any refusal after recognition
+        deactivates the canary; an uncertain write is never repeated.
+        """
+        if self.budget is None:
+            raise Refused("c4-budget-unavailable")
+        candidate = self.env["AI4IA_REPIN_CANDIDATE_REVISION"]
+        expected_sha = self.env["AI4IA_REPIN_CANARY_TEMPLATE_SHA256"]
+        if candidate in (C3_REVISION, R1_REVISION):
+            raise Refused("repin-candidate")
+        inputs = load_repin_inputs(self.env, readiness=True)
+        cut = cutover()
+        readiness = cut.readiness_module()
+        try:
+            host = readiness.require_placement().host
+            admission = cut.qualify_repin(inputs["manifest"], inputs["sidecar"], inputs["readiness"],
+                                          self.now())
+        except readiness.ReadinessError as e:
+            self.step("readiness", passed=False, code=e.code)
+            raise Refused(e.code) from None
+        except ValueError:
+            raise Refused("repin-admission") from None
+        if admission.get("activationReady") is not True:
+            raise Refused("repin-admission")
+        self.receipt["admission"] = {key: admission.get(key) for key in (
+            "readinessSha256", "readinessBytes", "manifestSha256", "sidecarSha256",
+            "qualifiedScopeSha256", "activationReady")}
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        canary = self.arm.get(f"{app_id}/revisions/{candidate}", phase="read")
+        self.receipt.update(r0=C3_REVISION, candidate=candidate, rollback=C3_REVISION, r1=R1_REVISION,
+                            usage=None, deferred_scopes=dict(REPIN_DEFERRED_SCOPES))
+        template = (canary.get("properties") or {}).get("template")
+        try:
+            actual_sha = cut.canary_template_sha256(template)
+        except (ValueError, KeyError, TypeError):
+            actual_sha = None
+        facts = {
+            "named": canary.get("name") == candidate,
+            "pending_canary": self.repin_candidate(canary, app["name"]),
+            "active": (canary.get("properties") or {}).get("active") is True,
+            "ready": ready(canary),
+            "untrafficked": not traffic_references(app, candidate),
+            "c3_serving": traffic_is(app, C3_REVISION),
+            "template_digest": actual_sha == expected_sha,
+        }
+        self.step("canary-recognition", revision=candidate, **facts)
+        if not all(facts[k] for k in ("named", "pending_canary", "active", "ready",
+                                      "untrafficked", "c3_serving")):
+            raise Refused("repin-candidate")
+        if not facts["template_digest"]:
+            raise Refused("canary-drift")
+        manifest_sha = hashlib.sha256(inputs["manifest"]).hexdigest()
+        try:
+            self.gate.require_fresh()
+            writes = self.arm.writes
+            self._repin_origin(readiness, app_id, candidate, host)
             smoke = sanitize_repin_smoke(self.repin_smoke(self.arm, app_id, candidate, manifest_sha))
             self.receipt["smoke"] = smoke
             expected_base = hashlib.sha256(host.encode("ascii")).hexdigest()
@@ -2742,33 +2915,20 @@ class Release:
                 raise Refused("smoke")
             self.step("smoke-passed", client_sends=1, s7p_id_sha256=smoke["s7p_id_sha256"], usage=None)
             current = self.arm.get(app_id, phase="reread")
-            candidate_now = self.arm.get(f"{app_id}/revisions/{candidate}", phase="reread")
-            if (self.arm.writes != writes or projection(current) != projection(after)
-                    or not traffic_is(current, C3_REVISION) or not ready(candidate_now)
-                    or not template_matches((candidate_now.get("properties") or {}).get("template"),
-                                            desired_template)):
+            canary_now = self.arm.get(f"{app_id}/revisions/{candidate}", phase="reread")
+            if (self.arm.writes != writes or projection(current) != projection(app)
+                    or not traffic_is(current, C3_REVISION) or not ready(canary_now)
+                    or traffic_references(current, candidate)
+                    or (canary_now.get("properties") or {}).get("template") != template):
                 raise Refused("concurrent-change")
         except Uncertain:
             raise
         except (Exception, C4DeadlineExpired):  # Cleanup is guarded; re-raise the original failure.
-            try:
-                if self.budget is not None:
-                    self.budget.cleanup()
-                self.deactivate("api", candidate, "deactivate-unpromoted", C3_REVISION)
-            except Uncertain:
-                raise
-            except Refused as cleanup:
-                self.step("cleanup-refused", phase=cleanup.phase, revision=candidate)
+            self._repin_cleanup(candidate)
             raise
-        # C3 keeps 100%, so the only rollback this stage needs is deactivating its own
-        # untrafficked canary. Rolling back a promoted shared revision (the later
-        # promotable twin with RECOVERY_CANDIDATE=false) has no reviewed recognizer yet;
-        # it is held until the promotion stage defines one.
-        self.receipt.update(serving=C3_REVISION, traffic_shift="not-authorized", rollbacks={
-            "primary": {"stage": "deactivate-api", "target": candidate, "serving": C3_REVISION},
-            "alternative": {"stage": "rollback-api", "target": R1_REVISION},
-            "promoted": "held-until-promotion",
-        })
+        self.receipt.update(serving=C3_REVISION, traffic_shift="not-authorized",
+                            qualification="qualified", canary_template_sha256=actual_sha,
+                            rollbacks=self._repin_rollbacks(candidate))
         self.step("candidate-staged-awaiting-traffic-authorization", revision=candidate,
                   serving=C3_REVISION)
 
@@ -2784,7 +2944,7 @@ class Release:
         if not isinstance(image, str) or not REPIN_IMAGE.fullmatch(image) or image == IMAGES["api"]:
             return False
         try:
-            pins = cutover().repin_pins()
+            pins = cutover().repin_create_pins()
         except ValueError:
             return False
         if image != pins["image"]:
@@ -2840,9 +3000,9 @@ class Release:
             self.stream_probe(self.env["AI4IA_PROBE_REVISION"], self.env["AI4IA_ROLLBACK_REVISION"])
         elif stage == "c3s-api":
             self.c3s_preflight()
-        elif stage == "repin-api":
-            require_repin_pins()
-            self.repin_preflight()
+        elif stage in REPIN_STAGES:
+            require_stage_pins(stage)
+            self.repin_preflight(stage)
         else:
             raise Refused("admission")
 
@@ -2913,10 +3073,10 @@ def execute(env: dict[str, str], *, token_source=acquire_arm_token, arm_class=Ar
         if stage in ("c3-api", "c4-api"):
             receipt.update(manifest_sha256=hashlib.sha256(load_manifest(env)).hexdigest(),
                            sidecar_sha256=hashlib.sha256(load_sidecar(env)).hexdigest())
-        if stage == "repin-api":
-            require_repin_pins()
+        if stage in REPIN_STAGES:
+            require_stage_pins(stage)
         receipt["phase"] = "credential"
-        with C4Budget() if stage in ("c4-api", "repin-api") else nullcontext() as budget:
+        with C4Budget() if stage in ("c4-api", *REPIN_STAGES) else nullcontext() as budget:
             arm = arm_class(token_source(env, time.time()))
             receipt["phase"] = "stage"
             Release(arm, env, receipt, now=now, budget=budget).run(stage)
