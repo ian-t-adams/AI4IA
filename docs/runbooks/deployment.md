@@ -3173,7 +3173,7 @@ manifest:
    template, so this is a value change, not a new configuration surface. It
    starts no worker, answers only `GET /health/live`, `GET /health/ready` and
    `GET /api/decisions/options`, and cannot take traffic. The caller-origin
-   probe and the four-route probe run through exec in that replica.
+   probe and one shared-lane smoke call run through exec in that replica.
 2. **Promotable revision.** The same template with only the candidate value
    changed from `true` to `false`. Traffic would move in steps. At every step,
    the stream-probe `base` must equal the SHA-256 of the pinned placement's
@@ -3198,16 +3198,18 @@ window needs one of these, and none is available:
   not a fence: a new run, approval resume or schedule slot can start immediately
   after it.
 
-The hosted `repin-api` stage (`scripts/hosted_gateway_release.py`) implements
-only the refusing part of this design today. It is offered by
-`hosted-gateway-release.yml` with the C3 rollback revision, receives no secret
-input, and creates no revision:
+The hosted `repin-api` stage (`scripts/hosted_gateway_release.py`) creates the
+worker-free canary only. It is offered by `hosted-gateway-release.yml` with the
+C3 rollback revision and a `repin_api_image` input. Its three secret inputs
+(`AI4IA_REPIN_SHARED_MANIFEST`, `AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64`,
+`AI4IA_C2_SHARED_READINESS_GZIP_B64`) are passed only when the stage is
+`repin-api`. The gates run in this order:
 
 1. Before any credential, it refuses `readiness-not-pinned`,
    `placement-not-pinned` or `rpin-not-pinned` while the c2 readiness artifact
    pin, the placement pin, the R-pin or the derived shared manifest/sidecar pins
-   are unset. It reads only source constants: no secret, manifest, sidecar or
-   readiness bytes. The Stage R builder repeats these checks.
+   are unset. Admission also requires `AI4IA_REPIN_API_IMAGE` to be a
+   digest-pinned image reference. The Stage R builder repeats these checks.
 2. With every pin set, it makes ARM GETs of the app, C3 and R1 and refuses
    `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off.
 3. It copies the source constant `REPIN_OWNER_DECISION` into the receipt's
@@ -3220,17 +3222,37 @@ input, and creates no revision:
 4. Only after a recorded acceptance does it sample the DTS hub `ai4ia` through
    the existing worker gate (active=0, pending=0, complete, at most 5 minutes
    old). The receipt marks that sample `point-in-time` with `fence: false`.
-5. It then refuses `repin-create-unimplemented`. It makes no exec, no token
-   request against the app and no write.
+5. It loads the three secret inputs and refuses `rpin-not-pinned`,
+   `repin-manifest`, `repin-sidecar` or `repin-readiness` unless each one
+   matches its pinned SHA-256 and byte length. It then builds the Stage R
+   payload from the serving C3 template with
+   `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, and refuses `repin-admission`
+   unless the builder reports both `activationReady` and `recoveryCandidate`.
+6. It re-checks the DTS sample's freshness and sends **one** create PATCH for
+   `--repin-<sha7>-<run>` at 0%. It refuses `candidate-template` unless the
+   ready candidate and the app read back the exact desired template, and
+   `traffic-drift` unless C3 still serves 100%.
+7. The caller-origin exec probe must resolve the pinned host privately to
+   exactly the pinned address (`verify_origin_probe`); otherwise it refuses
+   with that check's code.
+8. Exactly one non-streaming shared-lane smoke call
+   (`REPIN_SMOKE_DEPLOYMENT`, retries 0) runs through exec. It passes only with
+   phase complete, one send, HTTP 200, the shared route, `base` equal to the
+   SHA-256 of the pinned host, and a complete body. The `x-S7P-ID` header is
+   recorded only as a SHA-256. Usage stays unknown.
+9. A final re-read requires no other write, an unchanged app projection, C3 at
+   100% and the candidate still ready with the same template. The receipt then
+   records `serving` = C3, `traffic_shift: not-authorized` and the step
+   `candidate-staged-awaiting-traffic-authorization`, and the stage stops.
 
-Creating the worker-free canary, the caller-origin exec probe, the four-route
-probe and stepped promotion are not implemented in the hosted lane. Only the
-offline Stage R payload builder (`_build_repin` in
-`scripts/prepare-gateway-cutover.py`) exists. The stage cannot proceed until a
-controllable fence exists in source and has been reviewed, or the owner makes
-the informed decision below, and a reviewed source change then adds those
-steps. The release identity's exec permission on the API app is unverified:
-such a change must fail closed without it, never add a role.
+Any refusal after the create PATCH deactivates the candidate
+(`deactivate-unpromoted`, C3 still serving) before the original refusal is
+reported. An uncertain write is never replayed or cleaned up speculatively:
+stop and reconcile. **Traffic never moves in this stage.** Shifting any weight
+to the candidate, and creating the promotable revision, remain separate steps
+that need their own reviewed source and explicit authorization. The release
+identity's exec permission on the API app is unverified: without it the stage
+fails closed with `origin-probe`; it never adds a role.
 
 **Consequences, pending owner decision.** If the promotable revision is created
 without a fence, these are the concrete consequences:
@@ -3300,20 +3322,20 @@ exact `main` SHA that contains the merged code:
 See [Private-phase API image producer](#private-phase-api-image-producer). The
 digest is pinned by a reviewed change; it does not authorize the repin.
 
-**Executable rollback.** Rollback never reuses or modifies C3. In current
-source, `repin-api` creates no revision and traffic never leaves C3, so there is
-nothing to roll back: C3 keeps serving 100% on the dedicated proxy. When a
-future reviewed stage creates a repin canary, it must also extend
-`deactivate-api` (today limited to pinned C4 candidates) to that untrafficked
-`--repin-<sha>-<run>` revision while C3 serves 100%.
+**Executable rollback.** Rollback never reuses or modifies C3. While the
+candidate is untrafficked, C3 keeps serving 100% on the dedicated proxy:
 
-A future reviewed promotion path must add both traffic rollbacks. Their
-behavior differs:
+- `deactivate-api` with `AI4IA_ROLLBACK_REVISION` set to the
+  `--repin-<sha7>-<run>` candidate deactivates it while C3 serves 100%. It
+  admits only a candidate from the same reviewed source and pins.
 
-1. Shift back to `--c3-d6f03ff-82642864`: gateway-on, dedicated proxy path,
-   R1-OFF baseline with the C3 manifest. Model traffic returns to
-   `ca-ai4ia-prod-s7p`. The existing `rollback-c4-api` admits only a qualified
-   C4 source, so it needs a reviewed repin equivalent.
+If a separately authorized step later moves traffic, both traffic rollbacks
+apply. Their behavior differs:
+
+1. `rollback-c4-api` with `AI4IA_ROLLBACK_REVISION=ca-api-private-slurmfactory--c3-d6f03ff-82642864`:
+   shifts 100% back to C3 from a promoted repin candidate (it accepts repin as
+   well as C4 sources). Gateway-on, dedicated proxy path, C3 manifest. Model
+   traffic returns to `ca-ai4ia-prod-s7p`.
 2. `rollback-api` with `AI4IA_ROLLBACK_REVISION=ca-api-private-slurmfactory--c2-019c61c-53282221`:
    the C2 alternative, gateway-off. Model traffic returns to the pre-C3 path
    and the shared-gateway selector is off.

@@ -502,6 +502,19 @@ def require_repin_pins() -> None:
         raise readiness.ReadinessError("rpin-not-pinned")
 
 
+def repin_pins() -> dict[str, str]:
+    """The reviewed stage-R input digests, after ``require_repin_pins`` passed."""
+    require_repin_pins()
+    assert C3_SHARED_READINESS_SHA256 is not None
+    assert C3_DERIVED_SHARED_MANIFEST_SHA256 is not None
+    assert C3_DERIVED_SHARED_SIDECAR_SHA256 is not None
+    return {
+        "manifest": C3_DERIVED_SHARED_MANIFEST_SHA256,
+        "sidecar": C3_DERIVED_SHARED_SIDECAR_SHA256,
+        "readiness": C3_SHARED_READINESS_SHA256,
+    }
+
+
 def admit_shared_readiness(
     artifact_bytes: bytes, manifest_bytes: bytes, sidecar_bytes: bytes, t0: datetime,
     pinned_sha256: str | None = None,
