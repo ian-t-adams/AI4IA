@@ -1186,7 +1186,11 @@ class RepinCreateTests(unittest.TestCase):
         self.qualified.append((manifest_bytes, sidecar_bytes, readiness_bytes))
         return {"activationReady": True, "readinessSha256": hashlib.sha256(readiness_bytes).hexdigest(),
                 "readinessBytes": len(readiness_bytes), "manifestSha256": "c" * 64,
-                "sidecarSha256": "d" * 64, "qualifiedScopeSha256": "e" * 64}
+                "sidecarSha256": "d" * 64, "qualifiedScopeSha256": "e" * 64,
+                "evidenceRefs": dict(self.EVIDENCE_REFS)}
+
+    EVIDENCE_REFS = {"callerOriginResolution": "c2:run/origin#1",
+                     "crossAppIsolation": "c2:run/isolation#1"}
 
     def origin_ok(self, *_args):
         return {"phase": "complete", "fqdn": self.host, "addresses": ["10.250.3.113"]}
@@ -1404,6 +1408,14 @@ class RepinCreateTests(unittest.TestCase):
         self.assertEqual(receipt["canary_template_sha256"], staged["canary_template_sha256"])
         self.assertEqual((receipt["smoke"]["s7p_id_sha256"], receipt["smoke"]["sends"]), ("f" * 64, 1))
         self.assertTrue(receipt["admission"]["activationReady"])
+        # Audit link between the admitted artifact and the exact canary it qualified.
+        self.assertEqual(receipt["canary_template"],
+                         {"expected": staged["canary_template_sha256"],
+                          "actual": staged["canary_template_sha256"]})
+        self.assertEqual(receipt["admission"]["evidenceRefs"], self.EVIDENCE_REFS)
+        text = json.dumps(receipt)
+        for raw in (self.READINESS.decode(), self.SHARED, self.SIDECAR.decode()):
+            self.assertNotIn(raw, text)
         names = [s["step"] for s in receipt["steps"]]
         self.assertLess(names.index("repin-owner-decision"), names.index("dts-gate"))
         self.assertLess(names.index("dts-gate"), names.index("canary-recognition"))
@@ -1499,10 +1511,15 @@ class RepinCreateTests(unittest.TestCase):
                 else:
                     sha = "0" * 64
                 writes = arm.writes
-                runner, _, calls = self.run_qualify(arm, candidate, sha)
+                runner, receipt, calls = self.run_qualify(arm, candidate, sha)
                 with self.assertRaises(release.Refused) as caught:
                     runner.run(self.R1)
                 self.assertEqual(caught.exception.phase, "canary-drift")
+                recorded = receipt["canary_template"]
+                self.assertEqual(recorded["expected"], sha)
+                self.assertRegex(recorded["actual"], "^[0-9a-f]{64}$")
+                self.assertNotEqual(recorded["expected"], recorded["actual"])
+                self.assertEqual(receipt["candidate"], candidate)
                 self.assertEqual(arm.writes, writes)
                 self.assertEqual(calls, {"origin": [], "smoke": []})
 

@@ -3231,6 +3231,25 @@ weakening a gate, reusing serving C3 or fabricating evidence:
 | Smoke | None | One client send, one `x-S7P-ID` hash |
 | Traffic | 0%; C3 keeps 100%. Before the create PATCH, its traffic must be exactly C3 at 100% (`repin-traffic`) | 0%; C3 keeps 100% |
 | Budget and cleanup | C4 budget; caught refusal/deadline deactivates the canary | Same |
+| Canary binding (audit only) | Records `candidate` and `canary_template_sha256` for the readiness-pin commit | Records `candidate`, `canary_template` `{expected, actual}` and `admission.evidenceRefs`; the one-artifact-one-canary rule below is procedural, not a code gate |
+
+**One readiness artifact qualifies exactly one R0 canary.** The v1 artifact
+does not name the canary c2 qualified, so this rule is procedural:
+
+- If that canary is deactivated for any reason (R1 cleanup or
+  `deactivate-api`), a new R0 requires fresh c2 qualification of the new canary
+  and a new reviewed readiness pin.
+- Never reuse an artifact across canaries, even while it is still fresh.
+- The readiness-pin commit must record the canary revision it qualifies and
+  R0's `canary_template_sha256` for that canary.
+
+The R1 receipt records `candidate`, `canary_template` (`expected` from R0's
+receipt and `actual` from the recognized revision, also on a `canary-drift`
+refusal) and `admission.evidenceRefs` (each check's `evidenceRef` from the
+admitted artifact), so the link is auditable. These are recorded only; R1 adds
+no gate on the `evidenceRef` format beyond the existing validator. **Follow-up,
+not implemented:** a v2 readiness schema field that binds the artifact to the
+canary revision and template digest in code.
 
 With the shipped unset pins, R0 refuses first with `rpin-not-pinned` and R1
 with `readiness-not-pinned`. The gates run in this order:
@@ -3433,13 +3452,16 @@ by relaxing anything:
   supplied. Its canary carries no traffic and is recorded as
   `qualification-pending`; it is never a promoted or serving revision.
 - c2 qualifies that exact canary and authors the v1 artifact. Its reviewed
-  digest and byte length become the readiness pin by a reviewed source change.
+  digest and byte length become the readiness pin by a reviewed source change
+  that records the qualified canary revision and R0's `canary_template_sha256`.
+  The artifact never qualifies another canary.
 - R1 requires the full readiness admission against the same canary, refuses
   any template drift from R0's receipt, and never re-creates it.
 
 Serving C3 is never the test origin and never changes, and no readiness
 artifact is hand-edited, back-dated or fabricated. If c2's qualification
-fails, run `deactivate-api` on the pending canary; C3 keeps serving.
+fails, run `deactivate-api` on the pending canary; C3 keeps serving. A later
+R0 then needs fresh c2 qualification and a new readiness pin.
 
 ##### Exec permission for the caller-origin probe
 

@@ -1122,6 +1122,10 @@ def qualify_repin(
     )
     if scope_sha != receipt["qualifiedScopeSha256"]:
         raise readiness.ReadinessError("qualified-scope-mismatch")
+    # Recorded for audit only: v1 does not name the canary c2 qualified, so the
+    # receipt links the admitted evidence to the recognized canary. Not a gate.
+    checks = json.loads(readiness_bytes)["checks"]
+    receipt["evidenceRefs"] = {name: checks[name]["evidenceRef"] for name in readiness.CHECKS}
     return receipt
 
 

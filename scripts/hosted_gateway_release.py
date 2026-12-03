@@ -2881,7 +2881,7 @@ class Release:
             raise Refused("repin-admission")
         self.receipt["admission"] = {key: admission.get(key) for key in (
             "readinessSha256", "readinessBytes", "manifestSha256", "sidecarSha256",
-            "qualifiedScopeSha256", "activationReady")}
+            "qualifiedScopeSha256", "activationReady", "evidenceRefs")}
         app_id = APPS["api"]
         app = self.arm.get(app_id, phase="read")
         canary = self.arm.get(f"{app_id}/revisions/{candidate}", phase="read")
@@ -2892,6 +2892,7 @@ class Release:
             actual_sha = cut.canary_template_sha256(template)
         except (ValueError, KeyError, TypeError):
             actual_sha = None
+        self.receipt["canary_template"] = {"expected": expected_sha, "actual": actual_sha}
         facts = {
             "named": canary.get("name") == candidate,
             "pending_canary": self.repin_candidate(canary, app["name"]),

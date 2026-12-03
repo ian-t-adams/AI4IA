@@ -1112,6 +1112,11 @@ class RepinBuilderTests(unittest.TestCase):
         receipt, binding = self.qualify()
         self.assertTrue(receipt["activationReady"])
         self.assertEqual(receipt["qualifiedScopeSha256"], binding.qualified_scope_sha256)
+        _, _, _, _, ready = self.inputs()
+        checks = json.loads(ready)["checks"]
+        self.assertEqual(set(receipt["evidenceRefs"]), set(self.rm.CHECKS))
+        self.assertEqual(receipt["evidenceRefs"],
+                         {name: checks[name]["evidenceRef"] for name in self.rm.CHECKS})
         with self.assertRaises(self.rm.ReadinessError) as caught:
             self.qualify(pins={"readiness": None})
         self.assertEqual(caught.exception.code, "readiness-not-pinned")
