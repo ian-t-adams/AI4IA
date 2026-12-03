@@ -167,21 +167,30 @@ never accepted. The parser pins:
 The old general-purpose shared UAMI (client `71d4b74e-729a-4de0-9b7e-a5ff51c6f75a`,
 principal `ff1eb682-bd69-48a1-96d0-14fa667a1f94`) was rejected for AI4IA trust
 because the serving proxy holds it with no per-route caller binding. Both
-values are permanently denylisted in source
-(`REJECTED_SHARED_S7P_CLIENT_ID` / `REJECTED_SHARED_S7P_PRINCIPAL_ID`): any
-artifact naming either one in any identity field is refused
+values are permanently denylisted in source as a single forbidden set
+(`REJECTED_SHARED_S7P_IDENTITIES`, built from
+`REJECTED_SHARED_S7P_CLIENT_ID` / `REJECTED_SHARED_S7P_PRINCIPAL_ID`): either
+retired GUID, named in *any* shared proxy identity field -- `sharedS7pClientId`
+or `sharedS7pPrincipalId`, in either `apimPolicy` or
+`sharedIdentityAdmission` -- is refused
 (`<prefix>-is-rejected-shared-identity`), unconditionally and regardless of
-whether a real identity is pinned.
+whether a real identity is pinned. This applies only to those shared proxy
+identity fields. `callerBinding` is a different identity (AI4IA's own caller
+client ID) and this denylist does not apply to it.
 
-AI4IA instead trusts a new, candidate-exclusive UAMI scoped to this route. Its
-client and principal IDs (`SHARED_S7P_CLIENT_ID` / `SHARED_S7P_PRINCIPAL_ID`)
-are **unpinned** (`None` in source) until c2 hands back the real values from a
-qualified, reviewed candidate. While unpinned, every check that needs the
-shared identity refuses `shared-identity-not-pinned` — a passing readiness
-result is impossible, mirroring `placement-not-pinned` above. A follow-up
-source change pins the real values once they are confirmed; this is a
-one-time, reviewed update to source constants, never a runtime default or an
-automatic fallback to the old shared identity.
+AI4IA instead trusts a new UAMI belonging exclusively to the candidate
+workload, used across all of that workload's routes -- it is not scoped to
+this one route or caller. Caller-to-route binding is a separate concern,
+enforced by S7P itself and verified independently by the `callerBinding`
+check above; it is not part of the shared identity. Its client and principal
+IDs (`SHARED_S7P_CLIENT_ID` / `SHARED_S7P_PRINCIPAL_ID`) are **unpinned**
+(`None` in source) until c2 hands back the real values from a qualified,
+reviewed candidate. While unpinned, every check that needs the shared
+identity refuses `shared-identity-not-pinned` — a passing readiness result is
+impossible, mirroring `placement-not-pinned` above. A follow-up source change
+pins the real values once they are confirmed; this is a one-time, reviewed
+update to source constants, never a runtime default or an automatic fallback
+to the old shared identity.
 
 APIM's own system principal (`1ed32693-276e-486c-87a9-048d0ffa0b74`) is a
 different identity and is refused in every identity field. The shared identity

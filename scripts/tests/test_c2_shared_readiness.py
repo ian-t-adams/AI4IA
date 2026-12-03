@@ -372,6 +372,26 @@ class ReadinessValidationTests(unittest.TestCase):
         self.assertEqual(result.checks["apimPolicy"], "apim-principal-is-rejected-shared-identity")
         self.assertFalse(result.activation_ready)
 
+    def test_either_rejected_id_refused_in_every_shared_identity_field(self):
+        # Both retired GUIDs are forbidden everywhere a shared proxy identity is
+        # read -- not just in the field each was originally issued for. Confirm
+        # the cross combinations: the old principal ID named as a client, and the
+        # old client ID named as a principal, in every one of apimPolicy's two
+        # fields and sharedIdentityAdmission's one field.
+        locations = [
+            ("apimPolicy", "sharedS7pClientId", "apim-client-is-rejected-shared-identity"),
+            ("apimPolicy", "sharedS7pPrincipalId", "apim-principal-is-rejected-shared-identity"),
+            ("sharedIdentityAdmission", "sharedS7pClientId", "admission-client-is-rejected-shared-identity"),
+        ]
+        for check_name, field, code in locations:
+            for rejected_id in (r.REJECTED_SHARED_S7P_CLIENT_ID, r.REJECTED_SHARED_S7P_PRINCIPAL_ID):
+                with self.subTest(check=check_name, field=field, rejected_id=rejected_id):
+                    doc = copy.deepcopy(self.doc)
+                    doc["checks"][check_name][field] = rejected_id
+                    result = self.run_doc(doc)
+                    self.assertEqual(result.checks[check_name], code)
+                    self.assertFalse(result.activation_ready)
+
     def test_dns_link_refuses_the_abandoned_redground_zone(self):
         zone_id = SUB + f"Microsoft.Network/privateDnsZones/{REDGROUND_ZONE}"
         doc = artifact(self.binding)
