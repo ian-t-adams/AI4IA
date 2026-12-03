@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import shutil
 import subprocess
 import threading
@@ -796,8 +797,12 @@ class RepinPreflightTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def pin(self, readiness=True, placement=True, rpin=True, derived=True, stack=None):
+    def pin(self, readiness=True, placement=True, rpin=True, derived=True, image=True,
+            sizes=True, stack=None):
         patches = [
+            mock.patch.object(self.cut, "REPIN_API_IMAGE", self.IMAGE if image else None),
+            mock.patch.multiple(release, **{name: (10 if sizes else None) for name in (
+                "REPIN_MANIFEST_SIZE", "REPIN_SIDECAR_SIZE", "REPIN_READINESS_SIZE")}),
             mock.patch.object(self.cut, "C3_SHARED_READINESS_SHA256",
                               "a" * 64 if readiness else None),
             mock.patch.object(self.readiness, "PLACEMENT",
@@ -853,7 +858,9 @@ class RepinPreflightTests(unittest.TestCase):
         cases = ((dict(readiness=False), "readiness-not-pinned"),
                  (dict(placement=False), "placement-not-pinned"),
                  (dict(rpin=False), "rpin-not-pinned"),
-                 (dict(derived=False), "rpin-not-pinned"))
+                 (dict(derived=False), "rpin-not-pinned"),
+                 (dict(image=False), "repin-image-not-pinned"),
+                 (dict(sizes=False), "rpin-not-pinned"))
         for unset, phase in cases:
             with self.subTest(phase=phase, unset=unset), contextlib.ExitStack() as stack:
                 self.pin(stack=stack, **unset)
@@ -868,7 +875,8 @@ class RepinPreflightTests(unittest.TestCase):
 
     def runner(self, arm, receipt, attempts=1):
         gate = release.DtsGate(arm, now=lambda: NOW, attempts=attempts, wait=1)
-        return release.Release(arm, self.values(), receipt, gate=gate, now=lambda: NOW)
+        return release.Release(arm, self.values(), receipt, gate=gate, now=lambda: NOW,
+                               budget=RepinCreateTests.Budget())
 
     def dts_reads(self, arm):
         return [c for c in arm.calls if c[1].endswith("/providers/Microsoft.Insights/metrics")]
@@ -884,14 +892,26 @@ class RepinPreflightTests(unittest.TestCase):
                              ("acceptedAt", None), ("decision", "yes")):
             with self.subTest(field=field):
                 self.assertFalse(release.repin_decision_accepted({**self.ACCEPTED, field: value}))
-        self.assertEqual(record["rollback"]["primary"]["target"], release.C3_REVISION)
+        self.assertEqual((record["rollback"]["primary"]["stage"], record["rollback"]["primary"]["target"],
+                          record["rollback"]["primary"]["serving"]),
+                         ("deactivate-api", "untrafficked-repin-canary", release.C3_REVISION))
+        self.assertEqual(record["rollback"]["promoted"], "held-until-promotion")
         self.assertEqual(record["rollback"]["alternative"]["target"], release.R1_REVISION)
 
     def test_all_pins_set_reach_read_only_owner_decision_refusal(self):
         self.pin()
         arm = C4FlowTests.serving(self)
-        receipt = release.execute(self.values(), token_source=lambda *_: "t",
-                                  arm_class=lambda _token: arm, now=lambda: NOW)
+
+        class Budget(RepinCreateTests.Budget):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        with mock.patch.object(release, "C4Budget", Budget):
+            receipt = release.execute(self.values(), token_source=lambda *_: "t",
+                                      arm_class=lambda _token: arm, now=lambda: NOW)
         self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
                          ("refused", "owner-decision-pending", 0))
         self.assertTrue(arm.calls)
@@ -931,14 +951,10 @@ class RepinPreflightTests(unittest.TestCase):
         self.pin()
         stale = metrics(ZERO, at=NOW - timedelta(minutes=6))
         nonzero = metrics({**ZERO, release.DTS_METRICS[0]: 1.0})
-        sized = dict(REPIN_MANIFEST_SIZE=10, REPIN_SIDECAR_SIZE=10, REPIN_READINESS_SIZE=10)
-        for values, phase, sizes in (([nonzero], "dts-gate", {}), ([stale], "dts-gate", {}),
-                                     ([{"value": []}], "dts-gate", {}),
-                                     ([metrics(ZERO)], "rpin-not-pinned", {}),
-                                     ([metrics(ZERO)], "repin-manifest", sized)):
+        for values, phase in (([nonzero], "dts-gate"), ([stale], "dts-gate"),
+                              ([{"value": []}], "dts-gate"), ([metrics(ZERO)], "repin-manifest")):
             with self.subTest(phase=phase, values=len(values)), \
-                    mock.patch.object(release, "REPIN_OWNER_DECISION", self.ACCEPTED), \
-                    mock.patch.multiple(release, **sizes) if sizes else contextlib.nullcontext():
+                    mock.patch.object(release, "REPIN_OWNER_DECISION", self.ACCEPTED):
                 arm = C4FlowTests.serving(self)
                 arm.gate_values = values
                 receipt = {"steps": []}
@@ -1028,6 +1044,7 @@ class RepinCreateTests(unittest.TestCase):
             mock.patch.object(self.cut, "C3_SHARED_READINESS_SHA256",
                               hashlib.sha256(self.READINESS).hexdigest()),
             mock.patch.object(readiness, "PINNED_BINDINGS", {"b" * 64: object()}),
+            mock.patch.object(self.cut, "REPIN_API_IMAGE", self.IMAGE),
             mock.patch.object(self.cut, "C3_DERIVED_SHARED_MANIFEST_SHA256",
                               hashlib.sha256(self.SHARED.encode()).hexdigest()),
             mock.patch.object(self.cut, "C3_DERIVED_SHARED_SIDECAR_SHA256",
@@ -1079,7 +1096,14 @@ class RepinCreateTests(unittest.TestCase):
                 "s7p_id_sha256": "f" * 64, "sends": 1, "status": 200,
                 "shared": True, "host": True, "done": True}
 
-    def run_create(self, arm, origin=None, smoke=None):
+    class Budget:
+        def __init__(self):
+            self.cleanups = 0
+
+        def cleanup(self):
+            self.cleanups += 1
+
+    def run_create(self, arm, origin=None, smoke=None, budget=None):
         receipt = {"steps": []}
         calls = {"origin": [], "smoke": []}
 
@@ -1095,7 +1119,8 @@ class RepinCreateTests(unittest.TestCase):
 
         gate = release.DtsGate(arm, now=lambda: NOW, attempts=1, wait=1)
         runner = release.Release(arm, self.values(), receipt, gate=gate, now=lambda: NOW,
-                                 origin_probe=origin_probe, repin_smoke=repin_smoke)
+                                 origin_probe=origin_probe, repin_smoke=repin_smoke,
+                                 budget=self.Budget() if budget is None else budget)
         return runner, receipt, calls
 
     def test_creates_one_worker_free_candidate_probes_smokes_once_and_stops(self):
@@ -1122,7 +1147,8 @@ class RepinCreateTests(unittest.TestCase):
         self.assertEqual((receipt["serving"], receipt["traffic_shift"]),
                          (release.C3_REVISION, "not-authorized"))
         self.assertEqual(receipt["rollbacks"]["primary"],
-                         {"stage": "rollback-c4-api", "target": release.C3_REVISION})
+                         {"stage": "deactivate-api", "target": candidate, "serving": release.C3_REVISION})
+        self.assertEqual(receipt["rollbacks"]["promoted"], "held-until-promotion")
         self.assertEqual(receipt["rollbacks"]["alternative"]["target"], release.R1_REVISION)
         names = [s["step"] for s in receipt["steps"]]
         self.assertLess(names.index("repin-owner-decision"), names.index("dts-gate"))
@@ -1217,18 +1243,27 @@ class RepinCreateTests(unittest.TestCase):
         runner.run("repin-api")
         return receipt["candidate"]
 
-    def test_rollback_c4_returns_traffic_from_promoted_repin_candidate_to_c3(self):
+    def test_rollback_c4_refuses_a_repin_revision_until_promotion_defines_one(self):
+        # The worker-free canary is never a promotion target, and the promotable twin
+        # (RECOVERY_CANDIDATE=false) has no reviewed recognizer yet: rollback-c4-api must
+        # refuse rather than shift traffic away from either shape.
         self.pin_inputs()
-        arm = self.serving()
-        candidate = self.staged(arm)
-        arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
-            {"revisionName": candidate, "weight": 100}]
-        receipt = {"steps": []}
-        values = env(AI4IA_RELEASE_STAGE="rollback-c4-api", AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
-        release.Release(arm, values, receipt, now=lambda: NOW).run("rollback-c4-api")
-        self.assertEqual([r[3] for r in arm.requests], ["create", "rollback-c4"])
-        self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
-        self.assertEqual(receipt["serving"], release.C3_REVISION)
+        for flag in ("true", "false"):
+            with self.subTest(recovery_candidate=flag):
+                arm = self.serving()
+                candidate = self.staged(arm)
+                for item in arm.revisions[candidate]["properties"]["template"]["containers"][0]["env"]:
+                    if item["name"] == "AI4IA_PRIVATE_RECOVERY_CANDIDATE":
+                        item["value"] = flag
+                arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
+                    {"revisionName": candidate, "weight": 100}]
+                writes = arm.writes
+                values = env(AI4IA_RELEASE_STAGE="rollback-c4-api",
+                             AI4IA_ROLLBACK_REVISION=release.C3_REVISION)
+                with self.assertRaises(release.Refused):
+                    release.Release(arm, values, {"steps": []}, now=lambda: NOW).run("rollback-c4-api")
+                self.assertEqual(arm.writes, writes)
+                self.assertTrue(release.traffic_is(arm.app, candidate))
 
     def test_recover_deactivate_accepts_only_this_source_repin_candidate(self):
         self.pin_inputs()
@@ -1243,6 +1278,125 @@ class RepinCreateTests(unittest.TestCase):
         release.Release(arm, values, {"steps": []}, now=lambda: NOW).recover_deactivate(candidate)
         self.assertFalse(arm.revisions[candidate]["properties"]["active"])
         self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
+
+    def test_image_must_equal_the_reviewed_pin_for_staging_and_recognition(self):
+        self.pin_inputs()
+        other = self.IMAGE[:-64] + "d" * 64
+        # A well-formed but unreviewed dispatch image refuses before any write.
+        arm = self.serving()
+        runner, _, calls = self.run_create(arm)
+        runner.env = {**runner.env, "AI4IA_REPIN_API_IMAGE": other}
+        with self.assertRaises(release.Refused) as caught:
+            runner.run("repin-api")
+        self.assertEqual((caught.exception.phase, arm.writes), ("repin-image", 0))
+        self.assertEqual(calls, {"origin": [], "smoke": []})
+        # A staged candidate is recognized only while it carries the pinned image.
+        arm = self.serving()
+        candidate = self.staged(arm)
+        rev = arm.revisions[candidate]
+        self.assertTrue(release.Release.repin_candidate(rev, APP))
+        rev["properties"]["template"]["containers"][0]["image"] = other
+        self.assertFalse(release.Release.repin_candidate(rev, APP))
+        rev["properties"]["template"]["containers"][0]["image"] = self.IMAGE
+        with mock.patch.object(self.cut, "REPIN_API_IMAGE", None):
+            self.assertFalse(release.Release.repin_candidate(rev, APP))
+
+    def test_create_without_runner_budget_refuses_before_any_write(self):
+        self.pin_inputs()
+        arm = self.serving()
+        runner, _, calls = self.run_create(arm)
+        runner.budget = None
+        with self.assertRaises(release.Refused) as caught:
+            runner.repin_create()
+        self.assertEqual((caught.exception.phase, arm.writes), ("c4-budget-unavailable", 0))
+        self.assertEqual(calls, {"origin": [], "smoke": []})
+
+    def test_runner_deadline_during_probe_or_smoke_enters_cleanup_and_deactivates(self):
+        def expire(*_a):
+            raise release.C4DeadlineExpired()
+
+        self.pin_inputs()
+        for origin, smoke in ((expire, None), (None, expire)):
+            with self.subTest(origin=origin, smoke=smoke):
+                arm = self.serving()
+                budget = self.Budget()
+                runner, receipt, _ = self.run_create(arm, origin=origin, smoke=smoke, budget=budget)
+                with self.assertRaises(release.C4DeadlineExpired):
+                    runner.repin_create()
+                self.assertEqual(budget.cleanups, 1)
+                self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
+                self.assertFalse(arm.revisions[receipt["candidate"]]["properties"]["active"])
+                self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
+    def test_smoke_without_one_usable_correlation_hash_fails_and_deactivates(self):
+        self.pin_inputs()
+        for value in (None, "", "F" * 64, "f" * 63):
+            with self.subTest(value=value):
+                arm = self.serving()
+                runner, receipt, _ = self.run_create(
+                    arm, smoke=lambda *_a, _v=value: {**self.smoke_ok(), "s7p_id_sha256": _v})
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run("repin-api")
+                self.assertEqual(caught.exception.phase, "smoke")
+                self.assertEqual([r[3] for r in arm.requests], ["create", "deactivate-unpromoted"])
+                self.assertIsNone(receipt["smoke"]["s7p_id_sha256"])
+
+
+class RepinProbeSourceTests(unittest.TestCase):
+    """The exact resolver/correlation source that runs in the replica, with synthetic inputs."""
+
+    HOST = "gw.example.invalid"
+
+    @staticmethod
+    def rows(*answers):
+        return [(family, socket.SOCK_STREAM, 6, "", (address, 443) if family == socket.AF_INET
+                 else (address, 443, 0, 0)) for family, address in answers]
+
+    def resolve(self, rows):
+        def getaddrinfo(host, port, family, kind):
+            self.assertEqual((host, port, family, kind), (self.HOST, 443, socket.AF_UNSPEC, socket.SOCK_STREAM))
+            if isinstance(rows, BaseException):
+                raise rows
+            return rows
+        return release.origin_resolution(self.HOST, getaddrinfo, release.ORIGIN_PROBE_CAP)
+
+    def test_both_families_are_kept_deduplicated_and_sorted(self):
+        out = self.resolve(self.rows((socket.AF_INET, "10.250.3.113"), (socket.AF_INET6, "fd00::1"),
+                                     (socket.AF_INET, "10.250.3.113")))
+        self.assertEqual(out, {"phase": "complete", "fqdn": self.HOST,
+                               "addresses": ["10.250.3.113", "fd00::1"]})
+
+    def test_overflow_and_malformed_answers_never_complete(self):
+        cap = release.ORIGIN_PROBE_CAP
+        at_cap = self.rows(*[(socket.AF_INET, f"10.250.3.{i}") for i in range(cap)])
+        self.assertEqual(len(self.resolve(at_cap)["addresses"]), cap)  # control: cap fits
+        over = self.rows(*[(socket.AF_INET, f"10.250.3.{i}") for i in range(cap + 1)])
+        self.assertEqual(self.resolve(over), {"phase": "overflow", "fqdn": self.HOST, "addresses": []})
+        for bad in ([(99, 1, 6, "", ("x", 1))], [(socket.AF_INET,)], OSError("nxdomain"),
+                    [(socket.AF_INET, 1, 6, "", (1234, 443))]):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.resolve(bad)["phase"], "resolve")
+                self.assertEqual(self.resolve(bad)["addresses"], [])
+
+    def test_probe_program_embeds_the_tested_resolver_with_af_unspec(self):
+        program = release.origin_probe_program(self.HOST)
+        self.assertIn(release.ORIGIN_RESOLVER_SOURCE, program)
+        self.assertIn("socket.AF_UNSPEC", program)
+        self.assertNotIn("gethostbyname", program)
+
+    def test_correlation_requires_exactly_one_bounded_ascii_value(self):
+        good = "s7p-0123"
+        self.assertEqual(release.s7p_correlation([good]),
+                         hashlib.sha256(good.encode("ascii")).hexdigest())
+        for values in ([], [good, good], ["a,b"], ["caf\u00e9"], ["x" * 129], [""], ["a\tb"], None, [1]):
+            with self.subTest(values=values):
+                self.assertIsNone(release.s7p_correlation(values))
+        self.assertIsNotNone(release.s7p_correlation(["x" * 128]))  # boundary control
+        program = release.REPIN_SMOKE_PROGRAM
+        self.assertIn(release.S7P_CORRELATION_SOURCE, program)
+        self.assertIn('s7p_correlation(list(response.headers.get_list("x-S7P-ID")))', program)
+        self.assertIn('encode("ascii")', release.S7P_CORRELATION_SOURCE)
 
 
 class DtsGateTests(unittest.TestCase):
@@ -1409,7 +1563,8 @@ class C4BudgetTests(unittest.TestCase):
     def test_work_cleanup_step_job_and_holder_budgets_are_ordered(self):
         text = (ROOT / ".github" / "workflows" / "hosted-gateway-release.yml").read_text()
         budgets = [int(value) for value in re.findall(
-            r"timeout-minutes: \$\{\{ inputs.stage == 'c4-api' && (\d+) \|\| 60 \}\}", text)]
+            r"timeout-minutes: \$\{\{ \(inputs.stage == 'c4-api' \|\| inputs.stage == 'repin-api'\) "
+            r"&& (\d+) \|\| 60 \}\}", text)]
         job, checkout, python, install, apply, upload = budgets
         self.assertLess(release.C4Budget.WORK_SECONDS + release.C4Budget.CLEANUP_SECONDS, apply * 60)
         self.assertLess(checkout + python + install + apply + upload, job)
@@ -1911,6 +2066,103 @@ class StreamProbeTests(ReleaseFlowBase):
                 rel.run("stream-probe-api")
             self.assertEqual(arm.writes, 0)
             self.assertIn("stream_probe", receipt)
+
+
+class RepinSmokeProgramTests(unittest.TestCase):
+    """Runs the actual in-replica smoke program with fake imports only."""
+    MANIFEST = '{"fake":"repin-manifest"}'
+
+    def run_program(self, headers):
+        readiness = release.cutover().readiness_module()
+        deployment = release.REPIN_SMOKE_DEPLOYMENT
+        sku = release.C4_SKUS[deployment]
+        sends = []
+        settings = types.SimpleNamespace(
+            shared_gateway_enabled=True, chat_pilot_isolation_enabled=False,
+            private_recovery_candidate=True,
+            shared_gateway_deployment_set=frozenset(readiness.STAGE_A_DEPLOYMENTS),
+            shared_gateway_scope_set=frozenset(readiness.QUALIFIABLE_SCOPES),
+            shared_gateway_activation_manifest=self.MANIFEST, model_catalog_path="x",
+            data_residency="x", claude_runtime_enabled=False)
+        settings.model_copy = lambda update: settings
+        catalog = types.SimpleNamespace(models=[types.SimpleNamespace(
+            api="chat", runtimeEnabled=True, reasoningEffortOptions=[],
+            options=[types.SimpleNamespace(deploymentName=deployment, sku=sku)])])
+
+        class Headers:
+            def get_list(self, name):
+                return list(headers) if name == "x-S7P-ID" else []
+
+        class FakeHttp:
+            def __init__(self, **kwargs):
+                self.hooks = kwargs["event_hooks"]
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                pass
+
+        class FakeGateway:
+            def __init__(self, _settings, *, http_client):
+                self.http = http_client
+                self._shared_manifest = types.SimpleNamespace(
+                    base_url="https://gateway.invalid/ai4ia-prod/v1",
+                    resolve_shared_model_key=lambda d, k, op: "alias" if (d, k) == (deployment, sku) else None)
+
+            async def _shared_request(self, *args, **kwargs):
+                return object(), "https://gateway.invalid"
+
+            async def complete(self, *, deployment, api, params, messages, shared_gateway_eligible,
+                               shared_gateway_sku):
+                await self._shared_request()
+                url = types.SimpleNamespace(host="gateway.invalid", path="/ai4ia-prod/v1/chat/completions")
+                body = {"model": "alias", "max_tokens": params["max_tokens"], "messages": messages}
+                request = types.SimpleNamespace(method="POST", url=url, content=json.dumps(body).encode())
+                for hook in self.http.hooks["request"]:
+                    await hook(request)
+                sends.append(body)
+                response = types.SimpleNamespace(status_code=200, url=url, headers=Headers())
+                for hook in self.http.hooks["response"]:
+                    await hook(response)
+
+            async def close(self):
+                pass
+
+        def module(name, **attributes):
+            value = types.ModuleType(name)
+            value.__dict__.update(attributes)
+            return value
+
+        modules = {
+            "httpx": module("httpx", AsyncClient=FakeHttp),
+            "ai4ia_api.catalog": module("ai4ia_api.catalog", load_catalog=lambda *_a: catalog),
+            "ai4ia_api.config": module("ai4ia_api.config", get_settings=lambda: settings),
+            "ai4ia_api.gateway.client": module("ai4ia_api.gateway.client", ModelGatewayClient=FakeGateway),
+        }
+        program = release.repin_smoke_program(hashlib.sha256(self.MANIFEST.encode()).hexdigest())
+        with (mock.patch.dict("sys.modules", modules), mock.patch("sys.stdout") as output,
+              mock.patch("logging.disable")):
+            exec(compile(program, "<repin-smoke>", "exec"), {})  # noqa: S102 - repository-owned program, fake imports only
+        marked = output.write.call_args[0][0]
+        return json.loads(marked.split(release.REPIN_SMOKE_MARK)[1]), sends
+
+    def test_one_send_with_one_correlation_passes(self):
+        result, sends = self.run_program(["route-abc"])
+        self.assertEqual(len(sends), 1)
+        self.assertEqual(result["s7p_id_sha256"], hashlib.sha256(b"route-abc").hexdigest())
+        self.assertTrue(release.repin_smoke_passed(release.sanitize_repin_smoke(result),
+                                                  hashlib.sha256(b"gateway.invalid").hexdigest()))
+        self.assertNotIn("route-abc", json.dumps(result))
+
+    def test_missing_repeated_or_joined_correlation_fails_the_smoke(self):
+        for headers in ([], ["a", "b"], ["a, b"], ["x" * 129], ["\u00e9"]):
+            with self.subTest(headers=headers):
+                result, sends = self.run_program(headers)
+                self.assertEqual(len(sends), 1)
+                self.assertIsNone(result["s7p_id_sha256"])
+                self.assertFalse(release.repin_smoke_passed(release.sanitize_repin_smoke(result),
+                                                  hashlib.sha256(b"gateway.invalid").hexdigest()))
 
 
 def passing_stream_probe(*_args):

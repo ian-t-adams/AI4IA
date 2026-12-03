@@ -736,7 +736,9 @@ def verify_origin_probe(result: Any) -> dict[str, Any]:
     """Classify the AI4IA-origin DNS resolution of the exact pinned shared host.
 
     ``result`` is the parsed output of the fixed in-replica resolver program:
-    ``{"phase": "complete", "fqdn": <host>, "addresses": [...]}``. Only the
+    ``{"phase": "complete", "fqdn": <host>, "addresses": [...]}``, with every
+    distinct IPv4 and IPv6 answer; ``phase == "overflow"`` (more answers than the
+    cap) refuses rather than judging a truncated list. Only the
     sanitized classification is returned; addresses never reach a receipt.
     Every address must be a private (RFC 1918/ULA) unicast address: a public,
     loopback, link-local or unspecified answer means the caller is not resolving
@@ -748,6 +750,8 @@ def verify_origin_probe(result: Any) -> dict[str, Any]:
     gateway_host = placement.host
     if not isinstance(result, dict) or set(result) != {"addresses", "fqdn", "phase"}:
         raise ReadinessError("origin-probe-shape")
+    if result["phase"] == "overflow":
+        raise ReadinessError("origin-probe-overflow")
     if result["phase"] != "complete":
         raise ReadinessError("origin-probe-incomplete")
     if result["fqdn"] != gateway_host:

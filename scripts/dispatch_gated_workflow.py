@@ -19,9 +19,12 @@ gate after a timeout, error or interrupt does NOT prove the dispatched run stopp
 ID is logged and reported so the operator can inspect it. There are no added retries beyond the
 bounded cleanup, no auto-cancel and no new credentials.
 
-C4 has a separate 24-hour queue/approval bound. Its execution timer starts only
-when the exact release job starts, defaults to 180 minutes and refuses shorter
-values. Other stages retain their 3600-second timeout from run binding.
+C4 and repin-api share the budgeted release job: a separate 24-hour queue/approval
+bound, then an execution timer that starts only when the exact release job starts,
+defaults to 180 minutes and refuses shorter values. Other stages retain their
+3600-second timeout from run binding. repin-api additionally requires the exact C3
+rollback revision and one digest-pinned API image; the reviewed REPIN_API_IMAGE source
+pin, not this wrapper, decides whether that image is admitted.
 
 It never touches AI4IA_DEPLOYMENT_ENABLED or any other variable, secret or setting. Uses the
 caller's existing ``gh`` login; no tokens are read or printed.
@@ -47,8 +50,14 @@ WORKFLOWS = {
     "hosted-gateway-permissions-read.yml": "AI4IA_GATEWAY_PERMISSIONS_READ_ENABLED",
 }
 STAGES = ("c1-web", "c2-web", "c1-api", "c2-api", "c3-api", "c4-api",
-          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api")
-ROLLBACK_STAGES = ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api", "stream-probe-api")
+          "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "repin-api")
+ROLLBACK_STAGES = ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api", "stream-probe-api",
+                   "repin-api")
+# Stages whose release job runs inside the C4 work+cleanup budget.
+BUDGETED_STAGES = ("c4-api", "repin-api")
+C3_REVISION = "ca-api-private-slurmfactory--c3-d6f03ff-82642864"
+REPIN_IMAGE = re.compile(
+    r"acrai4iavypvgrncoed2o\.azurecr\.io/ai4ia/api-slurmfactory@sha256:[0-9a-f]{64}")
 READ_KINDS = ("shared-permissions", "web-state")
 REVISION = re.compile(r"[a-z0-9][a-z0-9-]{0,62}--[a-z0-9-]{1,80}")
 
@@ -85,7 +94,8 @@ def default_gh(args: Sequence[str], *, timeout: float = GH_TIMEOUT_SECONDS) -> s
 
 def dispatch_inputs(workflow: str, reviewed_sha: str, stage: str | None,
                     rollback_revision: str | None, read_kind: str | None = None,
-                    probe_revision: str | None = None, c4_exclude_deployments: str | None = None) -> list[str]:
+                    probe_revision: str | None = None, c4_exclude_deployments: str | None = None,
+                    repin_api_image: str | None = None) -> list[str]:
     if workflow not in WORKFLOWS:
         raise DispatchError("workflow is not an allowlisted gated workflow")
     if not re.fullmatch(r"[0-9a-f]{40}", reviewed_sha):
@@ -119,7 +129,15 @@ def dispatch_inputs(workflow: str, reviewed_sha: str, stage: str | None,
             fields += ["-f", f"probe_revision={probe_revision}"]
         elif probe_revision:
             raise DispatchError("probe revision is accepted only for stream-probe-api")
-    elif stage or rollback_revision or probe_revision:
+        if stage == "repin-api":
+            if rollback_revision != C3_REVISION:
+                raise DispatchError("repin-api requires the exact C3 rollback revision")
+            if not repin_api_image or not REPIN_IMAGE.fullmatch(repin_api_image):
+                raise DispatchError("repin-api requires one digest-pinned API image")
+            fields += ["-f", f"repin_api_image={repin_api_image}"]
+        elif repin_api_image:
+            raise DispatchError("repin API image is accepted only for repin-api")
+    elif stage or rollback_revision or probe_revision or repin_api_image:
         raise DispatchError("the one-read workflow accepts no stage inputs")
     return fields
 
@@ -171,18 +189,18 @@ def runs(gh: Gh, repo: str, workflow: str) -> list[dict]:
 def dispatch(workflow: str, reviewed_sha: str, stage: str | None = None,
              rollback_revision: str | None = None, *, read_kind: str | None = None,
              probe_revision: str | None = None, c4_exclude_deployments: str | None = None,
-             repo: str = REPOSITORY, gh: Gh = default_gh,
+             repin_api_image: str | None = None, repo: str = REPOSITORY, gh: Gh = default_gh,
              sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
              bind_seconds: float = 120, timeout_seconds: float | None = None, poll_seconds: float = 15,
              log: Callable[[str], None] = lambda message: print(message, file=sys.stderr)) -> dict:
     fields = dispatch_inputs(workflow, reviewed_sha, stage, rollback_revision, read_kind,
-                             probe_revision, c4_exclude_deployments)
-    c4 = workflow == "hosted-gateway-release.yml" and stage == "c4-api"
+                             probe_revision, c4_exclude_deployments, repin_api_image)
+    c4 = workflow == "hosted-gateway-release.yml" and stage in BUDGETED_STAGES
     if timeout_seconds is None:
         timeout_seconds = C4_TIMEOUT_SECONDS if c4 else 3600
     if (not math.isfinite(timeout_seconds) or timeout_seconds <= 0
             or c4 and timeout_seconds < C4_TIMEOUT_SECONDS):
-        raise DispatchError("C4 requires at least 10800 seconds; other timeouts must be positive and finite")
+        raise DispatchError("C4/repin require at least 10800 seconds; other timeouts must be positive and finite")
     gate = WORKFLOWS[workflow]
     held = present_gates(gh, repo)
     if held:
@@ -274,10 +292,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--rollback-revision")
     parser.add_argument("--probe-revision")
     parser.add_argument("--c4-exclude-deployments")
+    parser.add_argument("--repin-api-image")
     parser.add_argument("--read-kind", choices=READ_KINDS)
     parser.add_argument("--repo", default=REPOSITORY)
     parser.add_argument("--timeout", type=float, default=None,
-                        help="C4: >=10800s from release job start; others: 3600s from binding")
+                        help="C4/repin: >=10800s from release job start; others: 3600s from binding")
     parser.add_argument("--gh-timeout", type=float, default=GH_TIMEOUT_SECONDS)
     args = parser.parse_args(argv)
     if not 0 < args.gh_timeout <= 300:
@@ -286,6 +305,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         result = dispatch(args.workflow, args.reviewed_sha, args.stage, args.rollback_revision,
                           c4_exclude_deployments=args.c4_exclude_deployments,
+                          repin_api_image=args.repin_api_image,
                           read_kind=args.read_kind, probe_revision=args.probe_revision, repo=args.repo, timeout_seconds=args.timeout,
                           gh=lambda gh_args: default_gh(gh_args, timeout=args.gh_timeout))
     except DispatchError as error:

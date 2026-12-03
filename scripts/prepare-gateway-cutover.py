@@ -40,6 +40,11 @@ C3_DEDICATED_BASE_URL = (
 # sha256 of c2's private ai4ia-c2-shared-host-readiness/v1 artifact. None until a
 # reviewed pin commit lands; a stale artifact needs a new collection run and pin.
 C3_SHARED_READINESS_SHA256: str | None = None
+# The reviewed, attested API image (registry/repository@sha256:digest) that stage R
+# stages and recognizes. None until a reviewed pin commit names the producer output
+# whose same-run provenance was verified; R refuses repin-image-not-pinned until then
+# and never admits a dispatch-supplied image that differs from it.
+REPIN_API_IMAGE: str | None = None
 C3_QUALIFIED_LOADER_SHA256 = "cba0478a09c1aa5546878ad681e13fa82fc985f2"
 C3_MANIFEST_SECRET = "shared-gateway-activation-manifest"
 C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
@@ -500,6 +505,8 @@ def require_repin_pins() -> None:
         raise readiness.ReadinessError("rpin-not-pinned")
     if C3_DERIVED_SHARED_MANIFEST_SHA256 is None or C3_DERIVED_SHARED_SIDECAR_SHA256 is None:
         raise readiness.ReadinessError("rpin-not-pinned")
+    if REPIN_API_IMAGE is None or acr_image_pattern("api").fullmatch(REPIN_API_IMAGE) is None:
+        raise readiness.ReadinessError("repin-image-not-pinned")
 
 
 def repin_pins() -> dict[str, str]:
@@ -508,10 +515,12 @@ def repin_pins() -> dict[str, str]:
     assert C3_SHARED_READINESS_SHA256 is not None
     assert C3_DERIVED_SHARED_MANIFEST_SHA256 is not None
     assert C3_DERIVED_SHARED_SIDECAR_SHA256 is not None
+    assert REPIN_API_IMAGE is not None
     return {
         "manifest": C3_DERIVED_SHARED_MANIFEST_SHA256,
         "sidecar": C3_DERIVED_SHARED_SIDECAR_SHA256,
         "readiness": C3_SHARED_READINESS_SHA256,
+        "image": REPIN_API_IMAGE,
     }
 
 
@@ -989,6 +998,8 @@ def _build_repin(
         or r0_image == api_image
     ):
         raise ValueError("R image must be a new digest-pinned image in R0's exact api repository")
+    if REPIN_API_IMAGE is None or api_image != REPIN_API_IMAGE:
+        raise ValueError("R image must equal the reviewed REPIN_API_IMAGE pin")
 
     raw_manifest, _, contract_module = _load_c3_contract(
         manifest_bytes, sidecar_bytes, identity["value"], rpin=True,

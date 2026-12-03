@@ -3208,8 +3208,12 @@ C3 rollback revision and a `repin_api_image` input. Its three secret inputs
 1. Before any credential, it refuses `readiness-not-pinned`,
    `placement-not-pinned` or `rpin-not-pinned` while the c2 readiness artifact
    pin, the placement pin, the R-pin or the derived shared manifest/sidecar pins
-   are unset. Admission also requires `AI4IA_REPIN_API_IMAGE` to be a
-   digest-pinned image reference. The Stage R builder repeats these checks.
+   are unset. It also refuses `repin-image-not-pinned` while the reviewed,
+   attested API image pin `REPIN_API_IMAGE` is unset, and `rpin-not-pinned`
+   while the derived byte lengths are unset. `AI4IA_REPIN_API_IMAGE` must
+   equal that pin exactly (`repin-image`); a well-formed but different digest
+   refuses. The Stage R builder repeats these checks, and candidate recognition
+   (`repin_candidate`) requires the same pinned image.
 2. With every pin set, it makes ARM GETs of the app, C3 and R1 and refuses
    `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off.
 3. It copies the source constant `REPIN_OWNER_DECISION` into the receipt's
@@ -3227,19 +3231,32 @@ C3 rollback revision and a `repin_api_image` input. Its three secret inputs
    matches its pinned SHA-256 and byte length. It then builds the Stage R
    payload from the serving C3 template with
    `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, and refuses `repin-admission`
-   unless the builder reports both `activationReady` and `recoveryCandidate`.
+   unless the builder's admission receipt reports both `activationReady` and
+   `recoveryCandidate`. That `activationReady` is computed by the builder from
+   the readiness checks that actually passed; it is not a sidecar field. The
+   derived sidecar keeps `activationReady=false`, which the C3 contract loader
+   requires.
 6. It re-checks the DTS sample's freshness and sends **one** create PATCH for
    `--repin-<sha7>-<run>` at 0%. It refuses `candidate-template` unless the
    ready candidate and the app read back the exact desired template, and
    `traffic-drift` unless C3 still serves 100%.
-7. The caller-origin exec probe must resolve the pinned host privately to
-   exactly the pinned address (`verify_origin_probe`); otherwise it refuses
-   with that check's code.
+7. The caller-origin exec probe resolves the pinned host with
+   `getaddrinfo(AF_UNSPEC)`, so IPv4 and IPv6 answers are both enumerated,
+   deduplicated and never silently dropped. More than 16 distinct answers
+   returns phase `overflow`, which refuses `origin-probe-overflow`; a malformed
+   row or unknown family refuses as incomplete. Every answer must be private
+   and exactly the pinned address (`verify_origin_probe`); otherwise it
+   refuses with that check's code.
 8. Exactly one non-streaming shared-lane smoke call
    (`REPIN_SMOKE_DEPLOYMENT`, retries 0) runs through exec. It passes only with
-   phase complete, one send, HTTP 200, the shared route, `base` equal to the
-   SHA-256 of the pinned host, and a complete body. The `x-S7P-ID` header is
-   recorded only as a SHA-256. Usage stays unknown.
+   phase complete, one client send, HTTP 200, the shared route, `base` equal to
+   the SHA-256 of the pinned host, a complete body and a usable correlation.
+   The response must carry exactly one `x-S7P-ID` value: 1–128 printable ASCII
+   characters with no comma. It is recorded only as
+   `sha256(value.encode("ascii"))` in lowercase hex, the release probe's
+   contract. An absent, repeated, comma-joined or non-ASCII header fails the
+   smoke. One client send is not a claim about provider attempts: the proxy and
+   APIM may retry on their own. Usage stays unknown.
 9. A final re-read requires no other write, an unchanged app projection, C3 at
    100% and the candidate still ready with the same template. The receipt then
    records `serving` = C3, `traffic_shift: not-authorized` and the step
@@ -3247,7 +3264,11 @@ C3 rollback revision and a `repin_api_image` input. Its three secret inputs
 
 Any refusal after the create PATCH deactivates the candidate
 (`deactivate-unpromoted`, C3 still serving) before the original refusal is
-reported. An uncertain write is never replayed or cleaned up speculatively:
+reported. `repin-api` runs under the same runner budget as `c4-api`: a 75-minute
+work deadline plus a 15-minute reserve for guarded cleanup, with matching
+workflow job and step timeouts. If the deadline fires during the probe or the
+smoke, the stage enters that cleanup and deactivates the candidate. Without a
+budget it refuses `c4-budget-unavailable` before any write. An uncertain write is never replayed or cleaned up speculatively:
 stop and reconcile. **Traffic never moves in this stage.** Shifting any weight
 to the candidate, and creating the promotable revision, remain separate steps
 that need their own reviewed source and explicit authorization. The release
@@ -3327,21 +3348,25 @@ candidate is untrafficked, C3 keeps serving 100% on the dedicated proxy:
 
 - `deactivate-api` with `AI4IA_ROLLBACK_REVISION` set to the
   `--repin-<sha7>-<run>` candidate deactivates it while C3 serves 100%. It
-  admits only a candidate from the same reviewed source and pins.
+  admits only an untrafficked worker-free candidate from the same reviewed
+  source, pins and image.
 
-If a separately authorized step later moves traffic, both traffic rollbacks
-apply. Their behavior differs:
+This is the only rollback this stage supports. The receipt records it as the
+primary rollback, records the C2 `rollback-api` alternative to
+`--c2-019c61c-53282221`, and marks rollback from a promoted revision
+`held-until-promotion`.
 
-1. `rollback-c4-api` with `AI4IA_ROLLBACK_REVISION=ca-api-private-slurmfactory--c3-d6f03ff-82642864`:
-   shifts 100% back to C3 from a promoted repin candidate (it accepts repin as
-   well as C4 sources). Gateway-on, dedicated proxy path, C3 manifest. Model
-   traffic returns to `ca-ai4ia-prod-s7p`.
-2. `rollback-api` with `AI4IA_ROLLBACK_REVISION=ca-api-private-slurmfactory--c2-019c61c-53282221`:
-   the C2 alternative, gateway-off. Model traffic returns to the pre-C3 path
-   and the shared-gateway selector is off.
-
-After either shift, `deactivate-api` for each untrafficked repin revision ends
-its workers. Until then the mixed-worker caveat still applies.
+**Promoted-revision rollback is held.** The promotable twin
+(`AI4IA_PRIVATE_RECOVERY_CANDIDATE=false`) does not exist yet and has no
+reviewed recognition. `rollback-c4-api` accepts only C4 sources; it never
+treats the worker-free canary, or any other repin revision, as a promoted
+source. A traffic rollback from a promoted repin revision to
+`ca-api-private-slurmfactory--c3-d6f03ff-82642864` (gateway-on, dedicated
+proxy, C3 manifest) needs its own reviewed source with exact recognition of
+the promotable shape and offline coverage. It ships with the promotion step,
+not before. The C2 alternative (`rollback-api` to
+`ca-api-private-slurmfactory--c2-019c61c-53282221`) is gateway-off: model
+traffic returns to the pre-C3 path and the shared-gateway selector is off.
 
 Before creating each revision, before each traffic step and before rollback, the
 stage's own read-only preflight requires a fresh, complete DTS active/pending
@@ -3349,6 +3374,24 @@ count of zero at `t0`. During the canary, any DTS active/pending count above zer
 is a stop condition. Never flip worker, recovery or scheduling feature flags as a
 shortcut. Stop and reconcile on an unknown write outcome; never replay. The
 dedicated proxy stays running and is never deleted.
+
+##### Bootstrap and qualification: BLOCKED
+
+The lane has an ordering cycle. Stage R admission (`_build_repin`) requires a
+readiness artifact with passing v1 `sharedIdentityAdmission` and
+`crossAppIsolation` evidence. c2 can capture that evidence only once an
+approved AI4IA test origin exists and candidate ingress admits it, and that
+origin would be the first repin candidate.
+
+This is **blocked**, not resolved. No independently reviewed bootstrap or
+qualification sequence exists yet. Until one is reviewed and shipped as
+source, `repin-api` cannot pass admission. The cycle must not be broken by:
+
+- weakening or skipping the admission or isolation gate;
+- reusing serving C3 as the test origin, or changing C3 in any way;
+- fabricating, hand-editing or back-dating a readiness artifact.
+
+Tracked separately, outside this stage.
 
 ##### Exec permission for the caller-origin probe
 

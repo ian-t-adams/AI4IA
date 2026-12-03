@@ -230,6 +230,59 @@ class DispatchWrapperTests(unittest.TestCase):
                 run(gh, WORKFLOW, SHA, stage, target, c4_exclude_deployments=exclude)
             self.assertEqual(gh.calls, [])
 
+    REPIN_IMAGE = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "e" * 64
+
+    def test_repin_forwards_stage_exact_c3_rollback_and_image_with_budgeted_hold(self):
+        gh = FakeGh(polls=3, queued_views=1)
+        result = run(gh, WORKFLOW, SHA, "repin-api", WRAPPER.C3_REVISION,
+                     repin_api_image=self.REPIN_IMAGE)
+        self.assertTrue(result["gate_absent"])
+        dispatched = next(c for c in gh.calls if c[:2] == ["workflow", "run"])
+        for field in ("stage=repin-api", f"rollback_revision={WRAPPER.C3_REVISION}",
+                      f"repin_api_image={self.REPIN_IMAGE}", "admit=true"):
+            self.assertIn(field, dispatched)
+        self.assertTrue(all(c[-1].endswith(",jobs") for c in gh.calls if c[:2] == ["run", "view"]))
+        self.assertEqual(sum(c[:2] == ["workflow", "run"] for c in gh.calls), 1)
+        self.assertEqual(gh.variables, {})
+
+    def test_repin_refusals_precede_any_gh_call(self):
+        c3, image = WRAPPER.C3_REVISION, self.REPIN_IMAGE
+        cases = (
+            ("repin-api", c3, None, {}),
+            ("repin-api", c3, "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/api-slurmfactory:latest", {}),
+            ("repin-api", c3, "evil.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "e" * 64, {}),
+            ("repin-api", None, image, {}),
+            ("repin-api", "ca-api-private-slurmfactory--c2-019c61c-53282221", image, {}),
+            ("c4-api", c3, image, {}),
+            ("deactivate-api", "ca-api--x", image, {}),
+            ("repin-api", c3, image, {"timeout_seconds": 3600}),
+        )
+        for stage, target, value, extra in cases:
+            gh = FakeGh()
+            with self.subTest(stage=stage, target=target, image=value, extra=extra), \
+                    self.assertRaises(WRAPPER.DispatchError):
+                run(gh, WORKFLOW, SHA, stage, target, repin_api_image=value, **extra)
+            self.assertEqual(gh.calls, [])
+        with self.assertRaises(WRAPPER.DispatchError):
+            WRAPPER.dispatch_inputs("hosted-web-one-read.yml", SHA, None, None,
+                                    repin_api_image=image)
+
+    def test_repin_cli_forwards_image_flag(self):
+        captured = {}
+
+        def fake_dispatch(*args, **kwargs):
+            captured.update(args=args, kwargs=kwargs)
+            return {"conclusion": "success"}
+
+        with mock.patch.object(WRAPPER, "dispatch", fake_dispatch), \
+                mock.patch.object(WRAPPER.signal, "signal"), mock.patch("builtins.print"):
+            code = WRAPPER.main(["--workflow", WORKFLOW, "--reviewed-sha", SHA, "--stage", "repin-api",
+                                 "--rollback-revision", WRAPPER.C3_REVISION,
+                                 "--repin-api-image", self.REPIN_IMAGE])
+        self.assertEqual(code, 0)
+        self.assertEqual(captured["args"][2:4], ("repin-api", WRAPPER.C3_REVISION))
+        self.assertEqual(captured["kwargs"]["repin_api_image"], self.REPIN_IMAGE)
+
     def test_c4_queue_and_approval_do_not_consume_release_execution_budget(self):
         gh = FakeGh(polls=6, queued_views=4)
         result = run(gh, WORKFLOW, SHA, "c4-api", "ca-api--c3-reviewed", poll_seconds=3000)

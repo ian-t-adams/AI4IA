@@ -831,6 +831,7 @@ class RepinBuilderTests(unittest.TestCase):
             "sidecar": hashlib.sha256(sidecar).hexdigest(),
             "placement": self.placement,
             "bindings": {binding.manifest_sha256: binding},
+            "image": self.IMAGE,
         }
         selected.update(pins or {})
         receipt = {}
@@ -847,6 +848,7 @@ class RepinBuilderTests(unittest.TestCase):
                 ("C3_SHARED_READINESS_SHA256", selected["readiness"]),
                 ("C3_DERIVED_SHARED_MANIFEST_SHA256", selected["manifest"]),
                 ("C3_DERIVED_SHARED_SIDECAR_SHA256", selected["sidecar"]),
+                ("REPIN_API_IMAGE", selected["image"]),
                 ("C3_CLASSIFIED_MANIFESTS",
                  {hashlib.sha256(dedicated).hexdigest(): "nonconfidential-operational"}),
             ):
@@ -925,6 +927,17 @@ class RepinBuilderTests(unittest.TestCase):
         with self.assertRaises(self.rm.ReadinessError) as caught:
             self.build(pins={"readiness": "0" * 64})
         self.assertEqual(caught.exception.code, "readiness-pin-mismatch")
+
+    def test_image_must_equal_the_reviewed_pin(self):
+        other = "example.azurecr.io/ai4ia/api-test@sha256:" + "c" * 64
+        with self.assertRaisesRegex(ValueError, "REPIN_API_IMAGE"):
+            self.build(pins={"image": other})
+        with self.assertRaises(self.rm.ReadinessError) as caught:
+            self.build(pins={"image": None})
+        self.assertEqual(caught.exception.code, "repin-image-not-pinned")
+        # Control: the identical call with the pin equal to the supplied image builds.
+        result, _, _ = self.build()
+        self.assertEqual(result["properties"]["template"]["containers"][0]["image"], self.IMAGE)
 
     def test_failed_readiness_check_refuses(self):
         _, shared, sidecar, binding, artifact = self.inputs()
