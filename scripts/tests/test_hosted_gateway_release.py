@@ -1353,6 +1353,36 @@ class RepinCreateTests(unittest.TestCase):
                 self.assertEqual(caught.exception.phase, expected)
                 self.assertEqual(arm.writes, 0)
 
+    def test_r0_refuses_a_create_payload_that_routes_traffic_away_from_c3(self):
+        self.pin_inputs()
+        build = self.build
+        for name, rules in (("canary", "candidate"), ("split", "split"), ("latest", "latest")):
+            with self.subTest(name=name):
+                arm = self.serving()
+                runner, _, _ = self.run_create(arm)
+
+                def rerouted(*a, _build=build, _rules=rules, **k):
+                    result = _build(*a, **k)
+                    canary = a[0]["name"] + "--" + k["suffix"]
+                    result["properties"]["configuration"]["ingress"]["traffic"] = {
+                        "candidate": [{"revisionName": canary, "weight": 100}],
+                        "split": [{"revisionName": release.C3_REVISION, "weight": 90},
+                                  {"revisionName": canary, "weight": 10}],
+                        "latest": [{"latestRevision": True, "weight": 100}],
+                    }[_rules]
+                    return result
+
+                with mock.patch.object(release, "build_payload", rerouted), \
+                        self.assertRaises(release.Refused) as caught:
+                    runner.run(self.R0)
+                self.assertEqual(caught.exception.phase, "repin-traffic")
+                self.assertEqual((arm.writes, arm.requests), (0, []))
+        # Control: the unmodified builder creates with C3 at 100%.
+        arm = self.serving()
+        runner, _, _ = self.run_create(arm)
+        runner.run(self.R0)
+        self.assertEqual([r[3] for r in arm.requests], ["create"])
+
     # ------------------------------------------------------------------ R1
 
     def test_r1_qualifies_the_exact_pending_canary_with_one_smoke_and_no_create(self):

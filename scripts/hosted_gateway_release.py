@@ -2803,6 +2803,10 @@ class Release:
         if (admission.get("qualification") != "pending" or admission.get("activationReady") is not None
                 or admission.get("recoveryCandidate") is not True):
             raise Refused("repin-admission")
+        # The create PATCH must keep C3 the sole 100% target; the canary starts at 0%.
+        if ((payload.get("properties") or {}).get("configuration") or {}).get("ingress") != {
+                "traffic": [{"revisionName": C3_REVISION, "weight": 100}]}:
+            raise Refused("repin-traffic")
         self.receipt["admission"] = {key: admission.get(key) for key in (
             "qualification", "manifestSha256", "sidecarSha256", "qualifiedScopeSha256",
             "activationReady", "recoveryCandidate")}

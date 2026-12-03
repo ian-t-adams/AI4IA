@@ -1049,8 +1049,12 @@ class RepinBuilderTests(unittest.TestCase):
         self.assertEqual(result["properties"]["template"]["containers"][0]["image"], self.IMAGE)
         self.assertEqual(env[CUTOVER.RECOVERY_CANDIDATE]["value"], "true")
         self.assertEqual(env[CUTOVER.C3_MANIFEST]["value"], shared.decode())
-        self.assertEqual(result["properties"]["configuration"]["ingress"]["traffic"],
-                         [{"revisionName": "api--r0", "weight": 100}])
+        # The fixture's serving baseline (the C3 stand-in) is "api--r0"; the canary gets 0%.
+        serving, canary = "api--r0", "api--" + self.SUFFIX
+        self.assertEqual(result["properties"]["template"]["revisionSuffix"], self.SUFFIX)
+        traffic = result["properties"]["configuration"]["ingress"]["traffic"]
+        self.assertEqual(traffic, [{"revisionName": serving, "weight": 100}])
+        self.assertNotIn(canary, json.dumps(traffic))
         self.assertEqual(receipt, {
             "qualification": "pending", "activationReady": None,
             "manifestSha256": hashlib.sha256(shared).hexdigest(),

@@ -3229,7 +3229,7 @@ weakening a gate, reusing serving C3 or fabricating evidence:
 | Candidate | Creates one canary with one create PATCH | Exact pending canary only, never C3/R1 (`repin-candidate`); digest mismatch refuses `canary-drift`; no create |
 | Caller-origin exec probe | Required (needs only the placement pin) | Re-run |
 | Smoke | None | One client send, one `x-S7P-ID` hash |
-| Traffic | 0%; C3 keeps 100% | 0%; C3 keeps 100% |
+| Traffic | 0%; C3 keeps 100%. Before the create PATCH, its traffic must be exactly C3 at 100% (`repin-traffic`) | 0%; C3 keeps 100% |
 | Budget and cleanup | C4 budget; caught refusal/deadline deactivates the canary | Same |
 
 With the shipped unset pins, R0 refuses first with `rpin-not-pinned` and R1
