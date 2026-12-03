@@ -24,8 +24,11 @@ import c2_shared_readiness as r  # noqa: E402
 
 HOST = "gw.example.invalid"
 CALLER = "1111abcd-2222-3333-4444-555555555555"
-CLIENT = r.SHARED_S7P_CLIENT_ID
-PRINCIPAL = r.SHARED_S7P_PRINCIPAL_ID
+# The real shared-identity pins are unset (None); positive controls run against a
+# synthetic candidate-exclusive identity, distinct from the permanently rejected
+# old shared UAMI below.
+CLIENT = "2222bbbb-3333-4444-5555-666666666666"
+PRINCIPAL = "3333cccc-4444-5555-6666-777777777777"
 OTHER_GUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 SUB = "/subscriptions/99999999-8888-7777-6666-555555555555/resourceGroups/rg-x/providers/"
 VNET = r.AI4IA_CALLER_VNET_ID
@@ -37,19 +40,30 @@ TEST_PLACEMENT = r.GatewayPlacement(host=HOST, private_dns_zone="example.invalid
 REDGROUND_HOST = "ca-pegw-eus2-s7p.redground-a483b716.eastus2.azurecontainerapps.io"
 REDGROUND_ZONE = "redground-a483b716.eastus2.azurecontainerapps.io"
 _placement = mock.patch.object(r, "PLACEMENT", TEST_PLACEMENT)
+_shared_client = mock.patch.object(r, "SHARED_S7P_CLIENT_ID", CLIENT)
+_shared_principal = mock.patch.object(r, "SHARED_S7P_PRINCIPAL_ID", PRINCIPAL)
 
 
 def setUpModule():
-    # The real pin is unset; positive controls run against a synthetic placement.
+    # The real pins are unset; positive controls run against a synthetic placement
+    # and a synthetic candidate-exclusive shared identity.
     _placement.start()
+    _shared_client.start()
+    _shared_principal.start()
 
 
 def tearDownModule():
     _placement.stop()
+    _shared_client.stop()
+    _shared_principal.stop()
 
 
 def unpinned():
     return mock.patch.object(r, "PLACEMENT", None)
+
+
+def unpinned_shared_identity():
+    return mock.patch.multiple(r, SHARED_S7P_CLIENT_ID=None, SHARED_S7P_PRINCIPAL_ID=None)
 
 
 def _ts(dt: datetime) -> str:
@@ -240,6 +254,10 @@ class ReadinessValidationTests(unittest.TestCase):
             ("apimPolicy", {"sharedS7pClientId": r.APIM_SYSTEM_PRINCIPAL_ID}, "apim-client-is-apim-principal"),
             ("apimPolicy", {"sharedS7pPrincipalId": r.APIM_SYSTEM_PRINCIPAL_ID},
              "apim-principal-is-apim-principal"),
+            ("apimPolicy", {"sharedS7pClientId": r.REJECTED_SHARED_S7P_CLIENT_ID},
+             "apim-client-is-rejected-shared-identity"),
+            ("apimPolicy", {"sharedS7pPrincipalId": r.REJECTED_SHARED_S7P_PRINCIPAL_ID},
+             "apim-principal-is-rejected-shared-identity"),
             ("apimPolicy", {"sharedS7pClientIdComparedAgainst": "managed-identity-principal-id"},
              "apim-client-comparison-source"),
             ("apimPolicy", {"sharedS7pPrincipalIdComparedAgainst": "apim-policy-token-appid-azp"},
@@ -249,6 +267,8 @@ class ReadinessValidationTests(unittest.TestCase):
             ("apimPolicy", {"policySha256": "c" * 63}, "apim-policy-digest"),
             ("sharedIdentityAdmission", {"sharedS7pClientId": r.APIM_SYSTEM_PRINCIPAL_ID},
              "admission-client-is-apim-principal"),
+            ("sharedIdentityAdmission", {"sharedS7pClientId": r.REJECTED_SHARED_S7P_CLIENT_ID},
+             "admission-client-is-rejected-shared-identity"),
             ("sharedIdentityAdmission", {"sharedS7pClientId": CALLER}, "admission-client-mismatch"),
             ("sharedIdentityAdmission", {"apimApiName": "other"}, "admission-api-name"),
             ("sharedIdentityAdmission", {"gatewayHost": "other.invalid"}, "admission-gateway-host"),
@@ -318,6 +338,38 @@ class ReadinessValidationTests(unittest.TestCase):
         with unpinned():
             result = self.run_doc()
         self.assertEqual(result.checks["callerDnsLink"], "placement-not-pinned")
+        self.assertFalse(result.activation_ready)
+
+    def test_unset_shared_identity_refuses_closed(self):
+        # Until c2 hands back the real candidate-exclusive identity, SHARED_S7P_CLIENT_ID
+        # and SHARED_S7P_PRINCIPAL_ID stay None in source, so every check that needs one
+        # must refuse -- a passing artifact is impossible, regardless of its own values.
+        with unpinned_shared_identity():
+            result = self.run_doc()
+        self.assertEqual(result.checks["apimPolicy"], "shared-identity-not-pinned")
+        self.assertEqual(result.checks["sharedIdentityAdmission"], "shared-identity-not-pinned")
+        self.assertFalse(result.activation_ready)
+
+    def test_rejected_old_shared_identity_is_never_accepted(self):
+        # The old shared UAMI (rejected because the serving proxy holds it with no
+        # per-route caller binding) must fail validation even naming it exactly,
+        # both while a real identity is pinned and while unset.
+        for identity_ctx in (contextlib.nullcontext(), unpinned_shared_identity()):
+            with self.subTest(context=identity_ctx):
+                doc = copy.deepcopy(self.doc)
+                doc["checks"]["apimPolicy"]["sharedS7pClientId"] = r.REJECTED_SHARED_S7P_CLIENT_ID
+                doc["checks"]["sharedIdentityAdmission"]["sharedS7pClientId"] = r.REJECTED_SHARED_S7P_CLIENT_ID
+                with identity_ctx:
+                    result = self.run_doc(doc)
+                self.assertEqual(result.checks["apimPolicy"], "apim-client-is-rejected-shared-identity")
+                self.assertEqual(result.checks["sharedIdentityAdmission"],
+                                 "admission-client-is-rejected-shared-identity")
+                self.assertFalse(result.activation_ready)
+
+        doc = copy.deepcopy(self.doc)
+        doc["checks"]["apimPolicy"]["sharedS7pPrincipalId"] = r.REJECTED_SHARED_S7P_PRINCIPAL_ID
+        result = self.run_doc(doc)
+        self.assertEqual(result.checks["apimPolicy"], "apim-principal-is-rejected-shared-identity")
         self.assertFalse(result.activation_ready)
 
     def test_dns_link_refuses_the_abandoned_redground_zone(self):
