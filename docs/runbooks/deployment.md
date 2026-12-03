@@ -3303,10 +3303,9 @@ has been reviewed. The earlier external-host derivation (manifest `8dac7be4…`,
 sidecar `f9b9b541…`, scope hash `8a491933…`, stream-probe base `a5c82e48…`) is
 refused and is never an acceptance value. c2 must supply:
 
-- the derived manifest and sidecar SHA-256 and byte length, produced inside the
-  protected lane from the pinned C3 originals by
-  `scripts/regenerate-c3-shared-proxy.py` (bytes are never committed), with the
-  sidecar `activationReady=true` at apply time;
+- Supply the exact derived bytes; the sidecar remains `activationReady=false` at
+  apply. Stage R computes its admission verdict separately from validated
+  readiness evidence.
 - a readiness artifact (`ai4ia-c2-shared-host-readiness/v1`) whose `bindings`
   equal those pins, including `qualifiedScopeSha256`. That hash covers the
   canonical `{models, operations, scopes}` set derived from the exact manifest
