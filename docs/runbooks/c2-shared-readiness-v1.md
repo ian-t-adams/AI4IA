@@ -183,14 +183,22 @@ workload, used across all of that workload's routes -- it is not scoped to
 this one route or caller. Caller-to-route binding is a separate concern,
 enforced by S7P itself and verified independently by the `callerBinding`
 check above; it is not part of the shared identity. Its client and principal
-IDs (`SHARED_S7P_CLIENT_ID` / `SHARED_S7P_PRINCIPAL_ID`) are **unpinned**
-(`None` in source) until c2 hands back the real values from a qualified,
-reviewed candidate. While unpinned, every check that needs the shared
-identity refuses `shared-identity-not-pinned` — a passing readiness result is
-impossible, mirroring `placement-not-pinned` above. A follow-up source change
-pins the real values once they are confirmed; this is a one-time, reviewed
-update to source constants, never a runtime default or an automatic fallback
-to the old shared identity.
+IDs (`SHARED_S7P_CLIENT_ID` / `SHARED_S7P_PRINCIPAL_ID`) are **pinned** to the
+candidate-exclusive UAMI c2 created and verified read-only below. Until pinned,
+every check that needs the shared identity refuses `shared-identity-not-pinned`
+— a passing readiness result is impossible, mirroring `placement-not-pinned`
+above. This pin is a one-time, reviewed update to source constants, never a
+runtime default or an automatic fallback to the old shared identity.
+
+| Field | Value | Provenance |
+|---|---|---|
+| `SHARED_S7P_CLIENT_ID` | `c1334fad-5f85-4c88-916a-72fff3cb113d` | c2 readback: `id-pegw-eus2-s7p-candidate` (`rg-planetexpress-gateway-eastus2`) |
+| `SHARED_S7P_PRINCIPAL_ID` | `2405fdc8-bc19-422f-8bea-41c97515c3cb` | c2 readback: `id-pegw-eus2-s7p-candidate` (`rg-planetexpress-gateway-eastus2`) |
+| Readback timestamp | `2026-12-03T13:27:54.055753Z` | c2's read-only verification of the candidate-exclusive UAMI |
+
+Both values were read-only verified by c2 against the candidate-exclusive UAMI
+`id-pegw-eus2-s7p-candidate` in `rg-planetexpress-gateway-eastus2`, sourced
+from deployment `uami-candidate-20261203-7d6f4a91` (Succeeded).
 
 APIM's own system principal (`1ed32693-276e-486c-87a9-048d0ffa0b74`) is a
 different identity and is refused in every identity field. The shared identity

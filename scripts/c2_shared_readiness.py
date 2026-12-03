@@ -89,8 +89,12 @@ REJECTED_SHARED_S7P_IDENTITIES = frozenset({REJECTED_SHARED_S7P_CLIENT_ID, REJEC
 # for that candidate-exclusive identity; every check that needs one refuses
 # `shared-identity-not-pinned` until then. See
 # docs/runbooks/c2-shared-readiness-v1.md.
-SHARED_S7P_CLIENT_ID: str | None = None
-SHARED_S7P_PRINCIPAL_ID: str | None = None
+#
+# Pinned from c2's read-only verification of id-pegw-eus2-s7p-candidate
+# (rg-planetexpress-gateway-eastus2) at 2026-12-03T13:27:54.055753Z. See the
+# runbook's Identities table for provenance.
+SHARED_S7P_CLIENT_ID: str | None = "c1334fad-5f85-4c88-916a-72fff3cb113d"
+SHARED_S7P_PRINCIPAL_ID: str | None = "2405fdc8-bc19-422f-8bea-41c97515c3cb"
 APIM_SYSTEM_PRINCIPAL_ID = "1ed32693-276e-486c-87a9-048d0ffa0b74"
 COMMON = ("evidenceRef", "evidenceSource", "observedAt", "passed")
 CHECKS: dict[str, dict[str, Any]] = {

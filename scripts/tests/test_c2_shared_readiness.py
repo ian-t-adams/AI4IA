@@ -30,6 +30,12 @@ CALLER = "1111abcd-2222-3333-4444-555555555555"
 CLIENT = "2222bbbb-3333-4444-5555-666666666666"
 PRINCIPAL = "3333cccc-4444-5555-6666-777777777777"
 OTHER_GUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+# Captured at import time, before setUpModule patches SHARED_S7P_CLIENT_ID /
+# SHARED_S7P_PRINCIPAL_ID to the synthetic CLIENT/PRINCIPAL pair above for the
+# rest of this module's tests. Used only by the dedicated tests below that must
+# exercise whatever is actually pinned in source, not the synthetic fixture.
+_SOURCE_SHARED_S7P_CLIENT_ID = r.SHARED_S7P_CLIENT_ID
+_SOURCE_SHARED_S7P_PRINCIPAL_ID = r.SHARED_S7P_PRINCIPAL_ID
 SUB = "/subscriptions/99999999-8888-7777-6666-555555555555/resourceGroups/rg-x/providers/"
 VNET = r.AI4IA_CALLER_VNET_ID
 ZONE = SUB + "Microsoft.Network/privateDnsZones/example.invalid"
@@ -391,6 +397,46 @@ class ReadinessValidationTests(unittest.TestCase):
                     result = self.run_doc(doc)
                     self.assertEqual(result.checks[check_name], code)
                     self.assertFalse(result.activation_ready)
+
+    def test_source_pinned_identity_guard_invariants(self):
+        # Sanity-checks whatever SHARED_S7P_CLIENT_ID/SHARED_S7P_PRINCIPAL_ID are
+        # actually pinned in source (captured before setUpModule overrides them
+        # with the synthetic CLIENT/PRINCIPAL fixture): neither may be a retired
+        # ID, neither may be the APIM system principal, and the two must differ
+        # from each other. Skips while unset or still a staged placeholder, since
+        # there is nothing real to check yet.
+        if _SOURCE_SHARED_S7P_CLIENT_ID is None or _SOURCE_SHARED_S7P_PRINCIPAL_ID is None:
+            self.skipTest("SHARED_S7P_CLIENT_ID/PRINCIPAL_ID are unpinned in source")
+        if (r.GUID.fullmatch(_SOURCE_SHARED_S7P_CLIENT_ID) is None
+                or r.GUID.fullmatch(_SOURCE_SHARED_S7P_PRINCIPAL_ID) is None):
+            self.skipTest("SHARED_S7P_CLIENT_ID/PRINCIPAL_ID are still staged placeholders, not real GUIDs")
+        self.assertNotIn(_SOURCE_SHARED_S7P_CLIENT_ID, r.REJECTED_SHARED_S7P_IDENTITIES)
+        self.assertNotIn(_SOURCE_SHARED_S7P_PRINCIPAL_ID, r.REJECTED_SHARED_S7P_IDENTITIES)
+        self.assertNotEqual(_SOURCE_SHARED_S7P_CLIENT_ID, r.APIM_SYSTEM_PRINCIPAL_ID)
+        self.assertNotEqual(_SOURCE_SHARED_S7P_PRINCIPAL_ID, r.APIM_SYSTEM_PRINCIPAL_ID)
+        self.assertNotEqual(_SOURCE_SHARED_S7P_CLIENT_ID, _SOURCE_SHARED_S7P_PRINCIPAL_ID)
+
+    def test_source_pinned_identity_is_accepted_end_to_end(self):
+        # Exercises whatever is actually pinned in source for both fields in both
+        # checks end-to-end, bypassing the module-level CLIENT/PRINCIPAL fixture
+        # every other test in this module runs against. This is the control that
+        # proves a real pin is accepted once c2 hands it back; it would fail
+        # (rather than vacuously pass) if the real pin were wired incorrectly.
+        # Skips while unset or still a staged placeholder.
+        if _SOURCE_SHARED_S7P_CLIENT_ID is None or _SOURCE_SHARED_S7P_PRINCIPAL_ID is None:
+            self.skipTest("SHARED_S7P_CLIENT_ID/PRINCIPAL_ID are unpinned in source")
+        if (r.GUID.fullmatch(_SOURCE_SHARED_S7P_CLIENT_ID) is None
+                or r.GUID.fullmatch(_SOURCE_SHARED_S7P_PRINCIPAL_ID) is None):
+            self.skipTest("SHARED_S7P_CLIENT_ID/PRINCIPAL_ID are still staged placeholders, not real GUIDs")
+        doc = copy.deepcopy(self.doc)
+        doc["checks"]["apimPolicy"]["sharedS7pClientId"] = _SOURCE_SHARED_S7P_CLIENT_ID
+        doc["checks"]["apimPolicy"]["sharedS7pPrincipalId"] = _SOURCE_SHARED_S7P_PRINCIPAL_ID
+        doc["checks"]["sharedIdentityAdmission"]["sharedS7pClientId"] = _SOURCE_SHARED_S7P_CLIENT_ID
+        with mock.patch.object(r, "SHARED_S7P_CLIENT_ID", _SOURCE_SHARED_S7P_CLIENT_ID), \
+                mock.patch.object(r, "SHARED_S7P_PRINCIPAL_ID", _SOURCE_SHARED_S7P_PRINCIPAL_ID):
+            result = self.run_doc(doc)
+        self.assertTrue(result.activation_ready, result.checks)
+        self.assertIsNone(result.first_failure())
 
     def test_dns_link_refuses_the_abandoned_redground_zone(self):
         zone_id = SUB + f"Microsoft.Network/privateDnsZones/{REDGROUND_ZONE}"
