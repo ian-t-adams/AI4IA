@@ -680,6 +680,11 @@ class SharedReadinessAdmissionTests(unittest.TestCase):
         from scripts.tests import test_c2_shared_readiness as fixtures
 
         self.rm = CUTOVER.readiness_module()
+        # The real constants stay unpinned (None) until a reviewed candidate-exclusive
+        # identity exists; pin the fixtures' synthetic identity here so the "ready"
+        # artifact this fixture module builds actually validates.
+        self.enterContext(mock.patch.object(self.rm, "SHARED_S7P_CLIENT_ID", fixtures.CLIENT))
+        self.enterContext(mock.patch.object(self.rm, "SHARED_S7P_PRINCIPAL_ID", fixtures.PRINCIPAL))
         self.t0 = fixtures.T0
         self.manifest = fixtures.manifest_bytes()
         self.sidecar = fixtures.SIDECAR
@@ -758,6 +763,11 @@ class RepinBuilderTests(unittest.TestCase):
 
         self.fx = fixtures
         self.rm = CUTOVER.readiness_module()
+        # The real constants stay unpinned (None) until a reviewed candidate-exclusive
+        # identity exists; pin the fixtures' synthetic identity here so the "ready"
+        # artifact this fixture module builds actually validates.
+        self.enterContext(mock.patch.object(self.rm, "SHARED_S7P_CLIENT_ID", fixtures.CLIENT))
+        self.enterContext(mock.patch.object(self.rm, "SHARED_S7P_PRINCIPAL_ID", fixtures.PRINCIPAL))
         self.placement = self.rm.GatewayPlacement(
             host=SHARED_HOST, private_dns_zone="gw-placement.test",
             gateway_subnet="10.40.2.0/24", private_address="10.40.2.9")
