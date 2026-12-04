@@ -396,6 +396,30 @@ issued name. Gateway PR `ian-t-adams/planetexpress-gateway#7` at `0c4e893`
 documents naming only: its discovery-only catalog is not live route evidence.
 No active model bindings or live endpoint qualification are supplied by this change.
 
+The issued **staging** discovery snapshot at
+[`8aff4b00541480419b9c461fb24df46357e2b5f1`](https://github.com/ian-t-adams/planetexpress-gateway/blob/8aff4b00541480419b9c461fb24df46357e2b5f1/infra/catalog/canonical-models.json)
+contains 25 opaque names and 29 name/operation pairs, all unqualified.
+The union is not a per-app grant. This illustrative AI4IA-only consumer JSON
+uses two of those literal names and no provider target/SKU information.
+It is **not** an admitted manifest and is never applied from documentation:
+
+```json
+{
+  "baseUrl": "https://ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia-prod/v1",
+  "audience": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256",
+  "scope": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default",
+  "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc",
+  "models": {
+    "gpt-5.4": "gpt-5-4",
+    "gpt-6.1-sol": "gpt-6-1-sol"
+  }
+}
+```
+
+Caller reachability and /26 ingress remain unqualified; c2 owns the
+ingress/identity switch. The actual complete manifest remains the GitHub secret;
+default `legacy` mode and all live variables/secrets remain unchanged.
+
 Only explicitly mapped Chat Completions, stateless Responses and embeddings
 are selected. Their logical routing target is the issued name, POSTed verbatim
 as `body.model` to `/chat/completions`, `/responses` or `/embeddings`.

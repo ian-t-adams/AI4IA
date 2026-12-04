@@ -103,14 +103,18 @@ def test_external_dns_guard():
 
 
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("model_id,operation", [
-    ("gpt-5.4", "/chat/completions"), ("gpt-6-astra", "/responses"),
+@pytest.mark.parametrize("model_id,operation,staging_name", [
+    ("gpt-5.4", "/chat/completions", "gpt-5-4"),
+    ("gpt-6.1-sol", "/responses", "gpt-6-1-sol"),
 ])
+@pytest.mark.parametrize("issued_kind", ["synthetic", "staging"])
 @pytest.mark.parametrize("status", [200, 400, 503])
 def test_thin_production_router_uses_issued_name_without_physical_resolution(
-    monkeypatch, stream, model_id, operation, status,
+    monkeypatch, stream, model_id, operation, staging_name, issued_kind, status,
 ):
-    issued = "fake-issued-model-1"
+    # Opaque names from gateway catalog 8aff4b00541480419b9c461fb24df46357e2b5f1;
+    # discovery only, not a per-app grant or live qualification.
+    issued = staging_name if issued_kind == "staging" else "fake-issued-model-1"
     original_catalog = load_catalog()
     assert original_catalog.get(issued) is None
     assert original_catalog.for_deployment(issued) is None

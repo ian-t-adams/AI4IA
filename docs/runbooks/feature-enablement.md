@@ -804,6 +804,65 @@ app-managed exceptions; image/audio/OCR/Decision/Claude and Foundry
 management/agent APIs keep their current contracts. Thin mode adds no remote
 resource, billing integration or gateway management client.
 
+#### Unmerged-branch canary image preparation (design only)
+
+Qualification needs an image containing the reviewed thin-consumer commit;
+the existing C3 image contains the previous client and cannot prove this path.
+Do not merge `app/**` merely to obtain an image. No build, image push, workflow
+dispatch, credential change or revision mutation is authorized here.
+
+Existing workflow analysis:
+
+| Existing path | Why it cannot stage an unmerged-branch canary today |
+| --- | --- |
+| `.github/workflows/docker-build.yml:24-39` | PR and filtered main-push triggers only, no manual dispatch. Jobs use `contents: read`; `push: false` / `load: true` produce local content-addressed IDs, not an ACR digest or deployable image artifact. The retained metadata explicitly says unsigned/no registry digest. |
+| `.github/workflows/app-ci.yml` | PR validation/test workflow, not an image publisher. No reusable registry-only branch producer. |
+| `.github/workflows/deploy.yml:167-170`, `:189-205` | All producer modes require main; private image/pair additionally require manual dispatch, exact main SHA, private phase and `provision=false`. Their existing registry-only flow does not accept an unmerged source ref. Do not relax those checks. |
+
+Minimal safe preparation is a local, **unexecuted** OCI build recipe from a
+clean exact reviewed commit, using the existing API Dockerfile/build context
+and pinned bases/lockfile. In a separately approved isolated build environment,
+bound it to one `linux/amd64` API image, at most 20 minutes, with no Azure
+credentials and no environment/secret build arguments:
+
+```powershell
+# Design only: replace both placeholders after review; do not run as activation.
+$expected = '<reviewed-40-character-thin-consumer-commit>'
+$out = '<private-existing-absolute-directory-outside-repository>'
+if ((git rev-parse HEAD).Trim() -ne $expected -or (git status --porcelain)) {
+    throw 'Build requires the exact clean reviewed source.'
+}
+docker buildx build --platform linux/amd64 --file app\api\Dockerfile `
+    --output "type=oci,dest=$out\api-canary.oci.tar" `
+    --metadata-file "$out\api-canary.metadata.json" app\api
+if ($LASTEXITCODE -ne 0) { throw 'Canary image build failed.' }
+$metadata = Get-Content "$out\api-canary.metadata.json" -Raw | ConvertFrom-Json
+if ($metadata.'containerimage.digest' -notmatch '^sha256:[0-9a-f]{64}$') {
+    throw 'Missing immutable OCI digest.'
+}
+Get-FileHash "$out\api-canary.oci.tar" -Algorithm SHA256
+```
+
+Retain the source commit, OCI digest, archive hash, platform, Dockerfile/base
+and lockfile hashes, runtime-import check, HIGH/CRITICAL scan and nonempty SPDX
+inventory. A local OCI digest is not a registry reference or signed production
+proof. Never replace a later registry digest with a local image ID or rebuild
+the image while promoting it.
+
+**Remaining staging gate:** there is no existing approved producer that can
+publish this unmerged source under the shipping exact-main provenance policy.
+A separately reviewed manual-only branch-image producer is needed before
+runtime qualification: accept a named ref plus exact expected SHA, verify that
+pair before build, build exactly one API image once in 20 minutes, and publish
+only to an explicitly approved isolated canary ACR repository. It must output
+`<registry>/<canary-repository>@sha256:<registry-readback-digest>` with retained
+scan/SPDX/source evidence, run no `azd`, ARM apply, revision, ingress, traffic
+or flag operations, and have no push/PR/schedule trigger. Scope permissions to
+checkout read plus separately approved registry authentication; do not borrow
+the production deploy identity or widen main-ref OIDC trust. Such branch
+evidence must not masquerade as the existing production main-run attestations.
+No new workflow, grants or trigger changes are implemented by this design.
+
 ### Shared gateway canary
 
 The default-off source adapter covers opted-in chat/Responses callers, including
