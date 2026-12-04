@@ -3164,8 +3164,9 @@ candidate flag and proves that none of the three startup paths runs:
 It also proves that HTTP is refused (`main.py:549`). The WebSocket refusal is
 tested at `test_private_recovery.py:124`.
 
-The repin uses two revisions that share one digest-pinned image and the R-pin
-manifest:
+The legacy repin design uses two revisions that share one digest-pinned image
+and the R-pin manifest. The thin variant admits only the worker-free canary;
+it cannot build or authorize the promotable twin:
 
 1. **Canary revision.** Created at 0% from the R1-OFF baseline with the R-pin
    manifest, the Stage A deployments, the qualified scopes and
@@ -3222,6 +3223,7 @@ weakening a gate, reusing serving C3 or fabricating evidence:
 | Placement, R-pin, derived manifest/sidecar SHA-256 and byte lengths | Required before any credential | Required before any credential |
 | c2 readiness pin and byte length | Not required; any readiness input refuses `repin-readiness` | Required before any credential (`readiness-not-pinned`) |
 | Reviewed image pin `REPIN_API_IMAGE` | Required; input must equal it (`repin-image`) | Required; recognition uses it |
+| Thin consumer (source-selected, default legacy) | Requires pinned thin manifest length/SHA-256, issued name, canary image, source SHA and producer receipt SHA-256 | Same pins; recognition binds the literal `thin` marker and manifest digest |
 | Baseline (C3 100% gateway-on, R1 gateway-off) | Required (`repin-baseline`) | Required (`repin-baseline`) |
 | Owner decision `REPIN_OWNER_DECISION` | Recorded, not required; relaxed only after the create-payload proof (`repin-candidate-flag`, `repin-canary-delta`) | Recorded, not required; relaxed only after exact canary recognition (`repin-candidate`, `canary-drift`) |
 | Promotable (`AI4IA_PRIVATE_RECOVERY_CANDIDATE=false`) revision | Never built | Never built |
@@ -3258,12 +3260,26 @@ with `readiness-not-pinned`. The gates run in this order:
 1. Before any credential, both stages refuse `placement-not-pinned` or
    `rpin-not-pinned` while the placement pin, the R-pin, the derived shared
    manifest/sidecar pins or their byte lengths are unset, and
-   `repin-image-not-pinned` while the reviewed, attested API image pin
-   `REPIN_API_IMAGE` is unset. R1 also refuses `readiness-not-pinned` while
+   `repin-image-not-pinned` while the reviewed API image pin `REPIN_API_IMAGE`
+   is unset. R1 also refuses `readiness-not-pinned` while
    the c2 readiness pin or its byte length is unset. `AI4IA_REPIN_API_IMAGE`
    must equal the image pin exactly (`repin-image`); a well-formed but
    different digest refuses. The Stage R builder repeats these checks, and
    candidate recognition (`repin_candidate`) requires the same pinned image.
+   The thin variant is a separate, reviewed source selection, not an operator
+   environment override. Its manifest, issued smoke name, image, producer source
+   SHA and receipt pins ship unset. It admits only the existing registry's
+   `ai4ia/canary/api@sha256:<digest>` and the exact producer receipt fields
+   `image`, `sourceSha`, `runId`, `runAttempt` and `productionProof: false`;
+   the receipt is not production provenance. R0 and R1 receive the exact
+   pinned bytes in `AI4IA_REPIN_THIN_MANIFEST` and
+   `AI4IA_REPIN_THIN_IMAGE_RECEIPT` and validate them before any write.
+   The workflow's `reviewed_sha` binds the operator/script commit; the receipt's
+   `sourceSha` binds `REPIN_THIN_IMAGE_SOURCE_SHA` and may differ.
+   The legacy manifest and sidecar remain readiness evidence only;
+   the thin candidate carries the thin manifest and literal consumer marker,
+   with the legacy deployment and scope selectors absent. Neither canary image
+   nor receipt authorizes a promotable revision or traffic.
 2. With every pin set, both make ARM GETs of the app, C3 and R1 and refuse
    `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off.
 3. Both copy the source constant `REPIN_OWNER_DECISION` into the receipt's
@@ -3301,7 +3317,8 @@ with `readiness-not-pinned`. The gates run in this order:
    (not `"True"`, `"1"`, a padded value, a `secretRef`, or a missing entry),
    and `repin-canary-delta` unless the payload template otherwise equals the
    serving C3 baseline's writable projection, apart from the revision suffix,
-   the image and the four Stage R env entries. Still before any write, it binds
+   the image and the four Stage R env entries (plus the consumer marker only
+   for thin). Still before any write, it binds
    the create request (`create_binding` in the receipt) to the exact revision
    resource ID `<app>/revisions/<name>`, the intended revision name, an
    immutable `@sha256:` image equal to `REPIN_API_IMAGE` and carried by the
@@ -3330,7 +3347,8 @@ with `readiness-not-pinned`. The gates run in this order:
    matches the same bound values R0 used: resource ID `<app>/revisions/<name>`
    and the pinned image. It refuses `canary-drift` unless its writable-template
    digest equals R0's `canary_template_sha256`. The receipt records
-   `canary_binding` `{expected, actual}`.
+   `canary_binding` `{expected, actual}`. For thin, the manifest, caller and
+   issued target are revalidated before the probe, smoke or any cleanup write.
 7. The caller-origin exec probe (R0 after create, R1 again before the smoke)
    resolves the pinned host with `getaddrinfo(AF_UNSPEC)`, so IPv4 and IPv6
    answers are both enumerated, deduplicated and never silently dropped. More
@@ -3340,7 +3358,8 @@ with `readiness-not-pinned`. The gates run in this order:
    (`verify_origin_probe`); otherwise it refuses with that check's code. The
    probe needs only the placement pin, so it is sound at R0.
 8. **R1 only:** exactly one non-streaming shared-lane smoke call
-   (`REPIN_SMOKE_DEPLOYMENT`, retries 0) runs through exec. It passes only with
+   (`REPIN_SMOKE_DEPLOYMENT` for legacy, `REPIN_THIN_SMOKE_NAME` for thin;
+   retries 0) runs through exec. It passes only with
    phase complete, one client send, HTTP 200, the shared route, `base` equal to
    the SHA-256 of the pinned host, a complete body and a usable correlation.
    The response must carry exactly one `x-S7P-ID` value: 1–128 printable ASCII
@@ -3465,7 +3484,7 @@ readiness parser refuses them (`scope-unsupported`) until c2 confirms a mapping
 for their provider-native operations and offline plus live evidence qualifies
 them.
 
-**API image for the repin.** Use the existing private-image producer from the
+**Legacy API image for the repin.** Use the existing private-image producer from the
 exact `main` SHA that contains the merged code:
 
 1. Record the current values of `AI4IA_DEPLOYMENT_ENABLED`,
@@ -3480,6 +3499,9 @@ exact `main` SHA that contains the merged code:
 
 See [Private-phase API image producer](#private-phase-api-image-producer). The
 digest is pinned by a reviewed change; it does not authorize the repin.
+The thin canary instead requires its separately pinned canary image and
+`canary-image.json` receipt; neither is production provenance or promotion
+authority.
 
 **Executable rollback.** Rollback never reuses or modifies C3. While the
 candidate is untrafficked, C3 keeps serving 100% on the dedicated proxy:

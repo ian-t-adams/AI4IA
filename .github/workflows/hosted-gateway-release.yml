@@ -29,7 +29,7 @@ on:
         type: string
         default: ""
       repin_api_image:
-        description: "repin-create-pending-api / repin-qualify-api: attested API image by digest (ACR/repo@sha256:...); refused while pins are unset"
+        description: "repin-create-pending-api / repin-qualify-api: reviewed API image by digest; production proof for legacy, canary receipt for thin"
         type: string
         default: ""
       repin_candidate_revision:
@@ -146,6 +146,8 @@ jobs:
           AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64: ${{ (inputs.stage == 'c3-api' || inputs.stage == 'c4-api') && secrets.AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64 || '' }}
           AI4IA_REPIN_SHARED_MANIFEST: ${{ (inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && secrets.AI4IA_REPIN_SHARED_MANIFEST || '' }}
           AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64: ${{ (inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && secrets.AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64 || '' }}
+          AI4IA_REPIN_THIN_MANIFEST: ${{ (inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && secrets.AI4IA_REPIN_THIN_MANIFEST || '' }}
+          AI4IA_REPIN_THIN_IMAGE_RECEIPT: ${{ (inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && secrets.AI4IA_REPIN_THIN_IMAGE_RECEIPT || '' }}
           AI4IA_C2_SHARED_READINESS_GZIP_B64: ${{ inputs.stage == 'repin-qualify-api' && secrets.AI4IA_C2_SHARED_READINESS_GZIP_B64 || '' }}
         run: |
           set -euo pipefail

@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1147,6 +1148,876 @@ class RepinBuilderTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "only for R"):
                 CUTOVER.build_payload(app, revision, resource_id=app["id"], stage="C1",
                                       **{field: value})
+
+
+class ThinRepinTests(unittest.TestCase):
+    """Prepared R0 bytes feed the real consumer; all remote operations are synthetic."""
+
+    IMAGE = "example.azurecr.io/ai4ia/canary/api@sha256:" + "c" * 64
+    IMAGE_SOURCE_SHA = "1" * 40
+    ISSUED = "gpt-5-4-synthetic-canary"
+
+    def setUp(self):
+        fixture = RepinBuilderTests()
+        fixture.setUp()
+        self.fixture, self.rm = fixture, fixture.rm
+        self.dedicated, self.shared, self.sidecar, self.binding, self.readiness = fixture.inputs()
+        self.thin = json.dumps({
+            "baseUrl": fixture.placement.base_url,
+            "audience": self.binding.audience,
+            "scope": self.binding.audience + "/.default",
+            "callerClientId": API_CLIENT_ID,
+            "models": {"gpt-5.4": self.ISSUED},
+        }, separators=(",", ":")).encode()
+        self.receipt = json.dumps({
+            "image": self.IMAGE, "sourceSha": self.IMAGE_SOURCE_SHA,
+            "runId": "123456789", "runAttempt": "1", "productionProof": False,
+        }, separators=(",", ":")).encode()
+        self.app, self.revision = c3_snapshot()
+        items = self.revision["properties"]["template"]["containers"][0]["env"]
+        next(item for item in items if item["name"] == CUTOVER.C3_SELECTOR)["value"] = "true"
+        items.extend([
+            {"name": CUTOVER.C3_DEPLOYMENTS, "value": fixture.PRIOR.decode()},
+            {"name": CUTOVER.C3_MANIFEST, "value": self.dedicated.decode()},
+            {"name": "AI4IA_ENTRA_TENANT_ID", "value": "11111111-2222-4333-8444-555555555555"},
+            {"name": "AI4IA_ENTRA_AUDIENCE", "value": "api://synthetic-app"},
+            {"name": "AI4IA_MODEL_GATEWAY_URL", "value": "https://legacy.example.invalid/openai"},
+            {"name": "AI4IA_MODEL_GATEWAY_ALLOWED_HOSTS", "value": "legacy.example.invalid"},
+            {"name": "AI4IA_MODEL_GATEWAY_AUTH_MODE", "value": "api_key"},
+            {"name": "AI4IA_MODEL_GATEWAY_API_KEY", "value": "synthetic-key"},
+            {"name": "AI4IA_MODEL_GATEWAY_API_KEY_HEADER", "value": "S7P-KEY"},
+        ])
+        self.app["properties"]["template"] = copy.deepcopy(self.revision["properties"]["template"])
+        runtime_catalog.load_catalog.cache_clear()
+        self.addCleanup(runtime_catalog.load_catalog.cache_clear)
+
+    def pins(self, *, thin=None, receipt=None, **changes):
+        thin = self.thin if thin is None else thin
+        receipt = self.receipt if receipt is None else receipt
+        values = {
+            "REPIN_CONSUMER_MODE": "thin",
+            "REPIN_THIN_MANIFEST_SIZE": len(thin),
+            "REPIN_THIN_MANIFEST_SHA256": hashlib.sha256(thin).hexdigest(),
+            "REPIN_THIN_SMOKE_NAME": self.ISSUED,
+            "REPIN_THIN_IMAGE_SOURCE_SHA": self.IMAGE_SOURCE_SHA,
+            "REPIN_THIN_IMAGE_RECEIPT_SHA256": hashlib.sha256(receipt).hexdigest(),
+            "REPIN_API_IMAGE": self.IMAGE,
+            "C3_SHARED_READINESS_SHA256": hashlib.sha256(self.readiness).hexdigest(),
+            "C3_DERIVED_SHARED_MANIFEST_SHA256": hashlib.sha256(self.shared).hexdigest(),
+            "C3_DERIVED_SHARED_SIDECAR_SHA256": hashlib.sha256(self.sidecar).hexdigest(),
+            "C3_CLASSIFIED_MANIFESTS": {
+                hashlib.sha256(self.dedicated).hexdigest(): "nonconfidential-operational",
+            },
+        }
+        values.update(changes)
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.multiple(CUTOVER, **values))
+        stack.enter_context(patch.object(self.rm, "PLACEMENT", self.fixture.placement))
+        stack.enter_context(patch.dict(
+            self.rm.PINNED_BINDINGS, {self.binding.manifest_sha256: self.binding}, clear=True,
+        ))
+        stack.enter_context(patch.object(release, "cutover", return_value=CUTOVER))
+        return stack
+
+    def build(self, *, thin=None, receipt=None, via_release=False, **changes):
+        args = {
+            "resource_id": self.app["id"], "stage": "R", "suffix": self.fixture.SUFFIX,
+            "api_image": self.IMAGE, "existing_revisions": revision_inventory(["api--r0"]),
+            "manifest_bytes": self.shared, "classification_sidecar_bytes": self.sidecar,
+            "thin_manifest_bytes": self.thin if thin is None else thin,
+            "thin_image_receipt_bytes": self.receipt if receipt is None else receipt,
+            "prior_deployments_bytes": self.fixture.PRIOR,
+            "prior_deployments_sha256": hashlib.sha256(self.fixture.PRIOR).hexdigest(),
+            "qualification": "pending", "recovery_candidate": True,
+            "admission_receipt": {},
+        }
+        args.update(changes)
+        builder = release.build_payload if via_release else CUTOVER.build_payload
+        return builder(self.app, self.revision, **args)
+
+    def proof(self, payload):
+        baseline = CUTOVER.writable_template_projection(self.revision["properties"]["template"])
+        return release.repin_canary_payload_proof(
+            baseline, payload, thin_binding=(self.shared, self.sidecar),
+        )
+
+    @staticmethod
+    def items(payload):
+        return payload["properties"]["template"]["containers"][0]["env"]
+
+    def settings(self, payload):
+        from ai4ia_api.config import Settings
+
+        env = {item["name"]: item["value"] for item in self.items(payload) if "value" in item}
+        with patch.dict(os.environ, env, clear=True):
+            return Settings(_env_file=None)
+
+    def test_prepared_payload_drives_real_router_and_gateway(self):
+        import httpx
+        import ipaddress
+        import socket
+
+        from fastapi.middleware.asyncexitstack import AsyncExitStackMiddleware
+        from fastapi.testclient import TestClient
+
+        from ai4ia_api.auth.base import AuthenticatedUser
+        from ai4ia_api.auth.dependencies import get_current_user
+        from ai4ia_api.catalog import ModelCatalog, load_catalog
+        from ai4ia_api.gateway.client import ModelGatewayClient
+        from ai4ia_api.main import create_app
+        from ai4ia_api.shared_gateway_contract import SharedGatewayManifest
+
+        physical = load_catalog()
+        self.assertIsNone(physical.get(self.ISSUED))
+        self.assertIsNone(physical.for_deployment(self.ISSUED))
+        self.assertNotIn(self.ISSUED, (ROOT / "infra" / "models.json").read_text(encoding="utf-8"))
+        with self.pins():
+            payload = self.build()
+            self.assertIsNone(self.proof(payload))
+            self.assertEqual(payload["properties"]["configuration"]["ingress"]["traffic"],
+                             [{"revisionName": "api--r0", "weight": 100}])
+            settings = self.settings(payload)
+            self.assertEqual((settings.env.value, settings.shared_gateway_consumer_mode,
+                              settings.private_recovery_candidate), ("prod", "thin", True))
+            self.assertEqual(settings.shared_gateway_activation_manifest.encode(), self.thin)
+            self.assertEqual((settings.shared_gateway_deployment_set, settings.shared_gateway_scope_set),
+                             (frozenset(), frozenset()))
+            app = create_app(settings)
+            app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+                internal_user_id="synthetic-owner", subject="synthetic-subject",
+                issuer="synthetic-issuer", provider="entra",
+            )
+            sent, resolutions = [], []
+            original_lookup, original_resolve = ModelCatalog.for_deployment, ModelCatalog.resolve_deployment
+
+            def no_physical_lookup(catalog, name):
+                if name == self.ISSUED:
+                    self.assertEqual([o.deploymentName for o in catalog.get("gpt-5.4").options],
+                                     [self.ISSUED])
+                return original_lookup(catalog, name)
+
+            def resolve(catalog, model_id, **kwargs):
+                self.assertNotEqual(model_id, self.ISSUED)
+                result = original_resolve(catalog, model_id, **kwargs)
+                if model_id == "gpt-5.4":
+                    self.assertEqual(result.deploymentName, self.ISSUED)
+                    resolutions.append(model_id)
+                return result
+
+            def forbidden(*_args, **_kwargs):
+                raise AssertionError("Physical gateway resolution or external network was used")
+
+            connect = socket.socket.connect
+            connect_ex = socket.socket.connect_ex
+            resolve_host = socket.getaddrinfo
+
+            def loopback(address):
+                try:
+                    return ipaddress.ip_address(address[0]).is_loopback
+                except ValueError:
+                    return False
+
+            def safe_connect(sock, address):
+                if not loopback(address):
+                    forbidden()
+                return connect(sock, address)
+
+            def safe_connect_ex(sock, address):
+                if not loopback(address):
+                    forbidden()
+                return connect_ex(sock, address)
+
+            def safe_resolve(host, *args, **kwargs):
+                if not loopback((host,)):
+                    forbidden()
+                return resolve_host(host, *args, **kwargs)
+
+            def respond(request):
+                sent.append(request)
+                self.assertEqual(str(request.url), self.fixture.placement.base_url + "/chat/completions")
+                self.assertEqual(json.loads(request.content)["model"], self.ISSUED)
+                return httpx.Response(200, json={
+                    "choices": [{"message": {"role": "assistant", "content": "synthetic answer"}}],
+                })
+
+            async def token(scope):
+                self.assertEqual(scope, self.binding.audience + "/.default")
+                return "synthetic-bearer"
+
+            async def router_only(scope, receive, send):
+                scope["app"] = app
+                await AsyncExitStackMiddleware(app.router)(scope, receive, send)
+
+            async def request_chat():
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=router_only), base_url="http://testserver",
+                ) as client:
+                    session = await client.post("/api/sessions", json={"model": "gpt-5.4"})
+                    self.assertEqual(session.status_code, 201)
+                    response = await client.post("/api/chat", json={
+                        "sessionId": session.json()["id"], "content": "synthetic prompt",
+                        "stream": False, "allowTools": False, "allowAutomaticMemory": False,
+                    })
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertIn("synthetic answer", response.text)
+
+            with (
+                patch.object(SharedGatewayManifest, "resolve_shared_model_key", forbidden),
+                patch.object(SharedGatewayManifest, "resolve_model_key", forbidden),
+                patch.object(ModelCatalog, "for_deployment", no_physical_lookup),
+                patch.object(ModelCatalog, "resolve_deployment", resolve),
+                patch.object(socket.socket, "connect", safe_connect),
+                patch.object(socket.socket, "connect_ex", safe_connect_ex),
+                patch.object(socket, "getaddrinfo", safe_resolve),
+                TestClient(app) as client,
+            ):
+                # The candidate's public middleware remains in place. Exercise the
+                # router internally, as the in-replica smoke bypasses HTTP admission.
+                self.assertEqual(client.post("/api/sessions", json={"model": "gpt-5.4"}).status_code, 503)
+                self.assertIs(app.state.settings, settings)
+                client.portal.call(app.state.gateway.close)
+                http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+                app.state.gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+                try:
+                    client.portal.call(request_chat)
+                finally:
+                    client.portal.call(http.aclose)
+            self.assertTrue(resolutions)
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0].headers["authorization"], "Bearer synthetic-bearer")
+
+    def test_proof_refuses_wrong_mode_and_unreviewed_deltas(self):
+        with self.pins():
+            payload = self.build()
+            self.assertIsNone(self.proof(payload))
+            mutations = {
+                "missing-mode": (CUTOVER.C3_CONSUMER_MODE, None, "repin-consumer-mode"),
+                "wrong-mode": (CUTOVER.C3_CONSUMER_MODE, "legacy", "repin-consumer-mode"),
+                "nonliteral-mode": (CUTOVER.C3_CONSUMER_MODE, "Thin", "repin-consumer-mode"),
+                "duplicate-mode": (CUTOVER.C3_CONSUMER_MODE, "duplicate", "repin-consumer-mode"),
+                "candidate": (CUTOVER.RECOVERY_CANDIDATE, "false", "repin-candidate-flag"),
+                "manifest": (CUTOVER.C3_MANIFEST, "{}", "repin-thin-manifest"),
+                "identity": ("AZURE_CLIENT_ID", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                             "repin-thin-binding"),
+                "legacy-selector": (CUTOVER.C3_DEPLOYMENTS, "physical", "repin-thin-selectors"),
+                "other-env": ("UNREVIEWED_ENV", "changed", "repin-canary-delta"),
+            }
+            for label, (name, value, code) in mutations.items():
+                changed = copy.deepcopy(payload)
+                items = self.items(changed)
+                matches = [item for item in items if item["name"] == name]
+                if value is None:
+                    items[:] = [item for item in items if item["name"] != name]
+                elif value == "duplicate":
+                    items.append(copy.deepcopy(matches[0]))
+                elif matches:
+                    matches[0]["value"] = value
+                else:
+                    items.append({"name": name, "value": value})
+                with self.subTest(label=label):
+                    self.assertEqual(self.proof(changed), code)
+
+    def test_real_thin_smoke_uses_payload_settings_and_refuses_enabled_controls(self):
+        import httpx
+
+        from ai4ia_api import config
+        from ai4ia_api.gateway import client as client_module
+
+        real_http, real_gateway = httpx.AsyncClient, client_module.ModelGatewayClient
+
+        with self.pins():
+            payload = self.build()
+            program = release.repin_smoke_program(hashlib.sha256(self.thin).hexdigest())
+
+            def run(settings):
+                requests, clients = [], []
+
+                def respond(request):
+                    requests.append(request)
+                    return httpx.Response(
+                        200, headers={"x-S7P-ID": "synthetic-route"},
+                        json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]},
+                    )
+
+                async def token(scope):
+                    self.assertEqual(scope, self.binding.audience + "/.default")
+                    return "synthetic-bearer"
+
+                def http_client(*args, **kwargs):
+                    return real_http(*args, **kwargs, transport=httpx.MockTransport(respond))
+
+                def gateway(gateway_settings, *, http_client):
+                    clients.append(gateway_settings)
+                    return real_gateway(gateway_settings, http_client, shared_gateway_token_provider=token)
+
+                output = io.StringIO()
+                with (
+                    patch.object(config, "get_settings", return_value=settings),
+                    patch.object(client_module, "ModelGatewayClient", gateway),
+                    patch.object(httpx, "AsyncClient", http_client),
+                    patch("sys.stdout", output),
+                    patch("logging.disable"),
+                ):
+                    exec(compile(program, "<thin-repin-smoke>", "exec"), {})  # noqa: S102
+                result = json.loads(output.getvalue().split(release.REPIN_SMOKE_MARK)[1])
+                return result, requests, clients
+
+            settings = self.settings(payload)
+            result, requests, clients = run(settings)
+            self.assertEqual(clients, [settings])
+            self.assertIs(clients[0], settings)
+            self.assertTrue(release.repin_smoke_passed(
+                release.sanitize_repin_smoke(result),
+                hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
+            ))
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(str(requests[0].url), self.fixture.placement.base_url + "/chat/completions")
+            self.assertEqual(json.loads(requests[0].content)["model"], self.ISSUED)
+            for flag in ("AI4IA_HARD_QUOTA_ENABLED", "AI4IA_GROUP_POLICY_ENABLED"):
+                altered = copy.deepcopy(payload)
+                self.items(altered).append({"name": flag, "value": "true"})
+                blocked, sent, clients = run(self.settings(altered))
+                with self.subTest(flag=flag):
+                    self.assertEqual((blocked["phase"], sent, clients), ("controls", [], []))
+                    self.assertFalse(release.repin_smoke_passed(
+                        release.sanitize_repin_smoke(blocked),
+                        hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
+                    ))
+
+    def test_invalid_runtime_mode_and_targets_never_send(self):
+        import asyncio
+        import httpx
+
+        from ai4ia_api.catalog import load_catalog
+        from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
+
+        sent = []
+
+        def respond(request):
+            sent.append(request)
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        async def token(_scope):
+            return "synthetic-bearer"
+
+        with self.pins():
+            payload = self.build()
+            settings = self.settings(payload)
+            physical = load_catalog().get("gpt-5.4").options[0].deploymentName
+
+            async def check():
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+                    gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+                    for target in ("unissued-canonical-name", physical):
+                        with self.subTest(target=target), self.assertRaises(ModelGatewayError):
+                            await gateway.complete(
+                                deployment=target, api="chat", messages=[{"role": "user", "content": "test"}],
+                            )
+                        self.assertEqual(sent, [])
+                    await gateway.complete(
+                        deployment=self.ISSUED, api="chat", messages=[{"role": "user", "content": "test"}],
+                    )
+                    self.assertEqual(len(sent), 1)
+                    await gateway.close()
+                    for mode in (None, "legacy"):
+                        altered = copy.deepcopy(payload)
+                        items = self.items(altered)
+                        marker = next(i for i in items if i["name"] == CUTOVER.C3_CONSUMER_MODE)
+                        if mode is None:
+                            items.remove(marker)
+                        else:
+                            marker["value"] = mode
+                        with self.subTest(mode=mode), self.assertRaises(RuntimeError):
+                            ModelGatewayClient(self.settings(altered), http, shared_gateway_token_provider=token)
+                        self.assertEqual(len(sent), 1)
+
+            asyncio.run(check())
+
+    def test_thin_manifest_cannot_pass_as_legacy(self):
+        with self.pins(REPIN_CONSUMER_MODE="legacy", REPIN_API_IMAGE=self.fixture.IMAGE):
+            payload = self.build(thin_manifest_bytes=None, thin_image_receipt_bytes=None,
+                                 api_image=self.fixture.IMAGE)
+            self.assertIsNone(self.proof(payload))
+            next(item for item in self.items(payload) if item["name"] == CUTOVER.C3_MANIFEST)["value"] = (
+                self.thin.decode()
+            )
+            self.assertEqual(self.proof(payload), "repin-manifest")
+
+    def test_binding_uses_the_app_thin_contract(self):
+        from ai4ia_api import thin_gateway_contract
+
+        with (
+            self.pins(),
+            patch.object(thin_gateway_contract, "load_thin_gateway_manifest",
+                         wraps=thin_gateway_contract.load_thin_gateway_manifest) as loader,
+        ):
+            manifest = CUTOVER.validate_repin_thin_binding(
+                self.thin, API_CLIENT_ID, self.shared, self.sidecar,
+            )
+        loader.assert_called_once_with(self.thin.decode(), api_identity_client_id=API_CLIENT_ID)
+        self.assertEqual(manifest.models["gpt-5.4"], self.ISSUED)
+
+    def test_thin_binding_refusals_precede_payload_creation(self):
+        catalog = runtime_catalog.load_catalog()
+        physical = next(
+            option.deploymentName for entry in catalog.models for option in entry.options
+            if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", option.deploymentName)
+        )
+        doc = json.loads(self.thin)
+        cases = {
+            "legacy-manifest": (self.shared, {}, "repin-thin-manifest"),
+            "caller": (json.dumps({**doc, "callerClientId":
+                                   "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}).encode(),
+                       {}, "repin-thin-manifest"),
+            "provider-host": (json.dumps({**doc, "baseUrl": "https://example.openai.azure.com/v1"}).encode(),
+                              {}, "repin-thin-manifest"),
+            "wrong-binding": (json.dumps({**doc, "baseUrl": "https://other.example.invalid/v1"}).encode(),
+                              {}, "repin-thin-binding"),
+            "missing-name": (self.thin, {"REPIN_THIN_SMOKE_NAME": "missing-issued-name"},
+                             "repin-thin-target"),
+            "physical-name": (json.dumps({**doc, "models": {"gpt-5.4": physical}}).encode(),
+                              {"REPIN_THIN_SMOKE_NAME": physical}, "repin-thin-target"),
+            "length": (self.thin, {"REPIN_THIN_MANIFEST_SIZE": len(self.thin) + 1}, "repin-thin-manifest"),
+            "digest": (self.thin, {"REPIN_THIN_MANIFEST_SHA256": "0" * 64}, "repin-thin-manifest"),
+        }
+        with self.pins():
+            self.build()
+        for label, (thin, changes, code) in cases.items():
+            with self.subTest(label=label), self.pins(thin=thin, **changes):
+                with self.assertRaises(self.rm.ReadinessError) as caught:
+                    self.build(thin=thin)
+                self.assertEqual(caught.exception.code, code)
+
+    def test_receipt_requires_exact_producer_shape_and_source(self):
+        doc = json.loads(self.receipt)
+        cases = {
+            "extra": ({**doc, "extra": True}, "repin-canary-receipt"),
+            "missing": ({k: v for k, v in doc.items() if k != "runId"}, "repin-canary-receipt"),
+            "production": ({**doc, "productionProof": True}, "repin-canary-receipt"),
+            "missing-proof": ({k: v for k, v in doc.items() if k != "productionProof"},
+                              "repin-canary-receipt"),
+            "image": ({**doc, "image": self.IMAGE[:-1] + "d"}, "repin-canary-receipt"),
+            "source": ({**doc, "sourceSha": "2" * 40}, "repin-canary-source"),
+            "run-id-type": ({**doc, "runId": 123}, "repin-canary-receipt"),
+            "run-attempt-type": ({**doc, "runAttempt": True}, "repin-canary-receipt"),
+        }
+        with self.pins():
+            self.assertEqual(CUTOVER.validate_repin_canary_receipt(self.receipt, self.IMAGE), doc)
+        for label, (value, code) in cases.items():
+            data = json.dumps(value, separators=(",", ":")).encode()
+            with self.subTest(label=label), self.pins(receipt=data):
+                with self.assertRaises(self.rm.ReadinessError) as caught:
+                    self.build(receipt=data)
+                self.assertEqual(caught.exception.code, code)
+        duplicate = self.receipt[:-1] + b',"productionProof":false}'
+        with self.pins(receipt=duplicate), self.assertRaises(self.rm.ReadinessError) as caught:
+            self.build(receipt=duplicate)
+        self.assertEqual(caught.exception.code, "repin-canary-receipt")
+        with self.pins(REPIN_THIN_IMAGE_RECEIPT_SHA256="0" * 64):
+            with self.assertRaises(self.rm.ReadinessError) as caught:
+                self.build()
+            self.assertEqual(caught.exception.code, "repin-canary-receipt")
+
+    def test_operator_and_image_sources_are_independently_bound(self):
+        from scripts.tests.test_hosted_gateway_release import (
+            APP, RepinCreateTests, env as release_env,
+        )
+
+        operator_sha = "a" * 40
+        image = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/canary/api@sha256:" + "c" * 64
+        image_receipt = json.dumps({**json.loads(self.receipt), "image": image}).encode()
+        self.assertNotEqual(operator_sha, self.IMAGE_SOURCE_SHA)
+        with (
+            self.pins(receipt=image_receipt, REPIN_API_IMAGE=image),
+            patch.multiple(release, REPIN_MANIFEST_SIZE=len(self.shared),
+                           REPIN_SIDECAR_SIZE=len(self.sidecar), REPIN_READINESS_SIZE=len(self.readiness)),
+        ):
+            for stage in release.REPIN_STAGES:
+                qualify = stage == "repin-qualify-api"
+                extras = {
+                    "AI4IA_C2_SHARED_READINESS_GZIP_B64": RepinCreateTests.packed(self.readiness),
+                    "AI4IA_REPIN_CANDIDATE_REVISION": APP + "--repin-abcdef0-42",
+                    "AI4IA_REPIN_CANARY_TEMPLATE_SHA256": "9" * 64,
+                } if qualify else {}
+                values = release_env(
+                    AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                    GITHUB_SHA=operator_sha, AI4IA_REVIEWED_SHA=operator_sha,
+                    AI4IA_REPIN_API_IMAGE=image, AI4IA_REPIN_SHARED_MANIFEST=self.shared.decode(),
+                    AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64=RepinCreateTests.packed(self.sidecar),
+                    AI4IA_REPIN_THIN_MANIFEST=self.thin.decode(),
+                    AI4IA_REPIN_THIN_IMAGE_RECEIPT=image_receipt.decode(), **extras,
+                )
+                with self.subTest(stage=stage):
+                    self.assertEqual(release.validate_environment(values), stage)
+                    inputs = release.load_repin_inputs(values, readiness=qualify)
+                    self.assertEqual(json.loads(inputs["thin_image_receipt"])["sourceSha"],
+                                     self.IMAGE_SOURCE_SHA)
+                    other_operator = {**values, "GITHUB_SHA": "b" * 40, "AI4IA_REVIEWED_SHA": "b" * 40}
+                    self.assertEqual(release.validate_environment(other_operator), stage)
+                    self.assertEqual(release.load_repin_inputs(other_operator, readiness=qualify), inputs)
+                    wrong_operator = {**values, "AI4IA_REVIEWED_SHA": self.IMAGE_SOURCE_SHA}
+                    with self.assertRaises(release.Refused) as refused:
+                        release.validate_environment(wrong_operator)
+                    self.assertEqual(refused.exception.phase, "admission")
+                    def no_credentials(*_args):
+                        raise AssertionError("Operator mismatch must refuse before credentials")
+
+                    outcome = release.execute(wrong_operator, token_source=no_credentials,
+                                              arm_class=no_credentials)
+                    self.assertEqual((outcome["outcome"], outcome["phase"], outcome["writes"]),
+                                     ("refused", "admission", 0))
+
+                    wrong_image_receipt = json.dumps({
+                        **json.loads(image_receipt), "sourceSha": operator_sha,
+                    }).encode()
+                    with patch.object(CUTOVER, "REPIN_THIN_IMAGE_RECEIPT_SHA256",
+                                      hashlib.sha256(wrong_image_receipt).hexdigest()):
+                        with self.assertRaises(release.Refused) as refused:
+                            release.load_repin_inputs(
+                                {**values, "AI4IA_REPIN_THIN_IMAGE_RECEIPT": wrong_image_receipt.decode()},
+                                readiness=qualify,
+                            )
+                    self.assertEqual(refused.exception.phase, "repin-canary-source")
+                    with patch.object(CUTOVER, "REPIN_THIN_IMAGE_SOURCE_SHA", operator_sha):
+                        with self.assertRaises(release.Refused) as refused:
+                            release.load_repin_inputs(values, readiness=qualify)
+                    self.assertEqual(refused.exception.phase, "repin-canary-source")
+
+    def test_canary_image_is_worker_free_and_never_promotable(self):
+        from scripts.tests.test_hosted_gateway_release import RepinCreateTests
+
+        with self.pins():
+            payload = self.build()
+            self.assertEqual(payload["properties"]["template"]["containers"][0]["image"], self.IMAGE)
+            with self.assertRaises(self.rm.ReadinessError) as caught:
+                self.build(qualification=None, readiness_bytes=self.readiness, t0=self.fixture.fx.T0,
+                           recovery_candidate=False)
+            self.assertEqual(caught.exception.code, "repin-canary-promotion")
+            with patch.object(release, "REPIN_OWNER_DECISION", RepinCreateTests.ACCEPTED):
+                with self.assertRaises(release.Refused) as refused:
+                    self.build(
+                        via_release=True, qualification=None, readiness_bytes=self.readiness,
+                        t0=self.fixture.fx.T0, recovery_candidate=False,
+                    )
+                self.assertEqual(refused.exception.phase, "repin-canary-promotion")
+            app, revision = snapshot("Multiple")
+            production = "example.azurecr.io/ai4ia/api-test@sha256:" + "d" * 64
+            CUTOVER.build_payload(app, revision, resource_id=app["id"], stage="C2",
+                                  suffix="c2-aaaaaaa-1", api_image=production,
+                                  existing_revisions=revision_inventory(["api--r0"]))
+            with self.assertRaisesRegex(ValueError, "exact api repository"):
+                CUTOVER.build_payload(app, revision, resource_id=app["id"], stage="C2",
+                                      suffix="c2-aaaaaaa-1", api_image=self.IMAGE,
+                                      existing_revisions=revision_inventory(["api--r0"]))
+        for image in (
+            "other.azurecr.io/ai4ia/canary/api@sha256:" + "c" * 64,
+            "example.azurecr.io/ai4ia/canary/other@sha256:" + "c" * 64,
+            "example.azurecr.io/ai4ia/canary/api:latest",
+        ):
+            doc = {**json.loads(self.receipt), "image": image}
+            receipt = json.dumps(doc).encode()
+            with self.subTest(image=image), self.pins(receipt=receipt, REPIN_API_IMAGE=image):
+                with self.assertRaises(ValueError):
+                    self.build(receipt=receipt, api_image=image)
+
+    def test_release_admits_the_canary_repository_only_for_thin_r0_and_r1(self):
+        from scripts.tests.test_hosted_gateway_release import APP, env as release_env
+
+        image = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/canary/api@sha256:" + "c" * 64
+
+        def values(stage, candidate_image=image):
+            qualify = {
+                "AI4IA_REPIN_CANDIDATE_REVISION": APP + "--repin-abcdef0-42",
+                "AI4IA_REPIN_CANARY_TEMPLATE_SHA256": "9" * 64,
+            } if stage == "repin-qualify-api" else {}
+            return release_env(AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                               AI4IA_REPIN_API_IMAGE=candidate_image, **qualify)
+
+        with patch.object(release, "cutover", return_value=CUTOVER), \
+                patch.object(CUTOVER, "REPIN_CONSUMER_MODE", "thin"):
+            for stage in release.REPIN_STAGES:
+                self.assertEqual(release.validate_environment(values(stage)), stage)
+                for bad in (
+                    "other.azurecr.io/ai4ia/canary/api@sha256:" + "c" * 64,
+                    "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/canary/other@sha256:" + "c" * 64,
+                    "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/canary/api:latest",
+                ):
+                    with self.subTest(stage=stage, image=bad), self.assertRaises(release.Refused):
+                        release.validate_environment(values(stage, bad))
+            for stage in ("c3-api", "c4-api", "rollback-api", "deactivate-api"):
+                with self.subTest(stage=stage), self.assertRaises(release.Refused):
+                    release.validate_environment(values(stage))
+        with patch.object(release, "cutover", return_value=CUTOVER), \
+                patch.object(CUTOVER, "REPIN_CONSUMER_MODE", "legacy"):
+            with self.assertRaises(release.Refused):
+                release.validate_environment(values("repin-create-pending-api"))
+
+    def test_unset_thin_source_pins_refuse_before_credentials(self):
+        from scripts.tests.test_hosted_gateway_release import APP, env as release_env
+
+        self.assertEqual(CUTOVER.REPIN_CONSUMER_MODE, "legacy")
+        self.assertIsNone(CUTOVER.REPIN_API_IMAGE)
+        for field in ("REPIN_THIN_MANIFEST_SHA256", "REPIN_THIN_MANIFEST_SIZE",
+                      "REPIN_THIN_SMOKE_NAME", "REPIN_THIN_IMAGE_SOURCE_SHA",
+                      "REPIN_THIN_IMAGE_RECEIPT_SHA256"):
+            self.assertIsNone(getattr(CUTOVER, field))
+        image = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/canary/api@sha256:" + "c" * 64
+        image_receipt = json.dumps({**json.loads(self.receipt), "image": image}).encode()
+
+        def forbidden(*_args):
+            raise AssertionError("Unset source pins must refuse before credentials")
+
+        with (
+            self.pins(receipt=image_receipt, REPIN_API_IMAGE=image),
+            patch.multiple(release, REPIN_MANIFEST_SIZE=len(self.shared),
+                           REPIN_SIDECAR_SIZE=len(self.sidecar), REPIN_READINESS_SIZE=len(self.readiness)),
+        ):
+            for stage in release.REPIN_STAGES:
+                extras = {
+                    "AI4IA_REPIN_CANDIDATE_REVISION": APP + "--repin-abcdef0-42",
+                    "AI4IA_REPIN_CANARY_TEMPLATE_SHA256": "9" * 64,
+                } if stage == "repin-qualify-api" else {}
+                values = release_env(
+                    AI4IA_RELEASE_STAGE=stage, AI4IA_ROLLBACK_REVISION=release.C3_REVISION,
+                    AI4IA_REPIN_API_IMAGE=image, **extras,
+                )
+                for field, expected in (
+                    ("REPIN_THIN_MANIFEST_SHA256", "repin-thin-not-pinned"),
+                    ("REPIN_THIN_SMOKE_NAME", "repin-thin-not-pinned"),
+                    ("REPIN_API_IMAGE", "repin-image-not-pinned"),
+                    ("REPIN_THIN_IMAGE_SOURCE_SHA", "repin-canary-receipt-not-pinned"),
+                    ("REPIN_THIN_IMAGE_RECEIPT_SHA256", "repin-canary-receipt-not-pinned"),
+                ):
+                    with self.subTest(stage=stage, field=field), patch.object(CUTOVER, field, None):
+                        result = release.execute(values, token_source=forbidden, arm_class=forbidden)
+                        self.assertEqual((result["outcome"], result["phase"], result["writes"]),
+                                         ("refused", expected, 0))
+
+    def test_real_r0_and_r1_bind_the_canary_receipt_and_readback(self):
+        from scripts.tests.test_hosted_gateway_release import (
+            APP, R0, ZERO, FakeArm, RepinCreateTests, env as release_env, metrics,
+        )
+
+        image = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/canary/api@sha256:" + "c" * 64
+        image_receipt = json.dumps({**json.loads(self.receipt), "image": image}).encode()
+        now = datetime.now(UTC)
+        with patch.object(self.fixture.fx, "T0", now):
+            _, _, _, _, self.readiness = self.fixture.inputs()
+        items = copy.deepcopy(self.revision["properties"]["template"]["containers"][0]["env"])
+        arm = FakeArm(image=release.IMAGES["api"], extra_env=items)
+        serving = arm.revisions.pop(R0)
+        serving["name"] = release.C3_REVISION
+        serving["id"] = release.APPS["api"] + "/revisions/" + release.C3_REVISION
+        arm.revisions[release.C3_REVISION] = serving
+        arm.revisions[release.R1_REVISION] = arm.revision(release.R1_REVISION, release.IMAGES["api"], [])
+        arm.app["properties"].update(latestRevisionName=release.C3_REVISION,
+                                     latestReadyRevisionName=release.C3_REVISION)
+        arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
+            {"revisionName": release.C3_REVISION, "weight": 100}]
+        arm.gate_values = [metrics(ZERO, at=now - timedelta(minutes=1))]
+        origin_calls, smoke_calls = [], []
+
+        def origin(*args):
+            origin_calls.append(args[2])
+            return {"phase": "complete", "fqdn": self.fixture.placement.host,
+                    "addresses": [self.fixture.placement.private_address]}
+
+        def smoke(*args):
+            smoke_calls.append(args[2:])
+            return {
+                "phase": "complete", "base": hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
+                "s7p_id_sha256": "f" * 64, "sends": 1, "status": 200,
+                "shared": True, "host": True, "done": True,
+            }
+
+        def values(stage, **extra):
+            inputs = {
+                "AI4IA_RELEASE_STAGE": stage, "AI4IA_ROLLBACK_REVISION": release.C3_REVISION,
+                "AI4IA_REPIN_API_IMAGE": image, "AI4IA_REPIN_SHARED_MANIFEST": self.shared.decode(),
+                "AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64": RepinCreateTests.packed(self.sidecar),
+                "AI4IA_REPIN_THIN_MANIFEST": self.thin.decode(),
+                "AI4IA_REPIN_THIN_IMAGE_RECEIPT": image_receipt.decode(),
+            }
+            inputs.update(extra)
+            return release_env(**inputs)
+
+        def runner(stage, **extra):
+            output = {"steps": []}
+            gate = release.DtsGate(arm, now=lambda: now, attempts=1, wait=1)
+            instance = release.Release(
+                arm, values(stage, **extra), output, gate=gate, now=lambda: now,
+                origin_probe=origin, repin_smoke=smoke, budget=RepinCreateTests.Budget(),
+            )
+            return instance, output
+
+        with (
+            self.pins(receipt=image_receipt, REPIN_API_IMAGE=image),
+            patch.multiple(
+                release, MANIFEST_SIZE=len(self.dedicated),
+                MANIFEST_SHA256=hashlib.sha256(self.dedicated).hexdigest(),
+                REPIN_MANIFEST_SIZE=len(self.shared), REPIN_SIDECAR_SIZE=len(self.sidecar),
+                REPIN_READINESS_SIZE=len(self.readiness),
+            ),
+        ):
+            original_builder = release.build_payload
+            for kind, expected in (
+                ("missing-mode", "repin-consumer-mode"),
+                ("wrong-mode", "repin-consumer-mode"),
+                ("duplicate-mode", "repin-consumer-mode"),
+                ("legacy-manifest", "repin-thin-manifest"),
+                ("identity", "repin-thin-binding"),
+                ("extra-env", "repin-canary-delta"),
+            ):
+                def altered(*args, **kwargs):
+                    payload = original_builder(*args, **kwargs)
+                    env_items = self.items(payload)
+                    marker = next(i for i in env_items if i["name"] == CUTOVER.C3_CONSUMER_MODE)
+                    if kind == "missing-mode":
+                        env_items.remove(marker)
+                    elif kind == "wrong-mode":
+                        marker["value"] = "legacy"
+                    elif kind == "duplicate-mode":
+                        env_items.append(copy.deepcopy(marker))
+                    elif kind == "legacy-manifest":
+                        next(i for i in env_items if i["name"] == CUTOVER.C3_MANIFEST)["value"] = (
+                            self.shared.decode()
+                        )
+                    elif kind == "identity":
+                        next(i for i in env_items if i["name"] == "AZURE_CLIENT_ID")["value"] = (
+                            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+                        )
+                    else:
+                        env_items.append({"name": "UNREVIEWED_ENV", "value": "changed"})
+                    return payload
+
+                with self.subTest(kind=kind), patch.object(release, "build_payload", altered):
+                    refused, _ = runner("repin-create-pending-api")
+                    with self.assertRaises(release.Refused) as caught:
+                        refused.run("repin-create-pending-api")
+                    self.assertEqual(caught.exception.phase, expected)
+                    self.assertEqual((arm.writes, origin_calls, smoke_calls), (0, [], []))
+            with patch.object(CUTOVER, "REPIN_THIN_SMOKE_NAME", "absent-issued-name"):
+                refused, _ = runner("repin-create-pending-api")
+                with self.assertRaises(release.Refused) as caught:
+                    refused.run("repin-create-pending-api")
+                self.assertEqual(caught.exception.phase, "repin-thin-target")
+                self.assertEqual((arm.writes, origin_calls, smoke_calls), (0, [], []))
+            thin_doc = json.loads(self.thin)
+            physical = next(
+                option.deploymentName for entry in runtime_catalog.load_catalog().models
+                for option in entry.options
+                if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", option.deploymentName)
+            )
+            invalid_bindings = {
+                "missing": (b"", {}, "repin-thin-manifest"),
+                "wrong-length": (self.thin, {"REPIN_THIN_MANIFEST_SIZE": len(self.thin) + 1},
+                                 "repin-thin-manifest"),
+                "wrong-digest": (self.thin, {"REPIN_THIN_MANIFEST_SHA256": "0" * 64},
+                                 "repin-thin-manifest"),
+                "legacy": (self.shared, {}, "repin-thin-manifest"),
+                "caller": (json.dumps({**thin_doc, "callerClientId":
+                                       "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}).encode(),
+                           {}, "repin-thin-manifest"),
+                "provider-host": (json.dumps({**thin_doc, "baseUrl":
+                                              "https://example.openai.azure.com/v1"}).encode(),
+                                  {}, "repin-thin-manifest"),
+                "wrong-binding": (json.dumps({**thin_doc, "baseUrl":
+                                              "https://other.example.invalid/v1"}).encode(),
+                                  {}, "repin-thin-binding"),
+                "physical-only": (json.dumps({**thin_doc, "models": {"gpt-5.4": physical}}).encode(),
+                                  {"REPIN_THIN_SMOKE_NAME": physical}, "repin-thin-target"),
+            }
+            for kind, (data, overrides, expected) in invalid_bindings.items():
+                pins = {"REPIN_THIN_MANIFEST_SIZE": len(data),
+                        "REPIN_THIN_MANIFEST_SHA256": hashlib.sha256(data).hexdigest()}
+                pins.update(overrides)
+                # The missing input is tested against the valid reviewed length.
+                if kind == "missing":
+                    pins["REPIN_THIN_MANIFEST_SIZE"] = len(self.thin)
+                with self.subTest(kind=kind), patch.multiple(CUTOVER, **pins):
+                    refused, _ = runner("repin-create-pending-api",
+                                        AI4IA_REPIN_THIN_MANIFEST=data.decode())
+                    with self.assertRaises(release.Refused) as caught:
+                        refused.run("repin-create-pending-api")
+                    self.assertEqual(caught.exception.phase, expected)
+                    self.assertEqual((arm.writes, origin_calls, smoke_calls), (0, [], []))
+            bad_receipt = json.dumps({**json.loads(image_receipt), "productionProof": True}).encode()
+            with patch.object(CUTOVER, "REPIN_THIN_IMAGE_RECEIPT_SHA256",
+                              hashlib.sha256(bad_receipt).hexdigest()):
+                refused, _ = runner("repin-create-pending-api",
+                                    AI4IA_REPIN_THIN_IMAGE_RECEIPT=bad_receipt.decode())
+                with self.assertRaises(release.Refused) as caught:
+                    refused.run("repin-create-pending-api")
+                self.assertEqual(caught.exception.phase, "repin-canary-receipt")
+                self.assertEqual((arm.writes, origin_calls, smoke_calls), (0, [], []))
+            bad_source = json.dumps({**json.loads(image_receipt), "sourceSha": "2" * 40}).encode()
+            with patch.object(CUTOVER, "REPIN_THIN_IMAGE_RECEIPT_SHA256",
+                              hashlib.sha256(bad_source).hexdigest()):
+                refused, _ = runner("repin-create-pending-api",
+                                    AI4IA_REPIN_THIN_IMAGE_RECEIPT=bad_source.decode())
+                with self.assertRaises(release.Refused) as caught:
+                    refused.run("repin-create-pending-api")
+                self.assertEqual(caught.exception.phase, "repin-canary-source")
+                self.assertEqual((arm.writes, origin_calls, smoke_calls), (0, [], []))
+            creator, created = runner("repin-create-pending-api")
+            creator.run("repin-create-pending-api")
+            candidate, digest = created["candidate"], created["canary_template_sha256"]
+            self.assertEqual(created["create_binding"]["expected"], created["create_binding"]["actual"])
+            self.assertEqual(created["create_binding"]["expected"]["image"], image)
+            self.assertEqual((arm.writes, smoke_calls), (1, []))
+            self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+            self.assertTrue(creator.repin_candidate(arm.revisions[candidate], APP))
+            for props in (None, [], {"template": []}, {"template": {"containers": [None]}}):
+                with self.subTest(malformed=props):
+                    self.assertFalse(creator.repin_candidate({"name": candidate, "properties": props}, APP))
+            self.assertFalse(release.gateway_on_template(
+                arm.revisions[candidate], ",".join(self.rm.STAGE_A_DEPLOYMENTS),
+            ))
+            qualify_args = {
+                "AI4IA_C2_SHARED_READINESS_GZIP_B64": RepinCreateTests.packed(self.readiness),
+                "AI4IA_REPIN_CANDIDATE_REVISION": candidate,
+                "AI4IA_REPIN_CANARY_TEMPLATE_SHA256": digest,
+            }
+            qualifier, qualified = runner("repin-qualify-api", **qualify_args)
+            qualifier.run("repin-qualify-api")
+            self.assertEqual((qualified["qualification"], arm.writes), ("qualified", 1))
+            self.assertEqual(qualified["canary_binding"]["expected"], qualified["canary_binding"]["actual"])
+            self.assertEqual(smoke_calls, [(candidate, hashlib.sha256(self.thin).hexdigest())])
+            self.assertEqual(origin_calls, [candidate, candidate])
+            self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+            original = arm.revisions[candidate]
+            changed = copy.deepcopy(original)
+            identity = next(i for i in changed["properties"]["template"]["containers"][0]["env"]
+                            if i["name"] == "AZURE_CLIENT_ID")
+            identity["value"] = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+            arm.revisions[candidate] = changed
+            changed_args = {**qualify_args, "AI4IA_REPIN_CANARY_TEMPLATE_SHA256":
+                            CUTOVER.canary_template_sha256(changed["properties"]["template"])}
+            refusal, _ = runner("repin-qualify-api", **changed_args)
+            with self.assertRaises(release.Refused) as caught:
+                refusal.run("repin-qualify-api")
+            self.assertEqual(caught.exception.phase, "repin-thin-binding")
+            self.assertEqual((arm.writes, len(smoke_calls)), (1, 1))
+            arm.revisions[candidate] = original
+            with patch.object(CUTOVER, "REPIN_THIN_SMOKE_NAME", "absent-issued-name"):
+                refusal, _ = runner("repin-qualify-api", **qualify_args)
+                with self.assertRaises(release.Refused) as caught:
+                    refusal.run("repin-qualify-api")
+                self.assertEqual(caught.exception.phase, "repin-thin-target")
+                self.assertEqual((arm.writes, len(smoke_calls)), (1, 1))
+            for name in (CUTOVER.C3_CONSUMER_MODE, CUTOVER.C3_MANIFEST):
+                original = arm.revisions[candidate]
+                changed = copy.deepcopy(original)
+                item = next(i for i in changed["properties"]["template"]["containers"][0]["env"]
+                            if i["name"] == name)
+                item["value"] += "x"
+                arm.revisions[candidate] = changed
+                refusal, _ = runner("repin-qualify-api", **qualify_args)
+                with self.subTest(name=name), self.assertRaises(release.Refused) as caught:
+                    refusal.run("repin-qualify-api")
+                self.assertEqual(caught.exception.phase, "repin-candidate")
+                self.assertEqual((arm.writes, len(smoke_calls)), (1, 1))
+                arm.revisions[candidate] = original
 
 
 class CutoverTests(unittest.TestCase):

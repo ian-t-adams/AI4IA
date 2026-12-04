@@ -199,7 +199,9 @@ REPIN_CANARY_DELTA_ENV = frozenset({
 })
 
 
-def repin_canary_payload_proof(base_template: Any, payload: Any) -> str | None:
+def repin_canary_payload_proof(
+    base_template: Any, payload: Any, *, thin_binding: tuple[bytes, bytes] | None = None,
+) -> str | None:
     """Return None only for the worker-free canary twin of the serving baseline.
 
     The candidate flag must be present exactly once as the literal ``"true"``, and the
@@ -208,6 +210,35 @@ def repin_canary_payload_proof(base_template: Any, payload: Any) -> str | None:
     """
     if env_value(payload, "AI4IA_PRIVATE_RECOVERY_CANDIDATE") != "true":
         return "repin-candidate-flag"
+    cut = cutover()
+    if cut.REPIN_CONSUMER_MODE == "thin":
+        if exact_env_value(payload, "AI4IA_PRIVATE_RECOVERY_CANDIDATE") != "true":
+            return "repin-candidate-flag"
+        if exact_env_value(payload, cut.C3_CONSUMER_MODE) != "thin":
+            return "repin-consumer-mode"
+        if any(exact_env_value(payload, key) is not None for key in (cut.C3_DEPLOYMENTS, cut.C3_SCOPES)):
+            return "repin-thin-selectors"
+        manifest = exact_env_value(payload, cut.C3_MANIFEST)
+        identity = exact_env_value(payload, "AZURE_CLIENT_ID")
+        if not isinstance(manifest, str) or not isinstance(identity, str) or thin_binding is None:
+            return "repin-thin-manifest"
+        try:
+            cut.validate_repin_thin_binding(manifest.encode("utf-8"), identity, *thin_binding)
+        except cut.readiness_module().ReadinessError as e:
+            return e.code
+        except (ValueError, TypeError, UnicodeError):
+            return "repin-thin-binding"
+    elif cut.REPIN_CONSUMER_MODE == "legacy":
+        manifest = exact_env_value(payload, cut.C3_MANIFEST)
+        if not isinstance(manifest, str):
+            return "repin-manifest"
+        try:
+            if hashlib.sha256(manifest.encode("utf-8")).hexdigest() != cut.repin_create_pins()["manifest"]:
+                return "repin-manifest"
+        except (UnicodeError, ValueError, KeyError):
+            return "repin-manifest"
+    else:
+        return "repin-consumer-mode"
     template = ((payload.get("properties") or {}).get("template")
                 if isinstance(payload, dict) else None)
 
@@ -223,7 +254,10 @@ def repin_canary_payload_proof(base_template: Any, payload: Any) -> str | None:
         env = containers[0].get("env") or []
         if not isinstance(env, list) or any(not isinstance(i, dict) for i in env):
             return ...
-        containers[0]["env"] = [i for i in env if i.get("name") not in REPIN_CANARY_DELTA_ENV]
+        allowed = REPIN_CANARY_DELTA_ENV
+        if cut.REPIN_CONSUMER_MODE == "thin":
+            allowed = allowed | {cut.C3_CONSUMER_MODE}
+        containers[0]["env"] = [i for i in env if i.get("name") not in allowed]
         return out
 
     stripped = strip(template)
@@ -252,7 +286,7 @@ def repin_create_binding(app_id: str, candidate: str, image: str, template: Any)
     containers = template.get("containers") if isinstance(template, dict) else None
     carried = (containers[0].get("image") if isinstance(containers, list) and len(containers) == 1
                and isinstance(containers[0], dict) else None)
-    if (not isinstance(image, str) or not REPIN_IMAGE.fullmatch(image) or image != pinned
+    if (not isinstance(image, str) or not repin_image_valid(image) or image != pinned
             or carried != image):
         raise Refused("repin-image")
     return {"resource_id": f"{app_id}/revisions/{candidate}", "revision": candidate,
@@ -308,6 +342,16 @@ REPIN_READINESS_SIZE: int | None = None
 REPIN_B64_MAX = 49152
 REPIN_IMAGE = re.compile(
     r"acrai4iavypvgrncoed2o\.azurecr\.io/ai4ia/api-slurmfactory@sha256:[0-9a-f]{64}")
+REPIN_CANARY_IMAGE = re.compile(
+    r"acrai4iavypvgrncoed2o\.azurecr\.io/ai4ia/canary/api@sha256:[0-9a-f]{64}")
+
+
+def repin_image_valid(image: str) -> bool:
+    mode = cutover().REPIN_CONSUMER_MODE
+    pattern = REPIN_CANARY_IMAGE if mode == "thin" else REPIN_IMAGE if mode == "legacy" else None
+    return pattern is not None and pattern.fullmatch(image) is not None
+
+
 # Scopes the merged code supports that the R-pin revision deliberately does not carry.
 # The 2.2.0 R-pin binding has no qualified operation for them; adding one needs a new
 # reviewed manifest, readiness artifact and pins, never a runtime override.
@@ -538,12 +582,18 @@ def build_payload(*args: Any, stale_rev: dict | None = None, **kwargs: Any) -> d
     """
     if kwargs.get("stage") == "R" and kwargs.get("recovery_candidate") is not True:
         require_promotable_owner_decision()
+    builder = cutover()
     try:
         if stale_rev is not None:
             kwargs.update(stale_latest=stale_rev["name"],
                           stale_template=stale_rev["properties"]["template"])
-        return cutover().build_payload(*args, **kwargs)
+        return builder.build_payload(*args, **kwargs)
     except (ValueError, KeyError, TypeError) as e:
+        code = getattr(e, "code", None)
+        if (kwargs.get("stage") == "R" and isinstance(e, builder.readiness_module().ReadinessError)
+                and isinstance(code, str)
+                and code.startswith(("repin-thin-", "repin-consumer-", "repin-canary-"))):
+            raise Refused(code) from None
         line = None
         tb = e.__traceback__
         while tb is not None:
@@ -605,7 +655,7 @@ def validate_environment(env: dict[str, str]) -> str:
     image = env.get("AI4IA_REPIN_API_IMAGE", "")
     if (stage in REPIN_STAGES) != bool(image):
         raise Refused("admission")
-    if image and (not REPIN_IMAGE.fullmatch(image) or image == IMAGES["api"]):
+    if image and (not repin_image_valid(image) or image == IMAGES["api"]):
         raise Refused("admission")
     canary = env.get("AI4IA_REPIN_CANDIDATE_REVISION", "")
     canary_sha = env.get("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", "")
@@ -713,6 +763,29 @@ def load_repin_inputs(env: dict[str, str], *, readiness: bool) -> dict[str, byte
     if env.get("AI4IA_REPIN_API_IMAGE", "") != pins["image"]:
         raise Refused("repin-image")
     inputs = {"manifest": manifest, "sidecar": sidecar}
+    cut = cutover()
+    raw_thin = env.get("AI4IA_REPIN_THIN_MANIFEST", "")
+    raw_receipt = env.get("AI4IA_REPIN_THIN_IMAGE_RECEIPT", "")
+    if cut.REPIN_CONSUMER_MODE == "thin":
+        try:
+            thin = raw_thin.encode("utf-8")
+        except (AttributeError, UnicodeError):
+            raise Refused("repin-thin-manifest") from None
+        try:
+            receipt = raw_receipt.encode("utf-8")
+        except (AttributeError, UnicodeError):
+            raise Refused("repin-canary-receipt") from None
+        if (len(thin) != cut.REPIN_THIN_MANIFEST_SIZE
+                or hashlib.sha256(thin).hexdigest() != pins["thin_manifest"]):
+            raise Refused("repin-thin-manifest")
+        inputs["thin_manifest"] = thin
+        try:
+            cut.validate_repin_canary_receipt(receipt, env.get("AI4IA_REPIN_API_IMAGE", ""))
+        except cut.readiness_module().ReadinessError as e:
+            raise Refused(e.code) from None
+        inputs["thin_image_receipt"] = receipt
+    elif raw_thin or raw_receipt:
+        raise Refused("repin-consumer-mode")
     if readiness:
         if REPIN_READINESS_SIZE is None:
             raise Refused("rpin-not-pinned")
@@ -1056,6 +1129,25 @@ def env_value(revision: dict, name: str) -> Any:
         return None
     if (len(matches) != 1 or set(matches[0]) != {"name", "value"}
             or not isinstance(matches[0]["value"], str)):
+        return ...
+    return matches[0]["value"]
+
+
+def exact_env_value(revision: dict, name: str) -> Any:
+    """Return one exact literal entry, None if absent, or an invalid sentinel."""
+    containers = ((revision.get("properties") or {}).get("template") or {}).get("containers") or []
+    if len(containers) != 1:
+        return ...
+    items = containers[0].get("env") or []
+    if not isinstance(items, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in items
+    ):
+        return ...
+    matches = [item for item in items if item["name"].upper() == name]
+    if not matches:
+        return None
+    if (len(matches) != 1 or matches[0].get("name") != name
+            or set(matches[0]) != {"name", "value"} or not isinstance(matches[0]["value"], str)):
         return ...
     return matches[0]["value"]
 
@@ -1489,6 +1581,7 @@ import asyncio, hashlib, json, logging, sys
 logging.disable(logging.CRITICAL)
 DEPLOYMENT = __DEPLOYMENT__
 SKU = __SKU__
+MODE = __MODE__
 CONFIGURED = frozenset(__CONFIGURED__)
 SCOPES = frozenset(__SCOPES__)
 TIMEOUT = __TIMEOUT__
@@ -1509,18 +1602,21 @@ async def run():
         manifest_text = s.shared_gateway_activation_manifest
         if (not s.shared_gateway_enabled or s.chat_pilot_isolation_enabled
                 or not s.private_recovery_candidate
-                or s.shared_gateway_deployment_set != CONFIGURED
-                or s.shared_gateway_scope_set != SCOPES
+                or getattr(s, "shared_gateway_consumer_mode", "legacy") != MODE
+                or s.shared_gateway_deployment_set != (frozenset() if MODE == "thin" else CONFIGURED)
+                or s.shared_gateway_scope_set != (frozenset() if MODE == "thin" else SCOPES)
                 or not isinstance(manifest_text, str)
                 or hashlib.sha256(manifest_text.encode("utf-8")).hexdigest() != MANIFEST_SHA):
             return out
         catalog = load_catalog(s.model_catalog_path, s.data_residency, s.claude_runtime_enabled)
+        if MODE == "thin":
+            catalog = s.gateway_consumer_catalog(catalog)
         profile = None
         for model in catalog.models:
             for option in model.options:
                 if option.deploymentName == DEPLOYMENT:
                     if (profile is not None or model.api != "chat" or not model.runtimeEnabled
-                            or option.sku != SKU):
+                            or (MODE != "thin" and option.sku != SKU)):
                         return out
                     profile = model
         if profile is None:
@@ -1555,11 +1651,16 @@ async def run():
                 event_hooks={"request": [before], "response": [after]}) as http:
             gateway = ModelGatewayClient(s, http_client=http)
             try:
-                manifest = gateway._shared_manifest
+                manifest = gateway._thin_manifest if MODE == "thin" else gateway._shared_manifest
+                if manifest is None:
+                    return out
                 base = urlsplit(manifest.base_url).hostname
                 path = urlsplit(manifest.base_url).path.rstrip("/") + "/chat/completions"
                 out["base"] = hashlib.sha256(base.encode()).hexdigest()
-                model_key = manifest.resolve_shared_model_key(DEPLOYMENT, SKU, "/chat/completions")
+                if MODE == "thin":
+                    model_key = DEPLOYMENT if DEPLOYMENT in manifest.models.values() else None
+                else:
+                    model_key = manifest.resolve_shared_model_key(DEPLOYMENT, SKU, "/chat/completions")
                 if model_key is None:
                     return out
                 out["phase"] = "call"
@@ -1575,10 +1676,11 @@ async def run():
                 if efforts:
                     params["reasoning_effort"] = "none" if "none" in efforts else efforts[0]
                 try:
-                    await asyncio.wait_for(gateway.complete(
-                        deployment=DEPLOYMENT, api="chat", params=params,
-                        messages=[{"role": "user", "content": "Reply with OK."}],
-                        shared_gateway_eligible=True, shared_gateway_sku=SKU), TIMEOUT)
+                    call = {"deployment": DEPLOYMENT, "api": "chat", "params": params,
+                            "messages": [{"role": "user", "content": "Reply with OK."}]}
+                    if MODE != "thin":
+                        call.update(shared_gateway_eligible=True, shared_gateway_sku=SKU)
+                    await asyncio.wait_for(gateway.complete(**call), TIMEOUT)
                     out["done"] = len(seen) == 1
                 except Exception:
                     return out
@@ -1606,10 +1708,18 @@ s7p_correlation = _correlation_namespace["s7p_correlation"]
 def repin_smoke_program(manifest_sha: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha):
         raise Refused("repin-smoke-input")
-    readiness = cutover().readiness_module()
+    cut = cutover()
+    readiness = cut.readiness_module()
+    mode = cut.REPIN_CONSUMER_MODE
+    if mode not in ("legacy", "thin"):
+        raise Refused("repin-consumer-mode")
+    deployment = REPIN_SMOKE_DEPLOYMENT if mode == "legacy" else cut.REPIN_THIN_SMOKE_NAME
+    if not isinstance(deployment, str) or not deployment:
+        raise Refused("repin-thin-not-pinned")
     program = REPIN_SMOKE_PROGRAM
     for key, value in {
-        "DEPLOYMENT": REPIN_SMOKE_DEPLOYMENT, "SKU": C4_SKUS[REPIN_SMOKE_DEPLOYMENT],
+        "DEPLOYMENT": deployment, "SKU": C4_SKUS[REPIN_SMOKE_DEPLOYMENT] if mode == "legacy" else None,
+        "MODE": mode,
         "CONFIGURED": sorted(readiness.STAGE_A_DEPLOYMENTS),
         "SCOPES": sorted(readiness.QUALIFIABLE_SCOPES),
         "TIMEOUT": C4_CALL_TIMEOUT, "CAP": C4_MAX_OUTPUT_TOKENS, "MANIFEST_SHA": manifest_sha,
@@ -1623,6 +1733,8 @@ def sanitize_repin_smoke(result: Any) -> dict:
         result = {}
     status, sends = result.get("status"), result.get("sends")
     controls = result.get("controls") if isinstance(result.get("controls"), dict) else {}
+    cut = cutover()
+    deployment = REPIN_SMOKE_DEPLOYMENT if cut.REPIN_CONSUMER_MODE == "legacy" else cut.REPIN_THIN_SMOKE_NAME
     return {
         "phase": (result.get("phase") if result.get("phase") in ("config", "controls", "call", "complete")
                   else None),
@@ -1631,7 +1743,7 @@ def sanitize_repin_smoke(result: Any) -> dict:
         **{key: result.get(key) if isinstance(result.get(key), str)
            and re.fullmatch(r"[0-9a-f]{64}", result[key]) else None
            for key in ("base", "s7p_id_sha256")},
-        "deployment": REPIN_SMOKE_DEPLOYMENT,
+        "deployment": deployment,
         "sends": sends if type(sends) is int and 0 <= sends <= 99 else None,
         "status": status if type(status) is int and 100 <= status <= 599 else None,
         **{key: result.get(key) is True for key in ("shared", "host", "done")},
@@ -2931,6 +3043,8 @@ class Release:
             app, rev, resource_id=app_id, stage="R", service="api", suffix=suffix,
             api_image=image, existing_revisions=revision_rows(self.arm, app_id, self.now()),
             manifest_bytes=inputs["manifest"], classification_sidecar_bytes=inputs["sidecar"],
+            thin_manifest_bytes=inputs.get("thin_manifest"),
+            thin_image_receipt_bytes=inputs.get("thin_image_receipt"),
             prior_deployments_bytes=DEPLOYMENTS_BYTES, prior_deployments_sha256=DEPLOYMENTS_SHA256,
             qualification="pending", recovery_candidate=True,
             admission_receipt=admission, stale_rev=stale)
@@ -2941,7 +3055,8 @@ class Release:
         # worker-free canary twin of the serving baseline; prove it from the payload
         # itself (not the builder argument or stage name) before any write.
         proof = repin_canary_payload_proof(
-            cutover().writable_template_projection(rev["properties"]["template"]), payload)
+            cutover().writable_template_projection(rev["properties"]["template"]), payload,
+            thin_binding=(inputs["manifest"], inputs["sidecar"]))
         if proof is not None:
             raise Refused(proof)
         self.step("owner-gate-relaxed", basis="worker-free-canary-payload",
@@ -2952,7 +3067,8 @@ class Release:
             raise Refused("repin-traffic")
         self.receipt["admission"] = {key: admission.get(key) for key in (
             "qualification", "manifestSha256", "sidecarSha256", "qualifiedScopeSha256",
-            "activationReady", "recoveryCandidate")}
+            "activationReady", "recoveryCandidate", "consumerMode", "thinManifestSha256")
+            if key in admission}
         self.record_template_comparison(app, rev, stale)
         desired_template = payload["properties"]["template"]
         binding = repin_create_binding(app_id, candidate, image, desired_template)
@@ -3012,8 +3128,9 @@ class Release:
         Never creates a revision. The named canary must be a reviewed pending repin
         canary (never C3/R1), active, ready, untrafficked, with C3 still at 100%, and its
         writable-template digest must equal R0's receipt. Readiness must validate with
-        activationReady derived from its checks. Any refusal after recognition
-        deactivates the canary; an uncertain write is never repeated.
+        activationReady derived from its checks. Binding refusals precede any write;
+        later probe, smoke or readback refusals deactivate the recognized canary.
+        An uncertain write is never repeated.
         """
         if self.budget is None:
             raise Refused("c4-budget-unavailable")
@@ -3076,9 +3193,22 @@ class Release:
             raise Refused("repin-candidate")
         if not facts["template_digest"] or mismatch is not None:
             raise Refused("canary-drift")
+        if cut.REPIN_CONSUMER_MODE == "thin":
+            manifest = exact_env_value(canary, cut.C3_MANIFEST)
+            identity = exact_env_value(canary, "AZURE_CLIENT_ID")
+            if not isinstance(manifest, str) or not isinstance(identity, str):
+                raise Refused("repin-thin-manifest")
+            try:
+                cut.validate_repin_thin_binding(
+                    manifest.encode("utf-8"), identity, inputs["manifest"], inputs["sidecar"],
+                )
+            except readiness.ReadinessError as e:
+                raise Refused(e.code) from None
+            except (ValueError, TypeError, UnicodeError):
+                raise Refused("repin-thin-binding") from None
         self.step("owner-gate-relaxed", basis="exact-worker-free-canary",
                   recovery_candidate="true", required_at=REPIN_OWNER_DECISION_GATE)
-        manifest_sha = hashlib.sha256(inputs["manifest"]).hexdigest()
+        manifest_sha = hashlib.sha256(inputs.get("thin_manifest", inputs["manifest"])).hexdigest()
         try:
             self.gate.require_fresh()
             writes = self.arm.writes
@@ -3117,15 +3247,39 @@ class Release:
         if (not isinstance(name, str) or re.fullmatch(
                 re.escape(app_name) + r"--repin-[0-9a-f]{7}-[0-9]{1,8}", name) is None):
             return False
-        containers = ((rev.get("properties") or {}).get("template") or {}).get("containers") or []
-        image = containers[0].get("image") if len(containers) == 1 else None
-        if not isinstance(image, str) or not REPIN_IMAGE.fullmatch(image) or image == IMAGES["api"]:
+        props = rev.get("properties")
+        template = props.get("template") if isinstance(props, dict) else None
+        containers = template.get("containers") if isinstance(template, dict) else None
+        if not isinstance(containers, list) or len(containers) != 1 or not isinstance(containers[0], dict):
+            return False
+        image = containers[0].get("image")
+        if not isinstance(image, str) or not repin_image_valid(image) or image == IMAGES["api"]:
             return False
         try:
             pins = cutover().repin_create_pins()
         except ValueError:
             return False
         if image != pins["image"]:
+            return False
+        cut = cutover()
+        if cut.REPIN_CONSUMER_MODE == "thin":
+            manifest = exact_env_value(rev, cut.C3_MANIFEST)
+            try:
+                manifest_bytes = manifest.encode("utf-8") if isinstance(manifest, str) else b""
+            except UnicodeError:
+                return False
+            return (containers[0].get("name") == "api"
+                    and exact_env_value(rev, "AI4IA_PRIVATE_RECOVERY_CANDIDATE") == "true"
+                    and exact_env_value(rev, cut.C3_CONSUMER_MODE) == "thin"
+                    and exact_env_value(rev, cut.C3_SELECTOR) == "true"
+                    and exact_env_value(rev, cut.C3_DEPLOYMENTS) is None
+                    and exact_env_value(rev, cut.C3_SCOPES) is None
+                    and exact_env_value(rev, "AI4IA_CHAT_PILOT_ISOLATION_ENABLED") in (None, "false")
+                    and isinstance(exact_env_value(rev, "AZURE_CLIENT_ID"), str)
+                    and isinstance(manifest, str)
+                    and len(manifest_bytes) == cut.REPIN_THIN_MANIFEST_SIZE
+                    and hashlib.sha256(manifest_bytes).hexdigest() == pins["thin_manifest"])
+        if cut.REPIN_CONSUMER_MODE != "legacy":
             return False
         readiness = cutover().readiness_module()
         return (REPIN_MANIFEST_SIZE is not None
