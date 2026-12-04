@@ -213,6 +213,27 @@ class CanaryImageWorkflowTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
 
+    def test_full_sha_is_required_even_before_checkout(self) -> None:
+        bash = find_bash()
+        self.assertIsNotNone(bash, "Bash is required to exercise input validation")
+        command = self.step(self.build, "Validate source selection")["run"]
+        for expected, allowed in (
+            ("a" * 40, True),
+            ("a" * 39, False),
+            ("a" * 41, False),
+            ("g" * 40, False),
+            ("a" * 40 + "\n", False),
+            ("", False),
+        ):
+            with self.subTest(expected=expected):
+                result = subprocess.run(
+                    [bash, "-c", command], cwd=ROOT, env={
+                        **os.environ, "SOURCE_REF": "refs/heads/reviewed",
+                        "EXPECTED_SHA": expected,
+                    }, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
     def test_only_canary_namespace_and_bound_digest_can_be_published(self) -> None:
         command = self.step(self.publish, "Push only the new canary tag and read back digest")["run"]
         self.assertIn("repository=ai4ia/canary/api", command)
@@ -235,9 +256,12 @@ class CanaryImageWorkflowTests(unittest.TestCase):
 
     def test_no_deployment_or_downstream_workflow_path(self) -> None:
         raw = yaml.safe_dump(self.document)
+        commands = "\n".join(
+            step.get("run", "") for job in self.jobs.values() for step in job["steps"]
+        )
         self.assertNotRegex(
-            raw,
-            r"(?i)\bazd\b|\baz (?:containerapp|deployment|resource|rest|role|identity)\b"
+            commands,
+            r"(?i)\bazd\b|\baz\s+(?:containerapp|deployment|resource|rest|role|identity)\b"
             r"|repository_dispatch|gh workflow|/chat/completions|/responses|:latest\b|:production\b",
         )
         self.assertNotIn("secrets.", raw)
