@@ -433,6 +433,40 @@ class RetiredConfigurationTests(unittest.TestCase):
 
 
 class CommittedParametersTests(unittest.TestCase):
+    def test_thin_consumer_uses_issued_configuration_without_provider_bindings(self) -> None:
+        manifest = {
+            "baseUrl": "https://gateway.example.invalid/issued/v1",
+            "audience": "api://synthetic-gateway",
+            "scope": "api://synthetic-gateway/.default",
+            "callerClientId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            "models": {"gpt-5.4": "fake-issued-model-1"},
+        }
+        cases = [
+            ({}, {}, 0),
+            ({}, {"sharedGatewayEnabled": False}, 1),
+            ({"scope": "api://unresolved/.default"}, {}, 1),
+            ({"models": {}}, {}, 1),
+            ({"models": {"unknown-app-model": "fake-issued-model-1"}}, {}, 1),
+            ({}, {"sharedGatewayDeployments": "synthetic-provider"}, 1),
+        ]
+        for manifest_changes, changes, expected in cases:
+            overrides = {
+                "sharedGatewayEnabled": True,
+                "sharedGatewayConsumerMode": "thin",
+                "apiNetworkPhase": "private",
+                "apiPrivateVnetPrefix": "10.230.0.0/25",
+                "apiPrivateSubnetPrefix": "10.230.0.0/26",
+                "cosmosPrivateEndpointSubnetPrefix": "10.230.0.64/27",
+                "sharedGatewayActivationManifestBase64": encode(json.dumps({
+                    **manifest, **manifest_changes,
+                })),
+                **changes,
+            }
+            with self.subTest(changes=(manifest_changes, changes)):
+                with tempfile.TemporaryDirectory() as tmp, _environment(**PROD_ENV):
+                    code, _, err = _run(_write_parameters(tmp, overrides))
+                self.assertEqual(code, expected, err)
+
     def test_shared_gateway_flag_defaults_off_and_enabled_requires_resolved_manifest(self) -> None:
         parameters = json.loads(REAL_PARAMETERS.read_text(encoding="utf-8"))["parameters"]
         self.assertEqual(

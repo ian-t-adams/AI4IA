@@ -322,6 +322,27 @@ class ModelCatalog(BaseModel):
     # sovereignty control.
     residencyPolicy: str = GLOBAL_RESIDENCY
 
+    def with_gateway_models(self, models: dict[str, str]) -> ModelCatalog:
+        """Replace selected physical options with logical, non-geographic targets."""
+        # Transitional: app capabilities, authorization and quota seams still
+        # consume catalog metadata; these options carry no Azure SKU/location.
+        entries = []
+        for model_id in models:
+            entry = self.get(model_id)
+            if (
+                entry is None or not entry.runtimeEnabled
+                or not (entry.conversational and entry.api in {"chat", "responses"}
+                        or entry.category == "embedding")
+            ):
+                raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
+        for entry in self.models:
+            if entry.id in models:
+                entry = entry.model_copy(update={"options": [DeploymentOption(
+                    deploymentName=models[entry.id], sku="gateway", region="gateway",
+                )]})
+            entries.append(entry)
+        return self.model_copy(update={"models": entries})
+
     def get(self, model_id: str) -> ModelEntry | None:
         """Look up metadata, including disabled rows; eligibility governs serving."""
         return next((m for m in self.models if m.id == model_id), None)

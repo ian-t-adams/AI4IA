@@ -374,6 +374,57 @@ Treat skipping either phase as an outage risk, not as a harmless omission.
 
 ## Model gateway direction and trust
 
+### Thin gateway consumer (default OFF)
+
+`AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` is the unchanged default.
+`thin` additionally requires `AI4IA_SHARED_GATEWAY_ENABLED=true`, non-local
+Entra authentication, and issued consumer JSON in the existing private
+`AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` setting. The existing base64
+transport, Container App secret and managed identity are reused. The new
+Bicep parameter is `sharedGatewayConsumerMode`; no web configuration changes.
+Thin mode refuses the pilot, legacy deployment/scope selectors and capability
+flags. It does not interpret v2/v2.4 provider or compatibility metadata.
+
+The JSON has exactly `baseUrl`, `audience`, `scope`, `callerClientId`, and
+`models`. `baseUrl` is the issued HTTPS gateway base without query, fragment
+or trailing slash; `scope` must equal `<audience>/.default`, and the caller
+must match the API's actual `AZURE_CLIENT_ID`, not the proxy's identity.
+`models` maps existing enabled app model IDs to distinct, issued lowercase
+hyphen-separated canonical names. Preserve meaningful versions (for example
+`gpt-6-1-sol`); never derive deployment/account/SKU prefixes or normalize an
+issued name. Gateway PR `ian-t-adams/planetexpress-gateway#7` at `0c4e893`
+documents naming only: its discovery-only catalog is not live route evidence.
+No active model bindings or live endpoint qualification are supplied by this change.
+
+Only explicitly mapped Chat Completions, stateless Responses and embeddings
+are selected. Their logical routing target is the issued name, POSTed verbatim
+as `body.model` to `/chat/completions`, `/responses` or `/embeddings`.
+Streaming and function/tool calling retain the existing application protocol.
+There is no physical deployment/SKU selection, provider fallback, redirect
+following or application retry for a selected dispatch. Stateful Responses
+(`store` other than false, `previous_response_id`, `background`, `conversation`)
+refuse before dispatch, including on internal calls. Missing/invalid JSON,
+identity, audience/scope or model mappings refuse startup; an unknown issued
+target or unavailable selected configuration refuses at execution.
+
+**Transitional app dependencies remain:** model capability and authorization
+metadata, runtime disablement, prompt/output limits, owner/tool approvals,
+receipts, soft entitlements, native token usage and hard-quota admission.
+The logical option's `region` and `sku` are explicitly `gateway`, with no
+data zone/version claim. Region/data-zone narrowing or restrictive residency
+without supported evidence cannot select it; this is not physical serving
+metadata. Selected models have unknown local prices rather than inherited
+provider/SKU tariffs. Local ledger/receipt and quota machinery still runs;
+unknown usage/prices are not zero, and this supplies no gateway accounting
+or Azure bill cap. Hard-quota and finite-workflow refusals remain in force.
+
+Unmapped models remain explicitly on the existing path; this is not migration
+of all catalog rows. Realtime, Speech Voice Live/avatar, Code Interpreter,
+`gpt-audio`, provider-native image/audio/OCR/Decision/Claude and Foundry
+management/agent APIs are not thin operations. Embeddings retain the existing
+3072-dimensional storage contract; no reduced dimension or embedding-space
+compatibility is inferred. See the [enablement and rollback procedure](runbooks/feature-enablement.md#thin-gateway-consumer).
+
 ### Shared gateway canary (default OFF)
 
 `AI4IA_SHARED_GATEWAY_ENABLED` defaults to `false`. The private resolved

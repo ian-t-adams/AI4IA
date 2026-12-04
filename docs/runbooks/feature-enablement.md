@@ -740,6 +740,70 @@ acceptance case rather than adding a retry/probe loop.
 
 ## Enablement notes
 
+### Thin gateway consumer
+
+Source only, default off. This is the existing shared transport's thin consumer
+mode, not a second gateway or authorization system. No model is marked migrated
+until an operator supplies and qualifies its exact issued binding. Configuration
+shape and exceptions are in the [configuration reference](../configuration-reference.md#thin-gateway-consumer-default-off).
+
+1. Retain the current dedicated configuration and immutable serving-image
+   evidence. Obtain the gateway owner's exact HTTPS base, audience/scope,
+   app-caller managed identity and canonical model map. The December 4
+   non-secret binding preparation identifies caller
+   `39f0bdd7-4df0-4862-858c-fd96208d87cc` and audience
+   `api://1fbab12a-6526-44b5-ac43-b8dd54a25256`; the scope is that audience plus
+   `/.default`. This is not the proxy identity, a grant, endpoint qualification
+   or activation. The issued staging base is
+   `https://ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia-prod/v1`:
+   caller reachability and /26 ingress are unqualified; c2 owns the
+   ingress/identity switch. The complete manifest remains in the GitHub secret,
+   not source. Do not copy model bindings from the discovery catalog.
+2. With separate release/canary approval, supply the existing private manifest
+   setting, clear legacy `AI4IA_SHARED_GATEWAY_DEPLOYMENTS` and
+   `AI4IA_SHARED_GATEWAY_SCOPES`, set
+   `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin` and
+   `AI4IA_SHARED_GATEWAY_ENABLED=true`. Keep unsupported capability flags false.
+   The existing private API phase/Entra preprovision gates remain. Confirm
+   startup validates identity and mappings, then verify only the approved
+   operations/models with bounded operator acceptance. Never retry an unknown
+   accepted outcome or treat a green source test as live evidence.
+3. Explicit dedicated rollback sets
+   `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` and
+   `AI4IA_SHARED_GATEWAY_ENABLED=false`, clears deployment/scope opt-ins, and
+   retains/restores the original proxy URL, S7P credential and model catalog.
+   Old thin JSON may remain inert while off. Returning to versioned shared
+   legacy behavior instead requires its original resolved v2 manifest and
+   exact opt-ins; thin JSON cannot enable legacy shared routing.
+
+**Release gate:** this change touches `app/**`, `infra/**` and
+`.github/workflows/deploy.yml`. Merging to `main` matches `deploy.yml`'s push
+filters, can reconcile infrastructure and builds/deploys a new API revision
+under its existing admission gates. Documentation changes also match
+`pages.yml`'s main-push filter. A local commit is neither deployment approval
+nor a live flag switch. Preserve the existing release freeze/private-migration
+rules; no C3 identity/routing changes are part of this mode.
+
+**Transitional local dependency characterization**
+(paths are relative to the repository; function names identify the seams):
+
+| Dependency | Selected thin behavior |
+| --- | --- |
+| `app/api/src/ai4ia_api/catalog.py` (`with_gateway_models`, `eligible_options`, `resolve_deployment`) | Retains app capability/runtime/actor and residency admission metadata; substitutes only one logical issued target before resolution, never selects a provider deployment/SKU. Other rows stay unchanged. |
+| `app/api/src/ai4ia_api/routers/chat.py` (model selection, `_effective_params`, prompt budget) | App model selection, generation/context limits and owner/tool controls remain. The plain streaming/nonstreaming callers no longer read/pass a SKU for thin routing. |
+| `app/api/src/ai4ia_api/gateway/client.py` (`_request_catalog`, request builders, `_post`, `_stream_request`) | Catalog profiles still shape parameters and tool capability; existing admission, evidence and telemetry still wrap dispatch. Thin names do not invoke either shared model-key resolver. |
+| `app/api/src/ai4ia_api/main.py` (usage service construction), `app/api/src/ai4ia_api/usage/pricing.py` (`without_models`) | Removes current provider rates only for selected logical models; gateway tariff stays unknown. Unmapped rates and all calculators remain. |
+| `app/api/src/ai4ia_api/usage/service.py`, `app/api/src/ai4ia_api/model_evidence.py` | Persists app token/evidence records and frozen unknown estimates, not gateway bills. Existing historical estimates are not rewritten. |
+| `app/api/src/ai4ia_api/entitlements/service.py` (`check`, `_check_budgets`) | Disabled-user, rolling request/token and soft monetary checks remain; unknown selected costs cannot prove monetary compliance. Existing soft availability semantics are unchanged. |
+| `app/api/src/ai4ia_api/hard_quota/dispatch.py`, `app/api/src/ai4ia_api/hard_quota/coverage.py` | All hard admission/reservations remain, with the logical catalog/unknown prices and no new gateway attempt proof. Unsupported/unpriced bounds still refuse; no hard balance or authority is created. |
+| `app/api/src/ai4ia_api/policy/context.py`, `app/api/src/ai4ia_api/publishing/execution.py`, `app/api/src/ai4ia_api/workflows/` | Execution-time policy, reviewed source binding, tool approvals and finite-run monetary checks remain; changed physical/publication assumptions may refuse and need independent review, never silent narrowing. |
+| `app/api/src/ai4ia_api/memory/factory.py`, `app/api/src/ai4ia_api/library/ingest_factory.py` | Optional embedding/extraction selection uses the projected app catalog. Mapping embeddings does not change dimensions, stored vectors or embedding-space identity. |
+
+Realtime, Voice Live/avatar, Code Interpreter and `gpt-audio` remain explicit
+app-managed exceptions; image/audio/OCR/Decision/Claude and Foundry
+management/agent APIs keep their current contracts. Thin mode adds no remote
+resource, billing integration or gateway management client.
+
 ### Shared gateway canary
 
 The default-off source adapter covers opted-in chat/Responses callers, including

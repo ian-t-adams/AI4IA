@@ -14,7 +14,7 @@ from enum import Enum
 from functools import lru_cache
 import os
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -195,6 +195,7 @@ class Settings(BaseSettings):
     # required and validated before the selector can be enabled; capture remains
     # unavailable in contract v2.
     shared_gateway_enabled: bool = False
+    shared_gateway_consumer_mode: Literal["legacy", "thin"] = "legacy"
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
     shared_gateway_activation_manifest: str | None = None
@@ -1116,6 +1117,27 @@ class Settings(BaseSettings):
 
     def validate_shared_gateway(self) -> None:
         """Validate the resolved, versioned shared gateway contract before selection."""
+        if self.shared_gateway_consumer_mode == "thin":
+            from .shared_gateway_contract import load_thin_gateway_manifest
+
+            if (
+                not self.shared_gateway_enabled or self.chat_pilot_isolation_enabled
+                or self.env == Environment.local or self.auth_provider != AuthProviderKind.entra
+                or self.shared_gateway_deployment_set or self.shared_gateway_scope_set
+                or self.shared_gateway_claude_messages_enabled or self.shared_gateway_video_jobs_enabled
+            ):
+                raise RuntimeError(
+                    "Thin gateway requires shared routing, non-local Entra auth, no pilot "
+                    "and no legacy shared-gateway deployment/scope/capability selectors."
+                )
+            try:
+                load_thin_gateway_manifest(
+                    self.shared_gateway_activation_manifest,
+                    api_identity_client_id=self.api_identity_client_id,
+                )
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+            return
         requested = {
             "claudeMessages": self.shared_gateway_claude_messages_enabled,
             "videoJobs": self.shared_gateway_video_jobs_enabled,
@@ -1182,6 +1204,13 @@ class Settings(BaseSettings):
     def validate_shared_gateway_catalog(self) -> None:
         """Startup check: every opted-in deployment is a catalog chat/Responses/embedding
         deployment whose exact SKU and operation resolve in the manifest."""
+        if self.shared_gateway_consumer_mode == "thin":
+            from .catalog import load_catalog
+
+            self.gateway_consumer_catalog(load_catalog(
+                self.model_catalog_path, self.data_residency, self.claude_runtime_enabled,
+            ))
+            return
         if not self.shared_gateway_enabled or self.chat_pilot_isolation_enabled:
             return
         from .catalog import load_catalog
@@ -1235,6 +1264,18 @@ class Settings(BaseSettings):
                     f"Shared gateway deployment {deployment!r} requires the manifest "
                     "to declare its image-edit operation for the same model key."
                 )
+
+    def gateway_consumer_catalog(self, catalog: ModelCatalog) -> ModelCatalog:
+        if self.shared_gateway_consumer_mode != "thin":
+            return catalog
+        from .shared_gateway_contract import load_thin_gateway_manifest
+
+        self.validate_shared_gateway()
+        manifest = load_thin_gateway_manifest(
+            self.shared_gateway_activation_manifest,
+            api_identity_client_id=self.api_identity_client_id,
+        )
+        return catalog.with_gateway_models(manifest.models)
 
     def _validate_model_gateway_posture(self) -> None:
         """Require the deployed HTTP/SSE path to terminate at SimpleL7Proxy."""

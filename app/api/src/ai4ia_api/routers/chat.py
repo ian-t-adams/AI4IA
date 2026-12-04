@@ -157,6 +157,7 @@ from ._chat_streaming import (
     _agentic_stream,
     _persist_nonstream_failure,
     _plain_gateway_stream,
+    _shared_gateway_call_options,
     _stream_metadata,
     _stream_with_placeholder,
 )
@@ -3074,10 +3075,10 @@ async def chat(
                 not plain_tool_loop_attempted
                 or "tool_loop" in shared_settings.shared_gateway_scope_set
             ):
-                shared_gateway_options = {
-                    "shared_gateway_eligible": api in {"chat", "responses", "mai"},
-                    "shared_gateway_sku": deployment.sku,
-                }
+                shared_gateway_options = _shared_gateway_call_options(
+                    deployment, eligible=api in {"chat", "responses", "mai"},
+                    consumer_mode=shared_settings.shared_gateway_consumer_mode,
+                )
             result = await model_evidence.observe(gateway.complete(
                 deployment=deployment.deploymentName,
                 messages=payload_messages,
@@ -3307,6 +3308,7 @@ async def chat(
                 safety_provider=safety_provider,
                 prepare_model_context=memory_guard.prepare,
                 shared_gateway_enabled=request.app.state.settings.shared_gateway_enabled,
+                shared_gateway_consumer_mode=request.app.state.settings.shared_gateway_consumer_mode,
             ),
         ),
         media_type="text/event-stream",

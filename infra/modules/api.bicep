@@ -97,8 +97,15 @@ param modelGatewayApiKeyHeader string = 'Ocp-Apim-Subscription-Key'
 @description('Infrastructure staging posture only. Default OFF; runtime selection still requires independently verified deployment compatibility.')
 param gatewayAttemptsV1Staged bool = false
 
-@description('Select the AI4IA stateless shared-gateway route only with a resolved v2 manifest and after separate canary approval. Default OFF.')
+@description('Select the AI4IA stateless shared-gateway route only with resolved issued configuration for the selected consumer mode and separate canary approval. Default OFF.')
 param sharedGatewayEnabled bool = false
+
+@description('Default legacy; thin selects the issued canonical-name consumer configuration without provider deployment/SKU routing.')
+@allowed([
+  'legacy'
+  'thin'
+])
+param sharedGatewayConsumerMode string = 'legacy'
 
 @description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no variable; unlisted deployments stay on the legacy proxy.')
 param sharedGatewayDeployments string = ''
@@ -114,7 +121,7 @@ param activeRevisionsMode string = 'Single'
 param trafficRevisionName string = ''
 
 @secure()
-@description('Private resolved activation manifest for AI4IA shared gateway v2. Empty unless privately supplied after approved synthetic proof.')
+@description('Private issued activation configuration for the selected shared gateway consumer mode. Empty unless privately supplied after approved synthetic proof.')
 param sharedGatewayActivationManifest string = ''
 
 @description('Cosmos DB account endpoint for canonical session and memory data.')
@@ -461,6 +468,10 @@ var sharedGatewayEnv = concat([
   {
     name: 'AI4IA_SHARED_GATEWAY_ENABLED'
     value: string(sharedGatewayEnabled)
+  }
+  {
+    name: 'AI4IA_SHARED_GATEWAY_CONSUMER_MODE'
+    value: sharedGatewayConsumerMode
   }
 ], !empty(sharedGatewayActivationManifest) ? [
   {
