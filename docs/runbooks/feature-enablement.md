@@ -17,6 +17,70 @@ feature posture.
 > modality outside that decision still requires review; an enabled gate is not
 > evidence that all safety signals are captured.
 
+## Unmerged-branch canary image producer
+
+`.github/workflows/canary-image.yml` is a manual-only, build-only API producer,
+not an activation or deployment path. After its source PR is reviewed and merged,
+a separately authorized operator may dispatch the workflow **on main**, supplying
+`source_ref=refs/heads/<reviewed-branch>` in this repository and its exact lowercase
+40-hex `expected_sha`. Forks, arbitrary repository URLs, short SHAs and mismatches
+refuse before build. The checked-out HEAD and named branch must both resolve to
+that SHA, with a clean worktree. A branch moving during checkout refuses rather
+than silently building a different commit.
+
+The 20-minute build job has only `contents: read`, builds one `linux/amd64` API
+image once from the existing Dockerfile/context, checks its runtime import with
+network disabled, requires the existing HIGH/CRITICAL scan and a nonempty SPDX
+inventory, and seals the image archive for a separate publisher. The publisher
+never checks out or executes branch source, never runs the image, and verifies
+the same-run archive hash, image ID, source/run/attempt labels before login.
+There are no environment or secret build arguments.
+
+Authentication reuses the existing deployment identity and its already-required
+main-ref federation, also used by the Pages status build:
+`repo:ian-t-adams/AI4IA:ref:refs/heads/main`. The publisher has only
+`id-token: write`, no GitHub environment and no checkout permission. This is
+workflow separation, **not registry-only Azure RBAC isolation**: the existing
+identity retains its current grants. Repository-scoped `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_ENV_NAME` and optional
+`AI4IA_WORKLOAD` select the same registry discovery pattern as the private
+producers. Missing configuration, federation, inventory access or registry
+permission fails closed; do not add a credential, role, environment or trust
+subject to make a run succeed. Source review is not live authentication proof.
+
+Only `ai4ia/canary/api:sha-<source-sha>-run-<run-id>-attempt-<attempt>` is written.
+Run serialization and unique run/attempt tags prevent this workflow from racing
+itself; existing tags refuse before push, and inventory failures are not absence.
+There is no push retry or tag overwrite path. An independent registry writer is
+outside that serialization boundary; the current broad identity is not a
+registry-enforced create-only fence. Never write `latest` or production tags.
+The registry-readback digest must match the push result. Job outputs, summary
+and the seven-day `canary-image-<run-id>-<attempt>` JSON artifact bind the immutable
+`<registry>/ai4ia/canary/api@sha256:<digest>` to source SHA, run and attempt.
+The same-run build artifact retains the archive, scan and SPDX for seven days.
+OCI labels are evidence, not signed production attestations; the receipt
+explicitly declares `productionProof: false`. Production consumers and their
+exact-main provenance rules are unchanged.
+
+This workflow has no push, PR, schedule or workflow-run trigger, no downstream
+deployment call, no `azd`, infrastructure/revision/traffic operations or model
+calls, and no production environment. Dispatch from any workflow ref other than
+main skips both jobs. Existing `foundry-assets` workflow-run chaining listens
+only to `deploy`, not this producer. Building/publishing an image does not
+authorize C3 qualification, a runtime canary, a flag change or any rollout.
+Do not merge application source merely to obtain a canary image.
+
+**Source PR trigger review:** adding this workflow plus its governance tests
+and this runbook runs `app-ci`, `infra-validate`, `docker-build`, `quality`,
+`security-scan` and `codeql` on PR open. Merging this exact file set to main runs
+`quality`, `security-scan`, `codeql`, `infra-validate` (its `docs/**` filter) and
+`pages` (also `docs/**`). Pages performs its existing authenticated read-only
+Azure status refresh and publishes the portal under `github-pages`; that is a
+real publication, not a no-op. `deploy` does not match these paths, so no
+application provision/deploy or deploy-completion Foundry handoff is initiated;
+`app-ci` and `docker-build` push filters do not match either. The producer
+itself remains unexecuted until a separately approved main dispatch.
+
 ## Decision playground
 
 The top-level **Decisions** workspace in the sidebar is admitted by the

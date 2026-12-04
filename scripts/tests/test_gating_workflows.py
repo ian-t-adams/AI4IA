@@ -91,6 +91,230 @@ def workflow_paths() -> list[Path]:
     return sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
 
 
+class CanaryImageWorkflowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.document = yaml.safe_load(
+            (WORKFLOWS / "canary-image.yml").read_text(encoding="utf-8")
+        )
+        self.jobs = self.document["jobs"]
+        self.build = self.jobs["build"]
+        self.publish = self.jobs["publish"]
+
+    def step(self, job: dict, name: str) -> dict:
+        return next(step for step in job["steps"] if step["name"] == name)
+
+    def test_dispatch_only_with_required_exact_source_inputs(self) -> None:
+        triggers = self.document.get("on", self.document.get(True))
+        self.assertEqual(set(triggers), {"workflow_dispatch"})
+        inputs = triggers["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"source_ref", "expected_sha"})
+        for field in inputs.values():
+            self.assertEqual(field["type"], "string")
+            self.assertIs(field["required"], True)
+        self.assertEqual(self.document["permissions"], {})
+        self.assertEqual(set(self.jobs), {"build", "publish"})
+        self.assertEqual(self.build["permissions"], {"contents": "read"})
+        self.assertEqual(self.publish["permissions"], {"id-token": "write"})
+        self.assertEqual(self.publish["needs"], "build")
+        for job in self.jobs.values():
+            self.assertNotIn("environment", job)
+            self.assertIn("github.event_name == 'workflow_dispatch'", job["if"])
+            self.assertIn("github.repository == 'ian-t-adams/AI4IA'", job["if"])
+            self.assertIn("github.ref == 'refs/heads/main'", job["if"])
+            for step in job["steps"]:
+                self.assertNotIn("continue-on-error", step)
+        checkout = self.step(self.build, "Checkout reviewed source")["with"]
+        self.assertEqual(checkout["repository"], "ian-t-adams/AI4IA")
+        self.assertEqual(checkout["ref"], "${{ inputs.source_ref }}")
+        self.assertIs(checkout["persist-credentials"], False)
+        self.assertLessEqual(self.build["timeout-minutes"], 20)
+
+    def test_source_is_verified_before_build_and_credentials_are_isolated(self) -> None:
+        steps = self.build["steps"]
+        verify = self.step(self.build, "Verify exact source before build")
+        build = self.step(self.build, "Build once without registry credentials")
+        self.assertLess(steps.index(self.step(self.build, "Validate source selection")),
+                        steps.index(self.step(self.build, "Checkout reviewed source")))
+        self.assertLess(steps.index(self.step(self.build, "Checkout reviewed source")),
+                        steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(build))
+        self.assertFalse(any("azure/login@" in step.get("uses", "") for step in steps))
+        self.assertIs(build["with"]["push"], False)
+        self.assertIs(build["with"]["load"], True)
+        self.assertEqual(build["with"]["platforms"], "linux/amd64")
+        self.assertNotIn("secrets", build["with"])
+        self.assertNotIn("build-args", build["with"])
+        publisher = self.publish["steps"]
+        login = next(step for step in publisher if step.get("uses", "").startswith("azure/login@"))
+        check = self.step(self.publish, "Verify source binding and image before login")
+        self.assertLess(publisher.index(check), publisher.index(login))
+        self.assertFalse(any("checkout@" in step.get("uses", "") for step in publisher))
+        self.assertFalse(any("docker run " in step.get("run", "") for step in publisher))
+        self.assertIn("sha256sum --check --status", check["run"])
+        self.assertIn('"$SOURCE_SHA" == "$EXPECTED_SHA"', check["run"])
+
+    def test_actual_source_guard_accepts_only_matching_full_sha_and_branch(self) -> None:
+        bash = find_bash()
+        self.assertIsNotNone(bash, "Bash is required to exercise the real source guard")
+        validation = self.step(self.build, "Validate source selection")["run"]
+        verification = self.step(self.build, "Verify exact source before build")["run"]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repo = root / "repo"
+            repo.mkdir()
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Canary Test", "-c", "user.email=canary@example.invalid",
+                     *args], cwd=repo, text=True, stderr=subprocess.PIPE,
+                ).strip()
+
+            git("init", "--initial-branch=reviewed")
+            git("commit", "--allow-empty", "-m", "first")
+            old = git("rev-parse", "HEAD")
+            git("branch", "older")
+            git("commit", "--allow-empty", "-m", "second")
+            head = git("rev-parse", "HEAD")
+            for source, expected, allowed in (
+                ("refs/heads/reviewed", head, True),
+                ("refs/heads/reviewed", old, False),
+                ("refs/heads/older", head, False),
+                ("refs/heads/older", old, False),
+                ("refs/heads/reviewed", head[:12], False),
+                ("refs/heads/reviewed", "g" * 40, False),
+                ("refs/heads/reviewed", head + "\n", False),
+                ("refs/heads/missing", head, False),
+                ("https://github.com/attacker/fork", head, False),
+                ("attacker:reviewed", head, False),
+                ("refs/heads/reviewed;echo unsafe", head, False),
+            ):
+                with self.subTest(source=source, expected=expected):
+                    output = root / "output"
+                    output.write_text("", encoding="utf-8")
+                    env = {
+                        **os.environ, "SOURCE_REF": source, "EXPECTED_SHA": expected,
+                        "GITHUB_OUTPUT": output.as_posix(),
+                    }
+                    result = subprocess.run(
+                        [bash, "-c", validation + "\n" + verification],
+                        cwd=repo, env=env, capture_output=True, text=True, timeout=15,
+                    )
+                    self.assertEqual(result.returncode == 0, allowed, result.stderr)
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"),
+                        f"source_sha={head}\n" if allowed else "",
+                    )
+            (repo / "unreviewed").write_text("dirty", encoding="utf-8")
+            result = subprocess.run(
+                [bash, "-c", verification], cwd=repo, env={
+                    **os.environ, "SOURCE_REF": "refs/heads/reviewed", "EXPECTED_SHA": head,
+                    "GITHUB_OUTPUT": (root / "output").as_posix(),
+                }, capture_output=True, text=True, timeout=15,
+            )
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_full_sha_is_required_even_before_checkout(self) -> None:
+        bash = find_bash()
+        self.assertIsNotNone(bash, "Bash is required to exercise input validation")
+        command = self.step(self.build, "Validate source selection")["run"]
+        for expected, allowed in (
+            ("a" * 40, True),
+            ("a" * 39, False),
+            ("a" * 41, False),
+            ("g" * 40, False),
+            ("a" * 40 + "\n", False),
+            ("", False),
+        ):
+            with self.subTest(expected=expected):
+                result = subprocess.run(
+                    [bash, "-c", command], cwd=ROOT, env={
+                        **os.environ, "SOURCE_REF": "refs/heads/reviewed",
+                        "EXPECTED_SHA": expected,
+                    }, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
+    def test_only_canary_namespace_and_bound_digest_can_be_published(self) -> None:
+        command = self.step(self.publish, "Push only the new canary tag and read back digest")["run"]
+        self.assertIn("repository=ai4ia/canary/api", command)
+        self.assertIn('tag="sha-${SOURCE_SHA}-run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"', command)
+        self.assertIn('index($tag) == null', command)
+        self.assertLess(command.index('index($tag) == null'), command.index("docker push"))
+        self.assertIn('az acr repository list --subscription "$AZURE_SUBSCRIPTION_ID"', command)
+        self.assertIn('"$digest" == "$pushed"', command)
+        self.assertIn('image="$registry/$repository@$digest"', command)
+        self.assertIn('echo "image=$image" >> "$GITHUB_OUTPUT"', command)
+        self.assertIn('productionProof:false', command)
+        for key in ("sourceSha", "runId", "runAttempt"):
+            self.assertIn(key, command)
+        self.assertIn('"$GITHUB_STEP_SUMMARY"', command)
+        for step in self.build["steps"]:
+            if step.get("with", {}).get("format") == "json":
+                self.assertEqual(step["with"]["exit-code"], "1")
+                self.assertEqual(step["with"]["severity"], "HIGH,CRITICAL")
+                self.assertEqual(step["with"]["trivyignores"], "/dev/null")
+
+    def test_no_deployment_or_downstream_workflow_path(self) -> None:
+        raw = yaml.safe_dump(self.document)
+        commands = "\n".join(
+            step.get("run", "") for job in self.jobs.values() for step in job["steps"]
+        )
+        self.assertNotRegex(
+            commands,
+            r"(?i)\bazd\b|\baz\s+(?:containerapp|deployment|resource|rest|role|identity)\b"
+            r"|repository_dispatch|gh workflow|/chat/completions|/responses|:latest\b|:production\b",
+        )
+        self.assertNotIn("secrets.", raw)
+        for job in self.jobs.values():
+            self.assertNotIn("uses", job)
+        for path in workflow_paths():
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            triggers = document.get("on", document.get(True)) or {}
+            listener = triggers.get("workflow_run")
+            if listener:
+                self.assertNotIn("canary API image", listener["workflows"])
+                self.assertNotIn("*", listener["workflows"])
+        # This source-only PR must not trigger application deployment when merged.
+        deploy = yaml.safe_load(DEPLOY_WORKFLOW.read_text(encoding="utf-8"))
+        paths = deploy.get("on", deploy.get(True))["push"]["paths"]
+        for changed in (
+            ".github/workflows/canary-image.yml",
+            "scripts/tests/test_gating_workflows.py",
+            "docs/runbooks/feature-enablement.md",
+        ):
+            self.assertFalse(any(fnmatchcase(changed, pattern) for pattern in paths), changed)
+
+    def test_documented_source_pr_trigger_impact(self) -> None:
+        changed = (
+            ".github/workflows/canary-image.yml",
+            "scripts/tests/test_gating_workflows.py",
+            "docs/runbooks/feature-enablement.md",
+        )
+        pr_workflows = set()
+        push_workflows = set()
+        for path in workflow_paths():
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            triggers = document.get("on", document.get(True)) or {}
+            if "pull_request" in triggers:
+                pr_workflows.add(path.name)
+            if "push" not in triggers:
+                continue
+            push = triggers["push"] or {}
+            if "main" not in push.get("branches", ["main"]):
+                continue
+            if not push.get("paths") or any(
+                fnmatchcase(file, pattern) for file in changed for pattern in push["paths"]
+            ):
+                push_workflows.add(path.name)
+        self.assertEqual(pr_workflows, {
+            "app-ci.yml", "infra-validate.yml", "docker-build.yml",
+            "quality.yml", "security-scan.yml", "codeql.yml",
+        })
+        self.assertEqual(push_workflows, {
+            "quality.yml", "security-scan.yml", "codeql.yml", "infra-validate.yml", "pages.yml",
+        })
+
+
 class WindowsModelGateCoverageTests(unittest.TestCase):
     def test_windows_runner_refuses_skipped_empty_and_failed_execution(self) -> None:
         document = yaml.safe_load((WORKFLOWS / "quality.yml").read_text(encoding="utf-8"))
