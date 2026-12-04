@@ -3223,7 +3223,8 @@ weakening a gate, reusing serving C3 or fabricating evidence:
 | c2 readiness pin and byte length | Not required; any readiness input refuses `repin-readiness` | Required before any credential (`readiness-not-pinned`) |
 | Reviewed image pin `REPIN_API_IMAGE` | Required; input must equal it (`repin-image`) | Required; recognition uses it |
 | Baseline (C3 100% gateway-on, R1 gateway-off) | Required (`repin-baseline`) | Required (`repin-baseline`) |
-| Owner decision `REPIN_OWNER_DECISION` | Required (`owner-decision-pending`) | Re-checked (`owner-decision-pending`) |
+| Owner decision `REPIN_OWNER_DECISION` | Recorded, not required; relaxed only after the create-payload proof (`repin-candidate-flag`, `repin-canary-delta`) | Recorded, not required; relaxed only after exact canary recognition (`repin-candidate`, `canary-drift`) |
+| Promotable (`AI4IA_PRIVATE_RECOVERY_CANDIDATE=false`) revision | Never built | Never built |
 | DTS hub `ai4ia` sample (active=0, pending=0, at most 5 minutes) | Required; point-in-time, not a fence | Re-sampled; point-in-time, not a fence |
 | Readiness admission (`c2_shared_readiness`, activationReady, scope digest) | None | Full (`qualify_repin`; refusal code or `repin-admission`) |
 | Candidate | Creates one canary with one create PATCH | Exact pending canary only, never C3/R1 (`repin-candidate`); digest mismatch refuses `canary-drift`; no create |
@@ -3266,13 +3267,25 @@ with `readiness-not-pinned`. The gates run in this order:
 2. With every pin set, both make ARM GETs of the app, C3 and R1 and refuse
    `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off.
 3. Both copy the source constant `REPIN_OWNER_DECISION` into the receipt's
-   `owner_decision` and refuse **`owner-decision-pending`** (gate
-   `pre-create`) unless that record has status `accepted-by-owner`, decision
-   `accept-durable-worker-risk`, and non-empty `acceptor` and `acceptedAt`.
-   The shipped record is `pending-owner-decision` with all three fields empty.
-   Only a reviewed source change by the owner can fill them; there is no input,
-   variable, flag or default that implies acceptance.
-4. Only after a recorded acceptance do they sample the DTS hub `ai4ia`
+   `owner_decision`, with `required_at: promotable-revision-creation` and
+   `enforced: false`. They do not require it, because qualification runs only
+   on the worker-free canary: a revision with
+   `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true` never registers DTS runs or
+   schedule work (`test_candidate_never_registers_dts_run_or_schedule_work` in
+   `app/api/tests/test_private_recovery.py`). The relaxation is earned per
+   stage, not inferred from the stage name: R0 records `owner-gate-relaxed`
+   only after the create-payload proof in step 5, and R1 only after exact
+   canary recognition in step 6. The decision is still enforced, as
+   **`owner-decision-pending`** (gate `promotable-revision-creation`), before
+   any Stage R payload is built for a promotable revision (candidate not
+   `True`), through any stage or helper. No stage builds one yet
+   (`REPIN_PROMOTABLE_STAGES` is empty). It passes only when the record has
+   status `accepted-by-owner`, decision `accept-durable-worker-risk`, and
+   non-empty `acceptor` and `acceptedAt`. The shipped record is
+   `pending-owner-decision` with all three fields empty. Only a reviewed source
+   change by the owner can fill them; there is no input, variable, flag or
+   default that implies acceptance.
+4. Both then sample the DTS hub `ai4ia`
    through the existing worker gate (active=0, pending=0, complete, at most 5
    minutes old). The receipt marks that sample `point-in-time` with
    `fence: false`.
@@ -3282,7 +3295,13 @@ with `readiness-not-pinned`. The gates run in this order:
    Stage R payload with `qualification=pending` from the serving C3 template
    with `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, and refuses `repin-admission`
    unless the builder's receipt is pending with `activationReady` null and
-   `recoveryCandidate` true. It re-checks the DTS sample's freshness and sends
+   `recoveryCandidate` true. Before any write, a hard check on the payload
+   itself refuses `repin-candidate-flag` unless its single container carries
+   `AI4IA_PRIVATE_RECOVERY_CANDIDATE` exactly once as the literal `"true"`
+   (not `"True"`, `"1"`, a padded value, a `secretRef`, or a missing entry),
+   and `repin-canary-delta` unless the payload template otherwise equals the
+   serving C3 baseline's writable projection, apart from the revision suffix,
+   the image and the four Stage R env entries. It re-checks the DTS sample's freshness and sends
    **one** create PATCH for `--repin-<sha7>-<run>` at 0%, then refuses
    `candidate-template` unless the ready candidate and the app read back the
    exact desired template, and `traffic-drift` unless C3 still serves 100%.
@@ -3337,8 +3356,35 @@ explicit authorization. The release identity's exec permission on the API app
 is unverified: without it the stage fails closed with `origin-probe`; it never
 adds a role.
 
-**Consequences, pending owner decision.** If the promotable revision is created
-without a fence, these are the concrete consequences:
+**Canary exec is a planned method, not an approval.** Exec on the canary is
+the planned way to prove app origin, and only when all of these hold:
+
+- It runs the real production gateway client.
+- It runs only in the explicitly pinned R0 canary (0% traffic, workers
+  disabled), recognized by name and template digest.
+- It uses scoped permissions and adds no role.
+- It never runs against production C3.
+
+This is not approval to run live exec or inference. Current source does not
+yet meet every condition:
+
+- The caller-origin probe is a standalone `getaddrinfo` resolver program, not
+  the production gateway client.
+- R0's probe targets the revision that R0 just created, recognized by its
+  create-time name, template match and `repin_candidate`. Only R1 recognizes
+  the canary by a pinned name and R0's template digest.
+- The R1 smoke uses the production `ModelGatewayClient`, but inside a
+  verification harness. It adds a per-send hook and runs with `hard_quota_enabled`
+  and `group_policy_enabled` turned off in a settings copy.
+- The release identity's exec permission is unverified.
+
+**Consequences, pending owner decision.** Qualification is worker-free: the R0
+canary sets `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, and such a revision never
+registers DTS runs or schedule work
+(`test_candidate_never_registers_dts_run_or_schedule_work`). The mixed-worker
+risk begins only when the promotable (candidate=false) revision is created, and
+the owner decision is required there. If that revision is created without a
+fence, these are the concrete consequences:
 
 - **Duplicate or competing work.** Both images' DTS workers poll the same task
   hub. An in-flight orchestration or activity may resume on either image. A step
@@ -3355,8 +3401,9 @@ without a fence, these are the concrete consequences:
   pending approvals or schedule slots are drained.
 
 No acceptance of these risks is recorded. They remain **pending owner
-decision**, and both repin stages refuse `owner-decision-pending` until a reviewed
-source change records it. The DTS sample narrows the starting point only: it is
+decision**. Every path that would build a promotable revision refuses
+`owner-decision-pending` until a reviewed source change records it. R0 and R1
+do not, because they build and use only the worker-free canary. The DTS sample narrows the starting point only: it is
 not a fence, and it does not close the mixed-worker window above.
 
 **Readiness input still required from c2.** All repin pins stay unset until a

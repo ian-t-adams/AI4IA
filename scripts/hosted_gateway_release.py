@@ -25,16 +25,18 @@ One dispatch applies one stage to production through scoped ARM requests:
                     R0: shared-host repin canary at 0%, qualification pending. Refuses before
                     any credential while the placement, R-pin, derived-digest, image or size
                     pins are unset (c2's readiness pin is NOT required), then ARM reads of the
-                    C3/R1 baseline, records the owner-decision packet and refuses
-                    owner-decision-pending while REPIN_OWNER_DECISION has no explicit owner
-                    acceptance. With one, it takes a point-in-time DTS zero sample (not a
-                    fence), admits the pinned R-pin inputs, creates one worker-free
-                    (AI4IA_PRIVATE_RECOVERY_CANDIDATE=true) canary at 0% and runs the
+                    C3/R1 baseline and records the owner-decision packet without requiring
+                    it: the decision gates only promotable (candidate=false) revision
+                    creation, which no stage performs. It takes a point-in-time DTS zero
+                    sample (not a fence), admits the pinned R-pin inputs, refuses
+                    repin-candidate-flag unless the payload sets
+                    AI4IA_PRIVATE_RECOVERY_CANDIDATE=true, creates that one worker-free
+                    canary at 0% and runs the
                     caller-origin resolution probe. No smoke call, no traffic. The receipt
                     says qualification-pending and records the canary's template digest.
                     Any failure deactivates the canary.
-  repin-qualify-api R1: requires every pin including c2's readiness artifact, re-checks the
-                    owner decision and DTS sample, recognizes only the exact named pending
+  repin-qualify-api R1: requires every pin including c2's readiness artifact, records the
+                    (still pending) owner decision, re-takes the DTS sample, recognizes only the exact named pending
                     canary (never C3/R1, untrafficked, template digest equal to R0's
                     receipt), admits readiness (activationReady from checks), re-runs the
                     origin probe, sends one non-stream smoke call and stops with C3 at 100%.
@@ -49,6 +51,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 import gzip
 import hashlib
 import http.client
@@ -147,12 +150,17 @@ REPIN_STAGES = ("repin-create-pending-api", "repin-qualify-api")
 C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal",
                             "automation_handles_active_or_effects_unresolved",
                             "documents_changed_last_15m")
-# The repin's worker-bearing revision starts DTS workers, the scheduler and document
-# recovery at creation, not at promotion. Nothing in source pauses C3's workers while C3
-# remains the untouched rollback target, so that risk needs an explicit owner decision.
-# This reviewed record ships PENDING with empty decision fields; both repin stages refuse
-# `owner-decision-pending` until a separately reviewed source change records acceptance.
-# Never pre-fill, default or infer an acceptance.
+# A promotable (RECOVERY_CANDIDATE=false) repin revision starts DTS workers, the
+# scheduler and document recovery at creation, not at promotion. Nothing in source pauses
+# C3's workers while C3 remains the untouched rollback target, so that risk needs an
+# explicit owner decision. The R0/R1 qualification stages create and use only the
+# worker-free canary, so they record this record but do not require it. It gates only
+# promotable-revision creation, which no stage performs yet (REPIN_PROMOTABLE_STAGES is
+# empty and build_payload refuses a stage-R candidate=false build while it is pending).
+# This reviewed record ships PENDING with empty decision fields; never pre-fill, default
+# or infer an acceptance.
+REPIN_OWNER_DECISION_GATE = "promotable-revision-creation"
+REPIN_PROMOTABLE_STAGES: tuple[str, ...] = ()
 REPIN_DECISION_ACCEPTED = "accept-durable-worker-risk"
 REPIN_OWNER_DECISION: dict[str, Any] = {
     "status": "pending-owner-decision",
@@ -183,6 +191,51 @@ def repin_decision_accepted(record: Any) -> bool:
             and record.get("decision") == REPIN_DECISION_ACCEPTED
             and isinstance(record.get("acceptor"), str) and bool(record["acceptor"].strip())
             and isinstance(record.get("acceptedAt"), str) and bool(record["acceptedAt"].strip()))
+
+
+REPIN_CANARY_DELTA_ENV = frozenset({
+    "AI4IA_SHARED_GATEWAY_DEPLOYMENTS", "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST",
+    "AI4IA_SHARED_GATEWAY_SCOPES", "AI4IA_PRIVATE_RECOVERY_CANDIDATE",
+})
+
+
+def repin_canary_payload_proof(base_template: Any, payload: Any) -> str | None:
+    """Return None only for the worker-free canary twin of the serving baseline.
+
+    The candidate flag must be present exactly once as the literal ``"true"``, and the
+    payload template may differ from the baseline only in its suffix, the single
+    container's image and the R lane's env entries. Any other change returns a code.
+    """
+    if env_value(payload, "AI4IA_PRIVATE_RECOVERY_CANDIDATE") != "true":
+        return "repin-candidate-flag"
+    template = ((payload.get("properties") or {}).get("template")
+                if isinstance(payload, dict) else None)
+
+    def strip(value: Any) -> Any:
+        if not isinstance(value, dict):
+            return ...
+        out = copy.deepcopy(value)
+        out.pop("revisionSuffix", None)
+        containers = out.get("containers")
+        if not isinstance(containers, list) or len(containers) != 1 or not isinstance(containers[0], dict):
+            return ...
+        containers[0].pop("image", None)
+        env = containers[0].get("env") or []
+        if not isinstance(env, list) or any(not isinstance(i, dict) for i in env):
+            return ...
+        containers[0]["env"] = [i for i in env if i.get("name") not in REPIN_CANARY_DELTA_ENV]
+        return out
+
+    stripped = strip(template)
+    if stripped is ... or stripped != strip(base_template):
+        return "repin-canary-delta"
+    return None
+
+
+def require_promotable_owner_decision() -> None:
+    """Refuse a promotable (worker-bearing) repin build unless the owner accepted the risk."""
+    if not repin_decision_accepted(REPIN_OWNER_DECISION):
+        raise Refused("owner-decision-pending", detail={"gate": REPIN_OWNER_DECISION_GATE})
 
 
 # Byte-length pins for the stage-R inputs, set together with prepare-gateway-cutover's
@@ -420,7 +473,11 @@ def build_payload(*args: Any, stale_rev: dict | None = None, **kwargs: Any) -> d
 
     A refusal carries only the builder's raise line and content-free snapshot facts.
     ``stale_rev`` is the inactive lane candidate still named latest, if any.
+    A stage-R build that is not the worker-free candidate is a promotable revision and
+    requires the recorded owner decision before the builder runs.
     """
+    if kwargs.get("stage") == "R" and kwargs.get("recovery_candidate") is not True:
+        require_promotable_owner_decision()
     try:
         if stale_rev is not None:
             kwargs.update(stale_latest=stale_rev["name"],
@@ -2690,12 +2747,13 @@ class Release:
                       detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
 
     def repin_preflight(self, stage: str) -> None:
-        """Read-only repin baseline, owner-decision gate and DTS sample, then R0 or R1.
+        """Read-only repin baseline, owner-decision record and DTS sample, then R0 or R1.
 
-        Both stages refuse `owner-decision-pending` until the reviewed REPIN_OWNER_DECISION
-        records an explicit acceptance. The DTS zero reading is one point-in-time sample,
-        not a fence. Only after both does R0 create or R1 exec anything; promotion stays
-        absent.
+        The pending REPIN_OWNER_DECISION is recorded, not required: it gates only the
+        creation of a promotable (RECOVERY_CANDIDATE=false) revision, which no stage
+        performs. R0 relaxes it only after proving its create payload is the worker-free
+        canary twin; R1 only after recognizing that exact canary. The DTS zero reading
+        is one point-in-time sample, not a fence; promotion stays absent.
         """
         app_id = APPS["api"]
         app = self.arm.get(app_id, phase="read")
@@ -2718,10 +2776,14 @@ class Release:
             "acceptedAt": record.get("acceptedAt"), "decision": record.get("decision"),
             "consequences": list(record.get("consequences") or ()),
             "rollback": record.get("rollback"), "accepted": accepted,
+            "required_at": REPIN_OWNER_DECISION_GATE,
         }
-        self.step("repin-owner-decision", accepted=accepted, status=record.get("status"))
-        if not accepted:
-            raise Refused("owner-decision-pending", detail={"gate": "pre-create"})
+        # Qualification runs only on the worker-free canary (R0 refuses any payload
+        # without RECOVERY_CANDIDATE=true; R1 recognizes only that exact canary), so the
+        # durable-worker decision is not required here. It stays pending and is enforced
+        # where a promotable (candidate=false) revision would be created.
+        self.step("repin-owner-decision", accepted=accepted, status=record.get("status"),
+                  required_at=REPIN_OWNER_DECISION_GATE, enforced=False)
         self.gate.require()
         self.gate.require_fresh()
         self.step("dts-gate", observed=self.gate.observed.isoformat(), sample="point-in-time",
@@ -2803,6 +2865,15 @@ class Release:
         if (admission.get("qualification") != "pending" or admission.get("activationReady") is not None
                 or admission.get("recoveryCandidate") is not True):
             raise Refused("repin-admission")
+        # The owner decision is not required here only because this payload is the
+        # worker-free canary twin of the serving baseline; prove it from the payload
+        # itself (not the builder argument or stage name) before any write.
+        proof = repin_canary_payload_proof(
+            cutover().writable_template_projection(rev["properties"]["template"]), payload)
+        if proof is not None:
+            raise Refused(proof)
+        self.step("owner-gate-relaxed", basis="worker-free-canary-payload",
+                  recovery_candidate="true", required_at=REPIN_OWNER_DECISION_GATE)
         # The create PATCH must keep C3 the sole 100% target; the canary starts at 0%.
         if ((payload.get("properties") or {}).get("configuration") or {}).get("ingress") != {
                 "traffic": [{"revisionName": C3_REVISION, "weight": 100}]}:
@@ -2908,6 +2979,8 @@ class Release:
             raise Refused("repin-candidate")
         if not facts["template_digest"]:
             raise Refused("canary-drift")
+        self.step("owner-gate-relaxed", basis="exact-worker-free-canary",
+                  recovery_candidate="true", required_at=REPIN_OWNER_DECISION_GATE)
         manifest_sha = hashlib.sha256(inputs["manifest"]).hexdigest()
         try:
             self.gate.require_fresh()

@@ -951,9 +951,8 @@ class RepinPreflightTests(unittest.TestCase):
         self.assertEqual(record["rollback"]["promoted"], "held-until-promotion")
         self.assertEqual(record["rollback"]["alternative"]["target"], release.R1_REVISION)
 
-    def test_all_pins_set_reach_read_only_owner_decision_refusal(self):
+    def test_all_pins_set_pending_decision_is_recorded_not_required(self):
         self.pin()
-        C4FlowTests.serving(self)
 
         class Budget(RepinCreateTests.Budget):
             def __enter__(self):
@@ -964,26 +963,32 @@ class RepinPreflightTests(unittest.TestCase):
 
         for stage in self.STAGES:
             with self.subTest(stage=stage):
-                self._owner_decision_refusal(stage, Budget)
+                self._pending_decision_recorded(stage, Budget)
 
-    def _owner_decision_refusal(self, stage, budget):
+    def _pending_decision_recorded(self, stage, budget):
         arm = C4FlowTests.serving(self)
-        with mock.patch.object(release, "C4Budget", budget):
+        arm.gate_values = [metrics(ZERO)]
+        with mock.patch.object(release, "C4Budget", budget), \
+                mock.patch.object(release, "_run_exec", side_effect=AssertionError("exec")) as exec_:
             receipt = release.execute(self.values(stage), token_source=lambda *_: "t",
                                       arm_class=lambda _token: arm, now=lambda: NOW)
+        exec_.assert_not_called()
+        # Past the owner record and DTS sample, the unpinned inputs refuse before any write.
         self.assertEqual((receipt["outcome"], receipt["phase"], receipt["writes"]),
-                         ("refused", "owner-decision-pending", 0))
-        self.assertTrue(arm.calls)
+                         ("refused", "repin-manifest", 0))
         self.assertTrue(all(method == "GET" for method, *_ in arm.calls))
-        self.assertEqual(self.dts_reads(arm), [])
-        self.assertNotIn("manifest_sha256", receipt)
+        self.assertEqual(len(self.dts_reads(arm)), 1)
         decision = receipt["owner_decision"]
         self.assertFalse(decision["accepted"])
         self.assertEqual((decision["status"], decision["acceptor"], decision["acceptedAt"],
                           decision["decision"]), ("pending-owner-decision", None, None, None))
+        self.assertEqual(decision["required_at"], "promotable-revision-creation")
         self.assertIn("dts-zero-is-a-point-in-time-sample-not-a-fence", decision["consequences"])
+        step = next(s for s in receipt["steps"] if s["step"] == "repin-owner-decision")
+        self.assertIs(step["enforced"], False)
+        self.assertEqual(step["required_at"], "promotable-revision-creation")
 
-    def test_run_rechecks_pins_and_refuses_pending_decision(self):
+    def test_run_rechecks_pins_before_any_read(self):
         for stage, phase in ((self.R0, "rpin-not-pinned"), (self.R1, "readiness-not-pinned")):
             with self.subTest(stage=stage):
                 arm = C4FlowTests.serving(self)
@@ -992,29 +997,28 @@ class RepinPreflightTests(unittest.TestCase):
                     runner.run(stage)
                 self.assertEqual(caught.exception.phase, phase)
                 self.assertEqual(arm.calls, [])
-        self.pin()
-        for stage in self.STAGES:
-            with self.subTest(stage=stage, pinned=True):
-                self._pending_decision(stage)
 
-    def _pending_decision(self, stage):
-        arm = C4FlowTests.serving(self)
-        receipt = {"steps": []}
-        with mock.patch.object(release, "_run_exec",
-                               side_effect=AssertionError("exec")) as exec_, \
-                self.assertRaises(release.Refused) as caught:
-            self.runner(arm, receipt, stage=stage).run(stage)
-        exec_.assert_not_called()
-        self.assertEqual(caught.exception.phase, "owner-decision-pending")
-        self.assertNotIsInstance(caught.exception, release.Uncertain)
-        self.assertEqual(caught.exception.detail, {"gate": "pre-create"})
-        self.assertEqual(arm.writes, 0)
-        self.assertEqual(self.dts_reads(arm), [])
-        baseline = next(s for s in receipt["steps"] if s["step"] == "repin-baseline")
-        self.assertTrue(all(baseline[k] for k in
-                            ("mode", "c3_traffic", "c3_gateway_on", "r1_gateway_off")))
+    def test_no_stage_can_build_a_promotable_revision_while_decision_pending(self):
+        self.assertEqual(release.REPIN_PROMOTABLE_STAGES, ())
+        self.assertFalse(set(release.REPIN_PROMOTABLE_STAGES) & set(release.STAGES))
+        self.assertFalse(release.repin_decision_accepted(release.REPIN_OWNER_DECISION))
+        for candidate in (False, None, "true", 1):
+            with self.subTest(candidate=candidate), \
+                    mock.patch.object(release, "cutover") as cut, \
+                    self.assertRaises(release.Refused) as caught:
+                release.build_payload({}, {}, stage="R", recovery_candidate=candidate)
+            self.assertEqual(caught.exception.phase, "owner-decision-pending")
+            self.assertEqual(caught.exception.detail, {"gate": "promotable-revision-creation"})
+            cut.return_value.build_payload.assert_not_called()
+        # Controls: the worker-free canary, and an accepted decision, reach the builder.
+        for candidate, record in ((True, release.REPIN_OWNER_DECISION), (False, self.ACCEPTED)):
+            with self.subTest(control=candidate), \
+                    mock.patch.object(release, "REPIN_OWNER_DECISION", record), \
+                    mock.patch.object(release, "cutover") as cut:
+                release.build_payload({}, {}, stage="R", recovery_candidate=candidate)
+                cut.return_value.build_payload.assert_called_once()
 
-    def test_accepted_decision_samples_dts_then_refuses_unpinned_inputs_before_write(self):
+    def test_pending_decision_samples_dts_then_refuses_unpinned_inputs_before_write(self):
         self.pin()
         stale = metrics(ZERO, at=NOW - timedelta(minutes=6))
         nonzero = metrics({**ZERO, release.DTS_METRICS[0]: 1.0})
@@ -1022,8 +1026,7 @@ class RepinPreflightTests(unittest.TestCase):
             ([nonzero], "dts-gate"), ([stale], "dts-gate"), ([{"value": []}], "dts-gate"),
             ([metrics(ZERO)], "repin-manifest"))]
         for stage, values, phase in cases:
-            with self.subTest(stage=stage, phase=phase, values=values), \
-                    mock.patch.object(release, "REPIN_OWNER_DECISION", self.ACCEPTED):
+            with self.subTest(stage=stage, phase=phase, values=values):
                 arm = C4FlowTests.serving(self)
                 arm.gate_values = values
                 receipt = {"steps": []}
@@ -1032,7 +1035,7 @@ class RepinPreflightTests(unittest.TestCase):
                 self.assertEqual(caught.exception.phase, phase)
                 self.assertEqual(arm.writes, 0)
                 self.assertEqual(len(self.dts_reads(arm)), 1)
-                self.assertTrue(receipt["owner_decision"]["accepted"])
+                self.assertFalse(receipt["owner_decision"]["accepted"])
                 sampled = [s for s in receipt["steps"] if s["step"] == "dts-gate"]
                 if phase == "dts-gate":
                     self.assertEqual(sampled, [])
@@ -1135,8 +1138,7 @@ class RepinCreateTests(unittest.TestCase):
                               hashlib.sha256(self.SIDECAR).hexdigest()),
             mock.patch.multiple(release, REPIN_MANIFEST_SIZE=len(self.SHARED.encode()),
                                 REPIN_SIDECAR_SIZE=len(self.SIDECAR),
-                                REPIN_READINESS_SIZE=len(self.READINESS),
-                                REPIN_OWNER_DECISION=self.ACCEPTED),
+                                REPIN_READINESS_SIZE=len(self.READINESS)),
             mock.patch.object(release, "build_payload", self.build),
             mock.patch.object(self.cut, "qualify_repin", self.qualify_ok),
         ]
@@ -1274,12 +1276,101 @@ class RepinCreateTests(unittest.TestCase):
         names = [s["step"] for s in receipt["steps"]]
         self.assertLess(names.index("repin-owner-decision"), names.index("dts-gate"))
         self.assertLess(names.index("dts-gate"), names.index("create"))
+        # The owner decision stays pending; it is relaxed only after the payload proof.
+        self.assertFalse(receipt["owner_decision"]["accepted"])
+        self.assertLess(names.index("owner-gate-relaxed"), names.index("create"))
+        relaxed = next(s for s in receipt["steps"] if s["step"] == "owner-gate-relaxed")
+        self.assertEqual((relaxed["basis"], relaxed["recovery_candidate"]),
+                         ("worker-free-canary-payload", "true"))
         self.assertNotIn("smoke-passed", names)
         self.assertEqual(names[-1], "candidate-pending-qualification")
         self.assertFalse(receipt["steps"][-1]["smoke"])
         self.assertEqual(receipt["steps"][-1]["traffic"], 0)
         self.assertTrue(runner.repin_candidate(arm.revisions[candidate], APP))
         self.assertFalse(runner.repin_candidate(arm.revisions[release.C3_REVISION], APP))
+
+    def _r0_with_payload(self, mutate):
+        build = self.build
+
+        def mutated(*args, **kwargs):
+            payload = build(*args, **kwargs)
+            mutate(payload["properties"]["template"])
+            return payload
+
+        arm = self.serving()
+        runner, receipt, calls = self.run_create(arm)
+        with mock.patch.object(release, "build_payload", mutated), \
+                self.assertRaises(release.Refused) as caught:
+            runner.run(self.R0)
+        self.assertNotIsInstance(caught.exception, release.Uncertain)
+        self.assertEqual((arm.writes, arm.requests), (0, []))
+        self.assertEqual((calls["origin"], calls["smoke"]), ([], []))
+        self.assertNotIn("owner-gate-relaxed", [s["step"] for s in receipt["steps"]])
+        self.assertFalse(receipt["owner_decision"]["accepted"])
+        return caught.exception.phase
+
+    @staticmethod
+    def _set_flag(value):
+        def mutate(template):
+            env = template["containers"][0]["env"]
+            env[:] = [i for i in env if i["name"] != "AI4IA_PRIVATE_RECOVERY_CANDIDATE"]
+            if value is not None:
+                env.append({"name": "AI4IA_PRIVATE_RECOVERY_CANDIDATE", "value": value})
+        return mutate
+
+    def test_r0_refuses_a_payload_whose_candidate_flag_is_not_exactly_true(self):
+        self.pin_inputs()
+        for value in ("false", None, "True", "TRUE", "1", "yes", " true", "true ", ""):
+            with self.subTest(value=value):
+                self.assertEqual(self._r0_with_payload(self._set_flag(value)), "repin-candidate-flag")
+
+        def duplicate(template):
+            template["containers"][0]["env"].append(
+                {"name": "AI4IA_PRIVATE_RECOVERY_CANDIDATE", "value": "true"})
+
+        def secret_ref(template):
+            for item in template["containers"][0]["env"]:
+                if item["name"] == "AI4IA_PRIVATE_RECOVERY_CANDIDATE":
+                    item["secretRef"] = "candidate"
+
+        for name, mutate in (("duplicate", duplicate), ("secretRef", secret_ref)):
+            with self.subTest(case=name):
+                self.assertEqual(self._r0_with_payload(mutate), "repin-candidate-flag")
+
+    def test_r0_refuses_a_payload_that_otherwise_differs_from_the_baseline(self):
+        self.pin_inputs()
+
+        def extra_env(template):
+            template["containers"][0]["env"].append({"name": "AI4IA_EXTRA", "value": "1"})
+
+        def changed_env(template):
+            for item in template["containers"][0]["env"]:
+                if item["name"] == "AZURE_CLIENT_ID":
+                    item["value"] = "00000000-0000-0000-0000-000000000000"
+
+        def scale(template):
+            template["scale"] = {"minReplicas": 9, "maxReplicas": 9}
+
+        def second_container(template):
+            template["containers"].append(copy.deepcopy(template["containers"][0]))
+
+        for name, mutate, phase in (
+                ("extra", extra_env, "repin-canary-delta"), ("changed", changed_env, "repin-canary-delta"),
+                ("scale", scale, "repin-canary-delta"),
+                # A second container makes the flag unreadable, which refuses first.
+                ("containers", second_container, "repin-candidate-flag")):
+            with self.subTest(case=name):
+                self.assertEqual(self._r0_with_payload(mutate), phase)
+
+    def test_r0_payload_proof_control_reaches_the_create(self):
+        self.pin_inputs()
+        arm = self.serving()
+        runner, receipt, _ = self.run_create(arm)
+        with mock.patch.object(release, "build_payload",
+                               lambda *a, **k: (lambda p: (self._set_flag("true")(
+                                   p["properties"]["template"]), p)[1])(self.build(*a, **k))):
+            runner.run(self.R0)
+        self.assertEqual([(r[0], r[3]) for r in arm.requests], [("PATCH", "create")])
 
     def test_r0_refuses_any_readiness_input_before_any_write(self):
         self.pin_inputs()
@@ -1420,6 +1511,12 @@ class RepinCreateTests(unittest.TestCase):
         self.assertLess(names.index("repin-owner-decision"), names.index("dts-gate"))
         self.assertLess(names.index("dts-gate"), names.index("canary-recognition"))
         self.assertLess(names.index("canary-recognition"), names.index("smoke-passed"))
+        # Pending decision: relaxed only after exact worker-free canary recognition.
+        self.assertFalse(receipt["owner_decision"]["accepted"])
+        self.assertLess(names.index("canary-recognition"), names.index("owner-gate-relaxed"))
+        self.assertLess(names.index("owner-gate-relaxed"), names.index("smoke-passed"))
+        self.assertEqual(next(s["basis"] for s in receipt["steps"] if s["step"] == "owner-gate-relaxed"),
+                         "exact-worker-free-canary")
         self.assertEqual(names[-1], "candidate-staged-awaiting-traffic-authorization")
 
     def test_r1_refuses_without_a_ready_readiness_artifact(self):
@@ -1462,10 +1559,16 @@ class RepinCreateTests(unittest.TestCase):
     def test_r1_refuses_a_non_pending_or_unrecognized_candidate_without_cleanup(self):
         self.pin_inputs()
 
-        def promotable(arm, candidate):
-            for item in arm.revisions[candidate]["properties"]["template"]["containers"][0]["env"]:
-                if item["name"] == "AI4IA_PRIVATE_RECOVERY_CANDIDATE":
-                    item["value"] = "false"
+        def flagged(value):
+            def change(arm, candidate):
+                env = arm.revisions[candidate]["properties"]["template"]["containers"][0]["env"]
+                env[:] = [i for i in env if i["name"] != "AI4IA_PRIVATE_RECOVERY_CANDIDATE"]
+                if value is not None:
+                    env.append({"name": "AI4IA_PRIVATE_RECOVERY_CANDIDATE", "value": value})
+            change.__name__ = f"flag_{value!r}"
+            return change
+
+        promotable = flagged("false")
 
         def trafficked(arm, candidate):
             arm.app["properties"]["configuration"]["ingress"]["traffic"] = [
@@ -1482,7 +1585,8 @@ class RepinCreateTests(unittest.TestCase):
             arm.revisions[candidate]["properties"]["template"]["containers"][0]["image"] = (
                 self.IMAGE[:-64] + "d" * 64)
 
-        for change in (promotable, trafficked, inactive, unhealthy, other_image):
+        for change in (promotable, flagged(None), flagged("True"), flagged("1"), flagged(" true"),
+                       trafficked, inactive, unhealthy, other_image):
             with self.subTest(change=change.__name__):
                 arm = self.serving()
                 candidate, staged = self.staged(arm)
