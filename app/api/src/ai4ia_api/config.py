@@ -1118,7 +1118,7 @@ class Settings(BaseSettings):
     def validate_shared_gateway(self) -> None:
         """Validate the resolved, versioned shared gateway contract before selection."""
         if self.shared_gateway_consumer_mode == "thin":
-            from .shared_gateway_contract import load_thin_gateway_manifest
+            from .thin_gateway_contract import load_thin_gateway_manifest
 
             if (
                 not self.shared_gateway_enabled or self.chat_pilot_isolation_enabled
@@ -1268,7 +1268,7 @@ class Settings(BaseSettings):
     def gateway_consumer_catalog(self, catalog: ModelCatalog) -> ModelCatalog:
         if self.shared_gateway_consumer_mode != "thin":
             return catalog
-        from .shared_gateway_contract import load_thin_gateway_manifest
+        from .thin_gateway_contract import load_thin_gateway_manifest
 
         self.validate_shared_gateway()
         manifest = load_thin_gateway_manifest(

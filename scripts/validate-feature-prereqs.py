@@ -25,7 +25,8 @@ from _json_transport import TRANSPORTS, TransportError, decode
 from _production_capacity import PROFILES, bind_scope, effective_capacity, parse_policy
 from _api_private import validate_prefixes
 from _model_targets import provisioning_enabled
-from ai4ia_api.shared_gateway_contract import load_shared_gateway_manifest, load_thin_gateway_manifest
+from ai4ia_api.shared_gateway_contract import load_shared_gateway_manifest
+from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 PARAMETERS_FILE = ROOT / "infra" / "main.parameters.json"

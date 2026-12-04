@@ -3536,7 +3536,7 @@
     {
       "id": "chat-final",
       "path": "app/api/src/ai4ia_api/routers/chat.py",
-      "line": 3081,
+      "line": 3082,
       "anchor": "result = await model_evidence.observe(gateway.complete(",
       "description": "Ordinary chat final dispatch (shared-eligible for chat/responses; MAI non-streaming with mai_chat)",
       "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
@@ -3545,8 +3545,8 @@
     {
       "id": "chat-shared-select",
       "path": "app/api/src/ai4ia_api/routers/chat.py",
-      "line": 3078,
-      "anchor": "\"shared_gateway_eligible\": api in {\"chat\", \"responses\", \"mai\"},",
+      "line": 3079,
+      "anchor": "deployment, eligible=api in {\"chat\", \"responses\", \"mai\"},",
       "description": "Ordinary chat shared-gateway eligibility (post-tool-loop answer needs tool_loop)",
       "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none",
       "sharedScope718": "mai_chat (non-streaming MAI only)"
@@ -3554,7 +3554,7 @@
     {
       "id": "chat-fallback",
       "path": "app/api/src/ai4ia_api/routers/chat.py",
-      "line": 2825,
+      "line": 2826,
       "anchor": "res = await fallback_evidence.observe(gateway.complete(",
       "description": "Plain-continuation fallback (shared only with the tool_loop scope)",
       "scopeSource716": "source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none",
@@ -3710,7 +3710,7 @@
     {
       "id": "claude-adapter",
       "path": "app/api/src/ai4ia_api/gateway/client.py",
-      "line": 504,
+      "line": 505,
       "anchor": "if api == \"chat\" and is_anthropic_messages_deployment(deployment)",
       "description": "Anthropic Messages adapter selection (chat/agent callers)"
     },

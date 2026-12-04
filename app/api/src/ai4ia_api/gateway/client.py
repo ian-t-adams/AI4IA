@@ -57,10 +57,8 @@ from .attempts import (
     GatewayCapabilityVerifier, bounded_http_client, no_replay_selected, prepare_attempt,
     versioned_target,
 )
-from ..shared_gateway_contract import (
-    SharedGatewayManifest, ThinGatewayManifest, load_shared_gateway_manifest,
-    load_thin_gateway_manifest,
-)
+from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
+from ..thin_gateway_contract import ThinGatewayManifest, load_thin_gateway_manifest
 
 if TYPE_CHECKING:
     from ..catalog import ModelCatalog, ModelEntry
