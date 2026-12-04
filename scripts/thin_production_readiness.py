@@ -159,13 +159,16 @@ def validate_bindings(doc: dict[str, Any]) -> None:
     )
     try:
         url = urlsplit(manifest["baseUrl"])
-        endpoint_ok = (url.scheme == "https" and bool(url.hostname) and url.port is None
+        endpoint_ok = (matches(r"https://[a-z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9_-]+)*",
+                               manifest["baseUrl"])
+                       and url.scheme == "https" and bool(url.hostname)
+                       and (url.port is None or 1 <= url.port <= 65535)
                        and not url.username and not url.password and not url.query and not url.fragment
                        and not manifest["baseUrl"].endswith("/"))
     except (ValueError, TypeError):
         endpoint_ok = False
     require(
-        endpoint_ok and matches(r"api://" + GUID, manifest["audience"])
+        endpoint_ok and matches(r"api://[A-Za-z0-9._-]+", manifest["audience"])
         and matches(GUID, manifest["callerClientId"])
         and matches(r"[a-z0-9]+(?:-[a-z0-9]+)*", manifest["model"])
         and len(manifest["model"]) <= 128

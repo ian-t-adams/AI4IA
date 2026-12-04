@@ -209,6 +209,7 @@ class ThinProductionTests(unittest.TestCase):
             ("rollback", "appId", APP + "other"),
             ("manifest", "audience", "not-an-audience"),
             ("manifest", "baseUrl", "https://user:password@example.invalid"),
+            ("manifest", "baseUrl", "https://gateway.example.invalid/v1\n"),
             ("manifest", "model", "Invalid_Model"),
             ("manifest", "operation", "/embeddings"),
         ):
@@ -252,6 +253,12 @@ class ThinProductionTests(unittest.TestCase):
         doc["productionImage"]["verifiedEvidenceBytes"] += 1
         self.refused("thin-prod-schema", lambda: self.parse(doc))
         doc["productionImage"]["verifiedEvidenceBytes"] = 65537
+        self.parse(doc)
+
+    def test_outer_binding_preserves_issued_audience_and_https_port_syntax(self):
+        doc = copy.deepcopy(self.doc)
+        doc["manifest"]["audience"] = "api://shared-gateway"
+        doc["manifest"]["baseUrl"] = "https://gateway.example.invalid:443/ai4ia-prod/v1"
         self.parse(doc)
 
     def test_freshness_and_generation_skew_are_checked(self):
