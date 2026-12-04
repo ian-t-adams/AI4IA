@@ -238,6 +238,66 @@ def require_promotable_owner_decision() -> None:
         raise Refused("owner-decision-pending", detail={"gate": REPIN_OWNER_DECISION_GATE})
 
 
+def repin_create_binding(app_id: str, candidate: str, image: str, template: Any) -> dict[str, str]:
+    """Bind R0's create request to its exact revision ID, name, image and template digest.
+
+    Computed from the payload before the PATCH; the post-create readback must match every
+    field before anything executes in the new replica. The image must be the reviewed,
+    digest-pinned R image and the one the payload template actually carries.
+    """
+    try:
+        pinned = cutover().repin_create_pins()["image"]
+    except ValueError:
+        raise Refused("rpin-not-pinned") from None
+    containers = template.get("containers") if isinstance(template, dict) else None
+    carried = (containers[0].get("image") if isinstance(containers, list) and len(containers) == 1
+               and isinstance(containers[0], dict) else None)
+    if (not isinstance(image, str) or not REPIN_IMAGE.fullmatch(image) or image != pinned
+            or carried != image):
+        raise Refused("repin-image")
+    return {"resource_id": f"{app_id}/revisions/{candidate}", "revision": candidate,
+            "image": image, "template_sha256": cutover().canary_template_sha256(template)}
+
+
+REPIN_BINDING_FIELDS = ("resource_id", "revision", "image", "template_sha256")
+REPIN_BINDING_CODES = {
+    "resource_id": "candidate-binding-resource", "revision": "candidate-binding-revision",
+    "image": "candidate-binding-image", "template_sha256": "candidate-binding-template",
+}
+
+
+def repin_binding_actual(rev: Any) -> dict[str, str | None]:
+    """The bound fields as a revision readback actually reports them (None when absent)."""
+    rev = rev if isinstance(rev, dict) else {}
+    rid, name = rev.get("id"), rev.get("name")
+    template = (rev.get("properties") or {}).get("template")
+    containers = template.get("containers") if isinstance(template, dict) else None
+    image = (containers[0].get("image") if isinstance(containers, list) and len(containers) == 1
+             and isinstance(containers[0], dict) else None)
+    try:
+        digest = cutover().canary_template_sha256(template) if isinstance(template, dict) else None
+    except Exception:  # noqa: BLE001 - malformed readback is a mismatch, never a pass
+        digest = None
+    return {"resource_id": rid if isinstance(rid, str) else None,
+            "revision": name if isinstance(name, str) else None,
+            "image": image if isinstance(image, str) else None, "template_sha256": digest}
+
+
+def repin_binding_mismatch(binding: dict[str, str], actual: dict[str, str | None]) -> str | None:
+    """Name the first bound field the readback does not match, else None.
+
+    ARM resource IDs are case-insensitive, so the ID compares case-folded; the revision
+    name, image and writable-template digest compare exactly. Missing is a mismatch.
+    """
+    rid = actual.get("resource_id")
+    if rid is None or rid.casefold() != binding["resource_id"].casefold():
+        return "resource_id"
+    for field in REPIN_BINDING_FIELDS[1:]:
+        if actual.get(field) is None or actual.get(field) != binding[field]:
+            return field
+    return None
+
+
 # Byte-length pins for the stage-R inputs, set together with prepare-gateway-cutover's
 # R-pin digests and readiness pin in one reviewed derivation commit. Both length and
 # SHA-256 must match; the repin stages refuse rpin-not-pinned while a pin they need is
@@ -1465,7 +1525,15 @@ async def run():
                     profile = model
         if profile is None:
             return out
-        s = s.model_copy(update={"hard_quota_enabled": False, "group_policy_enabled": False})
+        # Production Settings are used unchanged. Hard quota and group policy need an
+        # authenticated owner/policy binding that the release caller does not have
+        # (hard_quota/dispatch.py, policy/dispatch.py), so with either control on the
+        # smoke stops before any send rather than bypassing it.
+        out["controls"] = {"hard_quota": s.hard_quota_enabled is True,
+                           "group_policy": s.group_policy_enabled is True}
+        if s.hard_quota_enabled is not False or s.group_policy_enabled is not False:
+            out["phase"] = "controls"
+            return out
         seen = []
 
         async def before(request):
@@ -1554,8 +1622,12 @@ def sanitize_repin_smoke(result: Any) -> dict:
     if not isinstance(result, dict):
         result = {}
     status, sends = result.get("status"), result.get("sends")
+    controls = result.get("controls") if isinstance(result.get("controls"), dict) else {}
     return {
-        "phase": result.get("phase") if result.get("phase") in ("config", "call", "complete") else None,
+        "phase": (result.get("phase") if result.get("phase") in ("config", "controls", "call", "complete")
+                  else None),
+        "controls": {key: controls.get(key) is True for key in ("hard_quota", "group_policy")}
+        if controls else None,
         **{key: result.get(key) if isinstance(result.get(key), str)
            and re.fullmatch(r"[0-9a-f]{64}", result[key]) else None
            for key in ("base", "s7p_id_sha256")},
@@ -2882,11 +2954,24 @@ class Release:
             "qualification", "manifestSha256", "sidecarSha256", "qualifiedScopeSha256",
             "activationReady", "recoveryCandidate")}
         self.record_template_comparison(app, rev, stale)
+        desired_template = payload["properties"]["template"]
+        binding = repin_create_binding(app_id, candidate, image, desired_template)
+        self.receipt["create_binding"] = {"expected": dict(binding), "actual": None}
+        self.step("create-binding", **binding)
         self.gate.require_fresh()
         self.guarded_patch("api", projection(app), payload, "create")
-        desired_template = payload["properties"]["template"]
         try:
             candidate_rev = self.wait_ready("api", candidate)
+            # The just-created revision is pinned by the create request's own evidence:
+            # every bound field must read back exactly before any exec in its replica.
+            actual = repin_binding_actual(candidate_rev)
+            self.receipt["create_binding"] = {"expected": dict(binding), "actual": actual}
+            mismatch = repin_binding_mismatch(binding, actual)
+            if mismatch is not None:
+                self.step("candidate-binding", passed=False, field=mismatch)
+                raise Refused(REPIN_BINDING_CODES[mismatch])
+            self.step("candidate-binding", passed=True, revision=candidate,
+                      template_sha256=binding["template_sha256"])
             after = self.arm.get(app_id, phase="readback")
             if (candidate_rev.get("name") != candidate
                     or not template_matches((candidate_rev.get("properties") or {}).get("template"),
@@ -2964,8 +3049,20 @@ class Release:
         except (ValueError, KeyError, TypeError):
             actual_sha = None
         self.receipt["canary_template"] = {"expected": expected_sha, "actual": actual_sha}
+        # R1 recognizes the canary by the same values R0 bound to its create request.
+        try:
+            pinned_image = cut.repin_create_pins()["image"]
+        except ValueError:
+            raise Refused("rpin-not-pinned") from None
+        binding = {"resource_id": f"{app_id}/revisions/{candidate}", "revision": candidate,
+                   "image": pinned_image, "template_sha256": expected_sha}
+        actual = repin_binding_actual(canary)
+        self.receipt["canary_binding"] = {"expected": binding, "actual": actual}
+        mismatch = repin_binding_mismatch(binding, actual)
         facts = {
             "named": canary.get("name") == candidate,
+            "bound_resource": mismatch != "resource_id",
+            "bound_image": mismatch != "image",
             "pending_canary": self.repin_candidate(canary, app["name"]),
             "active": (canary.get("properties") or {}).get("active") is True,
             "ready": ready(canary),
@@ -2974,10 +3071,10 @@ class Release:
             "template_digest": actual_sha == expected_sha,
         }
         self.step("canary-recognition", revision=candidate, **facts)
-        if not all(facts[k] for k in ("named", "pending_canary", "active", "ready",
-                                      "untrafficked", "c3_serving")):
+        if not all(facts[k] for k in ("named", "bound_resource", "bound_image", "pending_canary",
+                                      "active", "ready", "untrafficked", "c3_serving")):
             raise Refused("repin-candidate")
-        if not facts["template_digest"]:
+        if not facts["template_digest"] or mismatch is not None:
             raise Refused("canary-drift")
         self.step("owner-gate-relaxed", basis="exact-worker-free-canary",
                   recovery_candidate="true", required_at=REPIN_OWNER_DECISION_GATE)
@@ -2989,6 +3086,9 @@ class Release:
             smoke = sanitize_repin_smoke(self.repin_smoke(self.arm, app_id, candidate, manifest_sha))
             self.receipt["smoke"] = smoke
             expected_base = hashlib.sha256(host.encode("ascii")).hexdigest()
+            if smoke.get("phase") == "controls":
+                self.step("smoke-blocked", controls=smoke.get("controls"), client_sends=smoke.get("sends"))
+                raise Refused("smoke-blocked-production-controls")
             if not repin_smoke_passed(smoke, expected_base):
                 raise Refused("smoke")
             self.step("smoke-passed", client_sends=1, s7p_id_sha256=smoke["s7p_id_sha256"], usage=None)

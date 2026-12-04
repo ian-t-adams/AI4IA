@@ -1407,6 +1407,126 @@ class RepinCreateTests(unittest.TestCase):
                 self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
                 self.assertNotIn("qualification", receipt)
 
+    def test_r0_binds_the_create_and_requires_an_exact_readback_before_exec(self):
+        self.pin_inputs()
+
+        def wrong_resource(rev):
+            rev["id"] = rev["id"].replace("/revisions/", "/revisions-other/")
+
+        def wrong_revision(rev):
+            rev["name"] = rev["name"] + "x"
+
+        def image_digest(rev):
+            rev["properties"]["template"]["containers"][0]["image"] = self.IMAGE[:-64] + "d" * 64
+
+        def template(rev):
+            rev["properties"]["template"]["containers"][0]["env"].append(
+                {"name": "AI4IA_UNREVIEWED", "value": "1"})
+
+        def missing_image(rev):
+            del rev["properties"]["template"]["containers"][0]["image"]
+
+        cases = ((wrong_resource, "candidate-binding-resource"),
+                 (wrong_revision, "candidate-binding-revision"),
+                 (image_digest, "candidate-binding-image"),
+                 (missing_image, "candidate-binding-image"),
+                 (template, "candidate-binding-template"))
+        for mutate, phase in cases:
+            with self.subTest(phase=phase, mutate=mutate.__name__):
+                arm = self.serving()
+                write = arm.write
+
+                def tampered(method, path, body=None, *, phase="write", _write=write, **kw):
+                    result = _write(method, path, body, phase=phase, **kw)
+                    if phase == "create":
+                        name = APP + "--" + body["properties"]["template"]["revisionSuffix"]
+                        mutate(arm.revisions[name])
+                    return result
+
+                arm.write = tampered
+                runner, receipt, calls = self.run_create(arm)
+                with self.assertRaises(release.Refused) as caught:
+                    runner.run(self.R0)
+                self.assertNotIsInstance(caught.exception, release.Uncertain)
+                self.assertEqual(caught.exception.phase, phase)
+                self.assertEqual(calls, {"origin": [], "smoke": []})
+                candidate = receipt["candidate"]
+                self.assertEqual([(r[3], r[1].rsplit("/", 2)[-2]) for r in arm.requests][1:],
+                                 [("deactivate-unpromoted", candidate)])
+                self.assertFalse(arm.revisions[candidate]["properties"]["active"])
+                self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+                bound = receipt["create_binding"]
+                field = {v: k for k, v in release.REPIN_BINDING_CODES.items()}[phase]
+                self.assertEqual(bound["expected"]["revision"], candidate)
+                self.assertEqual(bound["expected"]["image"], self.IMAGE)
+                self.assertNotEqual(bound["expected"][field], bound["actual"][field])
+                step = next(s for s in receipt["steps"] if s["step"] == "candidate-binding")
+                self.assertFalse(step["passed"])
+
+    def test_r0_exact_readback_records_the_binding_and_reaches_exec(self):
+        self.pin_inputs()
+        arm = self.serving()
+        runner, receipt, calls = self.run_create(arm)
+        runner.run(self.R0)
+        candidate = receipt["candidate"]
+        bound = receipt["create_binding"]
+        self.assertEqual(bound["expected"], bound["actual"])
+        self.assertEqual(bound["expected"], {
+            "resource_id": release.APPS["api"] + "/revisions/" + candidate, "revision": candidate,
+            "image": self.IMAGE, "template_sha256": receipt["canary_template_sha256"]})
+        names = [s["step"] for s in receipt["steps"]]
+        self.assertLess(names.index("create-binding"), names.index("create"))
+        self.assertLess(names.index("candidate-binding"), names.index("candidate-pending-qualification"))
+        self.assertEqual(calls["origin"], [candidate])
+
+    def test_r0_refuses_a_tag_only_image_before_any_write(self):
+        self.pin_inputs()
+        tag = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/api-slurmfactory:latest"
+        for pinned, supplied in ((self.IMAGE, tag), (tag, tag)):
+            with self.subTest(pinned=pinned, supplied=supplied), \
+                    mock.patch.object(self.cut, "REPIN_API_IMAGE", pinned):
+                arm = self.serving()
+                runner, _, calls = self.runner(arm, self.values(AI4IA_REPIN_API_IMAGE=supplied))
+                with self.assertRaises(release.Refused):
+                    runner.run(self.R0)
+                self.assertEqual((arm.writes, arm.requests), (0, []))
+                self.assertEqual(calls, {"origin": [], "smoke": []})
+        # Directly: even a matching pin cannot bind a tag, or a template not carrying it.
+        template = {"containers": [{"name": "api", "image": tag, "env": []}]}
+        with mock.patch.object(self.cut, "REPIN_API_IMAGE", tag), \
+                self.assertRaises(release.Refused) as caught:
+            release.repin_create_binding(release.APPS["api"], "c", tag, template)
+        self.assertIn(caught.exception.phase, ("repin-image", "rpin-not-pinned"))
+        # The binder refuses a tag on its own, even if pin validation were bypassed.
+        with mock.patch.object(self.cut, "repin_create_pins", return_value={"image": tag}), \
+                self.assertRaises(release.Refused) as caught:
+            release.repin_create_binding(release.APPS["api"], "c", tag, template)
+        self.assertEqual(caught.exception.phase, "repin-image")
+        template["containers"][0]["image"] = self.IMAGE[:-64] + "d" * 64
+        with self.assertRaises(release.Refused) as caught:
+            release.repin_create_binding(release.APPS["api"], "c", self.IMAGE, template)
+        self.assertEqual(caught.exception.phase, "repin-image")
+        # A digest-pinned image that is not the reviewed pin is refused even if carried.
+        other = self.IMAGE[:-64] + "d" * 64
+        with self.assertRaises(release.Refused) as caught:
+            release.repin_create_binding(release.APPS["api"], "c", other, template)
+        self.assertEqual(caught.exception.phase, "repin-image")
+        template["containers"][0]["image"] = self.IMAGE
+        binding = release.repin_create_binding(release.APPS["api"], "c", self.IMAGE, template)
+        self.assertEqual((binding["revision"], binding["image"]), ("c", self.IMAGE))
+
+    def test_binding_mismatch_compares_each_field(self):
+        binding = {"resource_id": "/Sub/RG/apps/a/revisions/r", "revision": "r",
+                   "image": "img", "template_sha256": "t"}
+        self.assertIsNone(release.repin_binding_mismatch(binding, dict(binding)))
+        self.assertIsNone(release.repin_binding_mismatch(
+            binding, {**binding, "resource_id": binding["resource_id"].upper()}))
+        for field in release.REPIN_BINDING_FIELDS:
+            for bad in (None, binding[field] + "x"):
+                with self.subTest(field=field, bad=bad):
+                    self.assertEqual(release.repin_binding_mismatch(
+                        binding, {**binding, field: bad}), field)
+
     def test_uncertain_create_is_never_replayed_or_cleaned_up(self):
         self.pin_inputs()
         arm = self.serving()
@@ -1601,6 +1721,59 @@ class RepinCreateTests(unittest.TestCase):
                 self.assertEqual(caught.exception.phase, expected)
                 self.assertEqual(arm.writes, writes)
                 self.assertEqual(calls, {"origin": [], "smoke": []})
+
+    def test_r1_recognizes_the_canary_by_its_bound_id_and_pinned_image(self):
+        self.pin_inputs()
+
+        def wrong_id(arm, candidate):
+            arm.revisions[candidate]["id"] = "/subscriptions/x/other/revisions/" + candidate
+
+        def other_image(arm, candidate):
+            arm.revisions[candidate]["properties"]["template"]["containers"][0]["image"] = (
+                self.IMAGE[:-64] + "1" * 64)
+
+        for change in (wrong_id, other_image):
+            for isolated in (False, True):
+                with self.subTest(change=change.__name__, isolated=isolated), (
+                        mock.patch.object(release.Release, "repin_candidate",
+                                          staticmethod(lambda *_a: True))
+                        if isolated else contextlib.nullcontext()):
+                    arm = self.serving()
+                    candidate, staged = self.staged(arm)
+                    change(arm, candidate)
+                    writes = arm.writes
+                    runner, receipt, calls = self.run_qualify(
+                        arm, candidate, staged["canary_template_sha256"])
+                    with self.assertRaises(release.Refused) as caught:
+                        runner.run(self.R1)
+                    self.assertEqual(caught.exception.phase, "repin-candidate")
+                    self.assertEqual(arm.writes, writes)
+                    self.assertEqual(calls, {"origin": [], "smoke": []})
+                    bound = receipt["canary_binding"]
+                    self.assertEqual(bound["expected"], staged["create_binding"]["expected"])
+                    self.assertNotEqual(bound["expected"], bound["actual"])
+
+    def test_r1_refuses_while_production_controls_block_the_smoke(self):
+        self.pin_inputs()
+
+        def blocked(*_a):
+            return {"phase": "controls", "controls": {"hard_quota": True, "group_policy": False},
+                    "sends": 0}
+
+        arm = self.serving()
+        candidate, staged = self.staged(arm)
+        runner, receipt, calls = self.run_qualify(arm, candidate, staged["canary_template_sha256"],
+                                                  smoke=blocked)
+        with self.assertRaises(release.Refused) as caught:
+            runner.run(self.R1)
+        self.assertEqual(caught.exception.phase, "smoke-blocked-production-controls")
+        self.assertEqual(calls["smoke"], [candidate])
+        self.assertEqual(arm.requests[-1][3], "deactivate-unpromoted")
+        self.assertFalse(arm.revisions[candidate]["properties"]["active"])
+        self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+        step = next(s for s in receipt["steps"] if s["step"] == "smoke-blocked")
+        self.assertTrue(step)
+        self.assertNotIn("smoke-passed", [s["step"] for s in receipt["steps"]])
 
     def test_r1_refuses_template_drift_from_r0_receipt(self):
         self.pin_inputs()
@@ -2530,19 +2703,22 @@ class RepinSmokeProgramTests(unittest.TestCase):
     """Runs the actual in-replica smoke program with fake imports only."""
     MANIFEST = '{"fake":"repin-manifest"}'
 
-    def run_program(self, headers):
+    def run_program(self, headers, *, hard_quota=False, group_policy=False):
         readiness = release.cutover().readiness_module()
         deployment = release.REPIN_SMOKE_DEPLOYMENT
         sku = release.C4_SKUS[deployment]
         sends = []
+        clients = []
+        # No model_copy: the program must hand the production Settings object through.
         settings = types.SimpleNamespace(
             shared_gateway_enabled=True, chat_pilot_isolation_enabled=False,
             private_recovery_candidate=True,
             shared_gateway_deployment_set=frozenset(readiness.STAGE_A_DEPLOYMENTS),
             shared_gateway_scope_set=frozenset(readiness.QUALIFIABLE_SCOPES),
             shared_gateway_activation_manifest=self.MANIFEST, model_catalog_path="x",
-            data_residency="x", claude_runtime_enabled=False)
-        settings.model_copy = lambda update: settings
+            data_residency="x", claude_runtime_enabled=False,
+            hard_quota_enabled=hard_quota, group_policy_enabled=group_policy)
+        self.settings, self.clients = settings, clients
         catalog = types.SimpleNamespace(models=[types.SimpleNamespace(
             api="chat", runtimeEnabled=True, reasoningEffortOptions=[],
             options=[types.SimpleNamespace(deploymentName=deployment, sku=sku)])])
@@ -2562,7 +2738,8 @@ class RepinSmokeProgramTests(unittest.TestCase):
                 pass
 
         class FakeGateway:
-            def __init__(self, _settings, *, http_client):
+            def __init__(self, gateway_settings, *, http_client):
+                clients.append(gateway_settings)
                 self.http = http_client
                 self._shared_manifest = types.SimpleNamespace(
                     base_url="https://gateway.invalid/ai4ia-prod/v1",
@@ -2612,6 +2789,27 @@ class RepinSmokeProgramTests(unittest.TestCase):
         self.assertTrue(release.repin_smoke_passed(release.sanitize_repin_smoke(result),
                                                   hashlib.sha256(b"gateway.invalid").hexdigest()))
         self.assertNotIn("route-abc", json.dumps(result))
+
+    def test_production_settings_pass_through_unchanged(self):
+        self.assertNotIn("model_copy", release.REPIN_SMOKE_PROGRAM)
+        result, sends = self.run_program(["route-abc"])
+        self.assertEqual(len(sends), 1)
+        self.assertEqual(len(self.clients), 1)
+        self.assertIs(self.clients[0], self.settings)
+        self.assertEqual(result["controls"], {"hard_quota": False, "group_policy": False})
+
+    def test_production_controls_block_the_smoke_before_any_send(self):
+        for hard_quota, group_policy in ((True, False), (False, True), (True, True)):
+            with self.subTest(hard_quota=hard_quota, group_policy=group_policy):
+                result, sends = self.run_program(["route-abc"], hard_quota=hard_quota,
+                                                 group_policy=group_policy)
+                self.assertEqual(sends, [])
+                self.assertEqual(self.clients, [])
+                clean = release.sanitize_repin_smoke(result)
+                self.assertEqual(clean["phase"], "controls")
+                self.assertEqual(clean["controls"], {"hard_quota": hard_quota, "group_policy": group_policy})
+                self.assertEqual(clean["sends"], 0)
+                self.assertFalse(release.repin_smoke_passed(clean, hashlib.sha256(b"gateway.invalid").hexdigest()))
 
     def test_missing_repeated_or_joined_correlation_fails_the_smoke(self):
         for headers in ([], ["a", "b"], ["a, b"], ["x" * 129], ["\u00e9"]):

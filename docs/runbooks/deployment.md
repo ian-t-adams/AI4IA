@@ -3227,9 +3227,9 @@ weakening a gate, reusing serving C3 or fabricating evidence:
 | Promotable (`AI4IA_PRIVATE_RECOVERY_CANDIDATE=false`) revision | Never built | Never built |
 | DTS hub `ai4ia` sample (active=0, pending=0, at most 5 minutes) | Required; point-in-time, not a fence | Re-sampled; point-in-time, not a fence |
 | Readiness admission (`c2_shared_readiness`, activationReady, scope digest) | None | Full (`qualify_repin`; refusal code or `repin-admission`) |
-| Candidate | Creates one canary with one create PATCH | Exact pending canary only, never C3/R1 (`repin-candidate`); digest mismatch refuses `canary-drift`; no create |
-| Caller-origin exec probe | Required (needs only the placement pin) | Re-run |
-| Smoke | None | One client send, one `x-S7P-ID` hash |
+| Candidate | Creates one canary with one create PATCH, bound before the PATCH to its resource ID, revision name, digest-pinned image and template digest (`repin-image` for a tag-only or non-pinned image); exact readback before any exec (`candidate-binding-resource`, `-revision`, `-image`, `-template`) | Exact pending canary only, recognized by the same bound resource ID, name and pinned image, never C3/R1 (`repin-candidate`); digest mismatch refuses `canary-drift`; no create |
+| Caller-origin exec probe | Required, `getaddrinfo` only, after the exact binding readback (needs only the placement pin) | Re-run |
+| Smoke | None | One client send with production Settings unchanged, one `x-S7P-ID` hash; refuses `smoke-blocked-production-controls` before any send while hard quota or group policy is on |
 | Traffic | 0%; C3 keeps 100%. Before the create PATCH, its traffic must be exactly C3 at 100% (`repin-traffic`) | 0%; C3 keeps 100% |
 | Budget and cleanup | C4 budget; caught refusal/deadline deactivates the canary | Same |
 | Canary binding (audit only) | Records `candidate` and `canary_template_sha256` for the readiness-pin commit | Records `candidate`, `canary_template` `{expected, actual}` and `admission.evidenceRefs`; the one-artifact-one-canary rule below is procedural, not a code gate |
@@ -3301,10 +3301,24 @@ with `readiness-not-pinned`. The gates run in this order:
    (not `"True"`, `"1"`, a padded value, a `secretRef`, or a missing entry),
    and `repin-canary-delta` unless the payload template otherwise equals the
    serving C3 baseline's writable projection, apart from the revision suffix,
-   the image and the four Stage R env entries. It re-checks the DTS sample's freshness and sends
+   the image and the four Stage R env entries. Still before any write, it binds
+   the create request (`create_binding` in the receipt) to the exact revision
+   resource ID `<app>/revisions/<name>`, the intended revision name, an
+   immutable `@sha256:` image equal to `REPIN_API_IMAGE` and carried by the
+   payload's single container, and the writable-template SHA-256 computed from
+   the payload. A tag-only, non-pinned or not-carried image refuses
+   `repin-image`. It re-checks the DTS sample's freshness and sends
    **one** create PATCH for `--repin-<sha7>-<run>` at 0%, then refuses
    `candidate-template` unless the ready candidate and the app read back the
-   exact desired template, and `traffic-drift` unless C3 still serves 100%.
+   exact desired template. The candidate's ARM readback must then match every
+   bound field before any exec: the resource ID (compared case-insensitively,
+   as ARM IDs are), the revision name, the image and the template digest
+   (exactly). A missing or different value refuses with a distinct code,
+   `candidate-binding-resource`, `candidate-binding-revision`,
+   `candidate-binding-image` or `candidate-binding-template`, and the canary is
+   deactivated. The receipt records `create_binding` `{expected, actual}`. It
+   then refuses `traffic-drift` unless C3 still serves 100%. The just-created
+   revision is pinned by this create-time evidence; it need not preexist.
 6. **R1** also loads the readiness input and refuses `repin-readiness` unless
    it matches its pin and length. `qualify_repin` validates it with
    `c2_shared_readiness`; any failing check refuses with that check's code, and
@@ -3312,9 +3326,11 @@ with `readiness-not-pinned`. The gates run in this order:
    derived sidecar keeps `activationReady=false`, which the C3 contract loader
    requires: the verdict is computed separately. R1 then refuses
    `repin-candidate` unless the named revision is a reviewed worker-free repin
-   canary with the pinned image, active, ready and untrafficked while C3 serves
-   100%, and refuses `canary-drift` unless its writable-template digest equals
-   R0's `canary_template_sha256`.
+   canary, active, ready and untrafficked while C3 serves 100%, and its readback
+   matches the same bound values R0 used: resource ID `<app>/revisions/<name>`
+   and the pinned image. It refuses `canary-drift` unless its writable-template
+   digest equals R0's `canary_template_sha256`. The receipt records
+   `canary_binding` `{expected, actual}`.
 7. The caller-origin exec probe (R0 after create, R1 again before the smoke)
    resolves the pinned host with `getaddrinfo(AF_UNSPEC)`, so IPv4 and IPv6
    answers are both enumerated, deduplicated and never silently dropped. More
@@ -3332,7 +3348,15 @@ with `readiness-not-pinned`. The gates run in this order:
    `sha256(value.encode("ascii"))` in lowercase hex, the release probe's
    contract. An absent, repeated, comma-joined or non-ASCII header fails the
    smoke. One client send is not a claim about provider attempts: the proxy and
-   APIM may retry on their own. Usage stays unknown.
+   APIM may retry on their own. Usage stays unknown. The smoke runs the
+   production `ModelGatewayClient` with production `Settings` unchanged. Hard
+   quota and group policy need an authenticated owner and policy binding that
+   the release caller does not have (`hard_quota/dispatch.py` raises without an
+   owner; `policy/dispatch.py` requires reauthentication), so if either
+   `hard_quota_enabled` or `group_policy_enabled` is not false, the program
+   stops with phase `controls` before any send, and R1 refuses
+   `smoke-blocked-production-controls` and deactivates the canary. It never
+   bypasses those controls. Both default to false in production.
 9. A final re-read requires no other write, an unchanged app projection, C3 at
    100% and the canary still ready with the same template. R0 records
    `candidate-pending-qualification`; R1 records `qualification: qualified`
@@ -3369,14 +3393,15 @@ This is not approval to run live exec or inference. Current source does not
 yet meet every condition:
 
 - The caller-origin probe is a standalone `getaddrinfo` resolver program, not
-  the production gateway client.
-- R0's probe targets the revision that R0 just created, recognized by its
-  create-time name, template match and `repin_candidate`. Only R1 recognizes
-  the canary by a pinned name and R0's template digest.
-- The R1 smoke uses the production `ModelGatewayClient`, but inside a
-  verification harness. It adds a per-send hook and runs with `hard_quota_enabled`
-  and `group_policy_enabled` turned off in a settings copy.
-- The release identity's exec permission is unverified.
+  the production gateway client. This is intentional: R0 makes no inference
+  call.
+- The R1 smoke uses the production `ModelGatewayClient` and unchanged
+  production `Settings`, with only a per-send counting hook. There is no
+  reviewed owner or admission context for the release caller, so the smoke can
+  run only while hard quota and group policy are both off; otherwise R1 refuses
+  `smoke-blocked-production-controls`.
+- Both the probe and the smoke exec into the canary replica, and the release
+  identity's exec permission is unverified.
 
 **Consequences, pending owner decision.** Qualification is worker-free: the R0
 canary sets `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, and such a revision never
