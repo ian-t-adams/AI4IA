@@ -3266,6 +3266,14 @@ with `readiness-not-pinned`. The gates run in this order:
    must equal the image pin exactly (`repin-image`); a well-formed but
    different digest refuses. The Stage R builder repeats these checks, and
    candidate recognition (`repin_candidate`) requires the same pinned image.
+   The thin R1 smoke currently supports Chat Completions only. Although the thin
+   client supports stateless Responses, its ordinary Responses adapter floors the
+   output maximum at 16,384 tokens, above this smoke's 128-token cap. In particular,
+   `gpt-6.1-sol` uses Responses and remains refused as `repin-thin-target`, before
+   HTTP or token acquisition. Do not alias it to chat, silently raise the smoke cap,
+   or borrow a restricted execution actor's authority to suppress the floor.
+   Responses qualification requires a separately reviewed bounded smoke design.
+
    The thin variant is a separate, reviewed source selection, not an operator
    environment override. Its manifest, issued smoke name, image, producer source
    SHA and receipt pins ship unset. It admits only the existing registry's

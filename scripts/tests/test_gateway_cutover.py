@@ -1473,6 +1473,34 @@ class ThinRepinTests(unittest.TestCase):
             self.assertEqual(len(requests), 1)
             self.assertEqual(str(requests[0].url), self.fixture.placement.base_url + "/chat/completions")
             self.assertEqual(json.loads(requests[0].content)["model"], self.ISSUED)
+            responses = json.loads(self.thin)
+            responses["models"] = {"gpt-6.1-sol": self.ISSUED}
+            response_bytes = json.dumps(responses, separators=(",", ":")).encode()
+            with self.pins(thin=response_bytes):
+                with self.assertRaises(self.rm.ReadinessError) as caught:
+                    self.build(thin=response_bytes)
+                self.assertEqual(caught.exception.code, "repin-thin-target")
+                response_payload = copy.deepcopy(payload)
+                next(item for item in self.items(response_payload)
+                     if item["name"] == CUTOVER.C3_MANIFEST)["value"] = response_bytes.decode()
+                program = release.repin_smoke_program(hashlib.sha256(response_bytes).hexdigest())
+                result, requests, clients = run(self.settings(response_payload))
+                self.assertFalse(release.repin_smoke_passed(
+                    release.sanitize_repin_smoke(result),
+                    hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
+                ))
+                self.assertEqual((result["phase"], requests, clients), ("config", [], []))
+                gateway = real_gateway(self.settings(response_payload))
+                request = gateway.build_responses_request(
+                    deployment=self.ISSUED, messages=[{"role": "user", "content": "Reply with OK."}],
+                    params={"max_tokens": release.C4_MAX_OUTPUT_TOKENS},
+                )
+                self.assertIs(request.json["store"], False)
+                self.assertGreater(request.json["max_output_tokens"], release.C4_MAX_OUTPUT_TOKENS)
+                import asyncio
+
+                asyncio.run(gateway.close())
+            program = release.repin_smoke_program(hashlib.sha256(self.thin).hexdigest())
             for flag in ("AI4IA_HARD_QUOTA_ENABLED", "AI4IA_GROUP_POLICY_ENABLED"):
                 altered = copy.deepcopy(payload)
                 self.items(altered).append({"name": flag, "value": "true"})
