@@ -281,6 +281,22 @@ def test_application_startup_binds_logical_catalog_and_unknown_gateway_tariff():
         assert state.usage.pricing.rate("gpt-5-mini") == load_pricing().rate("gpt-5-mini")
 
 
+def test_legacy_startup_keeps_physical_catalog_and_full_pricing():
+    # Same fixture as the thin startup test with only the consumer mode flipped.
+    settings = _settings(shared_gateway_enabled=False, shared_gateway_consumer_mode="legacy")
+    original = load_catalog()
+    pricing = load_pricing()
+    assert pricing.without_models(set()) is pricing
+    with TestClient(create_app(settings)) as client:
+        state = client.app.state
+        assert not any(
+            option.sku == "gateway" for entry in state.catalog.models for option in entry.options
+        )
+        assert state.catalog.resolve_deployment("gpt-5.4") == original.resolve_deployment("gpt-5.4")
+        assert state.usage.pricing.rate("gpt-5.4") == pricing.rate("gpt-5.4")
+        assert state.usage.pricing.rate("gpt-5.4") is not None
+
+
 async def test_rollback_flag_restores_dedicated_path_without_reinterpreting_thin_config():
     requests = []
 

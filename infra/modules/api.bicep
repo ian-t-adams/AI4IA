@@ -469,11 +469,13 @@ var sharedGatewayEnv = concat([
     name: 'AI4IA_SHARED_GATEWAY_ENABLED'
     value: string(sharedGatewayEnabled)
   }
+], sharedGatewayConsumerMode == 'thin' ? [
+  // Emitted only for thin so the default legacy template stays byte-identical.
   {
     name: 'AI4IA_SHARED_GATEWAY_CONSUMER_MODE'
     value: sharedGatewayConsumerMode
   }
-], !empty(sharedGatewayActivationManifest) ? [
+] : [], !empty(sharedGatewayActivationManifest) ? [
   {
     name: 'AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST'
     secretRef: 'shared-gateway-activation-manifest'

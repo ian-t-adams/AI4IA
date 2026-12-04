@@ -822,6 +822,63 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         ])
         self.assertIn("variables('sessionDeletionEnv')", json.dumps(api["variables"]["apiEnv"]))
 
+    def test_shared_gateway_consumer_mode_env_is_emitted_only_for_thin(self) -> None:
+        module = self.template["resources"]["api"]["properties"]
+        api = module["template"]
+        for template in (self.template, api):
+            parameter = template["parameters"]["sharedGatewayConsumerMode"]
+            self.assertEqual(parameter["defaultValue"], "legacy")
+            self.assertEqual(parameter["allowedValues"], ["legacy", "thin"])
+        self.assertEqual(
+            module["parameters"]["sharedGatewayConsumerMode"]["value"],
+            "[parameters('sharedGatewayConsumerMode')]",
+        )
+
+        def evaluate(node, params):
+            if node[0] == "literal":
+                return node[1]
+            _, name, args = node
+            if name == "if":
+                return evaluate(args[1] if evaluate(args[0], params) else args[2], params)
+            values = [evaluate(arg, params) for arg in args]
+            if name == "parameters":
+                return params[values[0]]
+            if name == "concat":
+                return [item for value in values for item in value]
+            if name == "createarray":
+                return values
+            if name == "createobject":
+                return dict(zip(values[::2], values[1::2], strict=True))
+            if name == "string":
+                return str(values[0]).lower() if type(values[0]) is bool else str(values[0])
+            if name == "empty":
+                return not values[0]
+            if name == "not":
+                return not values[0]
+            if name == "equals":
+                return values[0] == values[1]
+            raise AssertionError(f"Unsupported function: {name}")
+
+        expression = Expression(api["variables"]["sharedGatewayEnv"][1:-1]).parse()
+        base = {
+            "sharedGatewayEnabled": False,
+            "sharedGatewayActivationManifest": "",
+            "sharedGatewayDeployments": "",
+        }
+        # Legacy (the default) must keep the pre-thin container template unchanged.
+        self.assertEqual(
+            evaluate(expression, {**base, "sharedGatewayConsumerMode": "legacy"}),
+            [{"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "false"}],
+        )
+        self.assertEqual(
+            evaluate(expression, {**base, "sharedGatewayConsumerMode": "thin"}),
+            [
+                {"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "false"},
+                {"name": "AI4IA_SHARED_GATEWAY_CONSUMER_MODE", "value": "thin"},
+            ],
+        )
+        self.assertIn("variables('sharedGatewayEnv')", json.dumps(api["variables"]["apiEnv"]))
+
     def test_hard_quota_rollout_defaults_off_and_reaches_api(self) -> None:
         module = self.template["resources"]["api"]["properties"]
         api = module["template"]
