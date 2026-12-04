@@ -392,6 +392,9 @@ class ReadinessValidationTests(unittest.TestCase):
             ({"fqdn": "ca-ai4ia-prod-s7p.calmglacier-4f900afa.eastus2.azurecontainerapps.io"},
              "origin-probe-fqdn"),
             ({"phase": "resolve"}, "origin-probe-incomplete"),
+            ({"phase": "overflow", "addresses": []}, "origin-probe-overflow"),
+            ({"addresses": ["10.40.2.9", "fd00::1"]}, "origin-address-mismatch"),
+            ({"addresses": ["10.40.2.9", "2606:4700::1111"]}, "origin-not-private"),
             ({"extra": 1}, "origin-probe-shape"),
         ]
         for change, code in cases:

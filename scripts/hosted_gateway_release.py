@@ -21,14 +21,27 @@ One dispatch applies one stage to production through scoped ARM requests:
   c3s-api           shared-proxy C3 preflight ONLY: ARM reads of the C3/R1 baseline and the
                     C3 recovery-sweep inputs, then always refuses at the first quiet-window
                     gate. No exec, no secrets, no candidate, no write. Not a workflow choice.
-  repin-api         shared-host repin admission ONLY: refuses before any credential while the
-                    readiness, placement or R-pin source pins are unset, then ARM reads of the
-                    C3/R1 baseline, records the owner-decision packet and refuses
-                    owner-decision-pending while REPIN_OWNER_DECISION has no explicit owner
-                    acceptance. With one, it takes a point-in-time DTS zero sample (not a
-                    fence) and refuses repin-create-unimplemented. No exec, no secrets, no
-                    candidate, no write; canary creation, origin probe and promotion need a
-                    reviewed change.
+  repin-create-pending-api
+                    R0: shared-host repin canary at 0%, qualification pending. Refuses before
+                    any credential while the placement, R-pin, derived-digest, image or size
+                    pins are unset (c2's readiness pin is NOT required), then ARM reads of the
+                    C3/R1 baseline and records the owner-decision packet without requiring
+                    it: the decision gates only promotable (candidate=false) revision
+                    creation, which no stage performs. It takes a point-in-time DTS zero
+                    sample (not a fence), admits the pinned R-pin inputs, refuses
+                    repin-candidate-flag unless the payload sets
+                    AI4IA_PRIVATE_RECOVERY_CANDIDATE=true, creates that one worker-free
+                    canary at 0% and runs the
+                    caller-origin resolution probe. No smoke call, no traffic. The receipt
+                    says qualification-pending and records the canary's template digest.
+                    Any failure deactivates the canary.
+  repin-qualify-api R1: requires every pin including c2's readiness artifact, records the
+                    (still pending) owner decision, re-takes the DTS sample, recognizes only the exact named pending
+                    canary (never C3/R1, untrafficked, template digest equal to R0's
+                    receipt), admits readiness (activationReady from checks), re-runs the
+                    origin probe, sends one non-stream smoke call and stops with C3 at 100%.
+                    Never creates a revision. Any failure deactivates the canary. Traffic
+                    shift is a separate, explicitly authorized step.
 
 Never sends configuration.secrets, never deletes, never replays an uncertain
 write, and never moves traffic back to a pre-release API revision automatically.
@@ -38,6 +51,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 import gzip
 import hashlib
 import http.client
@@ -127,7 +141,8 @@ SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
           "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
-          "repin-api")
+          "repin-create-pending-api", "repin-qualify-api")
+REPIN_STAGES = ("repin-create-pending-api", "repin-qualify-api")
 # Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
 # source has been established, production-replica exec is vetoed, and DTS metrics alone
 # do not prove drain. Even complete counts would not stop a new schedule or admission
@@ -135,12 +150,17 @@ STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
 C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal",
                             "automation_handles_active_or_effects_unresolved",
                             "documents_changed_last_15m")
-# The repin's worker-bearing revision starts DTS workers, the scheduler and document
-# recovery at creation, not at promotion. Nothing in source pauses C3's workers while C3
-# remains the untouched rollback target, so that risk needs an explicit owner decision.
-# This reviewed record ships PENDING with empty decision fields; repin-api refuses
-# `owner-decision-pending` until a separately reviewed source change records acceptance.
-# Never pre-fill, default or infer an acceptance.
+# A promotable (RECOVERY_CANDIDATE=false) repin revision starts DTS workers, the
+# scheduler and document recovery at creation, not at promotion. Nothing in source pauses
+# C3's workers while C3 remains the untouched rollback target, so that risk needs an
+# explicit owner decision. The R0/R1 qualification stages create and use only the
+# worker-free canary, so they record this record but do not require it. It gates only
+# promotable-revision creation, which no stage performs yet (REPIN_PROMOTABLE_STAGES is
+# empty and build_payload refuses a stage-R candidate=false build while it is pending).
+# This reviewed record ships PENDING with empty decision fields; never pre-fill, default
+# or infer an acceptance.
+REPIN_OWNER_DECISION_GATE = "promotable-revision-creation"
+REPIN_PROMOTABLE_STAGES: tuple[str, ...] = ()
 REPIN_DECISION_ACCEPTED = "accept-durable-worker-risk"
 REPIN_OWNER_DECISION: dict[str, Any] = {
     "status": "pending-owner-decision",
@@ -155,10 +175,11 @@ REPIN_OWNER_DECISION: dict[str, Any] = {
         "dts-zero-is-a-point-in-time-sample-not-a-fence",
     ),
     "rollback": {
-        "primary": {"stage": "traffic-shift", "target": C3_REVISION,
-                    "path": "dedicated-proxy-gateway-on"},
+        "primary": {"stage": "deactivate-api", "target": "untrafficked-repin-canary",
+                    "serving": C3_REVISION, "path": "dedicated-proxy-gateway-on"},
         "alternative": {"stage": "rollback-api", "target": R1_REVISION,
                         "path": "pre-c3-gateway-off"},
+        "promoted": "held-until-promotion",
         "dedicated_proxy": "untouched-never-deleted",
     },
 }
@@ -170,6 +191,136 @@ def repin_decision_accepted(record: Any) -> bool:
             and record.get("decision") == REPIN_DECISION_ACCEPTED
             and isinstance(record.get("acceptor"), str) and bool(record["acceptor"].strip())
             and isinstance(record.get("acceptedAt"), str) and bool(record["acceptedAt"].strip()))
+
+
+REPIN_CANARY_DELTA_ENV = frozenset({
+    "AI4IA_SHARED_GATEWAY_DEPLOYMENTS", "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST",
+    "AI4IA_SHARED_GATEWAY_SCOPES", "AI4IA_PRIVATE_RECOVERY_CANDIDATE",
+})
+
+
+def repin_canary_payload_proof(base_template: Any, payload: Any) -> str | None:
+    """Return None only for the worker-free canary twin of the serving baseline.
+
+    The candidate flag must be present exactly once as the literal ``"true"``, and the
+    payload template may differ from the baseline only in its suffix, the single
+    container's image and the R lane's env entries. Any other change returns a code.
+    """
+    if env_value(payload, "AI4IA_PRIVATE_RECOVERY_CANDIDATE") != "true":
+        return "repin-candidate-flag"
+    template = ((payload.get("properties") or {}).get("template")
+                if isinstance(payload, dict) else None)
+
+    def strip(value: Any) -> Any:
+        if not isinstance(value, dict):
+            return ...
+        out = copy.deepcopy(value)
+        out.pop("revisionSuffix", None)
+        containers = out.get("containers")
+        if not isinstance(containers, list) or len(containers) != 1 or not isinstance(containers[0], dict):
+            return ...
+        containers[0].pop("image", None)
+        env = containers[0].get("env") or []
+        if not isinstance(env, list) or any(not isinstance(i, dict) for i in env):
+            return ...
+        containers[0]["env"] = [i for i in env if i.get("name") not in REPIN_CANARY_DELTA_ENV]
+        return out
+
+    stripped = strip(template)
+    if stripped is ... or stripped != strip(base_template):
+        return "repin-canary-delta"
+    return None
+
+
+def require_promotable_owner_decision() -> None:
+    """Refuse a promotable (worker-bearing) repin build unless the owner accepted the risk."""
+    if not repin_decision_accepted(REPIN_OWNER_DECISION):
+        raise Refused("owner-decision-pending", detail={"gate": REPIN_OWNER_DECISION_GATE})
+
+
+def repin_create_binding(app_id: str, candidate: str, image: str, template: Any) -> dict[str, str]:
+    """Bind R0's create request to its exact revision ID, name, image and template digest.
+
+    Computed from the payload before the PATCH; the post-create readback must match every
+    field before anything executes in the new replica. The image must be the reviewed,
+    digest-pinned R image and the one the payload template actually carries.
+    """
+    try:
+        pinned = cutover().repin_create_pins()["image"]
+    except ValueError:
+        raise Refused("rpin-not-pinned") from None
+    containers = template.get("containers") if isinstance(template, dict) else None
+    carried = (containers[0].get("image") if isinstance(containers, list) and len(containers) == 1
+               and isinstance(containers[0], dict) else None)
+    if (not isinstance(image, str) or not REPIN_IMAGE.fullmatch(image) or image != pinned
+            or carried != image):
+        raise Refused("repin-image")
+    return {"resource_id": f"{app_id}/revisions/{candidate}", "revision": candidate,
+            "image": image, "template_sha256": cutover().canary_template_sha256(template)}
+
+
+REPIN_BINDING_FIELDS = ("resource_id", "revision", "image", "template_sha256")
+REPIN_BINDING_CODES = {
+    "resource_id": "candidate-binding-resource", "revision": "candidate-binding-revision",
+    "image": "candidate-binding-image", "template_sha256": "candidate-binding-template",
+}
+
+
+def repin_binding_actual(rev: Any) -> dict[str, str | None]:
+    """The bound fields as a revision readback actually reports them (None when absent)."""
+    rev = rev if isinstance(rev, dict) else {}
+    rid, name = rev.get("id"), rev.get("name")
+    template = (rev.get("properties") or {}).get("template")
+    containers = template.get("containers") if isinstance(template, dict) else None
+    image = (containers[0].get("image") if isinstance(containers, list) and len(containers) == 1
+             and isinstance(containers[0], dict) else None)
+    try:
+        digest = cutover().canary_template_sha256(template) if isinstance(template, dict) else None
+    except Exception:  # noqa: BLE001 - malformed readback is a mismatch, never a pass
+        digest = None
+    return {"resource_id": rid if isinstance(rid, str) else None,
+            "revision": name if isinstance(name, str) else None,
+            "image": image if isinstance(image, str) else None, "template_sha256": digest}
+
+
+def repin_binding_mismatch(binding: dict[str, str], actual: dict[str, str | None]) -> str | None:
+    """Name the first bound field the readback does not match, else None.
+
+    ARM resource IDs are case-insensitive, so the ID compares case-folded; the revision
+    name, image and writable-template digest compare exactly. Missing is a mismatch.
+    """
+    rid = actual.get("resource_id")
+    if rid is None or rid.casefold() != binding["resource_id"].casefold():
+        return "resource_id"
+    for field in REPIN_BINDING_FIELDS[1:]:
+        if actual.get(field) is None or actual.get(field) != binding[field]:
+            return field
+    return None
+
+
+# Byte-length pins for the stage-R inputs, set together with prepare-gateway-cutover's
+# R-pin digests and readiness pin in one reviewed derivation commit. Both length and
+# SHA-256 must match; the repin stages refuse rpin-not-pinned while a pin they need is
+# None (R0 needs the manifest/sidecar sizes, R1 also the readiness size).
+REPIN_MANIFEST_SIZE: int | None = None
+REPIN_SIDECAR_SIZE: int | None = None
+REPIN_READINESS_SIZE: int | None = None
+REPIN_B64_MAX = 49152
+REPIN_IMAGE = re.compile(
+    r"acrai4iavypvgrncoed2o\.azurecr\.io/ai4ia/api-slurmfactory@sha256:[0-9a-f]{64}")
+# Scopes the merged code supports that the R-pin revision deliberately does not carry.
+# The 2.2.0 R-pin binding has no qualified operation for them; adding one needs a new
+# reviewed manifest, readiness artifact and pins, never a runtime override.
+REPIN_DEFERRED_SCOPES = {
+    "embeddings": "no-embeddings-operation-in-r-pin-manifest",
+    "mai_chat": "no-qualified-2.2.0-operation",
+    "images": "no-qualified-2.2.0-operation",
+    "document_ocr": "no-qualified-2.2.0-operation",
+    "decision": "no-qualified-2.2.0-operation",
+    "speech": "no-qualified-2.2.0-operation",
+    "image_edits": "no-qualified-2.2.0-operation",
+    "transcription": "no-qualified-2.2.0-operation",
+}
 CU_MAX_POLL_DEFAULT = 300
 SMOKE_MARK = "AI4IA_SMOKE" + "_RESULT="
 WEB_PROBE_MARK = "AI4IA_WEB" + "_PROBE_RESULT="
@@ -239,10 +390,12 @@ def cutover():
 
 
 def require_repin_pins(module: Any = None) -> None:
-    """Refuse repin-api before any credential while a reviewed source pin is unset.
+    """Refuse repin-qualify-api (R1) before any credential while a reviewed pin is unset.
 
-    Delegates to the builder's single gate (``require_repin_pins`` in
-    prepare-gateway-cutover.py), which reads only reviewed module constants.
+    Delegates to the builder's full gate (``require_repin_pins`` in
+    prepare-gateway-cutover.py: readiness, placement, R-pin digests and the reviewed
+    REPIN_API_IMAGE), then requires all three byte-length pins. Reads only reviewed
+    module constants.
     """
     cut = cutover() if module is None else module
     readiness = cut.readiness_module()
@@ -250,6 +403,31 @@ def require_repin_pins(module: Any = None) -> None:
         cut.require_repin_pins()
     except readiness.ReadinessError as e:
         raise Refused(e.code) from None
+    if REPIN_MANIFEST_SIZE is None or REPIN_SIDECAR_SIZE is None or REPIN_READINESS_SIZE is None:
+        raise Refused("rpin-not-pinned")
+
+
+def require_repin_create_pins(module: Any = None) -> None:
+    """Refuse repin-create-pending-api (R0) before any credential while a pin is unset.
+
+    The same gate without c2's readiness artifact, which only exists after c2 qualifies
+    the canary R0 creates: placement, R-pin digests, image, manifest/sidecar sizes.
+    """
+    cut = cutover() if module is None else module
+    readiness = cut.readiness_module()
+    try:
+        cut.require_repin_create_pins()
+    except readiness.ReadinessError as e:
+        raise Refused(e.code) from None
+    if REPIN_MANIFEST_SIZE is None or REPIN_SIDECAR_SIZE is None:
+        raise Refused("rpin-not-pinned")
+
+
+def require_stage_pins(stage: str) -> None:
+    if stage == "repin-create-pending-api":
+        require_repin_create_pins()
+    elif stage == "repin-qualify-api":
+        require_repin_pins()
 
 
 def _safe(fn: Any) -> bool | None:
@@ -355,7 +533,11 @@ def build_payload(*args: Any, stale_rev: dict | None = None, **kwargs: Any) -> d
 
     A refusal carries only the builder's raise line and content-free snapshot facts.
     ``stale_rev`` is the inactive lane candidate still named latest, if any.
+    A stage-R build that is not the worker-free candidate is a promotable revision and
+    requires the recorded owner decision before the builder runs.
     """
+    if kwargs.get("stage") == "R" and kwargs.get("recovery_candidate") is not True:
+        require_promotable_owner_decision()
     try:
         if stale_rev is not None:
             kwargs.update(stale_latest=stale_rev["name"],
@@ -410,15 +592,30 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api", "c3s-api", "repin-api")) != bool(rollback):
+                  "stream-probe-api", "c3s-api", *REPIN_STAGES)) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api", "c3s-api", "repin-api") and rollback != C3_REVISION:
+    if stage in ("c4-api", "rollback-c4-api", "c3s-api", *REPIN_STAGES) and rollback != C3_REVISION:
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
     if stage == "c4-api":
         c4_deployments(env)
     if (stage == "stream-probe-api") != bool(env.get("AI4IA_PROBE_REVISION", "")):
+        raise Refused("admission")
+    image = env.get("AI4IA_REPIN_API_IMAGE", "")
+    if (stage in REPIN_STAGES) != bool(image):
+        raise Refused("admission")
+    if image and (not REPIN_IMAGE.fullmatch(image) or image == IMAGES["api"]):
+        raise Refused("admission")
+    canary = env.get("AI4IA_REPIN_CANDIDATE_REVISION", "")
+    canary_sha = env.get("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", "")
+    if (stage == "repin-qualify-api") != bool(canary) or bool(canary) != bool(canary_sha):
+        raise Refused("admission")
+    if canary and (
+            re.fullmatch(re.escape(APPS["api"].rsplit("/", 1)[-1])
+                         + r"--repin-[0-9a-f]{7}-[0-9]{1,8}", canary) is None
+            or canary in (C3_REVISION, R1_REVISION)
+            or re.fullmatch(r"[0-9a-f]{64}", canary_sha) is None):
         raise Refused("admission")
     denied = {
         "http_proxy", "https_proxy", "all_proxy", "no_proxy", "requests_ca_bundle",
@@ -442,7 +639,8 @@ def c4_deployments(env: dict[str, str]) -> tuple[str, ...]:
 
 
 def candidate_suffix(stage: str, sha: str, run_id: str) -> str:
-    return f"{stage.split('-')[0]}-{sha[:7]}-{run_id[-8:]}"
+    prefix = stage.split("-")[0]
+    return f"{'repin' if prefix == 'r' else prefix}-{sha[:7]}-{run_id[-8:]}"
 
 
 # --------------------------------------------------------------------------- inputs
@@ -471,6 +669,59 @@ def load_sidecar(env: dict[str, str]) -> bytes:
             or hashlib.sha256(data).hexdigest() != SIDECAR_SHA256):
         raise Refused("sidecar")
     return data
+
+
+def _repin_gunzip(raw: str, size: int, code: str) -> bytes:
+    if not raw or len(raw) > REPIN_B64_MAX or not raw.isascii():
+        raise Refused(code)
+    try:
+        packed = base64.b64decode(raw.encode("ascii"), validate=True)
+        with gzip.GzipFile(fileobj=io.BytesIO(packed), mode="rb") as stream:
+            data = stream.read(size + 1)
+            trailing = stream.read(1)
+    except (binascii.Error, OSError, EOFError, ValueError):
+        raise Refused(code) from None
+    if trailing or len(data) != size:
+        raise Refused(code)
+    return data
+
+
+def load_repin_inputs(env: dict[str, str], *, readiness: bool) -> dict[str, bytes]:
+    """The stage-R manifest and sidecar (and, for R1, c2 readiness) pinned by length+SHA-256.
+
+    The digests live in the reviewed builder (``repin_create_pins``/``repin_pins``) and
+    the lengths in the constants above; every input refuses before any ARM write when it
+    differs. R0 (``readiness=False``) never reads a readiness input and refuses one.
+    """
+    if readiness:
+        require_repin_pins()
+        pins = cutover().repin_pins()
+    else:
+        require_repin_create_pins()
+        pins = cutover().repin_create_pins()
+        if env.get("AI4IA_C2_SHARED_READINESS_GZIP_B64", ""):
+            raise Refused("repin-readiness")
+    if REPIN_MANIFEST_SIZE is None or REPIN_SIDECAR_SIZE is None:
+        raise Refused("rpin-not-pinned")
+    manifest = env.get("AI4IA_REPIN_SHARED_MANIFEST", "").encode("utf-8")
+    if len(manifest) != REPIN_MANIFEST_SIZE or hashlib.sha256(manifest).hexdigest() != pins["manifest"]:
+        raise Refused("repin-manifest")
+    sidecar = _repin_gunzip(env.get("AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64", ""),
+                            REPIN_SIDECAR_SIZE, "repin-sidecar")
+    if hashlib.sha256(sidecar).hexdigest() != pins["sidecar"]:
+        raise Refused("repin-sidecar")
+    if env.get("AI4IA_REPIN_API_IMAGE", "") != pins["image"]:
+        raise Refused("repin-image")
+    inputs = {"manifest": manifest, "sidecar": sidecar}
+    if readiness:
+        if REPIN_READINESS_SIZE is None:
+            raise Refused("rpin-not-pinned")
+        artifact = _repin_gunzip(env.get("AI4IA_C2_SHARED_READINESS_GZIP_B64", ""),
+                                 REPIN_READINESS_SIZE, "repin-readiness")
+        if hashlib.sha256(artifact).hexdigest() != pins["readiness"]:
+            raise Refused("repin-readiness")
+        inputs["readiness"] = artifact
+    return inputs
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -823,17 +1074,21 @@ def gateway_on_release(revision: dict) -> bool:
             and gateway_on_template(revision, DEPLOYMENTS_BYTES.decode()))
 
 
-def gateway_on_template(revision: dict, deployments: str) -> bool:
+def gateway_on_template(revision: dict, deployments: str, *, image: str | None = None,
+                        manifest_sha: str | None = None,
+                        manifest_size: int | None = None) -> bool:
     """Pinned identity/configuration only; a broken serving C4 may need rollback."""
     containers = ((revision.get("properties") or {}).get("template") or {}).get("containers") or []
     manifest = env_value(revision, "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST")
+    size = MANIFEST_SIZE if manifest_size is None else manifest_size
+    digest = MANIFEST_SHA256 if manifest_sha is None else manifest_sha
     return (len(containers) == 1 and containers[0].get("name") == "api"
-            and containers[0].get("image") == IMAGES["api"]
+            and containers[0].get("image") == (IMAGES["api"] if image is None else image)
             and env_value(revision, "AI4IA_SHARED_GATEWAY_ENABLED") == "true"
             and env_value(revision, "AI4IA_SHARED_GATEWAY_DEPLOYMENTS") == deployments
             and env_value(revision, "AI4IA_CHAT_PILOT_ISOLATION_ENABLED") in (None, "false")
-            and isinstance(manifest, str) and len(manifest.encode("utf-8")) == MANIFEST_SIZE
-            and hashlib.sha256(manifest.encode("utf-8")).hexdigest() == MANIFEST_SHA256)
+            and isinstance(manifest, str) and len(manifest.encode("utf-8")) == size
+            and hashlib.sha256(manifest.encode("utf-8")).hexdigest() == digest)
 
 
 def c3s_recovery(revision: dict) -> dict:
@@ -1206,6 +1461,191 @@ def c4_smoke_passed(result: Any, deployments: tuple[str, ...]) -> bool:
             == [(d, mode) for d in deployments for mode in ("complete", "stream")]
             and all(c.get("status") == 200 and all(c.get(k) is True for k in (
                 "shared", "host", "route", "model_unchanged", "done")) for c in calls))
+
+
+# The repin candidate's one shared-lane smoke: exactly one non-stream chat POST on one
+# Stage A route through ModelGatewayClient. The request hook refuses any second client
+# send; this bounds what the app sends, not how many upstream attempts the gateway makes
+# (the gateway owns retries; the app adds none). Exactly one bounded printable-ASCII
+# x-S7P-ID response header is required; it is reduced to sha256(value.encode("ascii"))
+# (the release probe's contract) and never recorded raw. An absent, repeated or
+# comma-joined header fails the smoke. Reply text and usage are dropped.
+REPIN_SMOKE_DEPLOYMENT = "gpt-5.4-mini-slurmfactory-eastus2-glbl"
+REPIN_SMOKE_MARK = "AI4IA_REPIN_SMOKE_RESULT="
+# Shared by the in-replica smoke program and the offline tests (see the resolver below).
+S7P_CORRELATION_SOURCE = r'''
+import hashlib
+
+def s7p_correlation(values):
+    if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], str):
+        return None
+    value = values[0]
+    if not (0 < len(value) <= 128 and value.isascii() and value.isprintable() and "," not in value):
+        return None
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+'''
+REPIN_SMOKE_PROGRAM = S7P_CORRELATION_SOURCE + r'''
+import asyncio, hashlib, json, logging, sys
+logging.disable(logging.CRITICAL)
+DEPLOYMENT = __DEPLOYMENT__
+SKU = __SKU__
+CONFIGURED = frozenset(__CONFIGURED__)
+SCOPES = frozenset(__SCOPES__)
+TIMEOUT = __TIMEOUT__
+CAP = __CAP__
+MANIFEST_SHA = __MANIFEST_SHA__
+MARK = "AI4IA_REPIN_SMOKE" + "_RESULT="
+
+async def run():
+    out = {"phase": "config", "base": None, "sends": 0, "status": None, "shared": False,
+           "host": False, "done": False, "s7p_id_sha256": None}
+    try:
+        from urllib.parse import urlsplit
+        import httpx
+        from ai4ia_api.catalog import load_catalog
+        from ai4ia_api.config import get_settings
+        from ai4ia_api.gateway.client import ModelGatewayClient
+        s = get_settings()
+        manifest_text = s.shared_gateway_activation_manifest
+        if (not s.shared_gateway_enabled or s.chat_pilot_isolation_enabled
+                or not s.private_recovery_candidate
+                or s.shared_gateway_deployment_set != CONFIGURED
+                or s.shared_gateway_scope_set != SCOPES
+                or not isinstance(manifest_text, str)
+                or hashlib.sha256(manifest_text.encode("utf-8")).hexdigest() != MANIFEST_SHA):
+            return out
+        catalog = load_catalog(s.model_catalog_path, s.data_residency, s.claude_runtime_enabled)
+        profile = None
+        for model in catalog.models:
+            for option in model.options:
+                if option.deploymentName == DEPLOYMENT:
+                    if (profile is not None or model.api != "chat" or not model.runtimeEnabled
+                            or option.sku != SKU):
+                        return out
+                    profile = model
+        if profile is None:
+            return out
+        # Production Settings are used unchanged. Hard quota and group policy need an
+        # authenticated owner/policy binding that the release caller does not have
+        # (hard_quota/dispatch.py, policy/dispatch.py), so with either control on the
+        # smoke stops before any send rather than bypassing it.
+        out["controls"] = {"hard_quota": s.hard_quota_enabled is True,
+                           "group_policy": s.group_policy_enabled is True}
+        if s.hard_quota_enabled is not False or s.group_policy_enabled is not False:
+            out["phase"] = "controls"
+            return out
+        seen = []
+
+        async def before(request):
+            out["sends"] += 1
+            body = json.loads(request.content)
+            if (out["sends"] > 1 or request.method != "POST" or request.url.host != base
+                    or request.url.path != path or body.get("stream")
+                    or body.get("max_completion_tokens", body.get("max_tokens")) != CAP
+                    or body.get("model") != model_key):
+                raise ValueError("request refused")
+
+        async def after(response):
+            seen.append(response)
+            out["status"] = response.status_code
+            out["host"] = response.url.host == base
+            out["s7p_id_sha256"] = s7p_correlation(list(response.headers.get_list("x-S7P-ID")))
+
+        async with httpx.AsyncClient(timeout=TIMEOUT, trust_env=False, follow_redirects=False,
+                event_hooks={"request": [before], "response": [after]}) as http:
+            gateway = ModelGatewayClient(s, http_client=http)
+            try:
+                manifest = gateway._shared_manifest
+                base = urlsplit(manifest.base_url).hostname
+                path = urlsplit(manifest.base_url).path.rstrip("/") + "/chat/completions"
+                out["base"] = hashlib.sha256(base.encode()).hexdigest()
+                model_key = manifest.resolve_shared_model_key(DEPLOYMENT, SKU, "/chat/completions")
+                if model_key is None:
+                    return out
+                out["phase"] = "call"
+                shared = []
+                original = gateway._shared_request
+                async def observed(*args, **kwargs):
+                    request, url = await original(*args, **kwargs)
+                    shared.append(url is not None)
+                    return request, url
+                gateway._shared_request = observed
+                params = {"max_tokens": CAP}
+                efforts = profile.reasoningEffortOptions
+                if efforts:
+                    params["reasoning_effort"] = "none" if "none" in efforts else efforts[0]
+                try:
+                    await asyncio.wait_for(gateway.complete(
+                        deployment=DEPLOYMENT, api="chat", params=params,
+                        messages=[{"role": "user", "content": "Reply with OK."}],
+                        shared_gateway_eligible=True, shared_gateway_sku=SKU), TIMEOUT)
+                    out["done"] = len(seen) == 1
+                except Exception:
+                    return out
+                finally:
+                    gateway._shared_request = original
+                    out["shared"] = shared == [True]
+            finally:
+                await gateway.close()
+        out["phase"] = "complete"
+    except Exception:
+        pass
+    return out
+
+result = asyncio.run(run())
+sys.stdout.write("\n" + MARK + json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n")
+sys.stdout.flush()
+'''
+
+
+_correlation_namespace: dict[str, Any] = {}
+exec(S7P_CORRELATION_SOURCE, _correlation_namespace)  # noqa: S102 - fixed reviewed source above
+s7p_correlation = _correlation_namespace["s7p_correlation"]
+
+
+def repin_smoke_program(manifest_sha: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha):
+        raise Refused("repin-smoke-input")
+    readiness = cutover().readiness_module()
+    program = REPIN_SMOKE_PROGRAM
+    for key, value in {
+        "DEPLOYMENT": REPIN_SMOKE_DEPLOYMENT, "SKU": C4_SKUS[REPIN_SMOKE_DEPLOYMENT],
+        "CONFIGURED": sorted(readiness.STAGE_A_DEPLOYMENTS),
+        "SCOPES": sorted(readiness.QUALIFIABLE_SCOPES),
+        "TIMEOUT": C4_CALL_TIMEOUT, "CAP": C4_MAX_OUTPUT_TOKENS, "MANIFEST_SHA": manifest_sha,
+    }.items():
+        program = program.replace("__" + key + "__", repr(value))
+    return program
+
+
+def sanitize_repin_smoke(result: Any) -> dict:
+    if not isinstance(result, dict):
+        result = {}
+    status, sends = result.get("status"), result.get("sends")
+    controls = result.get("controls") if isinstance(result.get("controls"), dict) else {}
+    return {
+        "phase": (result.get("phase") if result.get("phase") in ("config", "controls", "call", "complete")
+                  else None),
+        "controls": {key: controls.get(key) is True for key in ("hard_quota", "group_policy")}
+        if controls else None,
+        **{key: result.get(key) if isinstance(result.get(key), str)
+           and re.fullmatch(r"[0-9a-f]{64}", result[key]) else None
+           for key in ("base", "s7p_id_sha256")},
+        "deployment": REPIN_SMOKE_DEPLOYMENT,
+        "sends": sends if type(sends) is int and 0 <= sends <= 99 else None,
+        "status": status if type(status) is int and 100 <= status <= 599 else None,
+        **{key: result.get(key) is True for key in ("shared", "host", "done")},
+        "usage": None,
+    }
+
+
+def repin_smoke_passed(result: Any, expected_base: str) -> bool:
+    correlation = result.get("s7p_id_sha256") if isinstance(result, dict) else None
+    return (isinstance(result, dict) and result.get("phase") == "complete"
+            and isinstance(correlation, str) and re.fullmatch(r"[0-9a-f]{64}", correlation) is not None
+            and result.get("base") == expected_base and result.get("sends") == 1
+            and result.get("status") == 200
+            and all(result.get(k) is True for k in ("shared", "host", "done")))
 
 
 # Streamed four-mini probe. The raw SSE is read here, not through ModelGatewayClient.stream,
@@ -1762,6 +2202,75 @@ def run_c4_smoke(arm: Arm, app_id: str, revision: str, deployments: tuple[str, .
     return {**sanitize_c4_smoke(result, deployments), "exec": diag}
 
 
+def run_repin_smoke(arm: Arm, app_id: str, revision: str, manifest_sha: str) -> dict:
+    result, diag = run_exec(arm, app_id, revision, "api", shell_lines(repin_smoke_program(manifest_sha)),
+                            REPIN_SMOKE_MARK, C4_CALL_TIMEOUT + 120)
+    return {**sanitize_repin_smoke(result), "exec": diag}
+
+
+# Caller-origin resolution, run inside the candidate replica: the shared host must resolve
+# privately to the confirmed placement address from AI4IA's own network. Addresses only;
+# no connection is opened and no content, token or header is read.
+ORIGIN_PROBE_MARK = "AI4IA_ORIGIN_PROBE_RESULT="
+ORIGIN_PROBE_CAP = 16
+# Shared by the in-replica program and the offline tests, so the tested resolver is the
+# one that runs. Both address families are enumerated (AF_UNSPEC) and every distinct
+# answer is kept: nothing is truncated or dropped. More than the cap yields phase
+# "overflow" (the verifier refuses it); an unknown family or malformed row leaves the
+# phase at "resolve" (incomplete, refused).
+ORIGIN_RESOLVER_SOURCE = r'''
+import socket
+
+def origin_resolution(fqdn, getaddrinfo, cap):
+    out = {"phase": "resolve", "fqdn": fqdn, "addresses": []}
+    try:
+        rows = list(getaddrinfo(fqdn, 443, socket.AF_UNSPEC, socket.SOCK_STREAM))
+    except Exception:
+        return out
+    seen = []
+    for row in rows:
+        try:
+            family, address = row[0], row[4][0]
+        except Exception:
+            return out
+        if family not in (socket.AF_INET, socket.AF_INET6) or not isinstance(address, str):
+            return out
+        if address not in seen:
+            seen.append(address)
+    if len(seen) > cap:
+        out["phase"] = "overflow"
+        return out
+    out["addresses"] = sorted(seen)
+    out["phase"] = "complete"
+    return out
+'''
+ORIGIN_PROBE_TEMPLATE = ORIGIN_RESOLVER_SOURCE + r'''
+import json, sys
+FQDN = __FQDN__
+CAP = __CAP__
+MARK = "AI4IA_ORIGIN_PROBE" + "_RESULT="
+out = origin_resolution(FQDN, socket.getaddrinfo, CAP)
+sys.stdout.write("\n" + MARK + json.dumps(out, sort_keys=True, separators=(",", ":")) + "\n")
+sys.stdout.flush()
+'''
+_resolver_namespace: dict[str, Any] = {}
+exec(ORIGIN_RESOLVER_SOURCE, _resolver_namespace)  # noqa: S102 - fixed reviewed source above
+origin_resolution = _resolver_namespace["origin_resolution"]
+
+
+def origin_probe_program(fqdn: str) -> str:
+    if not isinstance(fqdn, str) or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", fqdn):
+        raise Refused("origin-probe-input")
+    return (ORIGIN_PROBE_TEMPLATE.replace("__FQDN__", repr(fqdn))
+            .replace("__CAP__", repr(ORIGIN_PROBE_CAP)))
+
+
+def run_origin_probe(arm: Arm, app_id: str, revision: str, fqdn: str) -> Any:
+    result, _ = run_exec(arm, app_id, revision, "api", shell_lines(origin_probe_program(fqdn)),
+                         ORIGIN_PROBE_MARK, 60)
+    return result
+
+
 def run_web_probe(arm: Arm, app_id: str, revision: str, connect=None, clock=time.monotonic,
                   sleep=time.sleep) -> dict:
     lines = shell_lines(WEB_PROBE_PROGRAM, runner=NODE_RUNNER)
@@ -1845,9 +2354,12 @@ def _run_exec(arm: Arm, app_id: str, revision: str, container: str, lines: list[
 class Release:
     def __init__(self, arm: Arm, env: dict[str, str], receipt: dict, gate: DtsGate | None = None,
                  now=lambda: datetime.now(UTC), smoke=run_smoke, web_probe=run_web_probe,
-                 stream_probe=run_stream_probe, c4_smoke=run_c4_smoke, budget: C4Budget | None = None):
+                 stream_probe=run_stream_probe, c4_smoke=run_c4_smoke, budget: C4Budget | None = None,
+                 origin_probe=run_origin_probe, repin_smoke=run_repin_smoke):
         self.arm, self.env, self.receipt, self.now, self.smoke = arm, env, receipt, now, smoke
         self.web_probe = web_probe
+        self.origin_probe = origin_probe
+        self.repin_smoke = repin_smoke
         self.stream_probe_runner = stream_probe
         self.c4_smoke = c4_smoke
         self.budget = budget
@@ -1870,7 +2382,7 @@ class Release:
         if not isinstance(latest, str):
             raise Refused("read")
         r0 = latest
-        if stage in ("C2", "C3", "C4"):
+        if stage in ("C2", "C3", "C4", "R"):
             rules = ((props.get("configuration") or {}).get("ingress") or {}).get("traffic")
             if (isinstance(rules, list) and len(rules) == 1 and isinstance(rules[0], dict)
                     and rules[0].get("weight") == 100 and rules[0].get("latestRevision") is not True
@@ -2206,8 +2718,12 @@ class Release:
         candidate = self.arm.get(f"{app_id}/revisions/{target}", phase="read")
         if (app["properties"]["configuration"].get("activeRevisionsMode") != "Multiple"
                 or target in (serving, R1_REVISION, C3_REVISION)
-                or not self.c4_candidate(candidate, app["name"])
-                or not target.startswith(app["name"] + "--c4-" + self.env["GITHUB_SHA"][:7] + "-")
+                or not (
+                    (self.c4_candidate(candidate, app["name"]) and target.startswith(
+                        app["name"] + "--c4-" + self.env["GITHUB_SHA"][:7] + "-"))
+                    # A pending repin canary outlives its R0 run (R1 or c2 follow later), so it
+                    # is recognized by its exact reviewed pins, not by this run's source SHA.
+                    or self.repin_candidate(candidate, app["name"]))
                 or not traffic_is(app, serving) or traffic_references(app, target)
                 or not gateway_on_release(rev)
                 or not cutover().stale_template_diff_ok(
@@ -2302,14 +2818,14 @@ class Release:
         raise Refused("quiet-window-unavailable",
                       detail={"gate": "pre-create", "missing": list(C3S_QUIET_WINDOW_SIGNALS)})
 
-    def repin_preflight(self) -> None:
-        """Read-only repin baseline, owner-decision gate and DTS sample; never creates.
+    def repin_preflight(self, stage: str) -> None:
+        """Read-only repin baseline, owner-decision record and DTS sample, then R0 or R1.
 
-        The worker-bearing repin revision would start workers at creation while C3 keeps
-        running its own. The stage refuses `owner-decision-pending` until the reviewed
-        REPIN_OWNER_DECISION records an explicit acceptance. Even then the DTS zero reading
-        is one point-in-time sample, not a fence, and canary creation, the caller-origin exec
-        probe and promotion stay absent until a reviewed change adds them.
+        The pending REPIN_OWNER_DECISION is recorded, not required: it gates only the
+        creation of a promotable (RECOVERY_CANDIDATE=false) revision, which no stage
+        performs. R0 relaxes it only after proving its create payload is the worker-free
+        canary twin; R1 only after recognizing that exact canary. The DTS zero reading
+        is one point-in-time sample, not a fence; promotion stays absent.
         """
         app_id = APPS["api"]
         app = self.arm.get(app_id, phase="read")
@@ -2332,14 +2848,293 @@ class Release:
             "acceptedAt": record.get("acceptedAt"), "decision": record.get("decision"),
             "consequences": list(record.get("consequences") or ()),
             "rollback": record.get("rollback"), "accepted": accepted,
+            "required_at": REPIN_OWNER_DECISION_GATE,
         }
-        self.step("repin-owner-decision", accepted=accepted, status=record.get("status"))
-        if not accepted:
-            raise Refused("owner-decision-pending", detail={"gate": "pre-create"})
+        # Qualification runs only on the worker-free canary (R0 refuses any payload
+        # without RECOVERY_CANDIDATE=true; R1 recognizes only that exact canary), so the
+        # durable-worker decision is not required here. It stays pending and is enforced
+        # where a promotable (candidate=false) revision would be created.
+        self.step("repin-owner-decision", accepted=accepted, status=record.get("status"),
+                  required_at=REPIN_OWNER_DECISION_GATE, enforced=False)
         self.gate.require()
+        self.gate.require_fresh()
         self.step("dts-gate", observed=self.gate.observed.isoformat(), sample="point-in-time",
                   fence=False)
-        raise Refused("repin-create-unimplemented", detail={"gate": "pre-create"})
+        if stage == "repin-create-pending-api":
+            self.repin_create_pending()
+        elif stage == "repin-qualify-api":
+            self.repin_qualify()
+        else:
+            raise Refused("admission")
+
+    def _repin_cleanup(self, candidate: str) -> None:
+        """Guarded cleanup: deactivate the untrafficked canary; never repeat an uncertain write."""
+        try:
+            if self.budget is not None:
+                self.budget.cleanup()
+            self.deactivate("api", candidate, "deactivate-unpromoted", C3_REVISION)
+        except Uncertain:
+            raise
+        except Refused as cleanup:
+            self.step("cleanup-refused", phase=cleanup.phase, revision=candidate)
+
+    def _repin_origin(self, readiness: Any, app_id: str, candidate: str, host: str) -> dict:
+        try:
+            origin = readiness.verify_origin_probe(self.origin_probe(self.arm, app_id, candidate, host))
+        except readiness.ReadinessError as e:
+            self.step("origin-probe", passed=False, code=e.code)
+            raise Refused(e.code) from None
+        self.receipt["origin_probe"] = origin
+        self.step("origin-probe", passed=True, **origin)
+        return origin
+
+    def _repin_rollbacks(self, candidate: str) -> dict:
+        # C3 keeps 100%, so the only rollback either stage needs is deactivating its own
+        # untrafficked canary. Rolling back a promoted shared revision (the later
+        # promotable twin with RECOVERY_CANDIDATE=false) has no reviewed recognizer yet;
+        # it is held until the promotion stage defines one.
+        return {
+            "primary": {"stage": "deactivate-api", "target": candidate, "serving": C3_REVISION},
+            "alternative": {"stage": "rollback-api", "target": R1_REVISION},
+            "promoted": "held-until-promotion",
+        }
+
+    def repin_create_pending(self) -> None:
+        """R0: create the worker-free canary at 0% with qualification pending, then stop.
+
+        No readiness artifact is read (c2 can only author it after qualifying this
+        canary), no smoke call is sent and traffic is never moved: C3 keeps 100%. The
+        receipt records the canary's writable-template digest, which R1 must match
+        exactly. Any refusal after the create PATCH deactivates the canary under the
+        guarded cleanup; an uncertain write is never repeated.
+        """
+        if self.budget is None:
+            raise Refused("c4-budget-unavailable")
+        inputs = load_repin_inputs(self.env, readiness=False)
+        readiness = cutover().readiness_module()
+        try:
+            host = readiness.require_placement().host
+        except readiness.ReadinessError as e:
+            raise Refused(e.code) from None
+        sha, run = self.env["GITHUB_SHA"], self.env["GITHUB_RUN_ID"]
+        suffix = candidate_suffix("r", sha, run)
+        app_id = APPS["api"]
+        app, rev, stale = self.snapshot("api", "R")
+        if rev.get("name") != C3_REVISION or not gateway_on_release(rev) or not traffic_is(app, C3_REVISION):
+            raise Refused("repin-baseline")
+        candidate = app["name"] + "--" + suffix
+        image = self.env["AI4IA_REPIN_API_IMAGE"]
+        self.receipt.update(r0=C3_REVISION, candidate=candidate, rollback=C3_REVISION, r1=R1_REVISION,
+                            usage=None, deferred_scopes=dict(REPIN_DEFERRED_SCOPES))
+        admission: dict[str, Any] = {}
+        payload = build_payload(
+            app, rev, resource_id=app_id, stage="R", service="api", suffix=suffix,
+            api_image=image, existing_revisions=revision_rows(self.arm, app_id, self.now()),
+            manifest_bytes=inputs["manifest"], classification_sidecar_bytes=inputs["sidecar"],
+            prior_deployments_bytes=DEPLOYMENTS_BYTES, prior_deployments_sha256=DEPLOYMENTS_SHA256,
+            qualification="pending", recovery_candidate=True,
+            admission_receipt=admission, stale_rev=stale)
+        if (admission.get("qualification") != "pending" or admission.get("activationReady") is not None
+                or admission.get("recoveryCandidate") is not True):
+            raise Refused("repin-admission")
+        # The owner decision is not required here only because this payload is the
+        # worker-free canary twin of the serving baseline; prove it from the payload
+        # itself (not the builder argument or stage name) before any write.
+        proof = repin_canary_payload_proof(
+            cutover().writable_template_projection(rev["properties"]["template"]), payload)
+        if proof is not None:
+            raise Refused(proof)
+        self.step("owner-gate-relaxed", basis="worker-free-canary-payload",
+                  recovery_candidate="true", required_at=REPIN_OWNER_DECISION_GATE)
+        # The create PATCH must keep C3 the sole 100% target; the canary starts at 0%.
+        if ((payload.get("properties") or {}).get("configuration") or {}).get("ingress") != {
+                "traffic": [{"revisionName": C3_REVISION, "weight": 100}]}:
+            raise Refused("repin-traffic")
+        self.receipt["admission"] = {key: admission.get(key) for key in (
+            "qualification", "manifestSha256", "sidecarSha256", "qualifiedScopeSha256",
+            "activationReady", "recoveryCandidate")}
+        self.record_template_comparison(app, rev, stale)
+        desired_template = payload["properties"]["template"]
+        binding = repin_create_binding(app_id, candidate, image, desired_template)
+        self.receipt["create_binding"] = {"expected": dict(binding), "actual": None}
+        self.step("create-binding", **binding)
+        self.gate.require_fresh()
+        self.guarded_patch("api", projection(app), payload, "create")
+        try:
+            candidate_rev = self.wait_ready("api", candidate)
+            # The just-created revision is pinned by the create request's own evidence:
+            # every bound field must read back exactly before any exec in its replica.
+            actual = repin_binding_actual(candidate_rev)
+            self.receipt["create_binding"] = {"expected": dict(binding), "actual": actual}
+            mismatch = repin_binding_mismatch(binding, actual)
+            if mismatch is not None:
+                self.step("candidate-binding", passed=False, field=mismatch)
+                raise Refused(REPIN_BINDING_CODES[mismatch])
+            self.step("candidate-binding", passed=True, revision=candidate,
+                      template_sha256=binding["template_sha256"])
+            after = self.arm.get(app_id, phase="readback")
+            if (candidate_rev.get("name") != candidate
+                    or not template_matches((candidate_rev.get("properties") or {}).get("template"),
+                                            desired_template)
+                    or not template_matches((after.get("properties") or {}).get("template"),
+                                            desired_template)
+                    or not self.repin_candidate(candidate_rev, app["name"])):
+                raise Refused("candidate-template")
+            if not traffic_is(after, C3_REVISION):
+                raise Refused("traffic-drift")
+            self.step("candidate-ready", revision=candidate, traffic=0, recovery_candidate=True)
+            writes = self.arm.writes
+            self._repin_origin(readiness, app_id, candidate, host)
+            current = self.arm.get(app_id, phase="reread")
+            candidate_now = self.arm.get(f"{app_id}/revisions/{candidate}", phase="reread")
+            if (self.arm.writes != writes or projection(current) != projection(after)
+                    or not traffic_is(current, C3_REVISION) or not ready(candidate_now)
+                    or traffic_references(current, candidate)
+                    or candidate_now.get("properties", {}).get("template")
+                    != candidate_rev.get("properties", {}).get("template")):
+                raise Refused("concurrent-change")
+            template_sha = cutover().canary_template_sha256(candidate_now["properties"]["template"])
+        except Uncertain:
+            raise
+        except (Exception, C4DeadlineExpired):  # Cleanup is guarded; re-raise the original failure.
+            self._repin_cleanup(candidate)
+            raise
+        self.receipt.update(serving=C3_REVISION, traffic_shift="not-authorized", smoke=None,
+                            qualification="qualification-pending",
+                            canary_template_sha256=template_sha,
+                            rollbacks=self._repin_rollbacks(candidate))
+        self.step("candidate-pending-qualification", revision=candidate, serving=C3_REVISION,
+                  canary_template_sha256=template_sha, smoke=False, traffic=0)
+
+    def repin_qualify(self) -> None:
+        """R1: admit c2's readiness for the exact pending canary, one smoke call, then stop.
+
+        Never creates a revision. The named canary must be a reviewed pending repin
+        canary (never C3/R1), active, ready, untrafficked, with C3 still at 100%, and its
+        writable-template digest must equal R0's receipt. Readiness must validate with
+        activationReady derived from its checks. Any refusal after recognition
+        deactivates the canary; an uncertain write is never repeated.
+        """
+        if self.budget is None:
+            raise Refused("c4-budget-unavailable")
+        candidate = self.env["AI4IA_REPIN_CANDIDATE_REVISION"]
+        expected_sha = self.env["AI4IA_REPIN_CANARY_TEMPLATE_SHA256"]
+        if candidate in (C3_REVISION, R1_REVISION):
+            raise Refused("repin-candidate")
+        inputs = load_repin_inputs(self.env, readiness=True)
+        cut = cutover()
+        readiness = cut.readiness_module()
+        try:
+            host = readiness.require_placement().host
+            admission = cut.qualify_repin(inputs["manifest"], inputs["sidecar"], inputs["readiness"],
+                                          self.now())
+        except readiness.ReadinessError as e:
+            self.step("readiness", passed=False, code=e.code)
+            raise Refused(e.code) from None
+        except ValueError:
+            raise Refused("repin-admission") from None
+        if admission.get("activationReady") is not True:
+            raise Refused("repin-admission")
+        self.receipt["admission"] = {key: admission.get(key) for key in (
+            "readinessSha256", "readinessBytes", "manifestSha256", "sidecarSha256",
+            "qualifiedScopeSha256", "activationReady", "evidenceRefs")}
+        app_id = APPS["api"]
+        app = self.arm.get(app_id, phase="read")
+        canary = self.arm.get(f"{app_id}/revisions/{candidate}", phase="read")
+        self.receipt.update(r0=C3_REVISION, candidate=candidate, rollback=C3_REVISION, r1=R1_REVISION,
+                            usage=None, deferred_scopes=dict(REPIN_DEFERRED_SCOPES))
+        template = (canary.get("properties") or {}).get("template")
+        try:
+            actual_sha = cut.canary_template_sha256(template)
+        except (ValueError, KeyError, TypeError):
+            actual_sha = None
+        self.receipt["canary_template"] = {"expected": expected_sha, "actual": actual_sha}
+        # R1 recognizes the canary by the same values R0 bound to its create request.
+        try:
+            pinned_image = cut.repin_create_pins()["image"]
+        except ValueError:
+            raise Refused("rpin-not-pinned") from None
+        binding = {"resource_id": f"{app_id}/revisions/{candidate}", "revision": candidate,
+                   "image": pinned_image, "template_sha256": expected_sha}
+        actual = repin_binding_actual(canary)
+        self.receipt["canary_binding"] = {"expected": binding, "actual": actual}
+        mismatch = repin_binding_mismatch(binding, actual)
+        facts = {
+            "named": canary.get("name") == candidate,
+            "bound_resource": mismatch != "resource_id",
+            "bound_image": mismatch != "image",
+            "pending_canary": self.repin_candidate(canary, app["name"]),
+            "active": (canary.get("properties") or {}).get("active") is True,
+            "ready": ready(canary),
+            "untrafficked": not traffic_references(app, candidate),
+            "c3_serving": traffic_is(app, C3_REVISION),
+            "template_digest": actual_sha == expected_sha,
+        }
+        self.step("canary-recognition", revision=candidate, **facts)
+        if not all(facts[k] for k in ("named", "bound_resource", "bound_image", "pending_canary",
+                                      "active", "ready", "untrafficked", "c3_serving")):
+            raise Refused("repin-candidate")
+        if not facts["template_digest"] or mismatch is not None:
+            raise Refused("canary-drift")
+        self.step("owner-gate-relaxed", basis="exact-worker-free-canary",
+                  recovery_candidate="true", required_at=REPIN_OWNER_DECISION_GATE)
+        manifest_sha = hashlib.sha256(inputs["manifest"]).hexdigest()
+        try:
+            self.gate.require_fresh()
+            writes = self.arm.writes
+            self._repin_origin(readiness, app_id, candidate, host)
+            smoke = sanitize_repin_smoke(self.repin_smoke(self.arm, app_id, candidate, manifest_sha))
+            self.receipt["smoke"] = smoke
+            expected_base = hashlib.sha256(host.encode("ascii")).hexdigest()
+            if smoke.get("phase") == "controls":
+                self.step("smoke-blocked", controls=smoke.get("controls"), client_sends=smoke.get("sends"))
+                raise Refused("smoke-blocked-production-controls")
+            if not repin_smoke_passed(smoke, expected_base):
+                raise Refused("smoke")
+            self.step("smoke-passed", client_sends=1, s7p_id_sha256=smoke["s7p_id_sha256"], usage=None)
+            current = self.arm.get(app_id, phase="reread")
+            canary_now = self.arm.get(f"{app_id}/revisions/{candidate}", phase="reread")
+            if (self.arm.writes != writes or projection(current) != projection(app)
+                    or not traffic_is(current, C3_REVISION) or not ready(canary_now)
+                    or traffic_references(current, candidate)
+                    or (canary_now.get("properties") or {}).get("template") != template):
+                raise Refused("concurrent-change")
+        except Uncertain:
+            raise
+        except (Exception, C4DeadlineExpired):  # Cleanup is guarded; re-raise the original failure.
+            self._repin_cleanup(candidate)
+            raise
+        self.receipt.update(serving=C3_REVISION, traffic_shift="not-authorized",
+                            qualification="qualified", canary_template_sha256=actual_sha,
+                            rollbacks=self._repin_rollbacks(candidate))
+        self.step("candidate-staged-awaiting-traffic-authorization", revision=candidate,
+                  serving=C3_REVISION)
+
+    @staticmethod
+    def repin_candidate(rev: dict, app_name: str) -> bool:
+        """A worker-free stage-R candidate built from the reviewed R-pin inputs."""
+        name = rev.get("name")
+        if (not isinstance(name, str) or re.fullmatch(
+                re.escape(app_name) + r"--repin-[0-9a-f]{7}-[0-9]{1,8}", name) is None):
+            return False
+        containers = ((rev.get("properties") or {}).get("template") or {}).get("containers") or []
+        image = containers[0].get("image") if len(containers) == 1 else None
+        if not isinstance(image, str) or not REPIN_IMAGE.fullmatch(image) or image == IMAGES["api"]:
+            return False
+        try:
+            pins = cutover().repin_create_pins()
+        except ValueError:
+            return False
+        if image != pins["image"]:
+            return False
+        readiness = cutover().readiness_module()
+        return (REPIN_MANIFEST_SIZE is not None
+                and env_value(rev, "AI4IA_PRIVATE_RECOVERY_CANDIDATE") == "true"
+                and env_value(rev, "AI4IA_SHARED_GATEWAY_SCOPES")
+                == ",".join(sorted(readiness.QUALIFIABLE_SCOPES))
+                and gateway_on_template(rev, ",".join(readiness.STAGE_A_DEPLOYMENTS), image=image,
+                                        manifest_sha=pins["manifest"],
+                                        manifest_size=REPIN_MANIFEST_SIZE))
 
     def run(self, stage: str) -> None:
         if stage in ("c1-web", "c1-api"):
@@ -2383,9 +3178,9 @@ class Release:
             self.stream_probe(self.env["AI4IA_PROBE_REVISION"], self.env["AI4IA_ROLLBACK_REVISION"])
         elif stage == "c3s-api":
             self.c3s_preflight()
-        elif stage == "repin-api":
-            require_repin_pins()
-            self.repin_preflight()
+        elif stage in REPIN_STAGES:
+            require_stage_pins(stage)
+            self.repin_preflight(stage)
         else:
             raise Refused("admission")
 
@@ -2456,10 +3251,10 @@ def execute(env: dict[str, str], *, token_source=acquire_arm_token, arm_class=Ar
         if stage in ("c3-api", "c4-api"):
             receipt.update(manifest_sha256=hashlib.sha256(load_manifest(env)).hexdigest(),
                            sidecar_sha256=hashlib.sha256(load_sidecar(env)).hexdigest())
-        if stage == "repin-api":
-            require_repin_pins()
+        if stage in REPIN_STAGES:
+            require_stage_pins(stage)
         receipt["phase"] = "credential"
-        with C4Budget() if stage == "c4-api" else nullcontext() as budget:
+        with C4Budget() if stage in ("c4-api", *REPIN_STAGES) else nullcontext() as budget:
             arm = arm_class(token_source(env, time.time()))
             receipt["phase"] = "stage"
             Release(arm, env, receipt, now=now, budget=budget).run(stage)

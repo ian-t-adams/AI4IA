@@ -3173,7 +3173,7 @@ manifest:
    template, so this is a value change, not a new configuration surface. It
    starts no worker, answers only `GET /health/live`, `GET /health/ready` and
    `GET /api/decisions/options`, and cannot take traffic. The caller-origin
-   probe and the four-route probe run through exec in that replica.
+   probe and one shared-lane smoke call run through exec in that replica.
 2. **Promotable revision.** The same template with only the candidate value
    changed from `true` to `false`. Traffic would move in steps. At every step,
    the stream-probe `base` must equal the SHA-256 of the pinned placement's
@@ -3198,42 +3198,218 @@ window needs one of these, and none is available:
   not a fence: a new run, approval resume or schedule slot can start immediately
   after it.
 
-The hosted `repin-api` stage (`scripts/hosted_gateway_release.py`) implements
-only the refusing part of this design today. It is offered by
-`hosted-gateway-release.yml` with the C3 rollback revision, receives no secret
-input, and creates no revision:
+Stage R is split into two hosted stages in `scripts/hosted_gateway_release.py`,
+both offered by `hosted-gateway-release.yml` with the exact C3 rollback revision
+and a `repin_api_image` input. This breaks the bootstrap cycle (c2 can qualify
+only an existing AI4IA origin, and admission needs c2's qualification) without
+weakening a gate, reusing serving C3 or fabricating evidence:
 
-1. Before any credential, it refuses `readiness-not-pinned`,
-   `placement-not-pinned` or `rpin-not-pinned` while the c2 readiness artifact
-   pin, the placement pin, the R-pin or the derived shared manifest/sidecar pins
-   are unset. It reads only source constants: no secret, manifest, sidecar or
-   readiness bytes. The Stage R builder repeats these checks.
-2. With every pin set, it makes ARM GETs of the app, C3 and R1 and refuses
+1. **R0 `repin-create-pending-api`** creates the worker-free canary
+   (`AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`) at 0% with qualification recorded
+   as pending. It reads no readiness artifact, sends no smoke call and moves no
+   traffic. The receipt records `qualification: qualification-pending`,
+   `activationReady: null`, `smoke: null` and `canary_template_sha256`.
+2. **c2-owned qualification, outside AI4IA.** c2 runs positive
+   `sharedIdentityAdmission` and negative `crossAppIsolation` from that canary,
+   then authors the v1 readiness artifact. No AI4IA code emits the artifact.
+3. **R1 `repin-qualify-api`** admits the pinned artifact, recognizes the exact
+   pending canary by name (`AI4IA_REPIN_CANDIDATE_REVISION`) and R0's digest
+   (`AI4IA_REPIN_CANARY_TEMPLATE_SHA256`), runs one smoke call and stops. It
+   never creates or re-creates a revision.
+
+| Gate | R0 `repin-create-pending-api` | R1 `repin-qualify-api` |
+|---|---|---|
+| Placement, R-pin, derived manifest/sidecar SHA-256 and byte lengths | Required before any credential | Required before any credential |
+| c2 readiness pin and byte length | Not required; any readiness input refuses `repin-readiness` | Required before any credential (`readiness-not-pinned`) |
+| Reviewed image pin `REPIN_API_IMAGE` | Required; input must equal it (`repin-image`) | Required; recognition uses it |
+| Baseline (C3 100% gateway-on, R1 gateway-off) | Required (`repin-baseline`) | Required (`repin-baseline`) |
+| Owner decision `REPIN_OWNER_DECISION` | Recorded, not required; relaxed only after the create-payload proof (`repin-candidate-flag`, `repin-canary-delta`) | Recorded, not required; relaxed only after exact canary recognition (`repin-candidate`, `canary-drift`) |
+| Promotable (`AI4IA_PRIVATE_RECOVERY_CANDIDATE=false`) revision | Never built | Never built |
+| DTS hub `ai4ia` sample (active=0, pending=0, at most 5 minutes) | Required; point-in-time, not a fence | Re-sampled; point-in-time, not a fence |
+| Readiness admission (`c2_shared_readiness`, activationReady, scope digest) | None | Full (`qualify_repin`; refusal code or `repin-admission`) |
+| Candidate | Creates one canary with one create PATCH, bound before the PATCH to its resource ID, revision name, digest-pinned image and template digest (`repin-image` for a tag-only or non-pinned image); exact readback before any exec (`candidate-binding-resource`, `-revision`, `-image`, `-template`) | Exact pending canary only, recognized by the same bound resource ID, name and pinned image, never C3/R1 (`repin-candidate`); digest mismatch refuses `canary-drift`; no create |
+| Caller-origin exec probe | Required, `getaddrinfo` only, after the exact binding readback (needs only the placement pin) | Re-run |
+| Smoke | None | One client send with production Settings unchanged, one `x-S7P-ID` hash; refuses `smoke-blocked-production-controls` before any send while hard quota or group policy is on |
+| Traffic | 0%; C3 keeps 100%. Before the create PATCH, its traffic must be exactly C3 at 100% (`repin-traffic`) | 0%; C3 keeps 100% |
+| Budget and cleanup | C4 budget; caught refusal/deadline deactivates the canary | Same |
+| Canary binding (audit only) | Records `candidate` and `canary_template_sha256` for the readiness-pin commit | Records `candidate`, `canary_template` `{expected, actual}` and `admission.evidenceRefs`; the one-artifact-one-canary rule below is procedural, not a code gate |
+
+**One readiness artifact qualifies exactly one R0 canary.** The v1 artifact
+does not name the canary c2 qualified, so this rule is procedural:
+
+- If that canary is deactivated for any reason (R1 cleanup or
+  `deactivate-api`), a new R0 requires fresh c2 qualification of the new canary
+  and a new reviewed readiness pin.
+- Never reuse an artifact across canaries, even while it is still fresh.
+- The readiness-pin commit must record the canary revision it qualifies and
+  R0's `canary_template_sha256` for that canary.
+
+The R1 receipt records `candidate`, `canary_template` (`expected` from R0's
+receipt and `actual` from the recognized revision, also on a `canary-drift`
+refusal) and `admission.evidenceRefs` (each check's `evidenceRef` from the
+admitted artifact), so the link is auditable. These are recorded only; R1 adds
+no gate on the `evidenceRef` format beyond the existing validator. **Follow-up,
+not implemented:** a v2 readiness schema field that binds the artifact to the
+canary revision and template digest in code.
+
+With the shipped unset pins, R0 refuses first with `rpin-not-pinned` and R1
+with `readiness-not-pinned`. The gates run in this order:
+
+1. Before any credential, both stages refuse `placement-not-pinned` or
+   `rpin-not-pinned` while the placement pin, the R-pin, the derived shared
+   manifest/sidecar pins or their byte lengths are unset, and
+   `repin-image-not-pinned` while the reviewed, attested API image pin
+   `REPIN_API_IMAGE` is unset. R1 also refuses `readiness-not-pinned` while
+   the c2 readiness pin or its byte length is unset. `AI4IA_REPIN_API_IMAGE`
+   must equal the image pin exactly (`repin-image`); a well-formed but
+   different digest refuses. The Stage R builder repeats these checks, and
+   candidate recognition (`repin_candidate`) requires the same pinned image.
+2. With every pin set, both make ARM GETs of the app, C3 and R1 and refuse
    `repin-baseline` unless C3 serves 100% gateway-on and R1 is gateway-off.
-3. It copies the source constant `REPIN_OWNER_DECISION` into the receipt's
-   `owner_decision` and refuses **`owner-decision-pending`** (gate `pre-create`)
-   unless that record has status `accepted-by-owner`, decision
-   `accept-durable-worker-risk`, and non-empty `acceptor` and `acceptedAt`.
-   The shipped record is `pending-owner-decision` with all three fields empty.
-   Only a reviewed source change by the owner can fill them; there is no input,
-   variable, flag or default that implies acceptance.
-4. Only after a recorded acceptance does it sample the DTS hub `ai4ia` through
-   the existing worker gate (active=0, pending=0, complete, at most 5 minutes
-   old). The receipt marks that sample `point-in-time` with `fence: false`.
-5. It then refuses `repin-create-unimplemented`. It makes no exec, no token
-   request against the app and no write.
+3. Both copy the source constant `REPIN_OWNER_DECISION` into the receipt's
+   `owner_decision`, with `required_at: promotable-revision-creation` and
+   `enforced: false`. They do not require it, because qualification runs only
+   on the worker-free canary: a revision with
+   `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true` never registers DTS runs or
+   schedule work (`test_candidate_never_registers_dts_run_or_schedule_work` in
+   `app/api/tests/test_private_recovery.py`). The relaxation is earned per
+   stage, not inferred from the stage name: R0 records `owner-gate-relaxed`
+   only after the create-payload proof in step 5, and R1 only after exact
+   canary recognition in step 6. The decision is still enforced, as
+   **`owner-decision-pending`** (gate `promotable-revision-creation`), before
+   any Stage R payload is built for a promotable revision (candidate not
+   `True`), through any stage or helper. No stage builds one yet
+   (`REPIN_PROMOTABLE_STAGES` is empty). It passes only when the record has
+   status `accepted-by-owner`, decision `accept-durable-worker-risk`, and
+   non-empty `acceptor` and `acceptedAt`. The shipped record is
+   `pending-owner-decision` with all three fields empty. Only a reviewed source
+   change by the owner can fill them; there is no input, variable, flag or
+   default that implies acceptance.
+4. Both then sample the DTS hub `ai4ia`
+   through the existing worker gate (active=0, pending=0, complete, at most 5
+   minutes old). The receipt marks that sample `point-in-time` with
+   `fence: false`.
+5. **R0** loads the manifest and sidecar secret inputs and refuses
+   `repin-manifest` or `repin-sidecar` unless each matches its pinned SHA-256
+   and byte length; a readiness input refuses `repin-readiness`. It builds the
+   Stage R payload with `qualification=pending` from the serving C3 template
+   with `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, and refuses `repin-admission`
+   unless the builder's receipt is pending with `activationReady` null and
+   `recoveryCandidate` true. Before any write, a hard check on the payload
+   itself refuses `repin-candidate-flag` unless its single container carries
+   `AI4IA_PRIVATE_RECOVERY_CANDIDATE` exactly once as the literal `"true"`
+   (not `"True"`, `"1"`, a padded value, a `secretRef`, or a missing entry),
+   and `repin-canary-delta` unless the payload template otherwise equals the
+   serving C3 baseline's writable projection, apart from the revision suffix,
+   the image and the four Stage R env entries. Still before any write, it binds
+   the create request (`create_binding` in the receipt) to the exact revision
+   resource ID `<app>/revisions/<name>`, the intended revision name, an
+   immutable `@sha256:` image equal to `REPIN_API_IMAGE` and carried by the
+   payload's single container, and the writable-template SHA-256 computed from
+   the payload. A tag-only, non-pinned or not-carried image refuses
+   `repin-image`. It re-checks the DTS sample's freshness and sends
+   **one** create PATCH for `--repin-<sha7>-<run>` at 0%, then refuses
+   `candidate-template` unless the ready candidate and the app read back the
+   exact desired template. The candidate's ARM readback must then match every
+   bound field before any exec: the resource ID (compared case-insensitively,
+   as ARM IDs are), the revision name, the image and the template digest
+   (exactly). A missing or different value refuses with a distinct code,
+   `candidate-binding-resource`, `candidate-binding-revision`,
+   `candidate-binding-image` or `candidate-binding-template`, and the canary is
+   deactivated. The receipt records `create_binding` `{expected, actual}`. It
+   then refuses `traffic-drift` unless C3 still serves 100%. The just-created
+   revision is pinned by this create-time evidence; it need not preexist.
+6. **R1** also loads the readiness input and refuses `repin-readiness` unless
+   it matches its pin and length. `qualify_repin` validates it with
+   `c2_shared_readiness`; any failing check refuses with that check's code, and
+   a verdict other than `activationReady` true refuses `repin-admission`. The
+   derived sidecar keeps `activationReady=false`, which the C3 contract loader
+   requires: the verdict is computed separately. R1 then refuses
+   `repin-candidate` unless the named revision is a reviewed worker-free repin
+   canary, active, ready and untrafficked while C3 serves 100%, and its readback
+   matches the same bound values R0 used: resource ID `<app>/revisions/<name>`
+   and the pinned image. It refuses `canary-drift` unless its writable-template
+   digest equals R0's `canary_template_sha256`. The receipt records
+   `canary_binding` `{expected, actual}`.
+7. The caller-origin exec probe (R0 after create, R1 again before the smoke)
+   resolves the pinned host with `getaddrinfo(AF_UNSPEC)`, so IPv4 and IPv6
+   answers are both enumerated, deduplicated and never silently dropped. More
+   than 16 distinct answers returns phase `overflow`, which refuses
+   `origin-probe-overflow`; a malformed row or unknown family refuses as
+   incomplete. Every answer must be private and exactly the pinned address
+   (`verify_origin_probe`); otherwise it refuses with that check's code. The
+   probe needs only the placement pin, so it is sound at R0.
+8. **R1 only:** exactly one non-streaming shared-lane smoke call
+   (`REPIN_SMOKE_DEPLOYMENT`, retries 0) runs through exec. It passes only with
+   phase complete, one client send, HTTP 200, the shared route, `base` equal to
+   the SHA-256 of the pinned host, a complete body and a usable correlation.
+   The response must carry exactly one `x-S7P-ID` value: 1–128 printable ASCII
+   characters with no comma. It is recorded only as
+   `sha256(value.encode("ascii"))` in lowercase hex, the release probe's
+   contract. An absent, repeated, comma-joined or non-ASCII header fails the
+   smoke. One client send is not a claim about provider attempts: the proxy and
+   APIM may retry on their own. Usage stays unknown. The smoke runs the
+   production `ModelGatewayClient` with production `Settings` unchanged. Hard
+   quota and group policy need an authenticated owner and policy binding that
+   the release caller does not have (`hard_quota/dispatch.py` raises without an
+   owner; `policy/dispatch.py` requires reauthentication), so if either
+   `hard_quota_enabled` or `group_policy_enabled` is not false, the program
+   stops with phase `controls` before any send, and R1 refuses
+   `smoke-blocked-production-controls` and deactivates the canary. It never
+   bypasses those controls. Both default to false in production.
+9. A final re-read requires no other write, an unchanged app projection, C3 at
+   100% and the canary still ready with the same template. R0 records
+   `candidate-pending-qualification`; R1 records `qualification: qualified`
+   and `candidate-staged-awaiting-traffic-authorization`. Both record
+   `serving` = C3 and `traffic_shift: not-authorized`, and stop.
 
-Creating the worker-free canary, the caller-origin exec probe, the four-route
-probe and stepped promotion are not implemented in the hosted lane. Only the
-offline Stage R payload builder (`_build_repin` in
-`scripts/prepare-gateway-cutover.py`) exists. The stage cannot proceed until a
-controllable fence exists in source and has been reviewed, or the owner makes
-the informed decision below, and a reviewed source change then adds those
-steps. The release identity's exec permission on the API app is unverified:
-such a change must fail closed without it, never add a role.
+Any refusal after the R0 create PATCH, or after R1's canary recognition,
+deactivates the canary (`deactivate-unpromoted`, C3 still serving) before the
+original refusal is reported. Both stages run under the same runner budget as
+`c4-api`: a 75-minute work deadline plus a 15-minute reserve for guarded
+cleanup, with matching workflow job and step timeouts. If the deadline fires
+during the probe or the smoke, the stage enters that cleanup and deactivates
+the canary. Without a budget it refuses `c4-budget-unavailable` before any
+write. This cleanup covers a caught refusal or work deadline only. It does not
+cover loss of the runner or an uncertain create: an uncertain write is never
+replayed or cleaned up speculatively; stop and reconcile, then use
+`deactivate-api` on the pending canary. **Traffic never moves in either
+stage.** Shifting any weight to the canary, and creating the promotable
+revision, remain separate steps that need their own reviewed source and
+explicit authorization. The release identity's exec permission on the API app
+is unverified: without it the stage fails closed with `origin-probe`; it never
+adds a role.
 
-**Consequences, pending owner decision.** If the promotable revision is created
-without a fence, these are the concrete consequences:
+**Canary exec is a planned method, not an approval.** Exec on the canary is
+the planned way to prove app origin, and only when all of these hold:
+
+- It runs the real production gateway client.
+- It runs only in the explicitly pinned R0 canary (0% traffic, workers
+  disabled), recognized by name and template digest.
+- It uses scoped permissions and adds no role.
+- It never runs against production C3.
+
+This is not approval to run live exec or inference. Current source does not
+yet meet every condition:
+
+- The caller-origin probe is a standalone `getaddrinfo` resolver program, not
+  the production gateway client. This is intentional: R0 makes no inference
+  call.
+- The R1 smoke uses the production `ModelGatewayClient` and unchanged
+  production `Settings`, with only a per-send counting hook. There is no
+  reviewed owner or admission context for the release caller, so the smoke can
+  run only while hard quota and group policy are both off; otherwise R1 refuses
+  `smoke-blocked-production-controls`.
+- Both the probe and the smoke exec into the canary replica, and the release
+  identity's exec permission is unverified.
+
+**Consequences, pending owner decision.** Qualification is worker-free: the R0
+canary sets `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, and such a revision never
+registers DTS runs or schedule work
+(`test_candidate_never_registers_dts_run_or_schedule_work`). The mixed-worker
+risk begins only when the promotable (candidate=false) revision is created, and
+the owner decision is required there. If that revision is created without a
+fence, these are the concrete consequences:
 
 - **Duplicate or competing work.** Both images' DTS workers poll the same task
   hub. An in-flight orchestration or activity may resume on either image. A step
@@ -3250,27 +3426,32 @@ without a fence, these are the concrete consequences:
   pending approvals or schedule slots are drained.
 
 No acceptance of these risks is recorded. They remain **pending owner
-decision**, and `repin-api` refuses `owner-decision-pending` until a reviewed
-source change records it. The DTS sample narrows the starting point only: it is
+decision**. Every path that would build a promotable revision refuses
+`owner-decision-pending` until a reviewed source change records it. R0 and R1
+do not, because they build and use only the worker-free canary. The DTS sample narrows the starting point only: it is
 not a fence, and it does not close the mixed-worker window above.
 
 **Readiness input still required from c2.** All repin pins stay unset until a
 protected-lane derivation for the confirmed thankfulbay placement exists and
 has been reviewed. The earlier external-host derivation (manifest `8dac7be4…`,
 sidecar `f9b9b541…`, scope hash `8a491933…`, stream-probe base `a5c82e48…`) is
-refused and is never an acceptance value. c2 must supply:
+refused and is never an acceptance value.
 
-- the derived manifest and sidecar SHA-256 and byte length, produced inside the
-  protected lane from the pinned C3 originals by
-  `scripts/regenerate-c3-shared-proxy.py` (bytes are never committed), with the
-  sidecar `activationReady=true` at apply time;
-- a readiness artifact (`ai4ia-c2-shared-host-readiness/v1`) whose `bindings`
-  equal those pins, including `qualifiedScopeSha256`. That hash covers the
-  canonical `{models, operations, scopes}` set derived from the exact manifest
-  bytes, so a scope enters only when the manifest declares its operations;
-- passing `sharedIdentityAdmission` and `crossAppIsolation` test runs, which
-  c2 can capture only at AI4IA activation because candidate ingress stays
-  deny-all until then.
+The handoff is split by owner:
+
+- The AI4IA protected lane retains and stages the exact derived manifest and
+  sidecar bytes. It gives c2 only their SHA-256 digests, byte lengths and
+  `qualifiedScopeSha256`, never the bytes. The sidecar stays
+  `activationReady=false` at apply; Stage R computes its admission verdict
+  separately from validated readiness evidence.
+- c2-owned: a readiness artifact (`ai4ia-c2-shared-host-readiness/v1`) whose
+  `bindings` equal those pins, including `qualifiedScopeSha256`. That hash
+  covers the canonical `{models, operations, scopes}` set derived from the exact
+  manifest bytes, so a scope enters only when the manifest declares its
+  operations;
+- c2-owned: passing `sharedIdentityAdmission` and `crossAppIsolation` test runs
+  from the R0 pending canary. Candidate ingress stays deny-all until c2's own
+  reviewed change admits that origin; AI4IA does not open it.
 
 The reviewed values become `RPIN`, the readiness pin and the derived pins.
 `callerOriginResolution` (private, exactly the pinned address) is not part of
@@ -3300,26 +3481,31 @@ exact `main` SHA that contains the merged code:
 See [Private-phase API image producer](#private-phase-api-image-producer). The
 digest is pinned by a reviewed change; it does not authorize the repin.
 
-**Executable rollback.** Rollback never reuses or modifies C3. In current
-source, `repin-api` creates no revision and traffic never leaves C3, so there is
-nothing to roll back: C3 keeps serving 100% on the dedicated proxy. When a
-future reviewed stage creates a repin canary, it must also extend
-`deactivate-api` (today limited to pinned C4 candidates) to that untrafficked
-`--repin-<sha>-<run>` revision while C3 serves 100%.
+**Executable rollback.** Rollback never reuses or modifies C3. While the
+candidate is untrafficked, C3 keeps serving 100% on the dedicated proxy:
 
-A future reviewed promotion path must add both traffic rollbacks. Their
-behavior differs:
+- `deactivate-api` with `AI4IA_ROLLBACK_REVISION` set to the
+  `--repin-<sha7>-<run>` candidate deactivates it while C3 serves 100%. It
+  admits only an untrafficked worker-free candidate from the same reviewed
+  source, pins and image.
 
-1. Shift back to `--c3-d6f03ff-82642864`: gateway-on, dedicated proxy path,
-   R1-OFF baseline with the C3 manifest. Model traffic returns to
-   `ca-ai4ia-prod-s7p`. The existing `rollback-c4-api` admits only a qualified
-   C4 source, so it needs a reviewed repin equivalent.
-2. `rollback-api` with `AI4IA_ROLLBACK_REVISION=ca-api-private-slurmfactory--c2-019c61c-53282221`:
-   the C2 alternative, gateway-off. Model traffic returns to the pre-C3 path
-   and the shared-gateway selector is off.
+This is the only rollback either repin stage supports, and it covers the R0
+pending canary as well as the R1 qualified one. Each receipt records it as the
+primary rollback, records the C2 `rollback-api` alternative to
+`--c2-019c61c-53282221`, and marks rollback from a promoted revision
+`held-until-promotion`.
 
-After either shift, `deactivate-api` for each untrafficked repin revision ends
-its workers. Until then the mixed-worker caveat still applies.
+**Promoted-revision rollback is held.** The promotable twin
+(`AI4IA_PRIVATE_RECOVERY_CANDIDATE=false`) does not exist yet and has no
+reviewed recognition. `rollback-c4-api` accepts only C4 sources; it never
+treats the worker-free canary, or any other repin revision, as a promoted
+source. A traffic rollback from a promoted repin revision to
+`ca-api-private-slurmfactory--c3-d6f03ff-82642864` (gateway-on, dedicated
+proxy, C3 manifest) needs its own reviewed source with exact recognition of
+the promotable shape and offline coverage. It ships with the promotion step,
+not before. The C2 alternative (`rollback-api` to
+`ca-api-private-slurmfactory--c2-019c61c-53282221`) is gateway-off: model
+traffic returns to the pre-C3 path and the shared-gateway selector is off.
 
 Before creating each revision, before each traffic step and before rollback, the
 stage's own read-only preflight requires a fresh, complete DTS active/pending
@@ -3327,6 +3513,27 @@ count of zero at `t0`. During the canary, any DTS active/pending count above zer
 is a stop condition. Never flip worker, recovery or scheduling feature flags as a
 shortcut. Stop and reconcile on an unknown write outcome; never replay. The
 dedicated proxy stays running and is never deleted.
+
+##### Bootstrap and qualification
+
+The former ordering cycle (admission needs c2 evidence that c2 can capture only
+from an existing AI4IA origin) is broken by the R0 → c2 → R1 split above, not
+by relaxing anything:
+
+- R0 needs no input that only c2's artifact provides, and refuses one if
+  supplied. Its canary carries no traffic and is recorded as
+  `qualification-pending`; it is never a promoted or serving revision.
+- c2 qualifies that exact canary and authors the v1 artifact. Its reviewed
+  digest and byte length become the readiness pin by a reviewed source change
+  that records the qualified canary revision and R0's `canary_template_sha256`.
+  The artifact never qualifies another canary.
+- R1 requires the full readiness admission against the same canary, refuses
+  any template drift from R0's receipt, and never re-creates it.
+
+Serving C3 is never the test origin and never changes, and no readiness
+artifact is hand-edited, back-dated or fabricated. If c2's qualification
+fails, run `deactivate-api` on the pending canary; C3 keeps serving. A later
+R0 then needs fresh c2 qualification and a new readiness pin.
 
 ##### Exec permission for the caller-origin probe
 

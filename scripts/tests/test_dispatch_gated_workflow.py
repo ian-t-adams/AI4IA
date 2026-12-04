@@ -230,6 +230,100 @@ class DispatchWrapperTests(unittest.TestCase):
                 run(gh, WORKFLOW, SHA, stage, target, c4_exclude_deployments=exclude)
             self.assertEqual(gh.calls, [])
 
+    REPIN_IMAGE = "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "e" * 64
+
+    CANARY = "ca-api-private-slurmfactory--repin-abcdef0-42"
+    CANARY_SHA = "c" * 64
+
+    def test_repin_create_pending_forwards_c3_rollback_and_image_only(self):
+        gh = FakeGh(polls=3, queued_views=1)
+        result = run(gh, WORKFLOW, SHA, "repin-create-pending-api", WRAPPER.C3_REVISION,
+                     repin_api_image=self.REPIN_IMAGE)
+        self.assertTrue(result["gate_absent"])
+        dispatched = next(c for c in gh.calls if c[:2] == ["workflow", "run"])
+        for field in ("stage=repin-create-pending-api", f"rollback_revision={WRAPPER.C3_REVISION}",
+                      f"repin_api_image={self.REPIN_IMAGE}", "admit=true"):
+            self.assertIn(field, dispatched)
+        self.assertFalse(any(f.startswith(("repin_candidate_revision=", "repin_canary_template_sha256="))
+                             for f in dispatched))
+        self.assertTrue(all(c[-1].endswith(",jobs") for c in gh.calls if c[:2] == ["run", "view"]))
+        self.assertEqual(sum(c[:2] == ["workflow", "run"] for c in gh.calls), 1)
+        self.assertEqual(gh.variables, {})
+
+    def test_repin_qualify_forwards_exact_canary_and_template_digest(self):
+        gh = FakeGh(polls=3, queued_views=1)
+        result = run(gh, WORKFLOW, SHA, "repin-qualify-api", WRAPPER.C3_REVISION,
+                     repin_api_image=self.REPIN_IMAGE, repin_candidate_revision=self.CANARY,
+                     repin_canary_template_sha256=self.CANARY_SHA)
+        self.assertTrue(result["gate_absent"])
+        dispatched = next(c for c in gh.calls if c[:2] == ["workflow", "run"])
+        for field in ("stage=repin-qualify-api", f"rollback_revision={WRAPPER.C3_REVISION}",
+                      f"repin_api_image={self.REPIN_IMAGE}",
+                      f"repin_candidate_revision={self.CANARY}",
+                      f"repin_canary_template_sha256={self.CANARY_SHA}"):
+            self.assertIn(field, dispatched)
+        self.assertTrue(all(c[-1].endswith(",jobs") for c in gh.calls if c[:2] == ["run", "view"]))
+        self.assertEqual(gh.variables, {})
+
+    def test_repin_refusals_precede_any_gh_call(self):
+        c3, image, canary, digest = WRAPPER.C3_REVISION, self.REPIN_IMAGE, self.CANARY, self.CANARY_SHA
+        q = {"repin_candidate_revision": canary, "repin_canary_template_sha256": digest}
+        cases = (
+            ("repin-create-pending-api", c3, None, {}),
+            ("repin-create-pending-api", c3,
+             "acrai4iavypvgrncoed2o.azurecr.io/ai4ia/api-slurmfactory:latest", {}),
+            ("repin-create-pending-api", c3, "evil.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "e" * 64, {}),
+            ("repin-create-pending-api", None, image, {}),
+            ("repin-create-pending-api", WRAPPER.R1_REVISION, image, {}),
+            ("repin-create-pending-api", c3, image, {"timeout_seconds": 3600}),
+            # R0 never takes the canary inputs: it creates the canary.
+            ("repin-create-pending-api", c3, image, q),
+            ("repin-create-pending-api", c3, image, {"repin_candidate_revision": canary}),
+            ("repin-qualify-api", c3, image, {}),
+            ("repin-qualify-api", c3, image, {"repin_candidate_revision": canary}),
+            ("repin-qualify-api", c3, image, {"repin_canary_template_sha256": digest}),
+            ("repin-qualify-api", c3, image, {**q, "repin_candidate_revision": c3}),
+            ("repin-qualify-api", c3, image, {**q, "repin_candidate_revision": WRAPPER.R1_REVISION}),
+            ("repin-qualify-api", c3, image,
+             {**q, "repin_candidate_revision": "ca-api-private-slurmfactory--c4-abcdef0-42"}),
+            ("repin-qualify-api", c3, image, {**q, "repin_canary_template_sha256": "C" * 64}),
+            ("repin-qualify-api", WRAPPER.R1_REVISION, image, q),
+            ("repin-qualify-api", c3, None, q),
+            ("c4-api", c3, image, {}),
+            ("c4-api", c3, None, q),
+            ("deactivate-api", "ca-api--x", image, {}),
+        )
+        for stage, target, value, extra in cases:
+            gh = FakeGh()
+            with self.subTest(stage=stage, target=target, image=value, extra=extra), \
+                    self.assertRaises(WRAPPER.DispatchError):
+                run(gh, WORKFLOW, SHA, stage, target, repin_api_image=value, **extra)
+            self.assertEqual(gh.calls, [])
+        for extra in ({"repin_api_image": image}, {"repin_candidate_revision": canary}):
+            with self.assertRaises(WRAPPER.DispatchError):
+                WRAPPER.dispatch_inputs("hosted-web-one-read.yml", SHA, None, None, **extra)
+
+    def test_repin_cli_forwards_stage_flags(self):
+        captured = {}
+
+        def fake_dispatch(*args, **kwargs):
+            captured.update(args=args, kwargs=kwargs)
+            return {"conclusion": "success"}
+
+        with mock.patch.object(WRAPPER, "dispatch", fake_dispatch), \
+                mock.patch.object(WRAPPER.signal, "signal"), mock.patch("builtins.print"):
+            code = WRAPPER.main(["--workflow", WORKFLOW, "--reviewed-sha", SHA,
+                                 "--stage", "repin-qualify-api",
+                                 "--rollback-revision", WRAPPER.C3_REVISION,
+                                 "--repin-api-image", self.REPIN_IMAGE,
+                                 "--repin-candidate-revision", self.CANARY,
+                                 "--repin-canary-template-sha256", self.CANARY_SHA])
+        self.assertEqual(code, 0)
+        self.assertEqual(captured["args"][2:4], ("repin-qualify-api", WRAPPER.C3_REVISION))
+        self.assertEqual(captured["kwargs"]["repin_api_image"], self.REPIN_IMAGE)
+        self.assertEqual(captured["kwargs"]["repin_candidate_revision"], self.CANARY)
+        self.assertEqual(captured["kwargs"]["repin_canary_template_sha256"], self.CANARY_SHA)
+
     def test_c4_queue_and_approval_do_not_consume_release_execution_budget(self):
         gh = FakeGh(polls=6, queued_views=4)
         result = run(gh, WORKFLOW, SHA, "c4-api", "ca-api--c3-reviewed", poll_seconds=3000)

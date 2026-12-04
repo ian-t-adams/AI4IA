@@ -14,10 +14,10 @@ on:
       stage:
         description: "Exactly one release stage"
         type: choice
-        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api, repin-api]
+        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api, repin-create-pending-api, repin-qualify-api]
         required: true
       rollback_revision:
-        description: "Recovery target; c4-api / rollback-c4-api / repin-api: exact C3; deactivate-api: untrafficked candidate"
+        description: "Recovery target; c4-api / rollback-c4-api / repin-create-pending-api / repin-qualify-api: exact C3; deactivate-api: untrafficked candidate"
         type: string
         default: ""
       probe_revision:
@@ -26,6 +26,18 @@ on:
         default: ""
       c4_exclude_deployments:
         description: "c4-api only: reviewed sorted CSV exclusions from the 18 additions; never removes C3 rows"
+        type: string
+        default: ""
+      repin_api_image:
+        description: "repin-create-pending-api / repin-qualify-api: attested API image by digest (ACR/repo@sha256:...); refused while pins are unset"
+        type: string
+        default: ""
+      repin_candidate_revision:
+        description: "repin-qualify-api only: the exact pending canary R0 created (never C3/R1; never re-created)"
+        type: string
+        default: ""
+      repin_canary_template_sha256:
+        description: "repin-qualify-api only: canary_template_sha256 from R0's receipt; drift refuses"
         type: string
         default: ""
 
@@ -71,7 +83,7 @@ jobs:
     needs: admission
     if: needs.admission.outputs.admitted == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.stage == 'c4-api' && 150 || 60 }}
+    timeout-minutes: ${{ (inputs.stage == 'c4-api' || inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && 150 || 60 }}
     environment: production
     # Serializes with every production writer; there is no ARM compare-and-swap.
     concurrency:
@@ -88,21 +100,24 @@ jobs:
       AI4IA_ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
       AI4IA_PROBE_REVISION: ${{ inputs.probe_revision }}
       AI4IA_C4_EXCLUDE_DEPLOYMENTS: ${{ inputs.c4_exclude_deployments }}
+      AI4IA_REPIN_API_IMAGE: ${{ inputs.repin_api_image }}
+      AI4IA_REPIN_CANDIDATE_REVISION: ${{ inputs.repin_candidate_revision }}
+      AI4IA_REPIN_CANARY_TEMPLATE_SHA256: ${{ inputs.repin_canary_template_sha256 }}
       AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: ${{ inputs.stage == 'c4-api' && 5 || 60 }}
+        timeout-minutes: ${{ (inputs.stage == 'c4-api' || inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && 5 || 60 }}
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        timeout-minutes: ${{ inputs.stage == 'c4-api' && 5 || 60 }}
+        timeout-minutes: ${{ (inputs.stage == 'c4-api' || inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && 5 || 60 }}
         with:
           python-version: "3.12"
       - name: Install the locked API closure
-        timeout-minutes: ${{ inputs.stage == 'c4-api' && 15 || 60 }}
+        timeout-minutes: ${{ (inputs.stage == 'c4-api' || inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && 15 || 60 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -124,17 +139,20 @@ jobs:
           git diff --cached --exit-code --quiet
           test -z "$(git status --porcelain)"
       - name: Apply one stage
-        timeout-minutes: ${{ inputs.stage == 'c4-api' && 100 || 60 }}
+        timeout-minutes: ${{ (inputs.stage == 'c4-api' || inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && 100 || 60 }}
         shell: bash
         env:
           AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST: ${{ (inputs.stage == 'c3-api' || inputs.stage == 'c4-api') && secrets.AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST || '' }}
           AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64: ${{ (inputs.stage == 'c3-api' || inputs.stage == 'c4-api') && secrets.AI4IA_SHARED_GATEWAY_BINDING_SIDECAR_GZIP_B64 || '' }}
+          AI4IA_REPIN_SHARED_MANIFEST: ${{ (inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && secrets.AI4IA_REPIN_SHARED_MANIFEST || '' }}
+          AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64: ${{ (inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && secrets.AI4IA_REPIN_SHARED_SIDECAR_GZIP_B64 || '' }}
+          AI4IA_C2_SHARED_READINESS_GZIP_B64: ${{ inputs.stage == 'repin-qualify-api' && secrets.AI4IA_C2_SHARED_READINESS_GZIP_B64 || '' }}
         run: |
           set -euo pipefail
           VENV="$RUNNER_TEMP/release-venv/bin/python"
           "$VENV" -I scripts/hosted_gateway_release.py
       - name: Upload redacted receipt
-        timeout-minutes: ${{ inputs.stage == 'c4-api' && 5 || 60 }}
+        timeout-minutes: ${{ (inputs.stage == 'c4-api' || inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api') && 5 || 60 }}
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
