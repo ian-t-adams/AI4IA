@@ -19,6 +19,11 @@ from ai4ia_api.main import create_app
 from tests.test_shared_gateway_staging import (
     TOKEN, _catalog_manifest, _manifest, _settings, _token,
 )
+from tests.test_thin_gateway_consumer import (
+    BASE as THIN_BASE, _manifest as _thin_manifest, _settings as _thin_settings,
+    _token as _thin_token,
+)
+from ai4ia_api.shared_gateway_contract import SharedGatewayManifest
 
 
 def _catalog_with_api_override(catalog: ModelCatalog, model_id: str, api: str) -> ModelCatalog:
@@ -95,6 +100,161 @@ def test_external_socket_guard(method):
 def test_external_dns_guard():
     with pytest.raises(AssertionError, match="must not open external sockets"):
         socket.getaddrinfo("gateway.example.invalid", 443)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("model_id,operation,staging_name", [
+    ("gpt-5.4", "/chat/completions", "gpt-5-4"),
+    ("gpt-6.1-sol", "/responses", "gpt-6-1-sol"),
+])
+@pytest.mark.parametrize("issued_kind", ["synthetic", "staging"])
+@pytest.mark.parametrize("status", [200, 400, 503])
+def test_thin_production_router_uses_issued_name_without_physical_resolution(
+    monkeypatch, stream, model_id, operation, staging_name, issued_kind, status,
+):
+    # Opaque names from gateway catalog 8aff4b00541480419b9c461fb24df46357e2b5f1;
+    # discovery only, not a per-app grant or live qualification.
+    issued = staging_name if issued_kind == "staging" else "fake-issued-model-1"
+    original_catalog = load_catalog()
+    assert original_catalog.get(issued) is None
+    assert original_catalog.for_deployment(issued) is None
+    settings = _thin_settings(shared_gateway_activation_manifest=json.dumps(
+        _thin_manifest(models={model_id: issued}),
+    ))
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    requests, caller_options, resolutions = [], [], []
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Physical deployment/SKU resolution is forbidden")
+
+    monkeypatch.setattr(SharedGatewayManifest, "resolve_shared_model_key", forbidden)
+    monkeypatch.setattr(SharedGatewayManifest, "resolve_model_key", forbidden)
+    original_resolve = ModelCatalog.resolve_deployment
+
+    def resolve(catalog, selected, **kwargs):
+        assert selected != issued, "Issued names must never enter physical-catalog resolution"
+        if selected == model_id:
+            options = catalog.get(selected).options
+            assert [option.deploymentName for option in options] == [issued]
+            resolutions.append(selected)
+        return original_resolve(catalog, selected, **kwargs)
+
+    def handler(request):
+        requests.append(request)
+        assert str(request.url) == f"{THIN_BASE}{operation}"
+        assert json.loads(request.content)["model"] == issued
+        if status != 200:
+            return httpx.Response(status, text="synthetic failure", headers={"S7PREQUEUE": "true"})
+        if operation == "/responses":
+            data = {
+                "status": "completed",
+                "output": [{"type": "message", "content": [{"type": "output_text", "text": "thin answer"}]}],
+            }
+            events = [
+                {"type": "response.output_text.delta", "delta": "thin answer"},
+                {"type": "response.completed", "response": data},
+            ]
+        else:
+            data = {"choices": [{"message": {"content": "thin answer"}}]}
+            events = [{"choices": [{"delta": {"content": "thin answer"}}]}]
+        body = (
+            "".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n"
+            if stream else json.dumps(data)
+        )
+        return httpx.Response(200, content=body)
+
+    with TestClient(app) as client:
+        monkeypatch.setattr(ModelCatalog, "resolve_deployment", resolve)
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_thin_token)
+        original_complete, original_stream = gateway.complete, gateway.stream
+
+        async def complete(**kwargs):
+            caller_options.append(kwargs)
+            assert "shared_gateway_sku" not in kwargs
+            return await original_complete(**kwargs)
+
+        async def streaming(**kwargs):
+            caller_options.append(kwargs)
+            assert "shared_gateway_sku" not in kwargs
+            async for chunk in original_stream(**kwargs):
+                yield chunk
+
+        monkeypatch.setattr(gateway, "complete", complete)
+        monkeypatch.setattr(gateway, "stream", streaming)
+        app.state.gateway = gateway
+        try:
+            session = client.post("/api/sessions", json={"model": model_id}).json()
+            response = client.post("/api/chat", json={
+                "sessionId": session["id"], "content": "synthetic prompt", "stream": stream,
+                "allowTools": False, "allowAutomaticMemory": False,
+            })
+        finally:
+            client.portal.call(http.aclose)
+    assert resolutions and len(caller_options) == len(requests) == 1
+    assert caller_options[0]["deployment"] == issued
+    assert requests[0].headers["authorization"] == "Bearer synthetic-bearer"
+    assert (response.status_code == 200 and "thin answer" in response.text) == (status == 200)
+    if status != 200 and stream:
+        assert "error" in response.text
+        assert "[DONE]" not in response.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("invalid", [
+    {"model": "unresolved-issued-name"},
+    {"params": {"store": True}},
+    {"params": {"previous_response_id": "synthetic"}},
+    {"params": {"background": False}},
+    {"params": {"conversation": "synthetic"}},
+    {"missing_manifest": True},
+])
+def test_thin_production_router_refuses_unresolved_or_stateful_without_egress(
+    stream, invalid,
+):
+    settings = _thin_settings()
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        raise AssertionError("Invalid thin requests must not reach any endpoint")
+
+    with TestClient(app) as client:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_thin_token)
+        app.state.gateway = gateway
+        changes = dict(invalid)
+        if changes.pop("missing_manifest", False):
+            gateway._thin_manifest = None
+        try:
+            session = client.post("/api/sessions", json={"model": "gpt-6-astra"}).json()
+            response = client.post("/api/chat", json={
+                "sessionId": session["id"], "content": "synthetic prompt", "stream": stream,
+                "allowTools": False, "allowAutomaticMemory": False, **changes,
+            })
+        finally:
+            client.portal.call(http.aclose)
+    assert requests == []
+    assert response.status_code in {400, 422, 502, 503} or (
+        stream and response.status_code == 200 and '"error"' in response.text
+    )
+
+
+@pytest.mark.parametrize("manifest", [
+    {}, _thin_manifest(scope="api://unresolved/.default"),
+])
+def test_thin_production_startup_refuses_unresolved_manifest_or_scope(manifest):
+    with pytest.raises(RuntimeError):
+        create_app(_thin_settings(shared_gateway_activation_manifest=json.dumps(manifest)))
 
 
 @pytest.mark.parametrize("api", ["chat", "responses"])

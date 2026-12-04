@@ -185,11 +185,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # tests (a fake socket) the same way app.state.gateway is.
         app.state.realtime_connector = AiohttpRealtimeConnector()
         app.state.voice_provider_catalog = load_voice_provider_catalog()
-        app.state.catalog = load_catalog(
+        app.state.catalog = settings.gateway_consumer_catalog(load_catalog(
             settings.model_catalog_path,
             settings.data_residency,
             settings.claude_runtime_enabled,
-        )
+        ))
         app.state.agents = load_agent_catalog(settings.agent_catalog_path)
         # Tool-safety registry (governs) + executor (runs). Separate objects,
         # seeded together so a tool's safety contract and handler never drift.
@@ -272,9 +272,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Best-effort by construction (record_completion never raises), and shares
         # the session store's durability (Cosmos vs in-memory) via the factory.
         usage_repo = build_usage_repository(settings)
+        # Transitional: app ledger/admission/receipt pricing remains local. An
+        # issued gateway name proves no provider SKU or tariff, so selected
+        # models retain unknown cost without disabling any quota checks.
         app.state.usage = UsageService(
             usage_repo,
-            load_pricing(),
+            load_pricing().without_models(
+                {
+                    entry.id for entry in app.state.catalog.models
+                    if any(option.sku == "gateway" for option in entry.options)
+                }
+            ),
             enabled=settings.usage_metering_enabled,
         )
         # Admin usage aggregation. Read-only org-level rollups over the same
