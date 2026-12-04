@@ -374,6 +374,81 @@ Treat skipping either phase as an outage risk, not as a harmless omission.
 
 ## Model gateway direction and trust
 
+### Thin gateway consumer (default OFF)
+
+`AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` is the unchanged default.
+`thin` additionally requires `AI4IA_SHARED_GATEWAY_ENABLED=true`, non-local
+Entra authentication, and issued consumer JSON in the existing private
+`AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` setting. The existing base64
+transport, Container App secret and managed identity are reused. The new
+Bicep parameter is `sharedGatewayConsumerMode`; no web configuration changes.
+Thin mode refuses the pilot, legacy deployment/scope selectors and capability
+flags. It does not interpret v2/v2.4 provider or compatibility metadata.
+
+The JSON has exactly `baseUrl`, `audience`, `scope`, `callerClientId`, and
+`models`. `baseUrl` is the issued HTTPS gateway base without query, fragment
+or trailing slash; `scope` must equal `<audience>/.default`, and the caller
+must match the API's actual `AZURE_CLIENT_ID`, not the proxy's identity.
+`models` maps existing enabled app model IDs to distinct, issued lowercase
+hyphen-separated canonical names. Preserve meaningful versions (for example
+`gpt-6-1-sol`); never derive deployment/account/SKU prefixes or normalize an
+issued name. Gateway PR `ian-t-adams/planetexpress-gateway#7` at `0c4e893`
+documents naming only: its discovery-only catalog is not live route evidence.
+No active model bindings or live endpoint qualification are supplied by this change.
+
+The issued **staging** discovery snapshot at
+[`8aff4b00541480419b9c461fb24df46357e2b5f1`](https://github.com/ian-t-adams/planetexpress-gateway/blob/8aff4b00541480419b9c461fb24df46357e2b5f1/infra/catalog/canonical-models.json)
+contains 25 opaque names and 29 name/operation pairs, all unqualified.
+The union is not a per-app grant. This illustrative AI4IA-only consumer JSON
+uses two of those literal names and no provider target/SKU information.
+It is **not** an admitted manifest and is never applied from documentation:
+
+```json
+{
+  "baseUrl": "https://ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia-prod/v1",
+  "audience": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256",
+  "scope": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default",
+  "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc",
+  "models": {
+    "gpt-5.4": "gpt-5-4",
+    "gpt-6.1-sol": "gpt-6-1-sol"
+  }
+}
+```
+
+Caller reachability and /26 ingress remain unqualified; c2 owns the
+ingress/identity switch. The actual complete manifest remains the GitHub secret;
+default `legacy` mode and all live variables/secrets remain unchanged.
+
+Only explicitly mapped Chat Completions, stateless Responses and embeddings
+are selected. Their logical routing target is the issued name, POSTed verbatim
+as `body.model` to `/chat/completions`, `/responses` or `/embeddings`.
+Streaming and function/tool calling retain the existing application protocol.
+There is no physical deployment/SKU selection, provider fallback, redirect
+following or application retry for a selected dispatch. Stateful Responses
+(`store` other than false, `previous_response_id`, `background`, `conversation`)
+refuse before dispatch, including on internal calls. Missing/invalid JSON,
+identity, audience/scope or model mappings refuse startup; an unknown issued
+target or unavailable selected configuration refuses at execution.
+
+**Transitional app dependencies remain:** model capability and authorization
+metadata, runtime disablement, prompt/output limits, owner/tool approvals,
+receipts, soft entitlements, native token usage and hard-quota admission.
+The logical option's `region` and `sku` are explicitly `gateway`, with no
+data zone/version claim. Region/data-zone narrowing or restrictive residency
+without supported evidence cannot select it; this is not physical serving
+metadata. Selected models have unknown local prices rather than inherited
+provider/SKU tariffs. Local ledger/receipt and quota machinery still runs;
+unknown usage/prices are not zero, and this supplies no gateway accounting
+or Azure bill cap. Hard-quota and finite-workflow refusals remain in force.
+
+Unmapped models remain explicitly on the existing path; this is not migration
+of all catalog rows. Realtime, Speech Voice Live/avatar, Code Interpreter,
+`gpt-audio`, provider-native image/audio/OCR/Decision/Claude and Foundry
+management/agent APIs are not thin operations. Embeddings retain the existing
+3072-dimensional storage contract; no reduced dimension or embedding-space
+compatibility is inferred. See the [enablement and rollback procedure](runbooks/feature-enablement.md#thin-gateway-consumer).
+
 ### Shared gateway canary (default OFF)
 
 `AI4IA_SHARED_GATEWAY_ENABLED` defaults to `false`. The private resolved

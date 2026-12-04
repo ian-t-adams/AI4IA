@@ -156,8 +156,15 @@ param realtimeGaEnabled bool = false
 @description('Stage only the isolated one-attempt v1 routes/key on the existing APIM. Default OFF; does not select bounded runtime traffic or activate quotas.')
 param gatewayAttemptsV1Staged bool = false
 
-@description('Select the AI4IA stateless shared-gateway route only with a resolved v2 manifest and after separate canary approval. Default OFF.')
+@description('Select the AI4IA stateless shared-gateway route only with resolved issued configuration for the selected consumer mode and separate canary approval. Default OFF.')
 param sharedGatewayEnabled bool = false
+
+@description('Shared gateway consumer behavior. legacy preserves the versioned deployment/SKU contract; thin uses only issued canonical names, endpoint and managed identity. Requires separate activation approval.')
+@allowed([
+  'legacy'
+  'thin'
+])
+param sharedGatewayConsumerMode string = 'legacy'
 
 @description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty keeps every deployment on the legacy proxy; non-empty requires sharedGatewayEnabled.')
 param sharedGatewayDeployments string = ''
@@ -954,6 +961,7 @@ module api 'modules/api.bicep' = {
     modelGatewayApiKeyHeader: 'S7P-KEY'
     gatewayAttemptsV1Staged: gatewayAttemptsV1Staged
     sharedGatewayEnabled: sharedGatewayEnabled
+    sharedGatewayConsumerMode: sharedGatewayConsumerMode
     sharedGatewayDeployments: sharedGatewayDeployments
     sharedGatewayActivationManifest: sharedGatewayActivationManifest
     activeRevisionsMode: apiActiveRevisionsMode

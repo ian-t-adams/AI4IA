@@ -163,7 +163,7 @@ CALLSITES: dict[str, tuple[str, str, str]] = {
         "Ordinary chat final dispatch (shared-eligible for chat/responses; MAI non-streaming with mai_chat)",
     ),
     "chat-shared-select": (
-        "routers/chat.py", '"shared_gateway_eligible": api in {"chat", "responses", "mai"},',
+        "routers/chat.py", 'deployment, eligible=api in {"chat", "responses", "mai"},',
         "Ordinary chat shared-gateway eligibility (post-tool-loop answer needs tool_loop)",
     ),
     "chat-fallback": (

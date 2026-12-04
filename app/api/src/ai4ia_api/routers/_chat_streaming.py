@@ -732,6 +732,15 @@ async def _agentic_stream(
             )
 
 
+def _shared_gateway_call_options(
+    deployment: DeploymentOption, *, eligible: bool, consumer_mode: str,
+) -> dict[str, Any]:
+    options: dict[str, Any] = {"shared_gateway_eligible": eligible}
+    if consumer_mode != "thin":
+        options["shared_gateway_sku"] = deployment.sku
+    return options
+
+
 async def _plain_gateway_stream(
     *,
     assistant: Message,
@@ -754,6 +763,7 @@ async def _plain_gateway_stream(
     safety_provider: str | None = None,
     prepare_model_context: Callable[[list[dict]], Awaitable[None]] | None = None,
     shared_gateway_enabled: bool = False,
+    shared_gateway_consumer_mode: str = "legacy",
 ) -> AsyncGenerator[str, None]:
     """Stream a plain gateway call and own its terminal lifecycle."""
     parts: list[str] = []
@@ -791,10 +801,10 @@ async def _plain_gateway_stream(
             await prepare_model_context(messages)
         shared_gateway_options: dict[str, Any] = {}
         if shared_gateway_enabled:
-            shared_gateway_options = {
-                "shared_gateway_eligible": api in {"chat", "responses"},
-                "shared_gateway_sku": deployment.sku,
-            }
+            shared_gateway_options = _shared_gateway_call_options(
+                deployment, eligible=api in {"chat", "responses"},
+                consumer_mode=shared_gateway_consumer_mode,
+            )
         stream = gateway.stream(
             deployment=deployment.deploymentName,
             messages=messages,

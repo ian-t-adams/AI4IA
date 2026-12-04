@@ -58,9 +58,10 @@ from .attempts import (
     versioned_target,
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
+from ..thin_gateway_contract import ThinGatewayManifest, load_thin_gateway_manifest
 
 if TYPE_CHECKING:
-    from ..catalog import ModelEntry
+    from ..catalog import ModelCatalog, ModelEntry
 
 # Azure OpenAI reasoning models (the GPT-5 family and the o-series) reject the
 # classic Chat Completions sampling/limit parameters. The predicate lives in
@@ -636,6 +637,31 @@ class ModelGatewayClient:
         settings.validate_shared_gateway()
         self._base = settings.model_gateway_url.rstrip("/")
         self._shared_enabled = settings.shared_gateway_enabled
+        self._thin_mode = settings.shared_gateway_consumer_mode == "thin"
+        self._thin_manifest = (
+            load_thin_gateway_manifest(
+                settings.shared_gateway_activation_manifest,
+                api_identity_client_id=settings.api_identity_client_id,
+            ) if self._thin_mode else None
+        )
+        self._thin_catalog: ModelCatalog | None = None
+        self._thin_legacy_deployments: frozenset[str] = frozenset()
+        self._thin_unselected_deployments: frozenset[str] = frozenset()
+        if self._thin_manifest is not None:
+            from ..catalog import load_catalog
+
+            catalog = load_catalog(
+                settings.model_catalog_path, settings.data_residency, settings.claude_runtime_enabled,
+            )
+            self._thin_legacy_deployments = frozenset(
+                option.deploymentName for entry in catalog.models
+                if entry.id in self._thin_manifest.models for option in entry.options
+            )
+            self._thin_unselected_deployments = frozenset(
+                option.deploymentName for entry in catalog.models
+                if entry.id not in self._thin_manifest.models for option in entry.options
+            )
+            self._thin_catalog = settings.gateway_consumer_catalog(catalog)
         self._shared_deployments = settings.shared_gateway_deployment_set
         self._shared_scopes = settings.shared_gateway_scope_set
         self._shared_manifest: SharedGatewayManifest | None = (
@@ -644,18 +670,19 @@ class ModelGatewayClient:
                 api_identity_client_id=settings.api_identity_client_id,
                 pilot_mode=settings.chat_pilot_isolation_enabled,
             )
-            if self._shared_enabled
+            if self._shared_enabled and not self._thin_mode
             else None
         )
         self._shared_token_provider = shared_gateway_token_provider
         self._shared_credential = None
         if self._shared_enabled and shared_gateway_token_provider is None:
-            if self._shared_manifest is None:
+            auth_manifest = self._thin_manifest or self._shared_manifest
+            if auth_manifest is None:
                 raise RuntimeError("Shared gateway contract is unavailable.")
             from azure.identity.aio import ManagedIdentityCredential
 
             self._shared_credential = ManagedIdentityCredential(
-                client_id=self._shared_manifest.caller_client_id,
+                client_id=auth_manifest.caller_client_id,
             )
         self._style = settings.gateway_provider_style
         self._api_version = settings.gateway_api_version
@@ -692,6 +719,9 @@ class ModelGatewayClient:
     ) -> dict[str, Any]:
         if scope not in SHARED_GATEWAY_SCOPES:
             raise ValueError(f"Unknown shared gateway scope {scope!r}.")
+        if self._thin_selected(deployment):
+            self._require_thin_operation(deployment, api)
+            return {"shared_gateway_eligible": True}
         # MAI chat needs both the caller's own scope and ``mai_chat``; its
         # streaming stays legacy, so a streaming caller never becomes eligible.
         if (
@@ -726,6 +756,48 @@ class ModelGatewayClient:
             "shared_gateway_eligible": True,
             "shared_gateway_sku": options[0].sku,
         }
+
+    def _request_catalog(self) -> ModelCatalog:
+        from ..catalog import load_catalog
+
+        return self._thin_catalog or load_catalog(self._catalog_path)
+
+    def _thin_selected(self, deployment: str) -> bool:
+        if not self._thin_mode:
+            return False
+        if self._thin_manifest is None:
+            raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
+        if deployment in self._thin_manifest.models.values():
+            return True
+        if deployment in self._thin_legacy_deployments or deployment not in self._thin_unselected_deployments:
+            raise ModelGatewayError(
+                400, "Thin gateway requires an issued canonical name; this target is unavailable.",
+                shared_gateway=True,
+            )
+        return False
+
+    def _require_thin_operation(self, deployment: str, api: str) -> None:
+        profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog is not None else None
+        expected = "embedding" if profile is not None and profile.category == "embedding" else (
+            profile.api if profile is not None else None
+        )
+        if api not in {"chat", "responses", "embedding"} or api != expected:
+            raise ModelGatewayError(
+                400, "Thin gateway model or operation is unavailable.", shared_gateway=True,
+            )
+
+    def _guard_thin_params(
+        self, deployment: str, api: str, params: dict[str, Any] | None,
+    ) -> None:
+        if self._thin_selected(deployment):
+            self._require_thin_operation(deployment, api)
+            if api == "responses" and params is not None and (
+                any(key in params for key in ("previous_response_id", "background", "conversation"))
+                or "store" in params and params["store"] is not False
+            ):
+                raise ModelGatewayError(
+                    400, "Thin gateway only supports stateless Responses.", shared_gateway=True,
+                )
 
     async def close(self) -> None:
         if self._shared_credential is not None:
@@ -778,6 +850,25 @@ class ModelGatewayClient:
         self, req: GatewayRequest, *, deployment: str, api: str, eligible: bool,
         sku: str | None,
     ) -> tuple[GatewayRequest, str | None]:
+        if self._thin_selected(deployment):
+            self._require_thin_operation(deployment, api)
+            manifest = self._thin_manifest
+            if manifest is None:
+                raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
+            if api == "responses" and _stateful_responses_body(req.json):
+                raise ModelGatewayError(
+                    400, "Thin gateway only supports stateless Responses.", shared_gateway=True,
+                )
+            if no_replay_selected():
+                raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
+            path = {"chat": "/chat/completions", "responses": "/responses", "embedding": "/embeddings"}[api]
+            body = {**req.json, "model": deployment}
+            token = await self._shared_token(manifest)
+            return GatewayRequest(
+                url=f"{manifest.base_url}{path}",
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+                json=body,
+            ), manifest.base_url
         self._guard_chat_pilot_dispatch(
             api, deployment, eligible, sku, streaming=req.json.get("stream") is True,
         )
@@ -846,7 +937,7 @@ class ModelGatewayClient:
         shared_req.headers["Authorization"] = "Bearer " + token
         return shared_req, manifest.base_url
 
-    async def _shared_token(self, manifest: SharedGatewayManifest) -> str:
+    async def _shared_token(self, manifest: SharedGatewayManifest | ThinGatewayManifest) -> str:
         if self._shared_token_provider is not None:
             token = await self._shared_token_provider(manifest.scope)
         elif self._shared_credential is not None:
@@ -885,6 +976,10 @@ class ModelGatewayClient:
         from ..config import shared_gateway_edit_route, shared_gateway_route
         from ..shared_gateway_contract import PROVIDER_PATHS
 
+        if self._thin_selected(deployment):
+            raise ModelGatewayError(
+                400, "This operation is not supported by the thin gateway consumer.", shared_gateway=True,
+            )
         if (
             not self._shared_enabled or self._chat_pilot_isolation
             or scope not in self._shared_scopes
@@ -1301,9 +1396,8 @@ class ModelGatewayClient:
     def _require_chat_pilot_dispatch_output_tokens(
         self, payload: Any, deployment: str,
     ) -> None:
-        from ..catalog import load_catalog
 
-        profile = load_catalog(self._catalog_path).for_deployment(deployment)
+        profile = self._request_catalog().for_deployment(deployment)
         normalized = {"max_tokens": _CHAT_PILOT_REQUIRED_OUTPUT_TOKENS}
         _normalize_params_for_deployment(normalized, deployment, profile)
         _require_chat_pilot_output_tokens(payload, expected_field=next(iter(normalized)))
@@ -1330,9 +1424,8 @@ class ModelGatewayClient:
             **_without_server_owned(params),
             "messages": list(messages),
         }
-        from ..catalog import load_catalog
 
-        profile = load_catalog(self._catalog_path).for_deployment(deployment)
+        profile = self._request_catalog().for_deployment(deployment)
         if profile is not None and profile.api == "decision":
             raise ValueError("Decision deployments cannot serve chat.")
         if profile is not None and profile.conversational and not profile.supportsTools:
@@ -1374,9 +1467,8 @@ class ModelGatewayClient:
         then rewrites it to the provider's fixed ``/anthropic/v1/messages`` path,
         changes the Entra audience, and overrides ``anthropic-version``.
         """
-        from ..catalog import load_catalog
 
-        profile = load_catalog(self._catalog_path).for_deployment(deployment)
+        profile = self._request_catalog().for_deployment(deployment)
         if profile is not None and profile.api == "decision":
             raise ValueError("Decision deployments cannot serve chat.")
         if profile is not None and not profile.runtimeEnabled:
@@ -1414,9 +1506,8 @@ class ModelGatewayClient:
         """
         url = f"{self._base}{_RESPONSES_PATH}"
         instructions, input_items = _messages_to_responses_input(messages)
-        from ..catalog import load_catalog
 
-        profile = load_catalog(self._catalog_path).for_deployment(deployment)
+        profile = self._request_catalog().for_deployment(deployment)
         if profile is not None and profile.api == "decision":
             raise ValueError("Decision deployments cannot serve chat.")
         body: dict[str, Any] = {
@@ -1994,7 +2085,7 @@ class ModelGatewayClient:
         return httpx.AsyncClient(
             timeout=timeout,
             follow_redirects=follow_redirects,
-            trust_env=not self._chat_pilot_isolation,
+            trust_env=not (self._chat_pilot_isolation or self._thin_mode),
         )
 
     async def complete(
@@ -2009,6 +2100,7 @@ class ModelGatewayClient:
         shared_gateway_sku: str | None = None,
     ) -> dict[str, Any]:
         resolved_api = _resolved_api(api, deployment)
+        self._guard_thin_params(deployment, resolved_api, params)
         self._guard_chat_pilot_dispatch(
             resolved_api, deployment, shared_gateway_eligible, shared_gateway_sku,
             streaming=False,
@@ -2054,9 +2146,8 @@ class ModelGatewayClient:
                 eligible=shared_gateway_eligible,
                 sku=shared_gateway_sku,
             )
-        from ..catalog import load_catalog
 
-        evidence = begin_model_call(deployment, resolved_api, catalog=load_catalog(self._catalog_path))
+        evidence = begin_model_call(deployment, resolved_api, catalog=self._request_catalog())
         if evidence is not None:
             evidence.request(req.json)
         client, owned = self._client()
@@ -2116,7 +2207,7 @@ class ModelGatewayClient:
             if resolved_api == "responses":
                 if data.get("status") == "failed":
                     err = (data.get("error") or {}).get("message") or "responses failed"
-                    raise ModelGatewayError(502, err)
+                    raise ModelGatewayError(502, err, shared_gateway=shared_gateway_url is not None)
                 data = _responses_json_to_chat(data)
             elif resolved_api == ANTHROPIC_API:
                 if data.get("type") == "error":
@@ -2131,6 +2222,8 @@ class ModelGatewayClient:
             telemetry.usage(data.get("usage"), completed=True)
             return data
         except BaseException as exc:
+            if isinstance(exc, ModelGatewayError) and self._thin_selected(deployment):
+                exc.shared_gateway = True
             telemetry.error(exc)
             raise
         finally:
@@ -2197,14 +2290,14 @@ class ModelGatewayClient:
         telemetry: ModelSpan | None = None
         try:
             resolved_api = _resolved_api(api, deployment)
+            self._guard_thin_params(deployment, resolved_api, params)
             self._guard_chat_pilot_dispatch(
                 resolved_api, deployment, shared_gateway_eligible, shared_gateway_sku,
                 streaming=True,
             )
             telemetry = self._model_telemetry.start(deployment, resolved_api)
-            from ..catalog import load_catalog
 
-            evidence = begin_model_call(deployment, resolved_api, catalog=load_catalog(self._catalog_path))
+            evidence = begin_model_call(deployment, resolved_api, catalog=self._request_catalog())
             if resolved_api == "responses":
                 async with aclosing(
                     self._stream_responses(
@@ -2258,6 +2351,7 @@ class ModelGatewayClient:
                 if (
                     self._stream_include_usage
                     and not no_replay_selected()
+                    and not self._thin_selected(deployment)
                     and not (
                         self._shared_enabled
                         and shared_gateway_eligible
@@ -2325,8 +2419,12 @@ class ModelGatewayClient:
         except httpx.HTTPError as exc:
             if telemetry is not None:
                 telemetry.error(exc)
-            raise ModelGatewayError(502, _STREAM_FAILED) from exc
+            raise ModelGatewayError(
+                502, _STREAM_FAILED, shared_gateway=self._thin_selected(deployment),
+            ) from exc
         except BaseException as exc:
+            if isinstance(exc, ModelGatewayError) and self._thin_selected(deployment):
+                exc.shared_gateway = True
             if telemetry is not None:
                 telemetry.error(exc)
             raise

@@ -81,6 +81,18 @@ class PricingBook:
     def currency(self) -> str:
         return self._currency
 
+    def without_models(self, models: set[str]) -> PricingBook:
+        """Transitional local pricing must not infer gateway tariffs from provider rates."""
+        if not models:
+            return self
+        return PricingBook(
+            {key: value for key, value in self._rates.items() if key not in models},
+            currency=self.currency, version=self.version,
+            scoped_rates={key: value for key, value in self._scoped_rates.items() if key not in models},
+            image_rates=self._image_rates, document_rates=self._document_rates,
+            avatar_rates=self._avatar_rates,
+        )
+
     @property
     def version(self) -> str | None:
         return self._version

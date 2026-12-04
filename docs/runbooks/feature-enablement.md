@@ -740,6 +740,129 @@ acceptance case rather than adding a retry/probe loop.
 
 ## Enablement notes
 
+### Thin gateway consumer
+
+Source only, default off. This is the existing shared transport's thin consumer
+mode, not a second gateway or authorization system. No model is marked migrated
+until an operator supplies and qualifies its exact issued binding. Configuration
+shape and exceptions are in the [configuration reference](../configuration-reference.md#thin-gateway-consumer-default-off).
+
+1. Retain the current dedicated configuration and immutable serving-image
+   evidence. Obtain the gateway owner's exact HTTPS base, audience/scope,
+   app-caller managed identity and canonical model map. The December 4
+   non-secret binding preparation identifies caller
+   `39f0bdd7-4df0-4862-858c-fd96208d87cc` and audience
+   `api://1fbab12a-6526-44b5-ac43-b8dd54a25256`; the scope is that audience plus
+   `/.default`. This is not the proxy identity, a grant, endpoint qualification
+   or activation. The issued staging base is
+   `https://ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia-prod/v1`:
+   caller reachability and /26 ingress are unqualified; c2 owns the
+   ingress/identity switch. The complete manifest remains in the GitHub secret,
+   not source. Do not copy model bindings from the discovery catalog.
+2. With separate release/canary approval, supply the existing private manifest
+   setting, clear legacy `AI4IA_SHARED_GATEWAY_DEPLOYMENTS` and
+   `AI4IA_SHARED_GATEWAY_SCOPES`, set
+   `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin` and
+   `AI4IA_SHARED_GATEWAY_ENABLED=true`. Keep unsupported capability flags false.
+   The existing private API phase/Entra preprovision gates remain. Confirm
+   startup validates identity and mappings, then verify only the approved
+   operations/models with bounded operator acceptance. Never retry an unknown
+   accepted outcome or treat a green source test as live evidence.
+3. Explicit dedicated rollback sets
+   `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` and
+   `AI4IA_SHARED_GATEWAY_ENABLED=false`, clears deployment/scope opt-ins, and
+   retains/restores the original proxy URL, S7P credential and model catalog.
+   Old thin JSON may remain inert while off. Returning to versioned shared
+   legacy behavior instead requires its original resolved v2 manifest and
+   exact opt-ins; thin JSON cannot enable legacy shared routing.
+
+**Release gate:** this change touches `app/**`, `infra/**` and
+`.github/workflows/deploy.yml`. Merging to `main` matches `deploy.yml`'s push
+filters, can reconcile infrastructure and builds/deploys a new API revision
+under its existing admission gates. Documentation changes also match
+`pages.yml`'s main-push filter. A local commit is neither deployment approval
+nor a live flag switch. Preserve the existing release freeze/private-migration
+rules; no C3 identity/routing changes are part of this mode.
+
+**Transitional local dependency characterization**
+(paths are relative to the repository; function names identify the seams):
+
+| Dependency | Selected thin behavior |
+| --- | --- |
+| `app/api/src/ai4ia_api/catalog.py` (`with_gateway_models`, `eligible_options`, `resolve_deployment`) | Retains app capability/runtime/actor and residency admission metadata; substitutes only one logical issued target before resolution, never selects a provider deployment/SKU. Other rows stay unchanged. |
+| `app/api/src/ai4ia_api/routers/chat.py` (model selection, `_effective_params`, prompt budget) | App model selection, generation/context limits and owner/tool controls remain. The plain streaming/nonstreaming callers no longer read/pass a SKU for thin routing. |
+| `app/api/src/ai4ia_api/gateway/client.py` (`_request_catalog`, request builders, `_post`, `_stream_request`) | Catalog profiles still shape parameters and tool capability; existing admission, evidence and telemetry still wrap dispatch. Thin names do not invoke either shared model-key resolver. |
+| `app/api/src/ai4ia_api/main.py` (usage service construction), `app/api/src/ai4ia_api/usage/pricing.py` (`without_models`) | Removes current provider rates only for selected logical models; gateway tariff stays unknown. Unmapped rates and all calculators remain. |
+| `app/api/src/ai4ia_api/usage/service.py`, `app/api/src/ai4ia_api/model_evidence.py` | Persists app token/evidence records and frozen unknown estimates, not gateway bills. Existing historical estimates are not rewritten. |
+| `app/api/src/ai4ia_api/entitlements/service.py` (`check`, `_check_budgets`) | Disabled-user, rolling request/token and soft monetary checks remain; unknown selected costs cannot prove monetary compliance. Existing soft availability semantics are unchanged. |
+| `app/api/src/ai4ia_api/hard_quota/dispatch.py`, `app/api/src/ai4ia_api/hard_quota/coverage.py` | All hard admission/reservations remain, with the logical catalog/unknown prices and no new gateway attempt proof. Unsupported/unpriced bounds still refuse; no hard balance or authority is created. |
+| `app/api/src/ai4ia_api/policy/context.py`, `app/api/src/ai4ia_api/publishing/execution.py`, `app/api/src/ai4ia_api/workflows/` | Execution-time policy, reviewed source binding, tool approvals and finite-run monetary checks remain; changed physical/publication assumptions may refuse and need independent review, never silent narrowing. |
+| `app/api/src/ai4ia_api/memory/factory.py`, `app/api/src/ai4ia_api/library/ingest_factory.py` | Optional embedding/extraction selection uses the projected app catalog. Mapping embeddings does not change dimensions, stored vectors or embedding-space identity. |
+
+Realtime, Voice Live/avatar, Code Interpreter and `gpt-audio` remain explicit
+app-managed exceptions; image/audio/OCR/Decision/Claude and Foundry
+management/agent APIs keep their current contracts. Thin mode adds no remote
+resource, billing integration or gateway management client.
+
+#### Unmerged-branch canary image preparation (design only)
+
+Qualification needs an image containing the reviewed thin-consumer commit;
+the existing C3 image contains the previous client and cannot prove this path.
+Do not merge `app/**` merely to obtain an image. No build, image push, workflow
+dispatch, credential change or revision mutation is authorized here.
+
+Existing workflow analysis:
+
+| Existing path | Why it cannot stage an unmerged-branch canary today |
+| --- | --- |
+| `.github/workflows/docker-build.yml:24-39` | PR and filtered main-push triggers only, no manual dispatch. Jobs use `contents: read`; `push: false` / `load: true` produce local content-addressed IDs, not an ACR digest or deployable image artifact. The retained metadata explicitly says unsigned/no registry digest. |
+| `.github/workflows/app-ci.yml` | PR validation/test workflow, not an image publisher. No reusable registry-only branch producer. |
+| `.github/workflows/deploy.yml:167-170`, `:189-205` | All producer modes require main; private image/pair additionally require manual dispatch, exact main SHA, private phase and `provision=false`. Their existing registry-only flow does not accept an unmerged source ref. Do not relax those checks. |
+
+Minimal safe preparation is a local, **unexecuted** OCI build recipe from a
+clean exact reviewed commit, using the existing API Dockerfile/build context
+and pinned bases/lockfile. In a separately approved isolated build environment,
+bound it to one `linux/amd64` API image, at most 20 minutes, with no Azure
+credentials and no environment/secret build arguments:
+
+```powershell
+# Design only: replace both placeholders after review; do not run as activation.
+$expected = '<reviewed-40-character-thin-consumer-commit>'
+$out = '<private-existing-absolute-directory-outside-repository>'
+if ((git rev-parse HEAD).Trim() -ne $expected -or (git status --porcelain)) {
+    throw 'Build requires the exact clean reviewed source.'
+}
+docker buildx build --platform linux/amd64 --file app\api\Dockerfile `
+    --output "type=oci,dest=$out\api-canary.oci.tar" `
+    --metadata-file "$out\api-canary.metadata.json" app\api
+if ($LASTEXITCODE -ne 0) { throw 'Canary image build failed.' }
+$metadata = Get-Content "$out\api-canary.metadata.json" -Raw | ConvertFrom-Json
+if ($metadata.'containerimage.digest' -notmatch '^sha256:[0-9a-f]{64}$') {
+    throw 'Missing immutable OCI digest.'
+}
+Get-FileHash "$out\api-canary.oci.tar" -Algorithm SHA256
+```
+
+Retain the source commit, OCI digest, archive hash, platform, Dockerfile/base
+and lockfile hashes, runtime-import check, HIGH/CRITICAL scan and nonempty SPDX
+inventory. A local OCI digest is not a registry reference or signed production
+proof. Never replace a later registry digest with a local image ID or rebuild
+the image while promoting it.
+
+**Remaining staging gate:** there is no existing approved producer that can
+publish this unmerged source under the shipping exact-main provenance policy.
+A separately reviewed manual-only branch-image producer is needed before
+runtime qualification: accept a named ref plus exact expected SHA, verify that
+pair before build, build exactly one API image once in 20 minutes, and publish
+only to an explicitly approved isolated canary ACR repository. It must output
+`<registry>/<canary-repository>@sha256:<registry-readback-digest>` with retained
+scan/SPDX/source evidence, run no `azd`, ARM apply, revision, ingress, traffic
+or flag operations, and have no push/PR/schedule trigger. Scope permissions to
+checkout read plus separately approved registry authentication; do not borrow
+the production deploy identity or widen main-ref OIDC trust. Such branch
+evidence must not masquerade as the existing production main-run attestations.
+No new workflow, grants or trigger changes are implemented by this design.
+
 ### Shared gateway canary
 
 The default-off source adapter covers opted-in chat/Responses callers, including

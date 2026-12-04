@@ -26,6 +26,7 @@ from _production_capacity import PROFILES, bind_scope, effective_capacity, parse
 from _api_private import validate_prefixes
 from _model_targets import provisioning_enabled
 from ai4ia_api.shared_gateway_contract import load_shared_gateway_manifest
+from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 PARAMETERS_FILE = ROOT / "infra" / "main.parameters.json"
@@ -216,6 +217,11 @@ def main(*, require_deployment_attestation: bool = False) -> int:
     elif revisions_mode == "Single" and traffic_revision:
         errors.append("apiTrafficRevisionName must be empty when apiActiveRevisionsMode=Single.")
     shared_enabled = truthy(parameter_value(parameters, "sharedGatewayEnabled", False))
+    consumer_mode = text(parameter_value(parameters, "sharedGatewayConsumerMode", "legacy"))
+    if consumer_mode not in {"legacy", "thin"}:
+        errors.append("sharedGatewayConsumerMode must be legacy or thin.")
+    if consumer_mode == "thin" and not shared_enabled:
+        errors.append("sharedGatewayConsumerMode=thin requires sharedGatewayEnabled=true.")
     opted_in = {
         item.strip()
         for item in text(parameter_value(parameters, "sharedGatewayDeployments", "")).split(",")
@@ -235,23 +241,43 @@ def main(*, require_deployment_attestation: bool = False) -> int:
             errors.append("Shared gateway routing is unavailable in the local environment.")
         try:
             # The deployed API compares this caller id with its actual AZURE_CLIENT_ID.
-            manifest = load_shared_gateway_manifest(
-                json_values.get("sharedGatewayActivationManifest"),
-                api_identity_client_id=None,
-                require_api_identity=False,
-            )
-            # The loader accepts schema-only fixtures; only a resolved manifest may provision.
-            if manifest.status != "resolved":
-                raise ValueError("a resolved manifest is required; schema-only cannot enable routing.")
-            if not opted_in:
-                raise ValueError(
-                    "sharedGatewayEnabled requires a non-empty sharedGatewayDeployments opt-in list."
+            if consumer_mode == "thin":
+                thin = load_thin_gateway_manifest(
+                    json_values.get("sharedGatewayActivationManifest"),
+                    api_identity_client_id=None, require_api_identity=False,
                 )
-            unresolved = manifest.unresolved_opt_ins(opted_in)
-            if unresolved:
-                raise ValueError(
-                    f"opt-in deployment {unresolved[0]!r} is not in the manifest."
+                if opted_in:
+                    raise ValueError("Thin gateway does not accept deployment opt-ins.")
+                catalog = {row["name"]: row for row in models["catalog"]}
+                for model_id in thin.models:
+                    row = catalog.get(model_id)
+                    if (
+                        row is None or row.get("runtimeEnabled", True) is not True
+                        or row.get("category") != "embedding" and (
+                            row.get("category") not in {
+                                "chat", "chat-fast", "reasoning", "reasoning-oss", "router", "research",
+                            } or row.get("api", "chat") not in {"chat", "responses"}
+                        )
+                    ):
+                        raise ValueError("Thin gateway model is unavailable or unsupported.")
+            else:
+                manifest = load_shared_gateway_manifest(
+                    json_values.get("sharedGatewayActivationManifest"),
+                    api_identity_client_id=None,
+                    require_api_identity=False,
                 )
+                # The loader accepts schema-only fixtures; only resolved configuration may provision.
+                if manifest.status != "resolved":
+                    raise ValueError("a resolved manifest is required; schema-only cannot enable routing.")
+                if not opted_in:
+                    raise ValueError(
+                        "sharedGatewayEnabled requires a non-empty sharedGatewayDeployments opt-in list."
+                    )
+                unresolved = manifest.unresolved_opt_ins(opted_in)
+                if unresolved:
+                    raise ValueError(
+                        f"opt-in deployment {unresolved[0]!r} is not in the manifest."
+                    )
         except ValueError as exc:
             errors.append(f"Shared gateway activation: {exc}")
     model_capacity_profile = text(

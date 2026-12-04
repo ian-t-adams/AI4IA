@@ -436,6 +436,7 @@ jobs:
       # an explicit operator variable; its resolved manifest is sensitive and must
       # come from a GitHub secret, then pass the preprovision validator.
       AI4IA_SHARED_GATEWAY_ENABLED: ${{ vars.AI4IA_SHARED_GATEWAY_ENABLED }}
+      AI4IA_SHARED_GATEWAY_CONSUMER_MODE: ${{ vars.AI4IA_SHARED_GATEWAY_CONSUMER_MODE }}
       AI4IA_SHARED_GATEWAY_DEPLOYMENTS: ${{ vars.AI4IA_SHARED_GATEWAY_DEPLOYMENTS }}
       AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST: ${{ secrets.AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST }}
       # Single unless a reviewed, pipeline-frozen staged cutover selects Multiple.
