@@ -24,7 +24,8 @@ C3_CLASSIFIED_MANIFESTS = {
 }
 C3_SIDECAR_SHA256 = "f73a55378dbe418e92ca4ea3d0bc8e30ef6ae09778f3aebddc3525e5b571ecc4"
 # regenerate-c3-shared-proxy.py output for the pinned originals (the R-pin). Admitted
-# only by stage R (repin-api), and only together with an admitted c2 readiness
+# only by stage R: R0 (repin-create-pending-api) creates the pending canary from them,
+# and R1 (repin-qualify-api) admits them only together with an admitted c2 readiness
 # artifact; C3/C4 never accept these digests and R never accepts the originals.
 # None until the final shared placement is pinned in c2_shared_readiness.PLACEMENT
 # and the regeneration is re-run for that host; R refuses while either is unset.
@@ -491,15 +492,25 @@ def shared_base_url() -> str:
 
 
 def require_repin_pins() -> None:
-    """The one repin source-pin gate, shared by Stage R and the hosted repin-api stage.
+    """The full repin source-pin gate (R1 qualify): readiness, then the create pins.
 
     Reads only reviewed module constants: the readiness artifact pin, the single
-    placement pin and the re-derived R-pin. Raises ``ReadinessError`` with a fixed
-    reason code; no secret, file or network input is touched.
+    placement pin, the re-derived R-pin and the image. Raises ``ReadinessError`` with a
+    fixed reason code; no secret, file or network input is touched.
     """
     readiness = readiness_module()
     if C3_SHARED_READINESS_SHA256 is None:
         raise readiness.ReadinessError("readiness-not-pinned")
+    require_repin_create_pins()
+
+
+def require_repin_create_pins() -> None:
+    """The R0 create-pending gate: every repin pin except c2's readiness artifact.
+
+    The readiness artifact can only be collected from a canary that already exists, so
+    R0 cannot require it; R1 (``require_repin_pins``) requires it in full.
+    """
+    readiness = readiness_module()
     readiness.require_placement()
     if not readiness.PINNED_BINDINGS:
         raise readiness.ReadinessError("rpin-not-pinned")
@@ -520,6 +531,19 @@ def repin_pins() -> dict[str, str]:
         "manifest": C3_DERIVED_SHARED_MANIFEST_SHA256,
         "sidecar": C3_DERIVED_SHARED_SIDECAR_SHA256,
         "readiness": C3_SHARED_READINESS_SHA256,
+        "image": REPIN_API_IMAGE,
+    }
+
+
+def repin_create_pins() -> dict[str, str]:
+    """The reviewed R0 input digests and image, after ``require_repin_create_pins``."""
+    require_repin_create_pins()
+    assert C3_DERIVED_SHARED_MANIFEST_SHA256 is not None
+    assert C3_DERIVED_SHARED_SIDECAR_SHA256 is not None
+    assert REPIN_API_IMAGE is not None
+    return {
+        "manifest": C3_DERIVED_SHARED_MANIFEST_SHA256,
+        "sidecar": C3_DERIVED_SHARED_SIDECAR_SHA256,
         "image": REPIN_API_IMAGE,
     }
 
@@ -629,6 +653,7 @@ def build_payload(
     t0: datetime | None = None,
     recovery_candidate: bool | None = None,
     admission_receipt: dict[str, Any] | None = None,
+    qualification: str | None = None,
 ) -> dict[str, Any]:
     """Require a quiescent R0 snapshot, then pin it in the same request.
 
@@ -636,18 +661,27 @@ def build_payload(
     as latestRevisionName by an earlier unpromoted run; ``stale_template`` is its
     revision template. The default None keeps the strict latest == R0 rule.
 
-    Stage R (repin-api) builds a shared-host revision from the serving gateway-on C3
+    Stage R (repin-create-pending-api/repin-qualify-api) builds a shared-host revision from the serving gateway-on C3
     R0: new digest-pinned API image, the R-pin manifest, the C4 Stage A list and the
     qualified surface scopes. ``recovery_candidate`` selects the worker-free 0%
     canary twin (True) or the promotable twin (False); both share image and
     manifest. ``admission_receipt``, when given, receives digests only.
+    ``qualification="pending"`` (R0 create-pending) builds only the worker-free canary
+    without c2's readiness artifact, which can only be collected from that canary; the
+    receipt then records the qualification as pending and activationReady as None.
     """
     if stage not in ("C1", "C2", "C3", "C4", "R"):
         raise ValueError("stage must be C1, C2, C3, C4 or R")
+    if qualification not in (None, "pending") or (qualification is not None and stage != "R"):
+        raise ValueError("qualification is accepted only as 'pending' for R")
     if stage == "R":
-        # Refuse before reading any R0 field: no revision can be built without a
-        # reviewed readiness pin, the final placement and its re-derived R-pin.
-        require_repin_pins()
+        # Refuse before reading any R0 field: no revision can be built without the
+        # final placement, its re-derived R-pin and image, and (outside R0) the
+        # reviewed readiness pin.
+        if qualification == "pending":
+            require_repin_create_pins()
+        else:
+            require_repin_pins()
     elif (
         readiness_bytes is not None or t0 is not None or recovery_candidate is not None
         or admission_receipt is not None
@@ -780,7 +814,7 @@ def build_payload(
             prior_deployments_bytes=prior_deployments_bytes,
             prior_deployments_sha256=prior_deployments_sha256,
             readiness_bytes=readiness_bytes, t0=t0, recovery_candidate=recovery_candidate,
-            admission_receipt=admission_receipt,
+            admission_receipt=admission_receipt, qualification=qualification,
         )
     if stage in ("C3", "C4"):
         if (
@@ -918,6 +952,7 @@ def _build_repin(
     prior_deployments_bytes: bytes | None, prior_deployments_sha256: str | None,
     readiness_bytes: bytes | None, t0: datetime | None, recovery_candidate: bool | None,
     admission_receipt: dict[str, Any] | None,
+    qualification: str | None = None,
 ) -> dict[str, Any]:
     """Stage R: the serving gateway-on C3 R0 moved to the shared host (R-pin).
 
@@ -925,15 +960,21 @@ def _build_repin(
     frozen set in the reviewed R-pin binding, re-hashed from the consumed manifest
     bytes, and must equal the C4 Stage A list and the four qualified scopes. This is
     the deliberate extension of the C3/C4 empty-scope rule; it applies to R only.
+
+    ``qualification="pending"`` (R0 create-pending) refuses any readiness input and
+    builds only the worker-free canary twin; it never reports activation readiness.
     """
     readiness = readiness_module()
+    pending = qualification == "pending"
     if (
         web_image or not api_image or existing_revisions is None
         or manifest_bytes is None or sidecar_bytes is None
         or deployments_bytes is not None or deployments_sha256 is not None
         or prior_deployments_bytes is None or prior_deployments_sha256 is None
-        or readiness_bytes is None or t0 is None
         or type(recovery_candidate) is not bool
+        or (pending and (readiness_bytes is not None or t0 is not None
+                         or recovery_candidate is not True))
+        or (not pending and (readiness_bytes is None or t0 is None))
     ):
         raise ValueError(
             "R requires only an API image, the R-pin manifest and sidecar, R0's reviewed "
@@ -1004,9 +1045,18 @@ def _build_repin(
     raw_manifest, _, contract_module = _load_c3_contract(
         manifest_bytes, sidecar_bytes, identity["value"], rpin=True,
     )
-    receipt = admit_shared_readiness(readiness_bytes, manifest_bytes, sidecar_bytes, t0)
-    if receipt["activationReady"] is not True:
-        raise readiness.ReadinessError("not-ready")
+    if pending:
+        receipt: dict[str, Any] = {
+            "qualification": "pending",
+            "activationReady": None,
+            "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "sidecarSha256": hashlib.sha256(sidecar_bytes).hexdigest(),
+        }
+    else:
+        assert readiness_bytes is not None and t0 is not None
+        receipt = admit_shared_readiness(readiness_bytes, manifest_bytes, sidecar_bytes, t0)
+        if receipt["activationReady"] is not True:
+            raise readiness.ReadinessError("not-ready")
     binding = readiness.derive_bindings(manifest_bytes, sidecar_bytes)
     if (
         tuple(binding.deployments) != tuple(readiness.STAGE_A_DEPLOYMENTS)
@@ -1016,9 +1066,12 @@ def _build_repin(
         raise ValueError("R-pin frozen set must be the C4 Stage A list and qualified scopes")
     deployments = ",".join(binding.deployments)
     scopes = ",".join(sorted(binding.scopes))
-    if readiness.qualified_scope_sha256(
+    scope_sha = readiness.qualified_scope_sha256(
         manifest_bytes, deployments.split(","), scopes.split(","),
-    ) != receipt["qualifiedScopeSha256"]:
+    )
+    if pending:
+        receipt["qualifiedScopeSha256"] = scope_sha
+    elif scope_sha != receipt["qualifiedScopeSha256"]:
         raise readiness.ReadinessError("qualified-scope-mismatch")
 
     for key, value in (
@@ -1038,6 +1091,49 @@ def _build_repin(
         admission_receipt.update(receipt)
         admission_receipt["recoveryCandidate"] = recovery_candidate
     return payload
+
+
+def qualify_repin(
+    manifest_bytes: bytes, sidecar_bytes: bytes, readiness_bytes: bytes, t0: datetime,
+) -> dict[str, Any]:
+    """R1 (repin-qualify): admit c2's readiness for the existing pending canary.
+
+    Builds nothing and names no revision: it requires every R pin, admits the pinned
+    readiness artifact against the same R-pin bytes, and requires activation readiness
+    and the frozen Stage A scope digest. Recognizing the exact pending canary and
+    refusing template drift are the release lane's job.
+    """
+    require_repin_pins()
+    readiness = readiness_module()
+    if (hashlib.sha256(manifest_bytes).hexdigest() != C3_DERIVED_SHARED_MANIFEST_SHA256
+            or hashlib.sha256(sidecar_bytes).hexdigest() != C3_DERIVED_SHARED_SIDECAR_SHA256):
+        raise ValueError("R1 requires the exact pinned R-pin manifest and sidecar")
+    receipt = admit_shared_readiness(readiness_bytes, manifest_bytes, sidecar_bytes, t0)
+    if receipt["activationReady"] is not True:
+        raise readiness.ReadinessError("not-ready")
+    binding = readiness.derive_bindings(manifest_bytes, sidecar_bytes)
+    if (
+        tuple(binding.deployments) != tuple(readiness.STAGE_A_DEPLOYMENTS)
+        or tuple(sorted(binding.scopes)) != tuple(sorted(readiness.QUALIFIABLE_SCOPES))
+    ):
+        raise ValueError("R-pin frozen set must be the C4 Stage A list and qualified scopes")
+    scope_sha = readiness.qualified_scope_sha256(
+        manifest_bytes, list(binding.deployments), sorted(binding.scopes),
+    )
+    if scope_sha != receipt["qualifiedScopeSha256"]:
+        raise readiness.ReadinessError("qualified-scope-mismatch")
+    # Recorded for audit only: v1 does not name the canary c2 qualified, so the
+    # receipt links the admitted evidence to the recognized canary. Not a gate.
+    checks = json.loads(readiness_bytes)["checks"]
+    receipt["evidenceRefs"] = {name: checks[name]["evidenceRef"] for name in readiness.CHECKS}
+    return receipt
+
+
+def canary_template_sha256(template: dict[str, Any]) -> str:
+    """Digest of a revision's writable template projection; R0 records it, R1 compares."""
+    return hashlib.sha256(json.dumps(
+        writable_template_projection(template), sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
 
 
 def main() -> int:
@@ -1078,15 +1174,33 @@ def main() -> int:
         "--recovery-candidate", choices=("true", "false"),
         help="R only: true builds the worker-free 0%% canary, false the promotable twin",
     )
+    parser.add_argument(
+        "--qualification", choices=("pending",),
+        help="R only: pending builds the R0 create-pending canary without readiness inputs",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         r_inputs = (
             args.prior_deployments, args.prior_deployments_sha256, args.readiness,
-            args.t0, args.recovery_candidate,
+            args.t0, args.recovery_candidate, args.qualification,
         )
-        if args.stage == "R":
-            if any(value is None for value in r_inputs) or (
+        if args.stage == "R" and args.qualification == "pending":
+            if (
+                args.prior_deployments is None or args.prior_deployments_sha256 is None
+                or args.recovery_candidate != "true"
+                or args.manifest is None or args.classification_sidecar is None
+            ):
+                raise ValueError(
+                    "R pending requires the R-pin manifest and sidecar, R0's reviewed "
+                    "deployment list and digest and --recovery-candidate true"
+                )
+            if args.readiness is not None or args.t0 is not None:
+                raise ValueError("R pending refuses the readiness artifact and --t0")
+            if args.deployments is not None or args.deployments_sha256 is not None:
+                raise ValueError("R derives its deployment list from the reviewed R-pin")
+        elif args.stage == "R":
+            if any(value is None for value in r_inputs[:5]) or (
                 args.manifest is None or args.classification_sidecar is None
             ):
                 raise ValueError(
@@ -1156,6 +1270,7 @@ def main() -> int:
             recovery_candidate=(
                 None if args.recovery_candidate is None else args.recovery_candidate == "true"),
             admission_receipt=receipt,
+            qualification=args.qualification,
         )
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(payload, output, indent=2)
@@ -1165,7 +1280,8 @@ def main() -> int:
             print(json.dumps({key: receipt[key] for key in sorted(receipt)
                               if key in ("readinessSha256", "readinessBytes", "manifestSha256",
                                          "sidecarSha256", "qualifiedScopeSha256",
-                                         "activationReady", "recoveryCandidate")}))
+                                         "activationReady", "recoveryCandidate",
+                                         "qualification")}))
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"Cutover payload refused: {exc}", file=sys.stderr)
         return 1
