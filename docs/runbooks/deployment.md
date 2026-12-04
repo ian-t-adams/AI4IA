@@ -3518,9 +3518,9 @@ authority.
 decision seams. This is **PROPOSED, pending gateway-owner and coordinator
 co-review**, not a working release path. The source proposal reviewed for this
 preparation has SHA-256
-`37cab60639a7acc7fccb9e850881adc7393ca5299263b8e62720a10197a1f2cb`;
+`b383d77c02008346169ca82b50965a901af6e83e6e13034061979f83d56d5550`;
 the associated evidence/projection/executor proposal has SHA-256
-`713cff65137d406088e2f62a3cb0b93c486011c1f9b2f1be7c898d43444d1356`.
+`15f91a56e5a48b7670500db3be52f076e317b68a56d2d3e39bee32a61440acad`.
 Neither proposal is issued evidence or permission for live operations.
 
 The envelope is UTF-8 canonical JSON using
@@ -3578,15 +3578,26 @@ revision's app-origin call. Negative tests need a correlated unauthorized
 denial and credible independent proof of no backend invocation; timeout,
 invalid authentication and missing logs cannot pass.
 
-Known contract gaps remain deliberately unfilled: outer `r1` has no separate
-thin-manifest/caller/model/operation binding, and `productionRevision` has no
-`appStateSha256` pin for the common evidence binding. The proposed
+The updated outer `r1.manifestSha256` must equal `manifest.sha256`.
+`productionRevision.appStateSha256` separately pins the full effective
+application state, including pre-promotion traffic.
+`rollback.trafficStateSha256` independently pins the traffic projection of
+that same snapshot, not a derivation of the app-state digest.
+Both require real byte recomputation and traffic consistency from the
+unimplemented reviewed projection. The proposed
 `binding.revisionTemplateSha256` maps to outer
-`productionRevision.templateSha256`. Outer Python JSON canonicalization is
+`productionRevision.templateSha256`, and `binding.appStateSha256` maps to
+`productionRevision.appStateSha256`. Outer Python JSON canonicalization is
 not the proposed RFC 8785 projection algorithm; they must not be interchanged.
 Current code hashes neither effective application state nor secret contents.
 Unversioned or sensitive effective state must refuse until a reviewed safe
 projection exists; do not export secrets to fill the gap.
+The proposal's secret classification/versioning and safe public
+revision-specific test access remain unresolved. Candidate HTTP blocking
+and Entra stay intact; no short-lived test assertion, header bypass, label,
+ingress change or secret migration is implemented. An inverse traffic change
+also changes app state: its fresh pre/post projections and unknown-write
+handling still need the separately reviewed executor, not the fake snapshot.
 
 Execution still needs separate approved source pins; independent production
 image publication/verification; safe staging at 0% of the exact final

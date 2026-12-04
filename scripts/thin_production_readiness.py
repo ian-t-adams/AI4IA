@@ -30,11 +30,11 @@ CHECKS = (
 FIELDS = {
     "producer": ("owner", "reviewedCommit", "runId"),
     "manifest": ("sha256", "bytes", "baseUrl", "audience", "callerClientId", "model", "operation"),
-    "r1": ("revisionId", "templateSha256", "imageDigest",
+    "r1": ("revisionId", "templateSha256", "manifestSha256", "imageDigest",
            "qualificationEvidenceSha256", "qualificationEvidenceBytes"),
     "productionImage": ("image", "sourceCommit", "sourceRef", "workflowIdentity",
                         "runId", "runAttempt", "verifiedEvidenceSha256", "verifiedEvidenceBytes"),
-    "productionRevision": ("appId", "revisionId", "templateSha256", "identityClientId",
+    "productionRevision": ("appId", "revisionId", "templateSha256", "appStateSha256", "identityClientId",
                            "manifestSha256", "image", "trafficWeight"),
     "rollback": ("appId", "previousRevisionId", "previousTemplateSha256", "trafficStateSha256"),
     "gateway": ("routeConfigSha256", "apiPolicySha256", "inheritedPolicySetSha256",
@@ -182,6 +182,7 @@ def validate_bindings(doc: dict[str, Any]) -> None:
         and rollback["appId"] == revision["appId"]
         and len({doc["r1"]["revisionId"], revision["revisionId"], rollback["previousRevisionId"]}) == 3
         and revision["identityClientId"] == manifest["callerClientId"]
+        and doc["r1"]["manifestSha256"] == manifest["sha256"]
         and revision["manifestSha256"] == manifest["sha256"]
         and revision["image"] == image["image"]
         and type(revision["trafficWeight"]) is int and revision["trafficWeight"] == 0,

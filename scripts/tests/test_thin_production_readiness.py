@@ -47,6 +47,7 @@ class Fixture:
                 "operation": "/chat/completions",
             },
             "r1": {"revisionId": R1, "templateSha256": "1" * 64,
+                   "manifestSha256": thin.digest(self.manifest),
                    "imageDigest": "sha256:" + "c" * 64,
                    "qualificationEvidenceSha256": "2" * 64, "qualificationEvidenceBytes": 123},
             "productionImage": {
@@ -59,6 +60,7 @@ class Fixture:
             },
             "productionRevision": {
                 "appId": APP, "revisionId": PROD, "templateSha256": "5" * 64,
+                "appStateSha256": "9" * 64,
                 "identityClientId": CLIENT, "manifestSha256": thin.digest(self.manifest),
                 "image": image, "trafficWeight": 0,
             },
@@ -205,6 +207,7 @@ class ThinProductionTests(unittest.TestCase):
             ("productionRevision", "revisionId", C3),
             ("productionRevision", "identityClientId", "a" * 36),
             ("productionRevision", "manifestSha256", "9" * 64),
+            ("r1", "manifestSha256", "9" * 64),
             ("productionRevision", "image", "example.azurecr.io/ai4ia/api-synthetic:latest"),
             ("rollback", "appId", APP + "other"),
             ("manifest", "audience", "not-an-audience"),
@@ -333,6 +336,7 @@ class ThinProductionTests(unittest.TestCase):
         original = self.fixture.snapshot
         for field, value in (
             ("production_revision", thin.encode(dict(self.doc["productionRevision"], templateSha256="a" * 64))),
+            ("production_revision", thin.encode(dict(self.doc["productionRevision"], appStateSha256="a" * 64))),
             ("production_revision", thin.encode(dict(self.doc["productionRevision"], image="other"))),
             ("gateway", thin.encode(dict(self.doc["gateway"], apiPolicySha256="a" * 64))),
             ("consumer_mode", "legacy"), ("production_ready", False),
