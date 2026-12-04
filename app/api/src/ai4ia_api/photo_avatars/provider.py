@@ -225,6 +225,8 @@ class PhotoAvatarGateway:
     """
 
     def __init__(self, settings: Settings, *, http_client: httpx.AsyncClient | None = None) -> None:
+        if settings.shared_gateway_strict:
+            raise RuntimeError("Photo avatars are unavailable in strict shared gateway mode.")
         base = httpx.URL(settings.model_gateway_url)
         self._root = str(base.copy_with(path=f"/{API_PATH}", query=None, fragment=None))
         self._auth_mode = settings.model_gateway_auth_mode

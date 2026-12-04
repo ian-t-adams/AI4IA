@@ -385,6 +385,15 @@ Bicep parameter is `sharedGatewayConsumerMode`; no web configuration changes.
 Thin mode refuses the pilot, legacy deployment/scope selectors and capability
 flags. It does not interpret v2/v2.4 provider or compatibility metadata.
 
+`AI4IA_SHARED_GATEWAY_STRICT=false` is the unchanged default. Set it to `true`
+(Bicep `sharedGatewayStrict`, deploy workflow repository variable of the same
+environment name) only with shared routing enabled and consumer mode `thin`.
+Strict mode exposes only manifest-issued chat/Responses/embedding models and
+refuses all legacy model routes before network IO. Retained legacy gateway URLs,
+keys and auth settings are ignored, not used as fallback; the model gateway URL
+and proxy key are no longer required. See the
+[strict-mode deployment boundary](runbooks/deployment.md#strict-gateway-only-thin-consumer).
+
 The JSON has exactly `baseUrl`, `audience`, `scope`, `callerClientId`, and
 `models`. `baseUrl` is the issued HTTPS gateway base without query, fragment
 or trailing slash; `scope` must equal `<audience>/.default`, and the caller

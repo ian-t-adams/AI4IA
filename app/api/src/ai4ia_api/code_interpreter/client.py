@@ -133,6 +133,8 @@ class CodeInterpreterClient:
         token_provider: CITokenProvider | None = None,
     ) -> None:
         self._base = (settings.code_interpreter_base_url or "").rstrip("/")
+        if settings.shared_gateway_strict:
+            raise CodeInterpreterError(400, "Code Interpreter is unavailable in strict shared gateway mode.")
         self._model = settings.code_interpreter_model or ""
         self._api_version = settings.code_interpreter_api_version
         self._auth_mode = settings.code_interpreter_auth_mode
