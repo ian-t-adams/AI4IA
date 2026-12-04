@@ -1,0 +1,243 @@
+name: canary API image
+
+# Main owns the workflow and OIDC subject; source_ref selects build inputs only.
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Reviewed same-repository branch, fully qualified refs/heads/...
+        required: true
+        type: string
+      expected_sha:
+        description: Exact reviewed lowercase 40-hex source commit
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: canary-image-${{ github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'ian-t-adams/AI4IA' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      archive_sha: ${{ steps.archive.outputs.sha }}
+      image_id: ${{ steps.archive.outputs.image_id }}
+      source_sha: ${{ steps.verify.outputs.source_sha }}
+    steps:
+      - name: Validate source selection
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_REF" == refs/heads/* ]]
+          git check-ref-format "$SOURCE_REF"
+
+      - name: Checkout reviewed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ian-t-adams/AI4IA
+          ref: ${{ inputs.source_ref }}
+          path: source
+          persist-credentials: false
+
+      - name: Verify exact source before build
+        id: verify
+        working-directory: source
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_REF" == refs/heads/* ]]
+          git check-ref-format "$SOURCE_REF"
+          [[ "$(git rev-parse --verify HEAD)" == "$EXPECTED_SHA" ]]
+          [[ "$(git rev-parse --verify "${SOURCE_REF}^{commit}")" == "$EXPECTED_SHA" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          echo "source_sha=$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build once without registry credentials
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: source/app/api
+          file: source/app/api/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ai4ia-canary:local
+          labels: |
+            org.opencontainers.image.revision=${{ inputs.expected_sha }}
+            org.opencontainers.image.source=https://github.com/ian-t-adams/AI4IA
+            io.ai4ia.canary.run=${{ github.run_id }}
+            io.ai4ia.canary.attempt=${{ github.run_attempt }}
+
+      - name: Check runtime import without network
+        run: docker run --rm --network none ai4ia-canary:local python -c "import ai4ia_api.main"
+
+      - name: Scan exact loaded image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ai4ia-canary:local
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: json
+          output: scan.json
+          trivyignores: /dev/null
+          version: v0.71.2
+
+      - name: Inventory exact loaded image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ai4ia-canary:local
+          format: spdx-json
+          output: sbom.spdx.json
+          version: v0.71.2
+
+      - name: Seal build transport
+        id: archive
+        run: |
+          set -euo pipefail
+          jq -e '.packages | length > 0' sbom.spdx.json > /dev/null
+          docker save --output image.tar ai4ia-canary:local
+          echo "sha=$(sha256sum image.tar | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "image_id=$(docker image inspect --format '{{.Id}}' ai4ia-canary:local)" >> "$GITHUB_OUTPUT"
+
+      - name: Retain same-run build transport and evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            image.tar
+            scan.json
+            sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'ian-t-adams/AI4IA' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Existing main-ref federation on the deployment identity (also used by Pages).
+    # No production environment, source checkout, or source-code execution here.
+    permissions:
+      id-token: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+      source_sha: ${{ needs.build.outputs.source_sha }}
+      run_id: ${{ github.run_id }}
+      run_attempt: ${{ github.run_attempt }}
+    steps:
+      - name: Download only this run's sealed image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: canary-build-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify source binding and image before login
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+          ARCHIVE_SHA: ${{ needs.build.outputs.archive_sha }}
+          IMAGE_ID: ${{ needs.build.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" == "$EXPECTED_SHA" ]]
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "$ARCHIVE_SHA  image.tar" | sha256sum --check --status
+          docker load --input image.tar
+          [[ "$(docker image inspect --format '{{.Id}}' ai4ia-canary:local)" == "$IMAGE_ID" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_ID")" == "$SOURCE_SHA" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "io.ai4ia.canary.run"}}' "$IMAGE_ID")" == "$GITHUB_RUN_ID" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "io.ai4ia.canary.attempt"}}' "$IMAGE_ID")" == "$GITHUB_RUN_ATTEMPT" ]]
+
+      - name: Require existing authentication configuration
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
+        run: |
+          set -euo pipefail
+          : "${AZURE_CLIENT_ID:?Existing identity required}"
+          : "${AZURE_TENANT_ID:?Existing tenant required}"
+          : "${AZURE_SUBSCRIPTION_ID:?Existing subscription required}"
+          : "${AZURE_ENV_NAME:?Existing environment name required}"
+
+      - name: Log in using existing main-ref OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Push only the new canary tag and read back digest
+        id: push
+        env:
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
+          AI4IA_WORKLOAD: ${{ vars.AI4IA_WORKLOAD }}
+        run: |
+          set -euo pipefail
+          rg="rg-${AI4IA_WORKLOAD:-ai4ia}-${AZURE_ENV_NAME}"
+          registry="$(az acr list --subscription "$AZURE_SUBSCRIPTION_ID" -g "$rg" --query "[].loginServer" -o tsv)"
+          [[ "$registry" =~ ^[a-z0-9]+\.azurecr\.io$ ]]
+          acr="${registry%%.*}"
+          repository=ai4ia/canary/api
+          tag="sha-${SOURCE_SHA}-run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"
+          [[ "$tag" =~ ^sha-[0-9a-f]{40}-run-[0-9]+-attempt-[0-9]+$ ]]
+          az acr login --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr"
+          # A failed inventory is not an absent repository/tag.
+          repositories="$(az acr repository list --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" -o json)"
+          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$repositories" > /dev/null
+          if jq -e --arg repo "$repository" 'index($repo) != null' <<< "$repositories" > /dev/null; then
+            tags="$(az acr repository show-tags --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --repository "$repository" -o json)"
+            jq -e --arg tag "$tag" 'type == "array" and all(.[]; type == "string") and index($tag) == null' <<< "$tags" > /dev/null
+          fi
+          reference="$registry/$repository:$tag"
+          docker tag ai4ia-canary:local "$reference"
+          pushed="$(docker push --quiet "$reference")"
+          [[ "$pushed" =~ ^sha256:[0-9a-f]{64}$ ]]
+          digest="$(az acr repository show --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --image "$repository:$tag" --query digest -o tsv)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$digest" == "$pushed" ]]
+          image="$registry/$repository@$digest"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          jq -n --arg image "$image" --arg source "$SOURCE_SHA" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '{image:$image, sourceSha:$source, runId:$run, runAttempt:$attempt, productionProof:false}' > canary-image.json
+          {
+            echo '## Build-only canary image (not production provenance)'
+            echo "- Source: $SOURCE_SHA"
+            echo "- Run: $GITHUB_RUN_ID / attempt: $GITHUB_RUN_ATTEMPT"
+            echo "- Image: $image"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain immutable canary receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: canary-image.json
+          if-no-files-found: error
+          retention-days: 7
