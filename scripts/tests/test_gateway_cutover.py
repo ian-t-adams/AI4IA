@@ -1718,6 +1718,9 @@ class ThinRepinTests(unittest.TestCase):
             payload = self.build()
             self.assertEqual(payload["properties"]["template"]["containers"][0]["image"], self.IMAGE)
             with self.assertRaises(self.rm.ReadinessError) as caught:
+                self.build(qualification=None, readiness_bytes=self.readiness, t0=self.fixture.fx.T0)
+            self.assertEqual(caught.exception.code, "thin-r1-readiness-unavailable")
+            with self.assertRaises(self.rm.ReadinessError) as caught:
                 self.build(qualification=None, readiness_bytes=self.readiness, t0=self.fixture.fx.T0,
                            recovery_candidate=False)
             self.assertEqual(caught.exception.code, "repin-canary-promotion")
@@ -2006,6 +2009,18 @@ class ThinRepinTests(unittest.TestCase):
                 "AI4IA_REPIN_CANDIDATE_REVISION": candidate,
                 "AI4IA_REPIN_CANARY_TEMPLATE_SHA256": digest,
             }
+            qualifier, qualified = runner("repin-qualify-api", **qualify_args)
+            with self.assertRaises(release.Refused) as caught:
+                qualifier.run("repin-qualify-api")
+            self.assertEqual(caught.exception.phase, "thin-r1-readiness-unavailable")
+            self.assertEqual((arm.writes, smoke_calls), (1, []))
+            self.assertTrue(release.traffic_is(arm.app, release.C3_REVISION))
+
+            # Remaining controls exercise the existing recognition/smoke seam only,
+            # with a fake readiness implementation, not production qualification.
+            guard = patch("scripts.thin_r1_readiness.require_ready", return_value=None)
+            guard.start()
+            self.addCleanup(guard.stop)
             qualifier, qualified = runner("repin-qualify-api", **qualify_args)
             qualifier.run("repin-qualify-api")
             self.assertEqual((qualified["qualification"], arm.writes), ("qualified", 1))

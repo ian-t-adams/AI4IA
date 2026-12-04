@@ -3511,6 +3511,102 @@ The thin canary instead requires its separately pinned canary image and
 `canary-image.json` receipt; neither is production provenance or promotion
 authority.
 
+#### Proposed thin production preparation (not executable)
+
+`scripts/thin_production_readiness.py` implements only the exact outer
+`ai4ia-thin-production-readiness/v1` envelope and offline promotion/rollback
+decision seams. This is **PROPOSED, pending gateway-owner and coordinator
+co-review**, not a working release path. The source proposal reviewed for this
+preparation has SHA-256
+`37cab60639a7acc7fccb9e850881adc7393ca5299263b8e62720a10197a1f2cb`;
+the associated evidence/projection/executor proposal has SHA-256
+`713cff65137d406088e2f62a3cb0b93c486011c1f9b2f1be7c898d43444d1356`.
+Neither proposal is issued evidence or permission for live operations.
+
+The envelope is UTF-8 canonical JSON using
+`json.dumps(sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False)`
+plus one LF, with exact keys, duplicate rejection, a 64 KiB limit and bounded
+depth. Evidence addresses are exactly `"sha256:" + sha256`; `sha256` itself is
+unprefixed. All seven checks are required, fresh within 24 hours with at most
+five minutes' future skew, and carry distinct evidence addresses. The outer
+R1 and build proof references identify underlying receipts, not the separate
+assembled `r1Qualified` and `productionProvenance` check objects.
+`productionImage.verifiedEvidenceBytes` permits the existing image verifier's
+64 MiB verification-result bound; check envelopes remain at most 64 KiB.
+The workflow identity uses the existing verifier's
+`https://github.com/<repository>/.github/workflows/deploy.yml@refs/heads/main`
+form. A boolean `productionProof`, including true, is never verification.
+
+All five new source pins are unset: `THIN_PRODUCTION_BINDINGS`,
+`THIN_PRODUCTION_READINESS_SHA256`, `THIN_PRODUCTION_VERIFIER_SHA256`,
+`THIN_PRODUCTION_PROJECTION_SHA256`, and `THIN_PRODUCTION_EXECUTOR_SHA256`.
+The bindings pin must contain every exact reviewed producer, issued thin
+manifest identity/length/digest/model/operation, R1 identity, production
+image/source/run/proof reference, target revision/template, gateway state and
+previous C3 rollback/full-traffic preimage. Missing pins refuse
+`thin-prod-not-pinned`; no artifact can supply its own pins.
+
+Even with all pins set, shipping defaults unconditionally refuse
+`thin-prod-evidence-verifier-unavailable`, `thin-prod-projection-unavailable`,
+and `thin-prod-executor-unavailable`. There is no new workflow dispatch,
+transport, staging command, label write or wired production release stage.
+Fake-only tests exercise the decision order, zero/unexpected traffic,
+worker/DTS/background safety, image/configuration/revision drift, full rollback
+binding and guarded inverse decision; they prove no live execution capability.
+Named structural refusals are `thin-prod-encoding`, `thin-prod-schema`,
+`thin-prod-binding`, `thin-prod-freshness`, `thin-prod-evidence`,
+`thin-prod-pins`, `thin-prod-manifest`, `thin-prod-drift`,
+`thin-prod-traffic`, `thin-prod-workers`, `thin-prod-rollback`, and
+`thin-prod-concurrent-writer`.
+
+Thin R1 now additionally calls the reserved
+`scripts/thin_r1_readiness.py` boundary for the proposed distinct
+`ai4ia-thin-r1-readiness/v1`. It always refuses
+`thin-r1-readiness-unavailable`: **thin R1 cannot report qualified**, even
+with the retained legacy inputs and a successful legacy sidecar check.
+R0 zero-traffic creation, the legacy R1 behavior and the sidecar-bound v1 parser
+are unchanged. `r1Qualified` remains unavailable. The Responses cap blocker
+above is independent and remains in force.
+
+Before any wiring, joint review must define and implement the seven evidence
+content schemas and independently authenticated producers/verifiers, the thin
+R1 evidence body, exhaustive canonical effective-template/app/gateway
+projections, and a single-writer exact-revision executor. The provenance
+verifier must reuse the existing signed SLSA/SPDX/image-scan policy, not accept
+an assembler assertion. Positive tests must prove the exact production
+revision's app-origin call. Negative tests need a correlated unauthorized
+denial and credible independent proof of no backend invocation; timeout,
+invalid authentication and missing logs cannot pass.
+
+Known contract gaps remain deliberately unfilled: outer `r1` has no separate
+thin-manifest/caller/model/operation binding, and `productionRevision` has no
+`appStateSha256` pin for the common evidence binding. The proposed
+`binding.revisionTemplateSha256` maps to outer
+`productionRevision.templateSha256`. Outer Python JSON canonicalization is
+not the proposed RFC 8785 projection algorithm; they must not be interchanged.
+Current code hashes neither effective application state nor secret contents.
+Unversioned or sensitive effective state must refuse until a reviewed safe
+projection exists; do not export secrets to fill the gap.
+
+Execution still needs separate approved source pins; independent production
+image publication/verification; safe staging at 0% of the exact final
+production revision/image/configuration; an Azure-returned unambiguous
+revision endpoint; fresh ingress/DNS/transport/roles/APIM/loaded-admission
+evidence; separately approved bounded positive and negative tests; worker
+safety; re-read complete traffic/rollback state; and a separately approved
+promotion or rollback dispatch through the reviewed executor. Label access is
+independent of weighted traffic and is not authorized here. The current C3
+path remains the pinned rollback until qualification and approved promotion;
+never transfer a canary's readiness to another image or revision.
+
+The measured user route for context only is
+`ai4ia.nomad-analytics.com` -> `ca-web-slurmfactory`, whose API origins point
+to `https://ca-api-private-slurmfactory.purplemeadow-f874216c.eastus2.azurecontainerapps.io`.
+The retained rollback is
+`ca-api-private-slurmfactory--c3-d6f03ff-82642864` at 100%.
+These historical route observations are not new pins, current readiness,
+user-facing acceptance or permission to expose the gateway.
+
 **Executable rollback.** Rollback never reuses or modifies C3. While the
 candidate is untrafficked, C3 keeps serving 100% on the dedicated proxy:
 

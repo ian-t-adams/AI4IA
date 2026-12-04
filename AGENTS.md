@@ -822,6 +822,14 @@ nonterminal runs, active owner handles and outstanding or unknown effects,
 including on terminal runs. Never add a bypass, manual override,
 production-replica exec, exec token or grant to make it pass. Admin or manual
 attestation is unproven, and the stage is not a migration.
+Thin production preparation has a separate proposed outer readiness parser
+and fake-only decision seams in `scripts/thin_production_readiness.py`.
+Every production pin is unset; evidence, effective-state projection and executor
+defaults permanently refuse. Thin R1 additionally refuses through
+`scripts/thin_r1_readiness.py`; the legacy sidecar parser cannot qualify a thin
+binding. Do not wire these seams or reuse another revision's evidence without
+gateway-owner/coordinator review of the missing contracts. Responses R1 remains
+refused because its ordinary output floor exceeds the bounded smoke cap.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
 the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
 smoke is not per-request backend-identity proof: promotion unconditionally
