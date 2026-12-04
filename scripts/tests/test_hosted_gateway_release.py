@@ -1096,7 +1096,7 @@ class RepinPreflightTests(unittest.TestCase):
             self.assertIn(name, inputs)
         repin = [line for line in workflow.splitlines()
                  if "secrets." in line and ("REPIN" in line or "C2_SHARED_READINESS" in line)]
-        self.assertEqual(len(repin), 3)
+        self.assertEqual(len(repin), 5)
         both = "(inputs.stage == 'repin-create-pending-api' || inputs.stage == 'repin-qualify-api')"
         for line in repin:
             name = line.split(":", 1)[0].strip()

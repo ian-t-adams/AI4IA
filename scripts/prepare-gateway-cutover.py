@@ -41,17 +41,25 @@ C3_DEDICATED_BASE_URL = (
 # sha256 of c2's private ai4ia-c2-shared-host-readiness/v1 artifact. None until a
 # reviewed pin commit lands; a stale artifact needs a new collection run and pin.
 C3_SHARED_READINESS_SHA256: str | None = None
-# The reviewed, attested API image (registry/repository@sha256:digest) that stage R
-# stages and recognizes. None until a reviewed pin commit names the producer output
-# whose same-run provenance was verified; R refuses repin-image-not-pinned until then
-# and never admits a dispatch-supplied image that differs from it.
+# The reviewed API image (registry/repository@sha256:digest) staged and recognized
+# by R. Legacy requires verified production provenance; thin uses the separately
+# pinned canary receipt, not production provenance. Unset until reviewed.
 REPIN_API_IMAGE: str | None = None
 C3_QUALIFIED_LOADER_SHA256 = "cba0478a09c1aa5546878ad681e13fa82fc985f2"
+# A reviewed source change, not a workflow input, selects the canary consumer.
+# Thin remains unavailable until its exact issued binding and chat target are pinned.
+REPIN_CONSUMER_MODE = "legacy"
+REPIN_THIN_MANIFEST_SHA256: str | None = None
+REPIN_THIN_MANIFEST_SIZE: int | None = None
+REPIN_THIN_SMOKE_NAME: str | None = None
+REPIN_THIN_IMAGE_SOURCE_SHA: str | None = None
+REPIN_THIN_IMAGE_RECEIPT_SHA256: str | None = None
 C3_MANIFEST_SECRET = "shared-gateway-activation-manifest"
 C3_SELECTOR = "AI4IA_SHARED_GATEWAY_ENABLED"
 C3_DEPLOYMENTS = "AI4IA_SHARED_GATEWAY_DEPLOYMENTS"
 C3_MANIFEST = "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST"
 C3_SCOPES = "AI4IA_SHARED_GATEWAY_SCOPES"
+C3_CONSUMER_MODE = "AI4IA_SHARED_GATEWAY_CONSUMER_MODE"
 RECOVERY_CANDIDATE = "AI4IA_PRIVATE_RECOVERY_CANDIDATE"
 # Literal R2 env entries passed to the API's own Settings validators; anything
 # else is never read by validate_shared_gateway/validate_shared_gateway_catalog.
@@ -65,6 +73,7 @@ C3_RUNTIME_FIELDS = {
     C3_MANIFEST: "shared_gateway_activation_manifest",
     C3_DEPLOYMENTS: "shared_gateway_deployments",
     C3_SCOPES: "shared_gateway_scopes",
+    C3_CONSUMER_MODE: "shared_gateway_consumer_mode",
     "AZURE_CLIENT_ID": "AZURE_CLIENT_ID",
     "AI4IA_DATA_RESIDENCY": "data_residency",
     "AI4IA_CLAUDE_ENABLED": "claude_enabled",
@@ -263,6 +272,12 @@ def acr_image_pattern(service: str) -> re.Pattern[str]:
     )
 
 
+def canary_api_image_pattern() -> re.Pattern[str]:
+    return re.compile(
+        r"(?P<registry>[a-z0-9]+\.azurecr\.io)/ai4ia/canary/api@sha256:[0-9a-f]{64}"
+    )
+
+
 def stale_template_diff_ok(
     r0_template: dict[str, Any], stale_template: dict[str, Any], stale_name: str,
 ) -> bool:
@@ -287,6 +302,19 @@ def stale_template_diff_ok(
             return False
         right_containers[0]["image"] = left_containers[0]["image"]
     if stage[1] != "c2":
+        ignored = {"c4": {C3_DEPLOYMENTS}, "repin": STALE_REPIN_ENV}.get(
+            stage[1], STALE_C3_ENV)
+        if stage[1] == "repin" and REPIN_CONSUMER_MODE == "thin":
+            right_env = right_containers[0].get("env")
+            if not isinstance(right_env, list) or any(
+                not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                for item in right_env
+            ):
+                return False
+            marker = [item for item in right_env if item["name"].upper() == C3_CONSUMER_MODE]
+            if marker != [{"name": C3_CONSUMER_MODE, "value": "thin"}]:
+                return False
+            ignored = STALE_REPIN_ENV | {C3_CONSUMER_MODE}
         for container in (left_containers[0], right_containers[0]):
             env = container.get("env")
             if env is None:
@@ -295,8 +323,6 @@ def stale_template_diff_ok(
                     not isinstance(item, dict) or not isinstance(item.get("name"), str)
                     for item in env):
                 return False
-            ignored = {"c4": {C3_DEPLOYMENTS}, "repin": STALE_REPIN_ENV}.get(
-                stage[1], STALE_C3_ENV)
             container["env"] = [
                 item for item in env if item["name"].upper() not in ignored]
     return bool(compare_r0_templates(left, right)["compatible"])
@@ -511,13 +537,33 @@ def require_repin_create_pins() -> None:
     R0 cannot require it; R1 (``require_repin_pins``) requires it in full.
     """
     readiness = readiness_module()
+    if REPIN_CONSUMER_MODE not in ("legacy", "thin"):
+        raise readiness.ReadinessError("repin-consumer-mode")
+    if REPIN_CONSUMER_MODE == "thin" and (
+        not isinstance(REPIN_THIN_MANIFEST_SHA256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", REPIN_THIN_MANIFEST_SHA256) is None
+        or type(REPIN_THIN_MANIFEST_SIZE) is not int
+        or not 1 <= REPIN_THIN_MANIFEST_SIZE <= 65536
+        or not isinstance(REPIN_THIN_SMOKE_NAME, str)
+        or len(REPIN_THIN_SMOKE_NAME) > 128
+        or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", REPIN_THIN_SMOKE_NAME) is None
+    ):
+        raise readiness.ReadinessError("repin-thin-not-pinned")
     readiness.require_placement()
     if not readiness.PINNED_BINDINGS:
         raise readiness.ReadinessError("rpin-not-pinned")
     if C3_DERIVED_SHARED_MANIFEST_SHA256 is None or C3_DERIVED_SHARED_SIDECAR_SHA256 is None:
         raise readiness.ReadinessError("rpin-not-pinned")
-    if REPIN_API_IMAGE is None or acr_image_pattern("api").fullmatch(REPIN_API_IMAGE) is None:
+    image_pattern = canary_api_image_pattern() if REPIN_CONSUMER_MODE == "thin" else acr_image_pattern("api")
+    if not isinstance(REPIN_API_IMAGE, str) or image_pattern.fullmatch(REPIN_API_IMAGE) is None:
         raise readiness.ReadinessError("repin-image-not-pinned")
+    if REPIN_CONSUMER_MODE == "thin" and (
+        not isinstance(REPIN_THIN_IMAGE_SOURCE_SHA, str)
+        or re.fullmatch(r"[0-9a-f]{40}", REPIN_THIN_IMAGE_SOURCE_SHA) is None
+        or not isinstance(REPIN_THIN_IMAGE_RECEIPT_SHA256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", REPIN_THIN_IMAGE_RECEIPT_SHA256) is None
+    ):
+        raise readiness.ReadinessError("repin-canary-receipt-not-pinned")
 
 
 def repin_pins() -> dict[str, str]:
@@ -527,12 +573,17 @@ def repin_pins() -> dict[str, str]:
     assert C3_DERIVED_SHARED_MANIFEST_SHA256 is not None
     assert C3_DERIVED_SHARED_SIDECAR_SHA256 is not None
     assert REPIN_API_IMAGE is not None
-    return {
+    pins = {
         "manifest": C3_DERIVED_SHARED_MANIFEST_SHA256,
         "sidecar": C3_DERIVED_SHARED_SIDECAR_SHA256,
         "readiness": C3_SHARED_READINESS_SHA256,
         "image": REPIN_API_IMAGE,
     }
+    if REPIN_CONSUMER_MODE == "thin":
+        assert REPIN_THIN_MANIFEST_SHA256 is not None
+        assert REPIN_THIN_SMOKE_NAME is not None
+        pins.update(thin_manifest=REPIN_THIN_MANIFEST_SHA256, thin_name=REPIN_THIN_SMOKE_NAME)
+    return pins
 
 
 def repin_create_pins() -> dict[str, str]:
@@ -541,11 +592,118 @@ def repin_create_pins() -> dict[str, str]:
     assert C3_DERIVED_SHARED_MANIFEST_SHA256 is not None
     assert C3_DERIVED_SHARED_SIDECAR_SHA256 is not None
     assert REPIN_API_IMAGE is not None
-    return {
+    pins = {
         "manifest": C3_DERIVED_SHARED_MANIFEST_SHA256,
         "sidecar": C3_DERIVED_SHARED_SIDECAR_SHA256,
         "image": REPIN_API_IMAGE,
     }
+    if REPIN_CONSUMER_MODE == "thin":
+        assert REPIN_THIN_MANIFEST_SHA256 is not None
+        assert REPIN_THIN_SMOKE_NAME is not None
+        pins.update(thin_manifest=REPIN_THIN_MANIFEST_SHA256, thin_name=REPIN_THIN_SMOKE_NAME)
+    return pins
+
+
+def validate_repin_thin_binding(
+    thin_bytes: bytes, api_identity_client_id: str, manifest_bytes: bytes, sidecar_bytes: bytes,
+) -> Any:
+    """Validate the issued input against both the app loader and the reviewed R binding."""
+    readiness = readiness_module()
+    require_repin_create_pins()
+    if REPIN_CONSUMER_MODE != "thin":
+        raise readiness.ReadinessError("repin-consumer-mode")
+    if (
+        not isinstance(thin_bytes, bytes)
+        or len(thin_bytes) != REPIN_THIN_MANIFEST_SIZE
+        or hashlib.sha256(thin_bytes).hexdigest() != REPIN_THIN_MANIFEST_SHA256
+    ):
+        raise readiness.ReadinessError("repin-thin-manifest")
+    _load_c3_contract(
+        manifest_bytes, sidecar_bytes, api_identity_client_id, rpin=True,
+    )
+    binding = readiness.derive_bindings(manifest_bytes, sidecar_bytes)
+    source = str(ROOT / "app" / "api" / "src")
+    if source not in sys.path:
+        sys.path.insert(0, source)
+    from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
+
+    try:
+        thin = load_thin_gateway_manifest(
+            thin_bytes.decode("utf-8"), api_identity_client_id=api_identity_client_id,
+        )
+    except (UnicodeDecodeError, ValueError):
+        raise readiness.ReadinessError("repin-thin-manifest") from None
+    if (
+        thin.base_url != binding.base_url
+        or thin.scope != f"{binding.audience}/.default"
+        or thin.caller_client_id != binding.caller_client_id
+    ):
+        raise readiness.ReadinessError("repin-thin-binding")
+    name = REPIN_THIN_SMOKE_NAME
+    if name not in thin.models.values():
+        raise readiness.ReadinessError("repin-thin-target")
+
+    def contains_name(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(key == name or contains_name(child) for key, child in value.items())
+        if isinstance(value, list):
+            return any(contains_name(child) for child in value)
+        return isinstance(value, str) and value == name
+
+    try:
+        source_catalog = json.loads((ROOT / "infra" / "models.json").read_bytes())
+    except (OSError, ValueError):
+        raise readiness.ReadinessError("repin-thin-catalog") from None
+    if contains_name(source_catalog):
+        raise readiness.ReadinessError("repin-thin-target")
+    from ai4ia_api.catalog import load_catalog
+
+    catalog = load_catalog()
+    if any(
+        entry.id == name or any(option.deploymentName == name for option in entry.options)
+        for entry in catalog.models
+    ):
+        raise readiness.ReadinessError("repin-thin-target")
+    model_id = next(key for key, value in thin.models.items() if value == name)
+    entry = catalog.get(model_id)
+    if entry is None or not entry.runtimeEnabled or not entry.conversational or entry.api != "chat":
+        raise readiness.ReadinessError("repin-thin-target")
+    return thin
+
+
+def validate_repin_canary_receipt(data: bytes, image: str) -> dict[str, str | bool]:
+    """Bind the producer's exact receipt to its reviewed source and canary digest."""
+    readiness = readiness_module()
+    require_repin_create_pins()
+    if REPIN_CONSUMER_MODE != "thin":
+        raise readiness.ReadinessError("repin-consumer-mode")
+    if (
+        not isinstance(data, bytes) or not 1 <= len(data) <= 8192
+        or hashlib.sha256(data).hexdigest() != REPIN_THIN_IMAGE_RECEIPT_SHA256
+    ):
+        raise readiness.ReadinessError("repin-canary-receipt")
+    try:
+        receipt = readiness.strict_loads(data)
+    except (readiness.ReadinessError, RecursionError):
+        raise readiness.ReadinessError("repin-canary-receipt") from None
+    if (
+        not isinstance(receipt, dict)
+        or set(receipt) != {"image", "sourceSha", "runId", "runAttempt", "productionProof"}
+        or receipt["productionProof"] is not False
+        or not isinstance(receipt["image"], str)
+        or receipt["image"] != image or image != REPIN_API_IMAGE
+        or not isinstance(receipt["sourceSha"], str)
+        or re.fullmatch(r"[0-9a-f]{40}", receipt["sourceSha"]) is None
+        or any(
+            not isinstance(receipt[key], str)
+            or re.fullmatch(r"[1-9][0-9]{0,19}", receipt[key]) is None
+            for key in ("runId", "runAttempt")
+        )
+    ):
+        raise readiness.ReadinessError("repin-canary-receipt")
+    if receipt["sourceSha"] != REPIN_THIN_IMAGE_SOURCE_SHA:
+        raise readiness.ReadinessError("repin-canary-source")
+    return receipt
 
 
 def admit_shared_readiness(
@@ -643,6 +801,8 @@ def build_payload(
     existing_revisions: dict[str, Any] | None = None,
     manifest_bytes: bytes | None = None,
     classification_sidecar_bytes: bytes | None = None,
+    thin_manifest_bytes: bytes | None = None,
+    thin_image_receipt_bytes: bytes | None = None,
     deployments_bytes: bytes | None = None,
     deployments_sha256: str | None = None,
     prior_deployments_bytes: bytes | None = None,
@@ -684,7 +844,8 @@ def build_payload(
             require_repin_pins()
     elif (
         readiness_bytes is not None or t0 is not None or recovery_candidate is not None
-        or admission_receipt is not None
+        or admission_receipt is not None or thin_manifest_bytes is not None
+        or thin_image_receipt_bytes is not None
     ):
         raise ValueError("readiness inputs are accepted only for R")
     if (stale_latest is None) != (stale_template is None):
@@ -810,6 +971,8 @@ def build_payload(
             payload, template, containers[0]["image"], app["name"], r0, suffix,
             api_image=api_image, web_image=web_image, existing_revisions=existing_revisions,
             manifest_bytes=manifest_bytes, sidecar_bytes=classification_sidecar_bytes,
+            thin_manifest_bytes=thin_manifest_bytes,
+            thin_image_receipt_bytes=thin_image_receipt_bytes,
             deployments_bytes=deployments_bytes, deployments_sha256=deployments_sha256,
             prior_deployments_bytes=prior_deployments_bytes,
             prior_deployments_sha256=prior_deployments_sha256,
@@ -948,6 +1111,8 @@ def _build_repin(
     payload: dict[str, Any], template: dict[str, Any], r0_image: str, app_name: str,
     r0: str, suffix: str, *, api_image: str, web_image: str, existing_revisions: Any,
     manifest_bytes: bytes | None, sidecar_bytes: bytes | None,
+    thin_manifest_bytes: bytes | None,
+    thin_image_receipt_bytes: bytes | None,
     deployments_bytes: bytes | None, deployments_sha256: str | None,
     prior_deployments_bytes: bytes | None, prior_deployments_sha256: str | None,
     readiness_bytes: bytes | None, t0: datetime | None, recovery_candidate: bool | None,
@@ -972,6 +1137,8 @@ def _build_repin(
         or deployments_bytes is not None or deployments_sha256 is not None
         or prior_deployments_bytes is None or prior_deployments_sha256 is None
         or type(recovery_candidate) is not bool
+        or (REPIN_CONSUMER_MODE == "legacy" and
+            (thin_manifest_bytes is not None or thin_image_receipt_bytes is not None))
         or (pending and (readiness_bytes is not None or t0 is not None
                          or recovery_candidate is not True))
         or (not pending and (readiness_bytes is None or t0 is None))
@@ -981,6 +1148,13 @@ def _build_repin(
             "deployment list, the readiness artifact, t0, the candidate mode, suffix and "
             "revision rows"
         )
+    if REPIN_CONSUMER_MODE == "thin":
+        if recovery_candidate is not True:
+            raise readiness.ReadinessError("repin-canary-promotion")
+        if thin_manifest_bytes is None:
+            raise readiness.ReadinessError("repin-thin-manifest")
+        if thin_image_receipt_bytes is None:
+            raise readiness.ReadinessError("repin-canary-receipt")
     if re.fullmatch(r"repin-[0-9a-f]{7}-[0-9]{1,8}", suffix) is None:
         raise ValueError("R candidate suffix must be repin-<sha7>-<n>")
     validate_revision_rows(existing_revisions, app_name, r0, suffix)
@@ -992,7 +1166,8 @@ def _build_repin(
     names = [item["name"] for item in env]
     if len({name.upper() for name in names}) != len(names):
         raise ValueError("duplicate environment variable")
-    lane_keys = {C3_SELECTOR, C3_DEPLOYMENTS, C3_MANIFEST, C3_SCOPES, RECOVERY_CANDIDATE,
+    lane_keys = {C3_SELECTOR, C3_DEPLOYMENTS, C3_MANIFEST, C3_SCOPES, C3_CONSUMER_MODE,
+                 RECOVERY_CANDIDATE,
                  "AI4IA_CHAT_PILOT_ISOLATION_ENABLED"}
     if any(name.upper() in lane_keys and name != name.upper() for name in names):
         raise ValueError("R requires exact-case lane environment names")
@@ -1028,23 +1203,37 @@ def _build_repin(
     scope_item = by_name.get(C3_SCOPES)
     if scope_item is not None and scope_item != {"name": C3_SCOPES, "value": ""}:
         raise ValueError(f"R requires R0 {C3_SCOPES} absent or literally empty")
+    mode_item = by_name.get(C3_CONSUMER_MODE)
+    if mode_item is not None and mode_item != {"name": C3_CONSUMER_MODE, "value": "legacy"}:
+        raise ValueError("R requires the legacy C3 baseline consumer")
 
     acr_image = acr_image_pattern("api")
     old_match = acr_image.fullmatch(r0_image)
-    new_match = acr_image.fullmatch(api_image)
+    new_match = (
+        canary_api_image_pattern().fullmatch(api_image)
+        if REPIN_CONSUMER_MODE == "thin" else acr_image.fullmatch(api_image)
+    )
     if (
         old_match is None or new_match is None
         or old_match["registry"] != new_match["registry"]
-        or old_match["repository"] != new_match["repository"]
+        or (REPIN_CONSUMER_MODE == "legacy" and old_match["repository"] != new_match["repository"])
         or r0_image == api_image
     ):
         raise ValueError("R image must be a new digest-pinned image in R0's exact api repository")
     if REPIN_API_IMAGE is None or api_image != REPIN_API_IMAGE:
         raise ValueError("R image must equal the reviewed REPIN_API_IMAGE pin")
+    if REPIN_CONSUMER_MODE == "thin":
+        assert thin_image_receipt_bytes is not None
+        validate_repin_canary_receipt(thin_image_receipt_bytes, api_image)
 
-    raw_manifest, _, contract_module = _load_c3_contract(
-        manifest_bytes, sidecar_bytes, identity["value"], rpin=True,
-    )
+    try:
+        raw_manifest, _, contract_module = _load_c3_contract(
+            manifest_bytes, sidecar_bytes, identity["value"], rpin=True,
+        )
+    except ValueError:
+        if REPIN_CONSUMER_MODE == "thin":
+            raise readiness.ReadinessError("repin-thin-binding") from None
+        raise
     if pending:
         receipt: dict[str, Any] = {
             "qualification": "pending",
@@ -1074,15 +1263,29 @@ def _build_repin(
     elif scope_sha != receipt["qualifiedScopeSha256"]:
         raise readiness.ReadinessError("qualified-scope-mismatch")
 
-    for key, value in (
-        (C3_DEPLOYMENTS, deployments), (C3_MANIFEST, raw_manifest), (C3_SCOPES, scopes),
-        (RECOVERY_CANDIDATE, "true" if recovery_candidate else "false"),
-    ):
-        item = {"name": key, "value": value}
-        if key in by_name:
-            env[names.index(key)] = item
-        else:
-            env.append(item)
+    if REPIN_CONSUMER_MODE == "thin":
+        assert thin_manifest_bytes is not None
+        validate_repin_thin_binding(thin_manifest_bytes, identity["value"], manifest_bytes, sidecar_bytes)
+        env = [item for item in env if item["name"] not in (
+            C3_DEPLOYMENTS, C3_MANIFEST, C3_SCOPES, C3_CONSUMER_MODE, RECOVERY_CANDIDATE,
+        )]
+        env.extend([
+            {"name": C3_CONSUMER_MODE, "value": "thin"},
+            {"name": C3_MANIFEST, "value": thin_manifest_bytes.decode("utf-8")},
+            {"name": RECOVERY_CANDIDATE, "value": "true"},
+        ])
+        receipt["consumerMode"] = "thin"
+        receipt["thinManifestSha256"] = hashlib.sha256(thin_manifest_bytes).hexdigest()
+    else:
+        for key, value in (
+            (C3_DEPLOYMENTS, deployments), (C3_MANIFEST, raw_manifest), (C3_SCOPES, scopes),
+            (RECOVERY_CANDIDATE, "true" if recovery_candidate else "false"),
+        ):
+            item = {"name": key, "value": value}
+            if key in by_name:
+                env[names.index(key)] = item
+            else:
+                env.append(item)
     validate_c3_runtime(env, contract_module)
     template["containers"][0]["env"] = env
     template["containers"][0]["image"] = api_image
@@ -1148,6 +1351,8 @@ def main() -> int:
     parser.add_argument("--web-image", default="")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--classification-sidecar", type=Path)
+    parser.add_argument("--thin-manifest", type=Path, help="R only: pinned issued thin binding")
+    parser.add_argument("--canary-image-receipt", type=Path, help="R only: pinned producer receipt")
     parser.add_argument(
         "--deployments", type=Path,
         help="C3 only: exact reviewed AI4IA_SHARED_GATEWAY_DEPLOYMENTS value bytes",
@@ -1183,7 +1388,8 @@ def main() -> int:
     try:
         r_inputs = (
             args.prior_deployments, args.prior_deployments_sha256, args.readiness,
-            args.t0, args.recovery_candidate, args.qualification,
+            args.t0, args.recovery_candidate, args.qualification, args.thin_manifest,
+            args.canary_image_receipt,
         )
         if args.stage == "R" and args.qualification == "pending":
             if (
@@ -1233,7 +1439,8 @@ def main() -> int:
             path for path in (
                 args.app, args.revision, args.existing_revisions,
                 args.manifest, args.classification_sidecar, args.deployments,
-                args.prior_deployments, args.readiness, args.output,
+                args.prior_deployments, args.readiness, args.thin_manifest,
+                args.canary_image_receipt, args.output,
             )
             if path is not None
         ]
@@ -1260,6 +1467,10 @@ def main() -> int:
                 args.classification_sidecar.read_bytes()
                 if args.classification_sidecar else None
             ),
+            thin_manifest_bytes=args.thin_manifest.read_bytes() if args.thin_manifest else None,
+            thin_image_receipt_bytes=(
+                args.canary_image_receipt.read_bytes() if args.canary_image_receipt else None
+            ),
             deployments_bytes=args.deployments.read_bytes() if args.deployments else None,
             deployments_sha256=args.deployments_sha256,
             prior_deployments_bytes=(
@@ -1281,7 +1492,7 @@ def main() -> int:
                               if key in ("readinessSha256", "readinessBytes", "manifestSha256",
                                          "sidecarSha256", "qualifiedScopeSha256",
                                          "activationReady", "recoveryCandidate",
-                                         "qualification")}))
+                                         "qualification", "consumerMode", "thinManifestSha256")}))
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"Cutover payload refused: {exc}", file=sys.stderr)
         return 1
