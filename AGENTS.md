@@ -37,6 +37,17 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
 
 ## Non-negotiable rules
 
+**Infrastructure ownership:** AI4IA's Bicep templates reference, but do not write,
+gateway-owned APIM/Cognitive Services/proxy resources. The source-only boundary,
+complete declaration inventory and adoption blockers are in
+[`docs/runbooks/gateway-ownership.md`](docs/runbooks/gateway-ownership.md).
+`python scripts/check-infra-ownership.py` and
+`python -m unittest scripts.tests.test_infra_ownership` run in infra CI.
+Existing references are not live handoff evidence; gateway adoption and separate
+operational-writer retirement must precede release enablement.
+AI4IA-owned MCP, agent/tool and data-connection children remain app-declared on
+existing gateway parents; exact MCP child bindings allow one writer per child.
+
 1. **Gateway-first model traffic.** Compatible HTTP/SSE calls (Chat Completions,
    Responses, agents, embeddings, images, REST speech, and Claude Messages) go
    SimpleL7Proxy → APIM → Foundry. FastAPI translates provider schemas but never

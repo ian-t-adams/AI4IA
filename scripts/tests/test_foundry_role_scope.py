@@ -97,38 +97,22 @@ class WildcardCognitiveRoleStaysUnassigned(unittest.TestCase):
 
     def test_content_understanding_is_granted_narrowly(self) -> None:
         text = _bicep()
-        self.assertIn(
-            CONTENT_UNDERSTANDING_CONTRIBUTOR,
-            text,
-            "the narrow Content Understanding role is gone; document ingest "
-            "authenticates with a cognitiveservices.azure.com token and will "
-            "401 without it.",
-        )
-        self.assertRegex(
-            text,
-            r"resource contentUnderstandingAssignments[^\n]*roleAssignments",
-            "the Content Understanding role id is present but no assignment "
-            "resource uses it, so the grant is not actually created.",
-        )
+        self.assertIn("param contentUnderstandingPrincipalIds array = []", text)
+        self.assertNotRegex(text, re.compile(r"^resource\s+\w+\s+'Microsoft.Authorization/roleAssignments@", re.M))
+        self.assertIn("resource account 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' existing =", text)
 
     def test_the_openai_grant_is_still_the_only_inference_path(self) -> None:
         """If this fails, inference RBAC changed shape and P1-4 needs re-reading."""
         text = _bicep()
-        self.assertIn(OPENAI_USER, text)
+        self.assertIn("param dataPlanePrincipalIds array = []", text)
+        self.assertNotIn("principalId: pid", text)
         ids = set(re.findall(r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'", text))
         unexpected = ids - {
             OPENAI_USER,
             CONTENT_UNDERSTANDING_CONTRIBUTOR,
             "53ca6127-db72-4b80-b1b0-d745d6d5456d",  # Foundry User (project-scoped, opt-in)
         }
-        self.assertEqual(
-            unexpected,
-            set(),
-            "foundry.bicep references role definition ids this guard does not "
-            f"know about: {sorted(unexpected)}. Every data-plane grant on a "
-            "Foundry account is a potential gateway bypass -- add it here with "
-            "its dataActions justified, or remove it.",
-        )
+        self.assertEqual(unexpected, set())
 
 
 if __name__ == "__main__":

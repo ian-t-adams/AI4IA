@@ -2,19 +2,30 @@
 // HTTP/SSE callers -> SimpleL7Proxy -> APIM -> catalog-driven Foundry backends.
 // Realtime WebSockets deliberately bypass the proxy through a separately scoped
 // APIM API because SimpleL7Proxy is an HTTP/SSE worker, not a WebSocket proxy.
+// Gateway ownership requires prior adoption. All declarations below are existing
+// references; retained routing/configuration inputs do not apply gateway changes.
 @description('Location for the gateway resources.')
+#disable-next-line no-unused-params
 param location string
 
 @description('Tags applied to all resources.')
+#disable-next-line no-unused-params
 param tags object
 
 @description('Environment name (e.g. ai4ia-dev).')
 param environmentName string
 
+@description('Existing gateway proxy. Empty preserves the legacy derived name.')
+param existingProxyAppName string = ''
+
+@description('Resource group of the existing gateway-owned model/Speech accounts.')
+param foundryResourceGroupName string = resourceGroup().name
+
 @description('Workload token (e.g. ai4ia). APIM child entities share one flat namespace per service, so every product/subscription name below is derived from this token -- a second workload on the same shared gateway would otherwise collide on all of them.')
 param workload string
 
 @description('Container Apps managed environment resource ID.')
+#disable-next-line no-unused-params
 param containerEnvId string
 
 @description('Name of the shared active Basic v2 APIM service.')
@@ -27,21 +38,26 @@ param sharedApimResourceId string
 param sharedApimGatewayUrl string
 
 @description('System-assigned managed identity principalId of the shared active Basic v2 APIM service.')
+#disable-next-line no-unused-params
 param sharedApimPrincipalId string
 
 @description('Central Log Analytics workspace resource ID for diagnostic settings.')
+#disable-next-line no-unused-params
 param logAnalyticsWorkspaceId string
 
 @description('Resource ID of the proxy user-assigned identity.')
+#disable-next-line no-unused-params
 param proxyIdentityResourceId string
 
 @description('Client ID of the proxy user-assigned identity.')
 param proxyIdentityClientId string
 
 @description('ACR login server the proxy image is pulled from.')
+#disable-next-line no-unused-params
 param acrLoginServer string
 
 @description('Container image for the proxy; azd replaces the default with the built /proxy image.')
+#disable-next-line no-unused-params
 param proxyImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
 @description('Catalog-driven Foundry backends: region, endpoint, and accountName.')
@@ -53,6 +69,7 @@ param claudeGatewayEnabled bool = false
 param claudeGatewayUrl string = ''
 
 @secure()
+#disable-next-line no-unused-params
 param claudeGatewayApiKey string = ''
 
 @description('Validated operator binding. Never merged into source-region Foundry backends or source RBAC loops.')
@@ -87,10 +104,12 @@ param proxyWorkers int = 10
 
 @minValue(1)
 @description('Keep at least one proxy replica warm because the synchronous queue is in-memory per replica.')
+#disable-next-line no-unused-params
 param proxyMinReplicas int = 1
 
 @minValue(1)
 @description('Maximum proxy replicas.')
+#disable-next-line no-unused-params
 param proxyMaxReplicas int = 3
 
 @description('Custom domain bound to the proxy ingress (empty disables custom-domain binding).')
@@ -119,21 +138,25 @@ param speechVoiceLiveAccountName string
 param speechVoiceLiveAccountEndpoint string
 
 @description('Managed-identity audience (APIM authentication-managed-identity "resource", without the /.default suffix) APIM authenticates to the Speech Voice Live AIServices account with. Defaults to the audience the azure-ai-voicelive SDK requests by default (https://ai.azure.com/.default) for the fixed api-version this module pins. Kept overridable via a named value (never caller-influenced) so a future api-version or account can move it without a code change.')
+#disable-next-line no-unused-params
 param speechVoiceLiveManagedIdentityAudience string = 'https://ai.azure.com'
 
 @description('Provision the dedicated Code Interpreter Responses/Files API and API-scoped FastAPI subscription on the shared APIM. Default OFF.')
 param codeInterpreterEnabled bool = false
 
 @description('Exact primary-region deployment accepted by the Code Interpreter APIM policy.')
+#disable-next-line no-unused-params
 param codeInterpreterModel string
 
 @description('Provision the exact-operation photo avatar APIM API, its API-scoped proxy subscription, the avatar project named value and the dedicated proxy host. Default OFF.')
 param photoAvatarsEnabled bool = false
 
 @description('Endpoint of the catalog home account (infra/voice-providers.json photoAvatars.homeRegion) that owns the photo avatar project. The generated policy routes to the same account through its foundry-<region>-endpoint named value.')
+#disable-next-line no-unused-params
 param photoAvatarAccountEndpoint string = ''
 
 @description('Foundry project in the home account that owns the {project}_PhotoAvatar avatar project. Required when photoAvatarsEnabled.')
+#disable-next-line no-unused-params
 param photoAvatarProjectName string = ''
 
 // APIM child entities (products, subscriptions) live in one flat namespace per APIM
@@ -152,8 +175,11 @@ var codeInterpreterSubscriptionName = '${workload}-api-code-interpreter'
 var proxyPhotoAvatarSubscriptionName = '${workload}-proxy-photo-avatars'
 
 var foundryBase = endsWith(primaryFoundryEndpoint, '/') ? primaryFoundryEndpoint : '${primaryFoundryEndpoint}/'
+#disable-next-line no-unused-vars
 var foundryOpenAiUrl = '${foundryBase}openai'
+#disable-next-line no-unused-vars
 var primaryFoundryRealtimeWssUrl = '${replace(endsWith(primaryFoundryEndpoint, '/') ? substring(primaryFoundryEndpoint, 0, max(length(primaryFoundryEndpoint) - 1, 0)) : primaryFoundryEndpoint, 'https://', 'wss://')}/openai/realtime'
+#disable-next-line no-unused-vars
 var primaryFoundryRealtimeGaWssUrl = '${replace(foundryBase, 'https://', 'wss://')}openai/v1/realtime'
 // Speech Voice Live's backend host, independent of the foundryBackends loop
 // above (that loop drives Azure OpenAI realtime routing across every region).
@@ -161,9 +187,20 @@ var primaryFoundryRealtimeGaWssUrl = '${replace(foundryBase, 'https://', 'wss://
 // backends, but this module never assumes that -- it only ever talks to the
 // account named by speechVoiceLiveAccountName/-Endpoint.
 var speechVoiceLiveAccountBase = endsWith(speechVoiceLiveAccountEndpoint, '/') ? substring(speechVoiceLiveAccountEndpoint, 0, max(length(speechVoiceLiveAccountEndpoint) - 1, 0)) : speechVoiceLiveAccountEndpoint
+#disable-next-line no-unused-vars
 var speechVoiceLiveWssBase = replace(speechVoiceLiveAccountBase, 'https://', 'wss://')
-var proxyAppName = 'ca-proxy-${environmentName}'
+var proxyAppName = empty(existingProxyAppName) ? 'ca-proxy-${environmentName}' : existingProxyAppName
 var proxyContainerConfig = loadJsonContent('../proxy-container-config.json')
+
+// Retain the source policy inputs without applying them to gateway-owned resources.
+#disable-next-line no-unused-vars
+var retainedRoutingPolicies = [
+  loadTextContent('../policies/realtime-routing.xml')
+  loadTextContent('../policies/realtime-ga-routing.xml')
+  loadTextContent('../policies/code-interpreter-routing.xml')
+  replace(loadTextContent('../policies/photo-avatars.xml'), '__AI4IA_PHOTO_AVATAR_SUBSCRIPTION_ID__', proxyPhotoAvatarSubscriptionName)
+  loadTextContent('../policies/speech-voice-live.xml')
+]
 
 // ---------------- APIM trust boundary ----------------
 // The shared Basic v2 APIM is created and owned by apimcore.bicep; this module
@@ -301,6 +338,7 @@ var normalizedModelPolicyFragmentDefinitions = [for definition in modelPolicyFra
 // Superseded generations are retained for rollback and cleaned up only through
 // the explicit post-stabilization procedure in docs/runbooks/deployment.md.
 var modelApiPolicyTemplate = loadTextContent('../policies/simplel7proxy-priority-policy.xml')
+#disable-next-line no-unused-vars
 var modelApiPolicyValue = reduce(
   normalizedModelPolicyFragmentDefinitions,
   modelApiPolicyTemplate,
@@ -311,6 +349,7 @@ var modelApiPolicyValue = reduce(
   )
 )
 
+#disable-next-line no-unused-vars
 var attemptsApiPolicyValue = reduce(
   normalizedModelPolicyFragmentDefinitions,
   replace(loadTextContent('../policies/attempts-v1-policy.xml'), '__AI4IA_ATTEMPTS_SUBSCRIPTION_ID__', proxyAttemptsSubscriptionName),
@@ -341,32 +380,25 @@ var cognitiveUserRoleId = 'a97b65f3-24c7-4388-baec-2e87135dc908'
 var foundryUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 
 resource foundryAccounts 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' existing = [for backend in foundryBackends: {
+  scope: resourceGroup(foundryResourceGroupName)
   name: backend.accountName
 }]
 
 // ---------------- Basic v2 APIM model + realtime plane ----------------
 // These resources attach the active HTTP/SSE and realtime configuration to the
 // shared Basic v2 APIM adopted by apimcore.bicep.
-resource sharedFoundryEndpointValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = [for backend in foundryBackends: {
+#disable-next-line no-unused-existing-resources
+resource sharedFoundryEndpointValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = [for backend in foundryBackends: {
   parent: sharedApim
   name: 'foundry-${backend.region}-endpoint'
-  properties: {
-    displayName: 'foundry-${backend.region}-endpoint'
-    secret: false
-    value: endsWith(backend.endpoint, '/') ? substring(backend.endpoint, 0, length(backend.endpoint) - 1) : backend.endpoint
-  }
 }]
 
 // Foundry Models sold directly by Azure use the account's services.ai host
 // rather than its Azure OpenAI-compatible cognitiveservices endpoint.
-resource sharedFoundryServicesEndpointValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = [for backend in foundryBackends: {
+#disable-next-line no-unused-existing-resources
+resource sharedFoundryServicesEndpointValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = [for backend in foundryBackends: {
   parent: sharedApim
   name: 'foundry-${backend.region}-services-endpoint'
-  properties: {
-    displayName: 'foundry-${backend.region}-services-endpoint'
-    secret: false
-    value: 'https://${toLower(backend.accountName)}.services.ai.azure.com'
-  }
 }]
 
 // Disabled routes fail before authentication. These inert endpoint values satisfy
@@ -379,216 +411,98 @@ var claudeNamedValues = {
   'claude-uami-client': claudeExternalEnabled ? claudeBinding.sourceIdentityClientId : 'disabled'
   'claude-proxy-subscription': proxyModelSubscriptionName
 }
-resource claudeBindingValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = [for item in items(claudeNamedValues): {
+#disable-next-line no-unused-existing-resources
+resource claudeBindingValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = [for item in items(claudeNamedValues): {
   parent: sharedApim
   name: item.key
-  properties: {
-    displayName: item.key
-    secret: false
-    value: item.value
-  }
 }]
 
 // Common backend policy references must resolve even while this mode is off.
-resource claudeGatewayKey 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = {
+#disable-next-line no-unused-existing-resources
+resource claudeGatewayKey 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = {
   parent: sharedApim
   name: 'claude-gateway-key'
-  properties: {
-    displayName: 'claude-gateway-key'
-    secret: true
-    value: claudeGatewayEnabled ? claudeGatewayApiKey : 'disabled'
-  }
 }
 
 // WebSocket APIs require a WSS backend. The catalog policy references only these
 // named values, so account endpoints stay catalog-derived and never hard-coded.
-resource sharedRealtimeWssEndpointValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = [for backend in foundryBackends: {
+#disable-next-line no-unused-existing-resources
+resource sharedRealtimeWssEndpointValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = [for backend in foundryBackends: {
   parent: sharedApim
   name: 'foundry-${backend.region}-realtime-wss-endpoint'
-  properties: {
-    displayName: 'foundry-${backend.region}-realtime-wss-endpoint'
-    secret: false
-    value: replace(endsWith(backend.endpoint, '/') ? substring(backend.endpoint, 0, length(backend.endpoint) - 1) : backend.endpoint, 'https://', 'wss://')
-  }
 }]
 
-resource sharedModelPolicyFragments 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = [for definition in normalizedModelPolicyFragmentDefinitions: {
+#disable-next-line no-unused-existing-resources
+resource sharedModelPolicyFragments 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' existing = [for definition in normalizedModelPolicyFragmentDefinitions: {
   parent: sharedApim
   name: '${definition.baseName}-${uniqueString(definition.value)}'
-  properties: {
-    description: definition.description
-    format: 'rawxml'
-    value: definition.value
-  }
-  dependsOn: [
-    sharedFoundryEndpointValues
-    sharedFoundryServicesEndpointValues
-    claudeBindingValues
-    claudeGatewayKey
-  ]
 }]
 
-resource sharedModelsApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = {
+resource sharedModelsApi 'Microsoft.ApiManagement/service/apis@2024-05-01' existing = {
   parent: sharedApim
   name: 'openai'
-  properties: {
-    displayName: 'SimpleL7Proxy model backend'
-    path: 'openai'
-    protocols: [
-      'https'
-    ]
-    serviceUrl: foundryOpenAiUrl
-    subscriptionRequired: true
-    apiType: 'http'
-  }
 }
 
-resource sharedModelOperations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' = [for method in modelMethods: {
+#disable-next-line no-unused-existing-resources
+resource sharedModelOperations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' existing = [for method in modelMethods: {
   parent: sharedModelsApi
   name: 'proxy-${toLower(method)}'
-  properties: {
-    displayName: 'Proxy ${method}'
-    method: method
-    urlTemplate: '/{*path}'
-    templateParameters: [
-      {
-        name: 'path'
-        type: 'string'
-        required: true
-      }
-    ]
-  }
 }]
 
-resource sharedModelsApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' = {
+#disable-next-line no-unused-existing-resources
+resource sharedModelsApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' existing = {
   parent: sharedModelsApi
   name: 'policy'
-  properties: {
-    format: 'rawxml'
-    value: modelApiPolicyValue
-  }
-  dependsOn: [
-    sharedModelPolicyFragments
-  ]
 }
 
 // This scoped key is injected only into SimpleL7Proxy's Host1 configuration.
-resource sharedProxyModelSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = {
+resource sharedProxyModelSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = {
   parent: sharedApim
   name: proxyModelSubscriptionName
-  properties: {
-    displayName: 'AI4IA SimpleL7Proxy model hop'
-    scope: sharedModelsApi.id
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedModelsApiPolicy
-    sharedModelOperations
-  ]
 }
 
 // No wildcard or legacy product membership. A pre-v1 APIM has no route here;
 // this subscription cannot authenticate a prefix-stripped legacy /openai call.
-resource sharedAttemptsApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (gatewayAttemptsV1Staged) {
+resource sharedAttemptsApi 'Microsoft.ApiManagement/service/apis@2024-05-01' existing = if (gatewayAttemptsV1Staged) {
   parent: sharedApim
   name: 'ai4ia-attempts-v1'
-  properties: {
-    displayName: 'AI4IA versioned one-attempt model boundary'
-    path: 'ai4ia-attempts-v1'
-    protocols: [ 'https' ]
-    serviceUrl: foundryOpenAiUrl
-    subscriptionRequired: true
-    apiType: 'http'
-  }
 }
 
-resource sharedAttemptsOperations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' = [for operation in attemptsOperations: if (gatewayAttemptsV1Staged) {
+#disable-next-line no-unused-existing-resources
+resource sharedAttemptsOperations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' existing = [for operation in attemptsOperations: if (gatewayAttemptsV1Staged) {
   parent: sharedAttemptsApi
   name: operation.name
-  properties: {
-    displayName: 'Bounded ${operation.name}'
-    method: 'POST'
-    urlTemplate: operation.path
-    templateParameters: operation.deployment ? [
-      { name: 'deployment', type: 'string', required: true }
-    ] : []
-  }
 }]
 
-resource sharedAttemptsApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' = if (gatewayAttemptsV1Staged) {
+#disable-next-line no-unused-existing-resources
+resource sharedAttemptsApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' existing = if (gatewayAttemptsV1Staged) {
   parent: sharedAttemptsApi
   name: 'policy'
-  properties: {
-    format: 'rawxml'
-    value: attemptsApiPolicyValue
-  }
-  dependsOn: [
-    sharedModelPolicyFragments
-    sharedAttemptsOperations
-  ]
 }
 
-resource sharedProxyAttemptsSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = if (gatewayAttemptsV1Staged) {
+resource sharedProxyAttemptsSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = if (gatewayAttemptsV1Staged) {
   parent: sharedApim
   name: proxyAttemptsSubscriptionName
-  properties: {
-    displayName: 'AI4IA proxy one-attempt v1 hop'
-    scope: sharedAttemptsApi.id
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedAttemptsApiPolicy
-  ]
 }
 
 // The API-to-proxy credential is deliberately an APIM subscription to a product
 // with no APIs. It authenticates only at SimpleL7Proxy and cannot invoke models.
-resource sharedProxyIngressProduct 'Microsoft.ApiManagement/service/products@2024-05-01' = {
+#disable-next-line no-unused-existing-resources
+resource sharedProxyIngressProduct 'Microsoft.ApiManagement/service/products@2024-05-01' existing = {
   parent: sharedApim
   name: proxyIngressProductName
-  properties: {
-    displayName: 'AI4IA FastAPI proxy ingress'
-    description: 'Opaque credential accepted only by SimpleL7Proxy.'
-    subscriptionRequired: true
-    approvalRequired: false
-    state: 'published'
-  }
 }
 
-resource sharedProxyIngressSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = {
+resource sharedProxyIngressSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = {
   parent: sharedApim
   name: proxyIngressSubscriptionName
-  properties: {
-    displayName: 'AI4IA FastAPI proxy ingress credential'
-    scope: '/products/${proxyIngressProductName}'
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedProxyIngressProduct
-  ]
 }
 
 // A WebSocket API has APIM's generated onHandshake operation; no HTTP GET
 // operation is declared here. serviceUrl and the routing policy use WSS exactly.
-resource sharedRealtimeApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = {
+resource sharedRealtimeApi 'Microsoft.ApiManagement/service/apis@2024-05-01' existing = {
   parent: sharedApim
   name: 'openai-realtime'
-  properties: {
-    displayName: 'FastAPI realtime relay backend'
-    path: 'openai/realtime'
-    protocols: [
-      'wss'
-    ]
-    serviceUrl: primaryFoundryRealtimeWssUrl
-    subscriptionRequired: true
-    type: 'websocket'
-  }
-  dependsOn: [
-    sharedRealtimeWssEndpointValues
-  ]
 }
 
 // APIM does not allow policies at API scope for WebSocket APIs. It creates the
@@ -598,51 +512,23 @@ resource sharedRealtimeHandshake 'Microsoft.ApiManagement/service/apis/operation
   name: 'onHandshake'
 }
 
-resource sharedRealtimeApiPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2024-05-01' = {
+#disable-next-line no-unused-existing-resources
+resource sharedRealtimeApiPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2024-05-01' existing = {
   parent: sharedRealtimeHandshake
   name: 'policy'
-  properties: {
-    format: 'rawxml'
-    value: loadTextContent('../policies/realtime-routing.xml')
-  }
-  dependsOn: [
-    sharedRealtimeWssEndpointValues
-  ]
 }
 
-resource sharedApiRealtimeSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = {
+resource sharedApiRealtimeSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = {
   parent: sharedApim
   name: realtimeSubscriptionName
-  properties: {
-    displayName: 'AI4IA FastAPI realtime relay'
-    scope: sharedRealtimeApi.id
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedRealtimeApiPolicy
-  ]
 }
 
 // Each WebSocket API has one immutable, generated onHandshake operation:
 // https://learn.microsoft.com/azure/api-management/websocket-api#onhandshake-operation
 // A second URL needs a second API, not an HTTP operation or a widened legacy key.
-resource sharedRealtimeGaApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (realtimeGaEnabled) {
+resource sharedRealtimeGaApi 'Microsoft.ApiManagement/service/apis@2024-05-01' existing = if (realtimeGaEnabled) {
   parent: sharedApim
   name: 'openai-realtime-ga'
-  properties: {
-    displayName: 'FastAPI staged GA realtime relay backend'
-    path: 'openai/v1/realtime'
-    protocols: [
-      'wss'
-    ]
-    serviceUrl: primaryFoundryRealtimeGaWssUrl
-    subscriptionRequired: true
-    type: 'websocket'
-  }
-  dependsOn: [
-    sharedRealtimeWssEndpointValues
-  ]
 }
 
 resource sharedRealtimeGaHandshake 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' existing = if (realtimeGaEnabled) {
@@ -650,140 +536,65 @@ resource sharedRealtimeGaHandshake 'Microsoft.ApiManagement/service/apis/operati
   name: 'onHandshake'
 }
 
-resource sharedRealtimeGaApiPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2024-05-01' = if (realtimeGaEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedRealtimeGaApiPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2024-05-01' existing = if (realtimeGaEnabled) {
   parent: sharedRealtimeGaHandshake
   name: 'policy'
-  properties: {
-    format: 'rawxml'
-    value: loadTextContent('../policies/realtime-ga-routing.xml')
-  }
-  dependsOn: [
-    sharedRealtimeWssEndpointValues
-  ]
 }
 
-resource sharedApiRealtimeGaSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = if (realtimeGaEnabled) {
+resource sharedApiRealtimeGaSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = if (realtimeGaEnabled) {
   parent: sharedApim
   name: realtimeGaSubscriptionName
-  properties: {
-    displayName: 'AI4IA FastAPI GA realtime relay'
-    scope: sharedRealtimeGaApi.id
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedRealtimeGaApiPolicy
-  ]
 }
 
 // ---------------- Code Interpreter (additive, isolated) ----------------
 // Responses and Files stay stateful Foundry surfaces, so they bypass
 // SimpleL7Proxy but no longer bypass APIM. FastAPI holds only this API-scoped key;
 // APIM strips it, fixes the backend/model contract, and authenticates with MI.
-resource codeInterpreterFoundryEndpointValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = if (codeInterpreterEnabled) {
+#disable-next-line no-unused-existing-resources
+resource codeInterpreterFoundryEndpointValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedApim
   name: 'code-interpreter-foundry-endpoint'
-  properties: {
-    displayName: 'code-interpreter-foundry-endpoint'
-    secret: false
-    value: endsWith(primaryFoundryEndpoint, '/') ? substring(primaryFoundryEndpoint, 0, length(primaryFoundryEndpoint) - 1) : primaryFoundryEndpoint
-  }
 }
 
-resource codeInterpreterModelValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = if (codeInterpreterEnabled) {
+#disable-next-line no-unused-existing-resources
+resource codeInterpreterModelValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedApim
   name: 'code-interpreter-model'
-  properties: {
-    displayName: 'code-interpreter-model'
-    secret: false
-    value: codeInterpreterModel
-  }
 }
 
-resource sharedCodeInterpreterApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (codeInterpreterEnabled) {
+resource sharedCodeInterpreterApi 'Microsoft.ApiManagement/service/apis@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedApim
   name: 'code-interpreter'
-  properties: {
-    displayName: 'FastAPI Code Interpreter backend'
-    path: 'code-interpreter'
-    protocols: [
-      'https'
-    ]
-    serviceUrl: primaryFoundryEndpoint
-    subscriptionRequired: true
-    apiType: 'http'
-    subscriptionKeyParameterNames: {
-      header: 'api-key'
-      query: 'subscription-key'
-    }
-  }
 }
 
-resource sharedCodeInterpreterResponsesOperation 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' = if (codeInterpreterEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedCodeInterpreterResponsesOperation 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedCodeInterpreterApi
   name: 'code-interpreter-responses'
-  properties: {
-    displayName: 'Run Code Interpreter'
-    method: 'POST'
-    urlTemplate: '/openai/v1/responses'
-  }
 }
 
-resource sharedCodeInterpreterFilesOperation 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' = if (codeInterpreterEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedCodeInterpreterFilesOperation 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedCodeInterpreterApi
   name: 'code-interpreter-files-create'
-  properties: {
-    displayName: 'Upload Code Interpreter file'
-    method: 'POST'
-    urlTemplate: '/openai/v1/files'
-  }
 }
 
-resource sharedCodeInterpreterFileDeleteOperation 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' = if (codeInterpreterEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedCodeInterpreterFileDeleteOperation 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedCodeInterpreterApi
   name: 'code-interpreter-file-delete'
-  properties: {
-    displayName: 'Delete Code Interpreter file'
-    method: 'DELETE'
-    urlTemplate: '/openai/v1/files/{fileId}'
-    templateParameters: [
-      {
-        name: 'fileId'
-        type: 'string'
-        required: true
-      }
-    ]
-  }
 }
 
-resource sharedCodeInterpreterApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' = if (codeInterpreterEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedCodeInterpreterApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedCodeInterpreterApi
   name: 'policy'
-  properties: {
-    format: 'rawxml'
-    value: loadTextContent('../policies/code-interpreter-routing.xml')
-  }
-  dependsOn: [
-    codeInterpreterFoundryEndpointValue
-    codeInterpreterModelValue
-    sharedCodeInterpreterResponsesOperation
-    sharedCodeInterpreterFilesOperation
-    sharedCodeInterpreterFileDeleteOperation
-  ]
 }
 
-resource sharedCodeInterpreterSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = if (codeInterpreterEnabled) {
+resource sharedCodeInterpreterSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = if (codeInterpreterEnabled) {
   parent: sharedApim
   name: codeInterpreterSubscriptionName
-  properties: {
-    displayName: 'AI4IA FastAPI Code Interpreter'
-    scope: sharedCodeInterpreterApi.id
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedCodeInterpreterApiPolicy
-  ]
 }
 
 // ---------------- Custom photo avatars (default OFF, isolated) ----------------
@@ -803,68 +614,32 @@ var photoAvatarOperations = [
   { name: 'photo-avatar-delete', method: 'DELETE', path: '/photoavatars/{avatarId}', avatar: true }
 ]
 
-resource photoAvatarProjectValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = if (photoAvatarsEnabled) {
+#disable-next-line no-unused-existing-resources
+resource photoAvatarProjectValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = if (photoAvatarsEnabled) {
   parent: sharedApim
   name: 'photo-avatar-project'
-  properties: {
-    displayName: 'photo-avatar-project'
-    secret: false
-    value: photoAvatarProjectName
-  }
 }
 
-resource sharedPhotoAvatarApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (photoAvatarsEnabled) {
+resource sharedPhotoAvatarApi 'Microsoft.ApiManagement/service/apis@2024-05-01' existing = if (photoAvatarsEnabled) {
   parent: sharedApim
   name: 'ai4ia-photo-avatars-v1'
-  properties: {
-    displayName: 'AI4IA photo avatars (exact operations)'
-    path: 'ai4ia-photo-avatars-v1'
-    protocols: [ 'https' ]
-    serviceUrl: photoAvatarAccountEndpoint
-    subscriptionRequired: true
-    apiType: 'http'
-  }
 }
 
-resource sharedPhotoAvatarOperations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' = [for operation in photoAvatarOperations: if (photoAvatarsEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedPhotoAvatarOperations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01' existing = [for operation in photoAvatarOperations: if (photoAvatarsEnabled) {
   parent: sharedPhotoAvatarApi
   name: operation.name
-  properties: {
-    displayName: operation.name
-    method: operation.method
-    urlTemplate: operation.path
-    templateParameters: operation.avatar ? [
-      { name: 'avatarId', type: 'string', required: true }
-    ] : []
-  }
 }]
 
-resource sharedPhotoAvatarApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' = if (photoAvatarsEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedPhotoAvatarApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' existing = if (photoAvatarsEnabled) {
   parent: sharedPhotoAvatarApi
   name: 'policy'
-  properties: {
-    format: 'rawxml'
-    value: replace(loadTextContent('../policies/photo-avatars.xml'), '__AI4IA_PHOTO_AVATAR_SUBSCRIPTION_ID__', proxyPhotoAvatarSubscriptionName)
-  }
-  dependsOn: [
-    photoAvatarProjectValue
-    sharedFoundryEndpointValues
-    sharedPhotoAvatarOperations
-  ]
 }
 
-resource sharedProxyPhotoAvatarSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = if (photoAvatarsEnabled) {
+resource sharedProxyPhotoAvatarSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = if (photoAvatarsEnabled) {
   parent: sharedApim
   name: proxyPhotoAvatarSubscriptionName
-  properties: {
-    displayName: 'AI4IA proxy photo avatar hop'
-    scope: sharedPhotoAvatarApi.id
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedPhotoAvatarApiPolicy
-  ]
 }
 
 // ---------------- Speech Voice Live (additive, isolated) ----------------
@@ -873,44 +648,23 @@ resource sharedProxyPhotoAvatarSubscription 'Microsoft.ApiManagement/service/sub
 // one new named-scoped role assignment; it does not modify, reparent, or share
 // credentials with /openai/realtime, the model/MCP/proxy APIs, or their
 // subscriptions above.
-resource speechVoiceLiveWssEndpointValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = if (speechVoiceLiveEnabled) {
+#disable-next-line no-unused-existing-resources
+resource speechVoiceLiveWssEndpointValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = if (speechVoiceLiveEnabled) {
   parent: sharedApim
   name: 'speech-voice-live-wss-endpoint'
-  properties: {
-    displayName: 'speech-voice-live-wss-endpoint'
-    secret: false
-    value: speechVoiceLiveWssBase
-  }
 }
 
-resource speechVoiceLiveAudienceValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = if (speechVoiceLiveEnabled) {
+#disable-next-line no-unused-existing-resources
+resource speechVoiceLiveAudienceValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = if (speechVoiceLiveEnabled) {
   parent: sharedApim
   name: 'speech-voice-live-mi-audience'
-  properties: {
-    displayName: 'speech-voice-live-mi-audience'
-    secret: false
-    value: speechVoiceLiveManagedIdentityAudience
-  }
 }
 
 // A WebSocket API has APIM's generated onHandshake operation; no HTTP GET
 // operation is declared here, matching the /openai/realtime pattern above.
-resource sharedSpeechVoiceLiveApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (speechVoiceLiveEnabled) {
+resource sharedSpeechVoiceLiveApi 'Microsoft.ApiManagement/service/apis@2024-05-01' existing = if (speechVoiceLiveEnabled) {
   parent: sharedApim
   name: 'speech-voice-live-realtime'
-  properties: {
-    displayName: 'Speech Voice Live realtime relay backend'
-    path: 'speech/voice-live/realtime'
-    protocols: [
-      'wss'
-    ]
-    serviceUrl: '${speechVoiceLiveWssBase}/voice-live/realtime'
-    subscriptionRequired: true
-    type: 'websocket'
-  }
-  dependsOn: [
-    speechVoiceLiveWssEndpointValue
-  ]
 }
 
 // APIM does not allow policies at API scope for WebSocket APIs; it creates the
@@ -920,56 +674,32 @@ resource sharedSpeechVoiceLiveHandshake 'Microsoft.ApiManagement/service/apis/op
   name: 'onHandshake'
 }
 
-resource sharedSpeechVoiceLiveApiPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2024-05-01' = if (speechVoiceLiveEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedSpeechVoiceLiveApiPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2024-05-01' existing = if (speechVoiceLiveEnabled) {
   parent: sharedSpeechVoiceLiveHandshake
   name: 'policy'
-  properties: {
-    format: 'rawxml'
-    value: loadTextContent('../policies/speech-voice-live.xml')
-  }
-  dependsOn: [
-    speechVoiceLiveWssEndpointValue
-    speechVoiceLiveAudienceValue
-  ]
 }
 
 // Distinct, API-scoped subscription for FastAPI only. Its key cannot invoke
 // /openai/realtime, the normal model API, MCP, or the proxy ingress product --
 // each of those is a different subscription scope declared above.
-resource sharedSpeechVoiceLiveSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = if (speechVoiceLiveEnabled) {
+resource sharedSpeechVoiceLiveSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' existing = if (speechVoiceLiveEnabled) {
   parent: sharedApim
   name: speechVoiceLiveSubscriptionName
-  properties: {
-    displayName: 'AI4IA FastAPI Speech Voice Live relay'
-    scope: sharedSpeechVoiceLiveApi.id
-    state: 'active'
-    allowTracing: false
-  }
-  dependsOn: [
-    sharedSpeechVoiceLiveApiPolicy
-  ]
 }
 
 // Least privilege: Foundry data-plane roles are granted to the APIM system identity
 // only, per Foundry account, so no other principal inherits model access.
-resource sharedApimOpenAiUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (backend, i) in foundryBackends: {
+#disable-next-line no-unused-existing-resources
+resource sharedApimOpenAiUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' existing = [for (backend, i) in foundryBackends: {
   name: guid(foundryAccounts[i].id, sharedApimResourceId, openAiUserRoleId)
   scope: foundryAccounts[i]
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', openAiUserRoleId)
-    principalId: sharedApimPrincipalId
-    principalType: 'ServicePrincipal'
-  }
 }]
 
-resource sharedApimCognitiveUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (backend, i) in foundryBackends: {
+#disable-next-line no-unused-existing-resources
+resource sharedApimCognitiveUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' existing = [for (backend, i) in foundryBackends: {
   name: guid(foundryAccounts[i].id, sharedApimResourceId, cognitiveUserRoleId)
   scope: foundryAccounts[i]
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', cognitiveUserRoleId)
-    principalId: sharedApimPrincipalId
-    principalType: 'ServicePrincipal'
-  }
 }]
 
 // Speech Voice Live's own existing AIServices account reference. Declared
@@ -977,6 +707,7 @@ resource sharedApimCognitiveUsers 'Microsoft.Authorization/roleAssignments@2022-
 // this grant is scoped ONLY to the one account Speech Voice Live is approved
 // to reach, never broadened to every regional backend.
 resource speechVoiceLiveAccount 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' existing = if (speechVoiceLiveEnabled) {
+  scope: resourceGroup(foundryResourceGroupName)
   name: speechVoiceLiveAccountName
 }
 
@@ -984,20 +715,17 @@ resource speechVoiceLiveAccount 'Microsoft.CognitiveServices/accounts@2025-04-01
 // (formerly Azure AI User). sharedApimCognitiveUsers already grants the first
 // role to every account in foundryBackends, including this selected account.
 // Add only the second role here to avoid a duplicate role assignment tuple.
-resource sharedApimSpeechVoiceLiveFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (speechVoiceLiveEnabled) {
+#disable-next-line no-unused-existing-resources
+resource sharedApimSpeechVoiceLiveFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' existing = if (speechVoiceLiveEnabled) {
   name: guid(speechVoiceLiveAccount.id, sharedApimResourceId, foundryUserRoleId, 'speech-voice-live')
   scope: speechVoiceLiveAccount
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryUserRoleId)
-    principalId: sharedApimPrincipalId
-    principalType: 'ServicePrincipal'
-  }
 }
 
 // ---------------- SimpleL7Proxy Container App ----------------
 // retryafter=false on every host keeps one tracked 5xx that carries APIM's
 // retry-after-ms from blocking the single catch-all host, and with it every model,
 // until that deadline. The flag was inert before the b0066b0e refresh.
+#disable-next-line no-unused-vars
 var hostEnv = concat([
   {
     name: 'Host1'
@@ -1031,6 +759,7 @@ var hostEnv = concat([
   }
 ] : [])
 
+#disable-next-line no-unused-vars
 var staticEnv = [
   { name: 'Port', value: '8080' }
   { name: 'Workers', value: string(proxyWorkers) }
@@ -1100,6 +829,7 @@ var staticEnv = [
   { name: 'CONTAINER_APP_NAME', value: proxyAppName }
 ]
 
+#disable-next-line no-unused-vars
 var appConfigEnv = empty(appConfigEndpoint) ? [] : concat([
   { name: 'AZURE_APPCONFIG_ENDPOINT', value: appConfigEndpoint }
   { name: 'AZURE_APPCONFIG_REFRESH_INTERVAL_SECONDS', value: string(appConfigRefreshIntervalSeconds) }
@@ -1107,11 +837,13 @@ var appConfigEnv = empty(appConfigEndpoint) ? [] : concat([
   { name: 'AZURE_APPCONFIG_LABEL', value: appConfigLabel }
 ])
 
+#disable-next-line no-unused-vars
 var priorityEnv = proxyPrioritiesEnabled ? [
   { name: 'PriorityKeys', value: string(['high', 'standard', 'batch']) }
   { name: 'PriorityValues', value: string([1, 2, 3]) }
 ] : []
 
+#disable-next-line no-unused-vars
 var proxySecrets = concat([
   {
     name: 'proxy-apim-subscription-key'
@@ -1139,16 +871,12 @@ resource managedEnv 'Microsoft.App/managedEnvironments@2024-10-02-preview' exist
   name: containerEnvName
 }
 
-resource proxyCert 'Microsoft.App/managedEnvironments/managedCertificates@2024-10-02-preview' = if (!empty(customDomain)) {
+resource proxyCert 'Microsoft.App/managedEnvironments/managedCertificates@2024-10-02-preview' existing = if (!empty(customDomain)) {
   parent: managedEnv
   name: proxyManagedCertName
-  location: location
-  properties: {
-    subjectName: customDomain
-    domainControlValidation: 'CNAME'
-  }
 }
 
+#disable-next-line no-unused-vars
 var proxyCustomDomains = empty(customDomain) ? [] : [
   {
     name: customDomain
@@ -1157,127 +885,15 @@ var proxyCustomDomains = empty(customDomain) ? [] : [
   }
 ]
 
-resource proxyApp 'Microsoft.App/containerApps@2024-10-02-preview' = {
-  dependsOn: [
-    sharedModelsApiPolicy
-    // listSecrets also creates this edge; retain it explicitly to document the
-    // no-caller-update-before-secret cutover requirement.
-    #disable-next-line no-unnecessary-dependson
-    sharedProxyModelSubscription
-    #disable-next-line no-unnecessary-dependson
-    sharedProxyIngressSubscription
-    // The cutover revision must not point at the shared active gateway until its
-    // managed identity role assignments have been accepted by ARM. Operators
-    // still verify backend auth during the pre-cutover smoke gate because Entra
-    // role propagation is eventually consistent.
-    #disable-next-line no-unnecessary-dependson
-    sharedApimOpenAiUsers
-    #disable-next-line no-unnecessary-dependson
-    sharedApimCognitiveUsers
-  ]
+resource proxyApp 'Microsoft.App/containerApps@2024-10-02-preview' existing = {
   name: proxyAppName
-  location: location
-  tags: union(tags, {
-    'azd-service-name': 'proxy'
-  })
-  identity: {
-    type: 'UserAssigned'
-    userAssignedIdentities: {
-      '${proxyIdentityResourceId}': {}
-    }
-  }
-  properties: {
-    managedEnvironmentId: containerEnvId
-    configuration: {
-      activeRevisionsMode: 'Single'
-      secrets: proxySecrets
-      ingress: {
-        external: true
-        targetPort: 8080
-        transport: 'auto'
-        allowInsecure: false
-        customDomains: proxyCustomDomains
-      }
-      registries: [
-        {
-          server: acrLoginServer
-          identity: proxyIdentityResourceId
-        }
-      ]
-    }
-    template: {
-      volumes: []
-      containers: [
-        {
-          name: 'proxy'
-          image: proxyImage
-          resources: {
-            cpu: json('0.5')
-            memory: '1Gi'
-          }
-          env: concat(hostEnv, staticEnv, appConfigEnv, priorityEnv)
-          volumeMounts: []
-          probes: [
-            {
-              type: 'Startup'
-              httpGet: {
-                path: '/startup'
-                port: 8080
-                scheme: 'HTTP'
-              }
-              initialDelaySeconds: 2
-              periodSeconds: 5
-              timeoutSeconds: 3
-              failureThreshold: 30
-              successThreshold: 1
-            }
-            {
-              type: 'Liveness'
-              httpGet: {
-                path: '/liveness'
-                port: 8080
-                scheme: 'HTTP'
-              }
-              initialDelaySeconds: 10
-              periodSeconds: 30
-              timeoutSeconds: 3
-              failureThreshold: 3
-              successThreshold: 1
-            }
-            {
-              type: 'Readiness'
-              httpGet: {
-                path: '/readiness'
-                port: 8080
-                scheme: 'HTTP'
-              }
-              initialDelaySeconds: 5
-              periodSeconds: 10
-              timeoutSeconds: 3
-              failureThreshold: 3
-              successThreshold: 1
-            }
-          ]
-        }
-      ]
-      scale: {
-        minReplicas: proxyMinReplicas
-        maxReplicas: proxyMaxReplicas
-      }
-    }
-  }
 }
 
 // ---------------- Observability ----------------
-resource proxyDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+#disable-next-line no-unused-existing-resources
+resource proxyDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' existing = {
   name: 'to-log-analytics'
   scope: proxyApp
-  properties: {
-    workspaceId: logAnalyticsWorkspaceId
-    metrics: [
-      { category: 'AllMetrics', enabled: true }
-    ]
-  }
 }
 
 var proxyFqdn = toLower(proxyApp.properties.configuration.ingress.fqdn)

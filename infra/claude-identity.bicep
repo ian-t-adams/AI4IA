@@ -1,17 +1,17 @@
 targetScope = 'resourceGroup'
 
-@description('Separate SOURCE-tenant operator approval. Creates only a dedicated UAMI, not an application, FIC, role or APIM attachment.')
+@description('Legacy SOURCE-tenant gate for referencing the previously adopted dedicated UAMI. Creates nothing.')
 param createIdentity bool = false
 
 @minLength(3)
 @maxLength(20)
 param environmentName string
 
+#disable-next-line no-unused-params
 param location string = resourceGroup().location
 
-resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (createIdentity) {
+resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = if (createIdentity) {
   name: 'id-claude-${environmentName}'
-  location: location
 }
 
 output resourceId string = createIdentity ? identity!.id : ''

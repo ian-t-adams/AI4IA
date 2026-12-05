@@ -49,10 +49,16 @@ class ProxyTelemetryContracts(unittest.TestCase):
         for signal in ("circuitbreaker", "exception"):
             self.assertIn(signal, self.logging["logToEvents"])
         gateway = GATEWAY.read_text(encoding="utf-8")
-        self.assertEqual(gateway.count("type: 'Startup'"), 1)
-        self.assertEqual(gateway.count("type: 'Liveness'"), 1)
-        self.assertEqual(gateway.count("type: 'Readiness'"), 1)
-        self.assertIn("{ category: 'AllMetrics', enabled: true }", gateway)
+        self.assertIn(
+            "resource proxyApp 'Microsoft.App/containerApps@2024-10-02-preview' existing =",
+            gateway,
+        )
+        self.assertIn(
+            "resource proxyDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' existing =",
+            gateway,
+        )
+        for probe in ("Startup", "Liveness", "Readiness"):
+            self.assertNotIn(f"type: '{probe}'", gateway)
 
     def test_generated_container_env_consumes_the_reviewed_config(self) -> None:
         gateway = GATEWAY.read_text(encoding="utf-8")

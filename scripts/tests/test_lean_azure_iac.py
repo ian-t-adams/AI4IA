@@ -59,9 +59,8 @@ class ActiveConfigurationTests(unittest.TestCase):
         # The hook intentionally avoids that same-deployment RBAC propagation race.
         assert "Microsoft.AppConfiguration/configurationStores/keyValues@" not in keyvault
         assert "param appConfigDataOwnerPrincipalIds array = []" in keyvault
-        assert "for pid in appConfigDataOwnerPrincipalIds" in keyvault
-        assert "scope: appConfig" in keyvault
-        assert "5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b" in keyvault
+        assert "resource appConfigDataOwnerAssignments " not in keyvault
+        assert "resource appConfigRoleAssignments " not in keyvault
         assert (
             "appConfigDataOwnerPrincipalIds: empty(deploymentPrincipalId) "
             "? [] : [deploymentPrincipalId]"
@@ -93,15 +92,8 @@ class ActiveConfigurationTests(unittest.TestCase):
 
     def test_sentinel_uses_postprovision_entra_auth_and_narrow_roles(self) -> None:
         self._assert_sentinel_contract(MAIN, KEYVAULT, POSTPROVISION)
-        owner_assignment = _block(
-            KEYVAULT,
-            r"resource appConfigDataOwnerAssignments "
-            r"'Microsoft\.Authorization/roleAssignments@2022-04-01'",
-        )
-        self.assertIn("for pid in appConfigDataOwnerPrincipalIds", owner_assignment)
-        self.assertNotIn("apiIdentity", owner_assignment)
-        self.assertNotIn("proxyIdentity", owner_assignment)
-        self.assertNotIn("webIdentity", owner_assignment)
+        self.assertNotIn("resource appConfigDataOwnerAssignments ", KEYVAULT)
+        self.assertNotIn("resource appConfigRoleAssignments ", KEYVAULT)
         self.assertIn(
             'GetConfigurationSettingAsync("Warm:Sentinel", _labelFilter',
             PROXY_APPCONFIG,
@@ -193,19 +185,15 @@ class FoundryAssetProvisioningRoleTests(unittest.TestCase):
         self.assertNotIn("[clientId]", MAIN)
 
     def test_role_is_foundry_user_at_primary_project_scope(self) -> None:
-        assignment = _block(
+        project = _block(
             FOUNDRY,
-            r"resource toolboxFoundryUserAssignments "
-            r"'Microsoft\.Authorization/roleAssignments@2022-04-01'",
+            r"resource project "
+            r"'Microsoft\.CognitiveServices/accounts/projects@2025-04-01-preview' existing",
         )
-        self.assertIn("for pid in toolboxPrincipalIds", assignment)
-        self.assertIn("scope: project", assignment)
-        self.assertIn("principalId: pid", assignment)
-        self.assertIn(
-            "var foundryUserRoleId = "
-            "'53ca6127-db72-4b80-b1b0-d745d6d5456d'",
-            FOUNDRY,
-        )
+        self.assertIn("parent: account", project)
+        self.assertIn("name: projectName", project)
+        self.assertNotIn("resource toolboxFoundryUserAssignments ", FOUNDRY)
+        self.assertIn("param toolboxPrincipalIds array = []", FOUNDRY)
 
 
 class ApiCenterCatalogTests(unittest.TestCase):
