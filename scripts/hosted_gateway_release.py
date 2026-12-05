@@ -1746,15 +1746,28 @@ exec(S7P_CORRELATION_SOURCE, _correlation_namespace)  # noqa: S102 - fixed revie
 s7p_correlation = _correlation_namespace["s7p_correlation"]
 
 
-def repin_smoke_program(manifest_sha: str, *, recovery_candidate: bool = True) -> str:
+def _smoke_target(cut: Any, thin_name: str | None) -> tuple[str, Any]:
+    # An explicit thin name comes only from the separately hash-pinned thin
+    # production bindings; it never changes the legacy R0/R1 consumer mode.
+    if thin_name is not None:
+        if (not isinstance(thin_name, str) or len(thin_name) > 128
+                or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", thin_name) is None):
+            raise Refused("repin-smoke-input")
+        return "thin", thin_name
+    mode = cut.REPIN_CONSUMER_MODE
+    if mode not in ("legacy", "thin"):
+        raise Refused("repin-consumer-mode")
+    return mode, REPIN_SMOKE_DEPLOYMENT if mode == "legacy" else cut.REPIN_THIN_SMOKE_NAME
+
+
+def repin_smoke_program(
+    manifest_sha: str, *, recovery_candidate: bool = True, thin_name: str | None = None,
+) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha) or type(recovery_candidate) is not bool:
         raise Refused("repin-smoke-input")
     cut = cutover()
     readiness = cut.readiness_module()
-    mode = cut.REPIN_CONSUMER_MODE
-    if mode not in ("legacy", "thin"):
-        raise Refused("repin-consumer-mode")
-    deployment = REPIN_SMOKE_DEPLOYMENT if mode == "legacy" else cut.REPIN_THIN_SMOKE_NAME
+    mode, deployment = _smoke_target(cut, thin_name)
     if not isinstance(deployment, str) or not deployment:
         raise Refused("repin-thin-not-pinned")
     program = REPIN_SMOKE_PROGRAM
@@ -1769,13 +1782,14 @@ def repin_smoke_program(manifest_sha: str, *, recovery_candidate: bool = True) -
     return program
 
 
-def sanitize_repin_smoke(result: Any) -> dict:
+def sanitize_repin_smoke(result: Any, *, thin_name: str | None = None) -> dict:
     if not isinstance(result, dict):
         result = {}
     status, sends = result.get("status"), result.get("sends")
     controls = result.get("controls") if isinstance(result.get("controls"), dict) else {}
     cut = cutover()
-    deployment = REPIN_SMOKE_DEPLOYMENT if cut.REPIN_CONSUMER_MODE == "legacy" else cut.REPIN_THIN_SMOKE_NAME
+    deployment = (thin_name if thin_name is not None else
+                  REPIN_SMOKE_DEPLOYMENT if cut.REPIN_CONSUMER_MODE == "legacy" else cut.REPIN_THIN_SMOKE_NAME)
     return {
         "phase": (result.get("phase") if result.get("phase") in ("config", "controls", "call", "complete")
                   else None),

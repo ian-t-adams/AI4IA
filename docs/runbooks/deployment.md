@@ -3617,6 +3617,9 @@ template bind the new revision at zero traffic; only that untrafficked candidate
 may be contained after a known failure. C3 stays active and pinned. Qualification
 uses the existing exact-revision ARM exec helper and the same bounded smoke,
 but requires the production revision's already-pinned `candidate=false` setting.
+Its thin model name comes from the hash-pinned production bindings' issued
+manifest, so it does not need or change the legacy R0/R1 `REPIN_CONSUMER_MODE`,
+which stays `legacy` by default.
 R0/R1 still require `candidate=true`; neither mode flips the setting or weakens
 the HTTP 503 guard. The smoke records **transport/path qualification only**.
 It is not the independent application-origin/ingress positive evidence.

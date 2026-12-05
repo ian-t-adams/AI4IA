@@ -292,19 +292,19 @@ def run(
         release.step("thin-production-staged", revision=target, traffic=0)
         return
     if stage == STAGES[1]:
-        cutover = transport.cutover()
-        thin.require(cutover.REPIN_CONSUMER_MODE == "thin"
-                     and cutover.REPIN_THIN_SMOKE_NAME == doc["manifest"]["model"], "thin-prod-pins")
+        # The thin selection comes from the hash-pinned production bindings, not the
+        # legacy R0/R1 REPIN_CONSUMER_MODE, which stays "legacy" by default.
+        thin_name = doc["manifest"]["model"]
         projection = LiveProjection(release, pins, services)
         before = projection.read(pins.bindings, release.now())
         thin.check_snapshot(doc, before, release.now(), rollback=False)
         result, diagnostics = transport.run_exec(
             release.arm, revision["appId"], target, "api",
             transport.shell_lines(transport.repin_smoke_program(
-                doc["manifest"]["sha256"], recovery_candidate=False,
+                doc["manifest"]["sha256"], recovery_candidate=False, thin_name=thin_name,
             )), transport.REPIN_SMOKE_MARK, transport.C4_CALL_TIMEOUT + 120,
         )
-        result = transport.sanitize_repin_smoke(result)
+        result = transport.sanitize_repin_smoke(result, thin_name=thin_name)
         release.receipt["smoke"] = result
         release.receipt["exec"] = diagnostics
         host = urlsplit(doc["manifest"]["baseUrl"]).hostname

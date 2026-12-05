@@ -234,19 +234,26 @@ class StagesTests(unittest.TestCase):
             "shared": True, "host": True, "done": True,
         }
         cutover = transport.cutover()
-        with patch.object(cutover, "REPIN_CONSUMER_MODE", "thin"), patch.object(
-            cutover, "REPIN_THIN_SMOKE_NAME", manifest["model"],
-        ), patch.object(transport, "cutover", return_value=cutover), patch.object(
-            transport, "run_exec", return_value=(result, {}),
-        ) as execute:
-            program = transport.repin_smoke_program(manifest["sha256"])
+        self.assertEqual(cutover.REPIN_CONSUMER_MODE, "legacy")
+        with patch.object(transport, "run_exec", return_value=(result, {})) as execute, patch.object(
+            transport, "shell_lines", wraps=transport.shell_lines,
+        ) as shell:
+            program = transport.repin_smoke_program(manifest["sha256"], thin_name=manifest["model"])
             self.assertIn("s.private_recovery_candidate is not True", program)
             self.assertIn("s.private_recovery_candidate is not False", transport.repin_smoke_program(
-                manifest["sha256"], recovery_candidate=False,
+                manifest["sha256"], recovery_candidate=False, thin_name=manifest["model"],
             ))
+            with self.assertRaisesRegex(transport.Refused, "repin-smoke-input"):
+                transport.repin_smoke_program(manifest["sha256"], thin_name="Bad Name")
+            self.assertIn("MODE = 'legacy'", transport.repin_smoke_program(manifest["sha256"]))
             self.run_stage(1)
+            self.assertEqual(cutover.REPIN_CONSUMER_MODE, "legacy")
             self.assertEqual(execute.call_count, 1)
             self.assertEqual(execute.call_args.args[1:4], (APP, PROD.rsplit("/", 1)[-1], "api"))
+            sent = shell.call_args.args[0]
+            self.assertIn("MODE = 'thin'", sent)
+            self.assertIn("DEPLOYMENT = " + repr(manifest["model"]), sent)
+            self.assertEqual(self.executor.receipt["smoke"]["deployment"], manifest["model"])
             self.assertFalse(self.executor.receipt["steps"][-1]["production_ready"])
             self.assertEqual(self.arm.writes, 0)
             self.arm.revision["properties"]["template"]["scale"]["maxReplicas"] = 2
