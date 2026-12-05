@@ -3199,6 +3199,38 @@ window needs one of these, and none is available:
   not a fence: a new run, approval resume or schedule slot can start immediately
   after it.
 
+### Strict gateway-only thin consumer
+
+`AI4IA_SHARED_GATEWAY_STRICT=true` requires
+`AI4IA_SHARED_GATEWAY_ENABLED=true` and
+`AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin`. It is default-off. False preserves
+transitional thin behavior, including legacy routing for unselected models.
+True exposes only the manifest's issued chat, stateless Responses and embedding
+models; unselected models are absent, and saved physical/unissued targets fail
+with a non-retryable error before token acquisition or network IO.
+
+Strict mode is required to claim **no model bypass** and before deleting
+`ca-proxy-slurmfactory`. It ignores retained `AI4IA_MODEL_GATEWAY_URL`, proxy
+keys/auth settings and separate realtime/Voice Live/Claude gateway URLs/keys;
+none can carry model traffic. The legacy model gateway URL/key are not required.
+It refuses startup if realtime (including GA staging), Speech Voice Live,
+Claude admission/federation/gateway mode, photo avatars, document compute or
+inline document compute is enabled. Disable those flags explicitly first.
+All provider-native operations (images/edits, TTS, transcription, OCR, Decision,
+MAI and Claude) are unavailable, even with an issued chat target; video remains
+retired. Tools, summarization, memory and document retrieval can use only issued
+compatible chat/embedding models; features missing their required models are
+unavailable, never redirected to legacy targets.
+
+This source flag does not authorize activation, proxy deletion, resource cleanup
+or a workflow dispatch. Require separately reviewed live shared-gateway traffic
+evidence and dependency/retained-resource approval before deletion. Existing
+hosted canary/release pins remain unchanged and do not stage strict mode
+automatically. Rollback requires a separately approved configuration change;
+the app never retries or falls back to the legacy proxy.
+
+### Stage R hosted canaries
+
 Stage R is split into two hosted stages in `scripts/hosted_gateway_release.py`,
 both offered by `hosted-gateway-release.yml` with the exact C3 rollback revision
 and a `repin_api_image` input. This breaks the bootstrap cycle (c2 can qualify

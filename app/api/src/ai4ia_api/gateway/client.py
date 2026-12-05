@@ -650,6 +650,7 @@ class ModelGatewayClient:
         self._base = settings.model_gateway_url.rstrip("/")
         self._shared_enabled = settings.shared_gateway_enabled
         self._thin_mode = settings.shared_gateway_consumer_mode == "thin"
+        self._strict = settings.shared_gateway_strict
         self._thin_manifest = (
             load_thin_gateway_manifest(
                 settings.shared_gateway_activation_manifest,
@@ -781,6 +782,11 @@ class ModelGatewayClient:
             raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
         if deployment in self._thin_manifest.models.values():
             return True
+        if self._strict:
+            raise ModelGatewayError(
+                400, "Model not issued by shared gateway; strict mode forbids legacy routing.",
+                shared_gateway=True,
+            )
         if deployment in self._thin_legacy_deployments or deployment not in self._thin_unselected_deployments:
             raise ModelGatewayError(
                 400, "Thin gateway requires an issued canonical name; this target is unavailable.",
@@ -1230,6 +1236,8 @@ class ModelGatewayClient:
         usage_verified: bool = True,
         **kwargs: Any,
     ) -> httpx.Response:
+        if self._strict and gateway_url is None:
+            raise ModelGatewayError(400, "Strict mode forbids legacy routing.", shared_gateway=True)
         if no_replay_selected() and set(kwargs) - {"headers", "json"}:
             raise QuotaError("Unsupported bounded gateway transport options.")
         dispatch_gateway_url = gateway_url or self._base
@@ -1320,6 +1328,8 @@ class ModelGatewayClient:
         api: str = "chat",
         gateway_url: str | None = None,
     ) -> AsyncIterator[tuple[httpx.Response, DispatchLease]]:
+        if self._strict and gateway_url is None:
+            raise ModelGatewayError(400, "Strict mode forbids legacy routing.", shared_gateway=True)
         url = versioned_target(
             gateway_url or self._base, req.url, surface="chat", deployment=deployment, api=api,
         ) if no_replay_selected() else req.url

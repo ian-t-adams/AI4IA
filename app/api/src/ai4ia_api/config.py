@@ -196,6 +196,7 @@ class Settings(BaseSettings):
     # unavailable in contract v2.
     shared_gateway_enabled: bool = False
     shared_gateway_consumer_mode: Literal["legacy", "thin"] = "legacy"
+    shared_gateway_strict: bool = False
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
     shared_gateway_activation_manifest: str | None = None
@@ -1117,6 +1118,23 @@ class Settings(BaseSettings):
 
     def validate_shared_gateway(self) -> None:
         """Validate the resolved, versioned shared gateway contract before selection."""
+        if self.shared_gateway_strict:
+            if not self.shared_gateway_enabled or self.shared_gateway_consumer_mode != "thin":
+                raise RuntimeError(
+                    "AI4IA_SHARED_GATEWAY_STRICT requires AI4IA_SHARED_GATEWAY_ENABLED=true "
+                    "and AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin."
+                )
+            unsupported = (
+                "realtime_enabled", "realtime_ga_enabled", "speech_voice_live_enabled",
+                "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
+                "photo_avatars_enabled", "document_compute_enabled", "inline_document_compute_enabled",
+            )
+            if any(getattr(self, name) for name in unsupported):
+                raise RuntimeError(
+                    "AI4IA_SHARED_GATEWAY_STRICT disables legacy model routes; set "
+                    + ", ".join(f"AI4IA_{name.upper()}=false" for name in unsupported)
+                    + ". Retained legacy URLs and credentials are ignored."
+                )
         if self.shared_gateway_consumer_mode == "thin":
             from .thin_gateway_contract import load_thin_gateway_manifest
 
@@ -1275,10 +1293,13 @@ class Settings(BaseSettings):
             self.shared_gateway_activation_manifest,
             api_identity_client_id=self.api_identity_client_id,
         )
-        return catalog.with_gateway_models(manifest.models)
+        return catalog.with_gateway_models(manifest.models, strict=self.shared_gateway_strict)
 
     def _validate_model_gateway_posture(self) -> None:
         """Require the deployed HTTP/SSE path to terminate at SimpleL7Proxy."""
+        if self.shared_gateway_strict:
+            self.validate_shared_gateway()
+            return
         if self.env == Environment.local:
             return
 
@@ -1695,6 +1716,7 @@ class Settings(BaseSettings):
             self.env != Environment.local
             and self.model_gateway_auth_mode == GatewayAuthMode.none
             and not pilot_shared_only
+            and not self.shared_gateway_strict
         ):
             raise RuntimeError(
                 "Model gateway auth must not be 'none' outside local. Configure "
@@ -1708,6 +1730,7 @@ class Settings(BaseSettings):
         if (
             self.model_gateway_auth_mode == GatewayAuthMode.api_key
             and not self.model_gateway_api_key
+            and not self.shared_gateway_strict
         ):
             raise RuntimeError("AI4IA_MODEL_GATEWAY_API_KEY is required for api_key auth mode.")
         if self.session_store == SessionStoreKind.cosmos and not self.cosmos_endpoint:

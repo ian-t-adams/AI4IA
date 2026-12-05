@@ -85,6 +85,11 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
    headers or add a speculative sink. See the configuration reference's
    shared-gateway canary boundary before changing it.
 2. **Catalog-driven models.** Do not hardcode deployment names or model lists.
+   The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
+   manifest-issued chat/Responses/embedding models and forbids every legacy
+   model route, including separately configured realtime/Voice Live, Claude,
+   photo-avatar and Code Interpreter transports. Legacy credentials are ignored,
+   not fallback authority; see the deployment runbook's strict-mode boundary.
    `infra/models.json` is the source of truth; generated runtime catalog data must
    match it. `runtimeEnabled` is a strict optional Boolean, default true: false
    retains the row's desired deployments, capacity and retirement inventory but

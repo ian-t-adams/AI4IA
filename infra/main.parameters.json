@@ -243,6 +243,9 @@
     "sharedGatewayConsumerMode": {
       "value": "${AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy}"
     },
+    "sharedGatewayStrict": {
+      "value": "${AI4IA_SHARED_GATEWAY_STRICT=false}"
+    },
     "sharedGatewayActivationManifestBase64": {
       "value": "${AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST_B64=}"
     },

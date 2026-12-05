@@ -222,6 +222,10 @@ def main(*, require_deployment_attestation: bool = False) -> int:
         errors.append("sharedGatewayConsumerMode must be legacy or thin.")
     if consumer_mode == "thin" and not shared_enabled:
         errors.append("sharedGatewayConsumerMode=thin requires sharedGatewayEnabled=true.")
+    if truthy(parameter_value(parameters, "sharedGatewayStrict", False)) and (
+        not shared_enabled or consumer_mode != "thin"
+    ):
+        errors.append("sharedGatewayStrict requires sharedGatewayEnabled=true and sharedGatewayConsumerMode=thin.")
     opted_in = {
         item.strip()
         for item in text(parameter_value(parameters, "sharedGatewayDeployments", "")).split(",")

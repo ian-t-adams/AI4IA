@@ -443,6 +443,9 @@ class CommittedParametersTests(unittest.TestCase):
         }
         cases = [
             ({}, {}, 0),
+            ({}, {"sharedGatewayStrict": True}, 0),
+            ({}, {"sharedGatewayStrict": True, "sharedGatewayEnabled": False}, 1),
+            ({}, {"sharedGatewayStrict": True, "sharedGatewayConsumerMode": "legacy"}, 1),
             ({}, {"sharedGatewayEnabled": False}, 1),
             ({"scope": "api://unresolved/.default"}, {}, 1),
             ({"models": {}}, {}, 1),

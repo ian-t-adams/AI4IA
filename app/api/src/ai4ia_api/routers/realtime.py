@@ -304,6 +304,8 @@ def _resolve_live_voice_provider(
     model: str | None,
     region: str | None,
 ) -> LiveVoiceProviderResolution:
+    if settings.shared_gateway_strict:
+        raise LiveVoiceProviderError("Realtime and Voice Live are unavailable in strict shared gateway mode.")
     catalog: VoiceProviderCatalog = getattr(
         state, "voice_provider_catalog", load_voice_provider_catalog()
     )
