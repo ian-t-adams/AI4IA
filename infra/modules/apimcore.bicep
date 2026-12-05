@@ -1,9 +1,11 @@
-// Shared active APIM plane: owns the apim-mcp-* Basic v2 service so
-// model/realtime and optional official-MCP children attach to one gateway.
+// Existing gateway-owned APIM with app-owned MCP-only product/subscription.
+// Legacy service provisioning inputs remain accepted. Prior adoption is required.
 @description('Location for the shared active APIM service.')
+#disable-next-line no-unused-params
 param location string
 
 @description('Tags applied to the shared active APIM service.')
+#disable-next-line no-unused-params
 param tags object
 
 @description('Workload token (e.g. ai4ia).')
@@ -13,18 +15,25 @@ param workload string
 param environmentName string
 
 @description('Central Log Analytics workspace resource ID for diagnostic settings.')
+#disable-next-line no-unused-params
 param logAnalyticsWorkspaceId string
 
 @description('APIM publisher email (required by APIM).')
+#disable-next-line no-unused-params
 param apimPublisherEmail string
 
 @description('APIM publisher org name.')
+#disable-next-line no-unused-params
 param apimPublisherName string = 'AI4IA'
 
 @description('Per-subscription uniqueness suffix. APIM service names are globally unique across Azure (they back <name>.azure-api.net), so this must be part of the name or a redeploy into a *different* subscription fails with ServiceAlreadyExists against the environment that already holds the unsuffixed name.')
 param uniqueSuffix string
 
+@description('Existing gateway-owned APIM. Empty preserves the legacy derived name.')
+param existingApimName string = ''
+
 @description('Existing, separately approved source-tenant UAMI resource ID. Empty keeps the original system-only identity.')
+#disable-next-line no-unused-params
 param claudeIdentityResourceId string = ''
 
 // APIM child entities live in one flat namespace per service. This plane is shared
@@ -34,39 +43,10 @@ param claudeIdentityResourceId string = ''
 // existing deployments are unchanged and no subscription key is rotated.
 var mcpProductName = '${workload}-mcp'
 
-resource apim 'Microsoft.ApiManagement/service@2024-05-01' = {
-  name: take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50)
-  location: location
-  tags: tags
-  sku: {
-    name: 'BasicV2'
-    capacity: 1
-  }
-  identity: {
-    type: empty(claudeIdentityResourceId) ? 'SystemAssigned' : 'SystemAssigned, UserAssigned'
-    userAssignedIdentities: empty(claudeIdentityResourceId) ? null : {
-      '${claudeIdentityResourceId}': {}
-    }
-  }
-  properties: {
-    publisherEmail: apimPublisherEmail
-    publisherName: apimPublisherName
-  }
+resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = {
+  name: empty(existingApimName) ? take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50) : existingApimName
 }
 
-resource apimDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
-  name: 'to-log-analytics'
-  scope: apim
-  properties: {
-    workspaceId: logAnalyticsWorkspaceId
-    logs: [
-      { category: 'GatewayLogs', enabled: true }
-    ]
-    metrics: [
-      { category: 'AllMetrics', enabled: true }
-    ]
-  }
-}
 
 // Always narrow the pre-existing MCP credential before model/realtime APIs are
 // attached to this shared service. This must not depend on enableOfficialMcp:

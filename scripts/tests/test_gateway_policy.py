@@ -1631,7 +1631,8 @@ class GatewayPolicyTests(unittest.TestCase):
         main = (ROOT / "infra/main.bicep").read_text(encoding="utf-8")
         self.assertIn("host=${sharedApimGatewayUrl};mode=apim", gateway)
         self.assertIn("output proxyIngressUrl string = '${proxyUrl}/openai'", gateway)
-        self.assertIn("serviceUrl: foundryOpenAiUrl", gateway)
+        self.assertIn("var foundryOpenAiUrl = '${foundryBase}openai'", gateway)
+        self.assertNotIn("serviceUrl:", gateway)
         self.assertNotIn("serviceUrl: '${proxyUrl}", gateway)
         self.assertNotIn("foundryBackends[0]", gateway)
         self.assertIn(
@@ -1676,11 +1677,11 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertNotIn("endpoint_selection_catalog_0_31", policy)
         self.assertNotIn('fragment-id="endpoint_selection_frag_30"', policy)
         self.assertNotIn("name: 'endpoint_selection_frag_30'", gateway)
-        for probe_path in ("/startup", "/liveness", "/readiness"):
-            self.assertIn(f"path: '{probe_path}'", gateway)
-        self.assertEqual(gateway.count("port: 8080"), 3)
+        self.assertIn("resource proxyApp 'Microsoft.App/containerApps@2024-10-02-preview' existing", gateway)
+        self.assertNotIn("probes:", gateway)
+        self.assertEqual(gateway.count("port: 8080"), 0)
         self.assertNotIn("port: 9000", gateway)
-        self.assertIn("endsWith(backend.endpoint, '/')", gateway)
+        self.assertIn("endsWith(primaryFoundryEndpoint, '/')", gateway)
         self.assertIn("realtimeBaseUrl: gateway.outputs.realtimeGatewayUrl", main)
         self.assertIn("dataPlanePrincipalIds: nativeFoundryPrincipalIds", main)
         self.assertNotIn("proxyIdentity.principalId\n]", main.split(
@@ -1728,7 +1729,7 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertIn("param apimPublisherEmail", apimcore)
         self.assertIn("param apimPublisherName", apimcore)
         self.assertIn(
-            "name: take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50)",
+            "take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50)",
             apimcore,
         )
 
@@ -1755,7 +1756,7 @@ class GatewayPolicyTests(unittest.TestCase):
             "sharedApimOpenAiUsers", "sharedApimCognitiveUsers",
         ):
             self.assertIn(f"resource {shared_child}", gateway)
-        self.assertIn("principalId: sharedApimPrincipalId", gateway)
+        self.assertNotIn("principalId: sharedApimPrincipalId", gateway)
         self.assertIn("guid(foundryAccounts[i].id, sharedApimResourceId", gateway)
         self.assertIn("host=${sharedApimGatewayUrl};mode=apim", gateway)
         self.assertIn("value: sharedProxyModelSubscription.listSecrets().primaryKey", gateway)
@@ -1773,11 +1774,12 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertIn("[apimcore.outputs.principalId]", main)
 
         self.assertTrue(
-            "name: take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50)" in apimcore,
+            "take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50)" in apimcore,
             "apimcore must name the shared BasicV2 service with the uniqueness suffix",
         )
-        self.assertIn("name: 'BasicV2'", apimcore)
-        self.assertIn("resource apimDiagnostics", apimcore)
+        self.assertNotIn("name: 'BasicV2'", apimcore)
+        self.assertIn("resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing", apimcore)
+        self.assertNotIn("resource apimDiagnostics", apimcore)
 
         self.assertIn("param apimName string", mcp)
         self.assertIn("resource apim 'Microsoft.ApiManagement/service@2024-06-01-preview' existing", mcp)
@@ -1787,6 +1789,12 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertNotIn("take('apim-mcp-${workload}", mcp)
         self.assertIn("resource mcpProduct", mcp)
         self.assertIn("resource mcpProductApis", mcp)
+        self.assertIn("name: mcpProductName", apimcore)
+        for symbol in ("mcpProduct", "mcpSubscription"):
+            self.assertIn(
+                f"resource {symbol} 'Microsoft.ApiManagement/service/",
+                apimcore,
+            )
         self.assertIn("scope: '/products/${mcpProductName}'", apimcore)
         self.assertNotIn("scope: '/products/", mcp)
         self.assertNotIn("scope: '/apis'", mcp)
@@ -1802,7 +1810,7 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertIn("#disable-next-line no-unnecessary-dependson\n    gateway", main)
         # Product has no API association, making this ingress credential opaque.
         self.assertIn("resource sharedProxyIngressProduct", gateway)
-        self.assertIn("scope: '/products/${proxyIngressProductName}'", gateway)
+        self.assertIn("name: proxyIngressProductName", gateway)
         self.assertNotIn("sharedProxyIngressProductApi", gateway)
         self.assertIn("AI4IA_REALTIME_GATEWAY_API_KEY", api)
         self.assertIn("realtime-gateway-api-key", api)
@@ -1825,18 +1833,16 @@ class GatewayPolicyTests(unittest.TestCase):
             "resource sharedCodeInterpreterResponsesOperation", 1
         )[0]
         self.assertIn("if (codeInterpreterEnabled)", api_block)
-        self.assertIn("path: 'code-interpreter'", api_block)
-        self.assertIn("subscriptionRequired: true", api_block)
-        self.assertIn("header: 'api-key'", api_block)
-        self.assertIn("query: 'subscription-key'", api_block)
-        for method, template in (
-            ("'POST'", "'/openai/v1/responses'"),
-            ("'POST'", "'/openai/v1/files'"),
-            ("'DELETE'", "'/openai/v1/files/{fileId}'"),
+        self.assertIn("name: 'code-interpreter'", api_block)
+        self.assertIn("existing =", api_block)
+        self.assertNotIn("properties:", api_block)
+        for name in (
+            "code-interpreter-responses",
+            "code-interpreter-files-create",
+            "code-interpreter-file-delete",
         ):
-            self.assertIn(f"method: {method}", gateway)
-            self.assertIn(f"urlTemplate: {template}", gateway)
-        self.assertIn("scope: sharedCodeInterpreterApi.id", gateway)
+            self.assertIn(f"name: '{name}'", gateway)
+        self.assertNotIn("scope: sharedCodeInterpreterApi.id", gateway)
         self.assertIn(
             "output codeInterpreterGatewayUrl string = codeInterpreterEnabled ? "
             "'${sharedApimGatewayUrl}/code-interpreter' : ''",
@@ -2043,9 +2049,9 @@ class GatewayPolicyTests(unittest.TestCase):
         replacement = gateway.split("resource sharedRealtimeApi ", 1)[1].split(
             "resource sharedRealtimeApiPolicy", 1
         )[0]
-        self.assertIn("type: 'websocket'", replacement)
-        self.assertIn("'wss'", replacement)
-        self.assertIn("serviceUrl: primaryFoundryRealtimeWssUrl", replacement)
+        self.assertIn("existing =", replacement)
+        self.assertIn("name: 'openai-realtime'", replacement)
+        self.assertNotIn("properties:", replacement)
         self.assertNotIn("resource sharedRealtimeOperation", gateway)
         self.assertIn("resource sharedRealtimeHandshake", gateway)
         self.assertIn("name: 'onHandshake'", gateway)
@@ -2054,7 +2060,7 @@ class GatewayPolicyTests(unittest.TestCase):
             gateway,
         )
         self.assertIn("sharedRealtimeWssEndpointValues", gateway)
-        self.assertIn("replace(endsWith(backend.endpoint, '/')", gateway)
+        self.assertIn("replace(endsWith(primaryFoundryEndpoint, '/')", gateway)
         self.assertIn("'https://', 'wss://'", gateway)
         self.assertIn("/openai/realtime", policy)
         self.assertIn("-realtime-wss-endpoint", policy)
@@ -2071,10 +2077,9 @@ class GatewayPolicyTests(unittest.TestCase):
         replacement = gateway.split("resource sharedSpeechVoiceLiveApi ", 1)[1].split(
             "resource sharedSpeechVoiceLiveHandshake", 1
         )[0]
-        self.assertIn("type: 'websocket'", replacement)
-        self.assertIn("'wss'", replacement)
-        self.assertIn("path: 'speech/voice-live/realtime'", replacement)
-        self.assertIn("serviceUrl: '${speechVoiceLiveWssBase}/voice-live/realtime'", replacement)
+        self.assertIn("existing =", replacement)
+        self.assertIn("name: 'speech-voice-live-realtime'", replacement)
+        self.assertNotIn("properties:", replacement)
         self.assertIn("resource sharedSpeechVoiceLiveHandshake", gateway)
         self.assertIn("name: 'onHandshake'", gateway)
         self.assertIn("resource speechVoiceLiveWssEndpointValue", gateway)
@@ -2348,7 +2353,7 @@ class GatewayPolicyTests(unittest.TestCase):
             )
 
         # Distinct subscription scope/name from every other gateway credential.
-        self.assertIn("scope: sharedSpeechVoiceLiveApi.id", gateway)
+        self.assertNotIn("scope: sharedSpeechVoiceLiveApi.id", gateway)
         self.assertIn("name: speechVoiceLiveSubscriptionName", gateway)
 
         # Cognitive Services User remains supplied by the existing account loop.
@@ -2364,10 +2369,8 @@ class GatewayPolicyTests(unittest.TestCase):
         )[0]
         self.assertIn("for (backend, i) in foundryBackends", cognitive_rbac)
         self.assertIn("scope: foundryAccounts[i]", cognitive_rbac)
-        self.assertIn(
-            "roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', cognitiveUserRoleId)",
-            cognitive_rbac,
-        )
+        self.assertIn("existing =", cognitive_rbac)
+        self.assertNotIn("properties:", cognitive_rbac)
         self.assertIn(
             "var foundryUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'",
             gateway,
@@ -2500,6 +2503,8 @@ class GatewayPolicyTests(unittest.TestCase):
         ]
         self.assertEqual(len(apis), 1)
         self.assertEqual(len(policies), 1)
+        self.assertFalse(apis[0].get("existing"))
+        self.assertFalse(policies[0].get("existing"))
         names = apis[0]["properties"]["subscriptionKeyParameterNames"]
         expression = policies[0]["properties"]["value"]
         match = re.fullmatch(
@@ -2507,7 +2512,7 @@ class GatewayPolicyTests(unittest.TestCase):
             expression,
         )
         self.assertIsNotNone(
-            match, "inspect the policy expression ARM actually receives"
+            match, "inspect the app MCP policy expression ARM receives"
         )
         xml = match.group(1)
         self.assertEqual(xml.count("{0}"), 1)
@@ -2537,22 +2542,20 @@ class GatewayPolicyTests(unittest.TestCase):
         # Exactly one billable gateway. This was 2 while the Consumption service
         # was retained as a rollback plane during the Basic v2 migration; that
         # service has been deleted, so a second one here would silently recreate it.
-        self.assertEqual(1, len(service_resources))
+        self.assertEqual(0, len(service_resources))
         serialized = json.dumps(template)
         self.assertNotIn("apim-v2-", serialized)
         self.assertNotIn("apim-rt-", serialized)
-        shared = service_resources[0]
+        shared = template["resources"]["apimcore"]["properties"]["template"]["resources"]["apim"]
         # Scoped to APIM SKUs: "Consumption" is also a Container Apps workload
         # profile name, so a whole-template search would false-positive.
         self.assertNotIn(
             "Consumption",
             json.dumps([resource.get("sku") for resource in service_resources]),
         )
-        self.assertEqual({"name": "BasicV2", "capacity": 1}, shared["sku"])
-        self.assertEqual(
-            "[if(empty(parameters('claudeIdentityResourceId')), 'SystemAssigned', 'SystemAssigned, UserAssigned')]",
-            shared["identity"]["type"],
-        )
+        self.assertIs(shared["existing"], True)
+        self.assertNotIn("sku", shared)
+        self.assertNotIn("identity", shared)
         self.assertIn("apim-mcp-", json.dumps(shared["name"]))
 
         gateway_template = template["resources"]["gateway"]["properties"]["template"]
@@ -2561,10 +2564,9 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertIn("sharedApim", gateway_resources)
         self.assertTrue(gateway_resources["sharedApim"].get("existing"))
         self.assertNotIn("sharedApimDiagnostics", gateway_resources)
-        realtime = gateway_resources["sharedRealtimeApi"]["properties"]
-        self.assertEqual("websocket", realtime["type"])
-        self.assertEqual(["wss"], realtime["protocols"])
-        self.assertIn("primaryFoundryRealtimeWssUrl", json.dumps(realtime["serviceUrl"]))
+        realtime = gateway_resources["sharedRealtimeApi"]
+        self.assertIs(realtime["existing"], True)
+        self.assertNotIn("properties", realtime)
         self.assertNotIn("sharedRealtimeOperation", gateway_resources)
         self.assertTrue(gateway_resources["sharedRealtimeHandshake"].get("existing"))
         self.assertEqual(
@@ -2575,19 +2577,17 @@ class GatewayPolicyTests(unittest.TestCase):
             "onHandshake",
             json.dumps(gateway_resources["sharedRealtimeApiPolicy"]["name"]),
         )
-        self.assertIn("sharedModelsApiPolicy", gateway_resources["sharedProxyModelSubscription"]["dependsOn"])
-        self.assertIn("sharedRealtimeApiPolicy", gateway_resources["sharedApiRealtimeSubscription"]["dependsOn"])
-        self.assertIn("sharedApimOpenAiUsers", gateway_resources["proxyApp"]["dependsOn"])
-        self.assertIn("sharedApimCognitiveUsers", gateway_resources["proxyApp"]["dependsOn"])
+        for name in ("sharedProxyModelSubscription", "sharedApiRealtimeSubscription", "proxyApp"):
+            self.assertIs(gateway_resources[name]["existing"], True)
+            self.assertNotIn("dependsOn", gateway_resources[name])
+            self.assertNotIn("properties", gateway_resources[name])
         self.assertIn("parameters('sharedApimName')", json.dumps(gateway_resources["sharedModelsApi"]))
-        self.assertIn("parameters('sharedApimPrincipalId')", json.dumps(gateway_resources["sharedApimOpenAiUsers"]))
+        self.assertNotIn("properties", gateway_resources["sharedApimOpenAiUsers"])
         self.assertIn("parameters('sharedApimGatewayUrl')", json.dumps(gateway_template["variables"]["hostEnv"]))
 
-        ga_api = gateway_resources["sharedRealtimeGaApi"]["properties"]
-        self.assertEqual("websocket", ga_api["type"])
-        self.assertEqual(["wss"], ga_api["protocols"])
-        self.assertEqual("openai/v1/realtime", ga_api["path"])
-        self.assertTrue(ga_api["subscriptionRequired"])
+        ga_api = gateway_resources["sharedRealtimeGaApi"]
+        self.assertIs(ga_api["existing"], True)
+        self.assertNotIn("properties", ga_api)
         self.assertNotEqual(gateway_resources["sharedRealtimeGaApi"]["name"], gateway_resources["sharedRealtimeApi"]["name"])
         self.assertTrue(gateway_resources["sharedRealtimeGaHandshake"].get("existing"))
         self.assertEqual(
@@ -2597,9 +2597,9 @@ class GatewayPolicyTests(unittest.TestCase):
         for name in ("sharedRealtimeGaApi", "sharedRealtimeGaHandshake", "sharedRealtimeGaApiPolicy", "sharedApiRealtimeGaSubscription"):
             self.assertEqual(gateway_resources[name].get("condition"), "[parameters('realtimeGaEnabled')]")
         ga_subscription = gateway_resources["sharedApiRealtimeGaSubscription"]
-        self.assertIn("sharedRealtimeGaApiPolicy", ga_subscription["dependsOn"])
-        self.assertIn("openai-realtime-ga", ga_subscription["properties"]["scope"])
-        self.assertNotEqual(ga_subscription["properties"]["scope"], gateway_resources["sharedApiRealtimeSubscription"]["properties"]["scope"])
+        self.assertIs(ga_subscription["existing"], True)
+        self.assertNotIn("properties", ga_subscription)
+        self.assertNotEqual(ga_subscription["name"], gateway_resources["sharedApiRealtimeSubscription"]["name"])
         self.assertFalse(template["parameters"]["realtimeGaEnabled"]["defaultValue"])
         self.assertFalse(gateway_template["parameters"]["realtimeGaEnabled"]["defaultValue"])
         self.assertEqual(template["parameters"]["realtimeProtocol"]["defaultValue"], "preview")
@@ -2615,10 +2615,9 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertIn("AI4IA_REALTIME_PROTOCOL", json.dumps(api_template["variables"]["realtimeGaEnv"]))
         self.assertIn("realtime-ga-gateway-api-key", json.dumps(api_template["variables"]["realtimeGaGatewaySecrets"]))
 
-        speech_api = gateway_resources["sharedSpeechVoiceLiveApi"]["properties"]
-        self.assertEqual("websocket", speech_api["type"])
-        self.assertEqual(["wss"], speech_api["protocols"])
-        self.assertEqual("speech/voice-live/realtime", speech_api["path"])
+        speech_api = gateway_resources["sharedSpeechVoiceLiveApi"]
+        self.assertIs(speech_api["existing"], True)
+        self.assertNotIn("properties", speech_api)
         self.assertNotEqual(gateway_resources["sharedSpeechVoiceLiveApi"]["name"], gateway_resources["sharedRealtimeApi"]["name"])
         self.assertTrue(gateway_resources["sharedSpeechVoiceLiveHandshake"].get("existing"))
         self.assertEqual(
@@ -2629,7 +2628,9 @@ class GatewayPolicyTests(unittest.TestCase):
             "onHandshake",
             json.dumps(gateway_resources["sharedSpeechVoiceLiveApiPolicy"]["name"]),
         )
-        speech_subscription = gateway_resources["sharedSpeechVoiceLiveSubscription"]["properties"]
+        speech_subscription = gateway_resources["sharedSpeechVoiceLiveSubscription"]
+        self.assertIs(speech_subscription["existing"], True)
+        self.assertNotIn("properties", speech_subscription)
         self.assertIn(
             "variables('speechVoiceLiveSubscriptionName')",
             json.dumps(gateway_resources["sharedSpeechVoiceLiveSubscription"]["name"]),
@@ -2642,14 +2643,14 @@ class GatewayPolicyTests(unittest.TestCase):
             gateway_template["variables"]["speechVoiceLiveSubscriptionName"],
         )
         self.assertNotEqual(
-            speech_subscription["scope"],
-            gateway_resources["sharedApiRealtimeSubscription"]["properties"]["scope"],
+            speech_subscription["name"],
+            gateway_resources["sharedApiRealtimeSubscription"]["name"],
         )
         speech_rbac = gateway_resources[
             "sharedApimSpeechVoiceLiveFoundryUser"
-        ]["properties"]
-        self.assertEqual("ServicePrincipal", speech_rbac["principalType"])
-        self.assertIn("parameters('sharedApimPrincipalId')", json.dumps(speech_rbac))
+        ]
+        self.assertIs(speech_rbac["existing"], True)
+        self.assertNotIn("properties", speech_rbac)
         # Voice Live 2026-04-10 requires both roles. The existing account loop
         # supplies Cognitive Services User; the scalar assignment supplies
         # Foundry User (formerly Azure AI User) only to the selected account.
@@ -2716,15 +2717,24 @@ class GatewayPolicyTests(unittest.TestCase):
         apimcore_template = template["resources"]["apimcore"]["properties"]["template"]
         apimcore_text = json.dumps(apimcore_template["resources"])
         self.assertIn("Microsoft.ApiManagement/service", apimcore_text)
-        self.assertIn("Microsoft.Insights/diagnosticSettings", apimcore_text)
+        self.assertNotIn("Microsoft.Insights/diagnosticSettings", apimcore_text)
 
         mcp_template = template["resources"]["mcpgateway"]["properties"]["template"]
         mcp_resources = mcp_template["resources"]
         mcp_text = json.dumps(mcp_resources)
+        app_children = [
+            row for row in self._collect_resources(mcp_template) if not row.get("existing")
+        ]
+        self.assertEqual(
+            sorted(row["type"] for row in app_children),
+            sorted(f"Microsoft.ApiManagement/service/{kind}" for kind in (
+                "backends", "apis", "apis/policies", "products/apis",
+            )),
+        )
         self.assertIn("Microsoft.ApiManagement/service/products/apis", mcp_text)
         self.assertNotIn('"scope": "/apis"', mcp_text)
         self.assertIn("\"condition\": \"[parameters('enableOfficialMcp')]\"", json.dumps(template["resources"]["mcpgateway"]))
-        self.assertIn("parameters('apimName')", mcp_text)
+        self.assertIn("parameters('apimName')", mcp_template["outputs"]["mcpApimName"]["value"])
         mcp_values = mcp_resources.values() if isinstance(mcp_resources, dict) else mcp_resources
         mcp_types = {resource["type"] for resource in mcp_values if isinstance(resource, dict) and "type" in resource}
         self.assertNotIn("Microsoft.ApiManagement/service", mcp_types)
@@ -2743,11 +2753,12 @@ class GatewayPolicyTests(unittest.TestCase):
             for resource in apimcore_values
             if resource["type"] == "Microsoft.ApiManagement/service/subscriptions"
         )
-        self.assertIn("/products/", json.dumps(apimcore_resources))
+        self.assertFalse(core_subscription.get("existing"))
         self.assertEqual(
             "[format('/products/{0}', variables('mcpProductName'))]",
             core_subscription["properties"]["scope"],
         )
+        self.assertIn("variables('mcpProductName')", core_subscription["name"])
         self.assertTrue(
             any(
                 resource["type"] == "Microsoft.ApiManagement/service/products"
@@ -2785,10 +2796,9 @@ class GatewayPolicyTests(unittest.TestCase):
         )
         template = json.loads(completed.stdout.lstrip("\ufeff"))
         resources = template["resources"]
-        self.assertIn(
-            "sharedModelPolicyFragments",
-            resources["sharedModelsApiPolicy"]["dependsOn"],
-        )
+        self.assertIs(resources["sharedModelsApiPolicy"]["existing"], True)
+        self.assertNotIn("dependsOn", resources["sharedModelsApiPolicy"])
+        self.assertNotIn("properties", resources["sharedModelsApiPolicy"])
         definitions = [
             *template["variables"]["endpointSelectionFragmentDefinitions"],
             *template["variables"]["priorityPolicyFragmentDefinitions"],
@@ -2821,10 +2831,8 @@ class GatewayPolicyTests(unittest.TestCase):
             "normalizedModelPolicyFragmentDefinitions",
             compiled_fragment["name"],
         )
-        self.assertEqual(
-            "[variables('normalizedModelPolicyFragmentDefinitions')[copyIndex()].value]",
-            compiled_fragment["properties"]["value"],
-        )
+        self.assertIs(compiled_fragment["existing"], True)
+        self.assertNotIn("properties", compiled_fragment)
         self.assertIn(
             "reduce(variables('normalizedModelPolicyFragmentDefinitions')",
             template["variables"]["modelApiPolicyValue"],
@@ -2843,10 +2851,8 @@ class GatewayPolicyTests(unittest.TestCase):
             "variables('modelPolicyFragmentDefinitions')[copyIndex()].value",
             compiled_fragment_contract,
         )
-        self.assertIn(
-            "modelApiPolicyValue",
-            resources["sharedModelsApiPolicy"]["properties"]["value"],
-        )
+        self.assertIs(resources["sharedModelsApiPolicy"]["existing"], True)
+        self.assertNotIn("properties", resources["sharedModelsApiPolicy"])
 
     def test_live_compiler_harness_has_exact_name_cleanup_guards(self) -> None:
         harness = (
@@ -3021,7 +3027,7 @@ class SubscriptionCredentialPolicyTests(unittest.TestCase):
         templates = re.findall(
             r"^\s*value: '(<policies>.*</policies>)'\s*$", source, re.MULTILINE
         )
-        self.assertEqual(len(templates), 1, "inspect the actual MCP resource policy")
+        self.assertEqual(len(templates), 1, "inspect the app-owned MCP resource policy")
         marker = "${serverInboundPolicies[i]}"
         self.assertEqual(templates[0].count(marker), 1)
         # Provider policies remain opaque here: the actual Bicep template must

@@ -284,6 +284,7 @@ class ContentUnderstandingProvisioningWiringTests(unittest.TestCase):
         self.assertIn("az ad sp show --id", workflow)
 
     def test_bicep_grants_only_the_narrow_role_on_the_primary_account(self) -> None:
+        """Keep narrow primary-account intent; gateway adoption owns the grants."""
         main = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
         foundry = (REPO / "infra" / "modules" / "foundry.bicep").read_text(encoding="utf-8")
         params = (REPO / "infra" / "main.parameters.json").read_text(encoding="utf-8")
@@ -294,11 +295,31 @@ class ContentUnderstandingProvisioningWiringTests(unittest.TestCase):
             "? contentUnderstandingPrincipalIds : []",
             main,
         )
-        self.assertIn("for pid in contentUnderstandingPrincipalIds", foundry)
-        self.assertNotIn(
-            "for pid in dataPlanePrincipalIds: {\n"
-            "  name: guid(account.id, pid, contentUnderstandingRoleId)",
+        self.assertIn("var nativeFoundryPrincipalIds = []", main)
+        self.assertTrue(
+            "var contentUnderstandingPrincipalIds = concat([\n"
+            "  apiIdentity.principalId\n"
+            "], empty(deploymentPrincipalId) ? [] : [\n"
+            "  deploymentPrincipalId\n"
+            "])" in main,
+            "CU access intent must contain only API and deployment principals",
+        )
+        self.assertIn("scope: resourceGroup(foundryResourceGroupName)", main)
+        self.assertIn("accountName: foundryAccountNames[i]", main)
+        self.assertIn("param contentUnderstandingPrincipalIds array = []", foundry)
+        self.assertIn(
+            "narrowly scoped Cognitive Services Content Understanding Contributor role",
             foundry,
+        )
+        self.assertIn(
+            "resource account 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' "
+            "existing = {\n  name: accountName\n}",
+            foundry,
+        )
+        self.assertIn("output accountId string = account.id", foundry)
+        self.assertNotRegex(
+            foundry,
+            r"resource\s+\w+\s+'Microsoft\.Authorization/role(?:Assignments|Definitions)@",
         )
 
     def test_bicep_emits_explicit_primary_cu_outputs(self) -> None:

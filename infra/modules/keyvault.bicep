@@ -18,9 +18,11 @@ param uniqueSuffix string
 param keyVaultReaderPrincipalIds array = []
 
 @description('Principal IDs granted App Configuration Data Reader. The SimpleL7Proxy identity consumes this plane; web and api do not.')
+#disable-next-line no-unused-params
 param appConfigReaderPrincipalIds array = []
 
 @description('Principal IDs granted App Configuration Data Owner for provisioning-only data reconciliation. Keep application identities out of this list.')
+#disable-next-line no-unused-params
 param appConfigDataOwnerPrincipalIds array = []
 
 @description('''Principal IDs granted Key Vault Secrets Officer (read/write secrets).
@@ -72,8 +74,6 @@ resource appConfig 'Microsoft.AppConfiguration/configurationStores@2024-05-01' =
 // Built-in role IDs
 var kvSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6' // Key Vault Secrets User
 var kvSecretsOfficerRoleId = 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' // Key Vault Secrets Officer (built-in role GUID as defined in this Azure environment)
-var appConfigDataReaderRoleId = '516239f1-63e1-4d78-a4de-a74fb236a071' // App Configuration Data Reader
-var appConfigDataOwnerRoleId = '5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b' // App Configuration Data Owner
 
 resource kvRoleAssignments 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for pid in keyVaultReaderPrincipalIds: {
   name: guid(keyVault.id, pid, kvSecretsUserRoleId)
@@ -90,26 +90,6 @@ resource kvSecretsOfficerAssignments 'Microsoft.Authorization/roleAssignments@20
   scope: keyVault
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', kvSecretsOfficerRoleId)
-    principalId: pid
-    principalType: 'ServicePrincipal'
-  }
-}]
-
-resource appConfigRoleAssignments 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for pid in appConfigReaderPrincipalIds: {
-  name: guid(appConfig.id, pid, appConfigDataReaderRoleId)
-  scope: appConfig
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', appConfigDataReaderRoleId)
-    principalId: pid
-    principalType: 'ServicePrincipal'
-  }
-}]
-
-resource appConfigDataOwnerAssignments 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for pid in appConfigDataOwnerPrincipalIds: {
-  name: guid(appConfig.id, pid, appConfigDataOwnerRoleId)
-  scope: appConfig
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', appConfigDataOwnerRoleId)
     principalId: pid
     principalType: 'ServicePrincipal'
   }

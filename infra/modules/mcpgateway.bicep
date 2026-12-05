@@ -1,6 +1,5 @@
-// Official MCP children on the shared active APIM. This module is conditional,
-// but the underlying Basic v2 service is created/adopted unconditionally by
-// infra/modules/apimcore.bicep so model/realtime and MCP share one gateway.
+// App-owned official MCP children on the existing gateway-owned APIM.
+// The conditional module preserves the catalog-owned routes and protocol policy.
 @description('Name of the shared active APIM service that owns the MCP children.')
 param apimName string
 
@@ -46,8 +45,7 @@ resource mcpApis 'Microsoft.ApiManagement/service/apis@2024-06-01-preview' = [fo
     description: empty(s.?description ?? '') ? '${s.displayName} MCP Server' : s.description
     type: 'mcp'
     subscriptionRequired: true
-    // backendId + mcpProperties are valid for the preview MCP API type but not yet
-    // in Bicep's type registry for apis@2024-06-01-preview -> BCP037. Suppressed.
+    // Preview MCP API fields are not yet present in Bicep's type registry.
     #disable-next-line BCP037
     backendId: mcpBackends[i].name
     path: '${s.name}/mcp'

@@ -1,0 +1,3446 @@
+{
+  "version": 1,
+  "gatewayTypePrefixes": [
+    "Microsoft.ApiManagement/",
+    "Microsoft.CognitiveServices/"
+  ],
+  "appTypePrefixes": [
+    "Microsoft.Resources/",
+    "Microsoft.Authorization/",
+    "Microsoft.ManagedIdentity/",
+    "Microsoft.App/",
+    "Microsoft.Insights/",
+    "Microsoft.OperationalInsights/",
+    "Microsoft.ContainerRegistry/",
+    "Microsoft.Consumption/",
+    "Microsoft.DocumentDB/",
+    "Microsoft.Storage/",
+    "Microsoft.Network/",
+    "Microsoft.KeyVault/",
+    "Microsoft.Search/",
+    "Microsoft.AppConfiguration/",
+    "Microsoft.ApiCenter/",
+    "Microsoft.DurableTask/"
+  ],
+  "gatewayReferenceFiles": [
+    "infra/modules/gateway.bicep",
+    "infra/modules/apimcore.bicep",
+    "infra/modules/mcpgateway.bicep",
+    "infra/modules/foundry.bicep",
+    "infra/modules/models.bicep",
+    "infra/claude-target.bicep",
+    "infra/claude-access.bicep",
+    "infra/claude-identity.bicep"
+  ],
+  "gatewaySupportingSymbols": [
+    [
+      "infra/modules/identity.bicep",
+      "proxyIdentity"
+    ],
+    [
+      "infra/modules/keyvault.bicep",
+      "appConfigRoleAssignments"
+    ],
+    [
+      "infra/modules/keyvault.bicep",
+      "appConfigDataOwnerAssignments"
+    ]
+  ],
+  "appReferenceSymbols": [
+    [
+      "infra/modules/gateway.bicep",
+      "managedEnv"
+    ]
+  ],
+  "appOwnedChildren": [
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "mcpProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "scope": "apim",
+      "nameExpression": "mcpProductName",
+      "writerKey": "ai4ia-mcp-product",
+      "writeAllowed": true
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "mcpSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "scope": "apim",
+      "nameExpression": "mcpProductName",
+      "writerKey": "ai4ia-mcp-subscription",
+      "writeAllowed": true
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpBackends",
+      "type": "Microsoft.ApiManagement/service/backends",
+      "scope": "apim",
+      "nameExpression": "'${s.name}-backend'",
+      "writerKey": "ai4ia-official-mcp-backends",
+      "writeAllowed": true
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpApis",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "scope": "apim",
+      "nameExpression": "'${s.name}-mcp'",
+      "writerKey": "ai4ia-official-mcp-apis",
+      "writeAllowed": true
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpPolicies",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "scope": "mcpApis",
+      "nameExpression": "'policy'",
+      "writerKey": "ai4ia-official-mcp-policies",
+      "writeAllowed": true
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "scope": "apim",
+      "nameExpression": "mcpProductName",
+      "writerKey": "ai4ia-mcp-product",
+      "writeAllowed": false
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpProductApis",
+      "type": "Microsoft.ApiManagement/service/products/apis",
+      "scope": "mcpProduct",
+      "nameExpression": "mcpApis[i].name",
+      "writerKey": "ai4ia-official-mcp-product-links",
+      "writeAllowed": true
+    }
+  ],
+  "appOperationalWriters": [
+    {
+      "name": "AI4IA skill reconciliation",
+      "file": "scripts/provision-foundry-toolbox.py",
+      "marker": "project.beta.skills.update(",
+      "operation": "Create AI4IA skill versions and activate their defaults on the existing Foundry project.",
+      "status": "app-owned",
+      "line": 677
+    },
+    {
+      "name": "AI4IA toolbox reconciliation",
+      "file": "scripts/provision-foundry-toolbox.py",
+      "marker": "result = project.toolboxes.create_version(",
+      "operation": "Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project.",
+      "status": "app-owned",
+      "line": 840
+    },
+    {
+      "name": "AI4IA Foundry asset workflow",
+      "file": ".github/workflows/foundry-assets.yml",
+      "marker": "            --create",
+      "operation": "Invoke AI4IA toolbox and skill reconciliation; preserve its independent admission controls.",
+      "status": "app-owned",
+      "line": 167
+    }
+  ],
+  "previousMixedSymbols": [
+    [
+      "infra/modules/identity.bicep",
+      "identities"
+    ]
+  ],
+  "declarations": [
+    {
+      "file": "infra/claude-access.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 15,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "accountName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/claude-access.bicep",
+      "symbol": "inferenceRole",
+      "type": "Microsoft.Authorization/roleDefinitions",
+      "line": 25,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "guid(resourceGroup().id, account.id, 'ai4ia-claude-maas')",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/claude-identity.bicep",
+      "symbol": "identity",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "line": 13,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "'id-claude-${environmentName}'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/claude-target.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 40,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "accountName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/main.bicep",
+      "symbol": "rg",
+      "type": "Microsoft.Resources/resourceGroups",
+      "line": 523,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "resourceGroupName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/alerts.bicep",
+      "symbol": "actionGroup",
+      "type": "Microsoft.Insights/actionGroups",
+      "line": 25,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'ag-${workload}-${environmentName}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/alerts.bicep",
+      "symbol": "api5xxAlert",
+      "type": "Microsoft.Insights/metricAlerts",
+      "line": 43,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'alert-${workload}-${environmentName}-api-5xx'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/alerts.bicep",
+      "symbol": "cosmos429Alert",
+      "type": "Microsoft.Insights/metricAlerts",
+      "line": 89,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'alert-${workload}-${environmentName}-cosmos-429'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "logs",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "line": 14,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "logAnalyticsName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "apiNsg",
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "line": 18,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'vnet-${name}-api-nsg-${location}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "cosmosNsg",
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "line": 27,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'vnet-${name}-cosmos-nsg-${location}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "vnet",
+      "type": "Microsoft.Network/virtualNetworks",
+      "line": 36,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'vnet-${name}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "zone",
+      "type": "Microsoft.Network/privateDnsZones",
+      "line": 66,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'privatelink.documents.azure.com'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "link",
+      "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+      "line": 72,
+      "existing": false,
+      "scope": "zone",
+      "nameExpression": "name",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "endpoint",
+      "type": "Microsoft.Network/privateEndpoints",
+      "line": 82,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'pe-${name}-cosmos'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "zoneGroup",
+      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+      "line": 100,
+      "existing": false,
+      "scope": "endpoint",
+      "nameExpression": "'default'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "environment",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 110,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'cae-${name}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api.bicep",
+      "symbol": "secretSource",
+      "type": "Microsoft.App/containerApps",
+      "line": 45,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "recoverySource == 'private' ? 'ca-api-private-${environmentName}' : 'ca-api-${environmentName}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api.bicep",
+      "symbol": "apiApp",
+      "type": "Microsoft.App/containerApps",
+      "line": 1176,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "apiAppName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api.bicep",
+      "symbol": "apiDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 1277,
+      "existing": false,
+      "scope": "apiApp",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "apiCenter",
+      "type": "Microsoft.ApiCenter/services",
+      "line": 47,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "take('apic-${workload}-${environmentName}-${uniqueSuffix}', 90)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "apiCenterDataReaders",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 58,
+      "existing": false,
+      "scope": "apiCenter",
+      "nameExpression": "guid(apiCenter.id, principalId, apiCenterDataReaderRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "defaultWorkspace",
+      "type": "Microsoft.ApiCenter/services/workspaces",
+      "line": 68,
+      "existing": false,
+      "scope": "apiCenter",
+      "nameExpression": "'default'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "apimEnvironment",
+      "type": "Microsoft.ApiCenter/services/workspaces/environments",
+      "line": 77,
+      "existing": false,
+      "scope": "defaultWorkspace",
+      "nameExpression": "'official-mcp-apim'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpApis",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis",
+      "line": 88,
+      "existing": false,
+      "scope": "defaultWorkspace",
+      "nameExpression": "server.name",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpApiVersions",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis/versions",
+      "line": 99,
+      "existing": false,
+      "scope": "mcpApis",
+      "nameExpression": "'v1-preview'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpApiDefinitions",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis/versions/definitions",
+      "line": 109,
+      "existing": false,
+      "scope": "mcpApiVersions",
+      "nameExpression": "'streamable'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpDeployments",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis/deployments",
+      "line": 119,
+      "existing": false,
+      "scope": "mcpApis",
+      "nameExpression": "'apim'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "apim",
+      "type": "Microsoft.ApiManagement/service",
+      "line": 46,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "empty(existingApimName) ? take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50) : existingApimName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "mcpProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "line": 54,
+      "existing": false,
+      "scope": "apim",
+      "nameExpression": "mcpProductName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "mcpSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 66,
+      "existing": false,
+      "scope": "apim",
+      "nameExpression": "mcpProductName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "logAnalytics",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "line": 28,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "logAnalyticsName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "acr",
+      "type": "Microsoft.ContainerRegistry/registries",
+      "line": 32,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "acrName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "acrPullAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 47,
+      "existing": false,
+      "scope": "acr",
+      "nameExpression": "guid(acr.id, pid, acrPullRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "containerEnv",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 57,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "containerEnvName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/cost.bicep",
+      "symbol": "budget",
+      "type": "Microsoft.Consumption/budgets",
+      "line": 30,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "name",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmos",
+      "type": "Microsoft.DocumentDB/databaseAccounts",
+      "line": 55,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "cosmosAccountName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosDb",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases",
+      "line": 123,
+      "existing": false,
+      "scope": "cosmos",
+      "nameExpression": "'ai4ia'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosContainers",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+      "line": 187,
+      "existing": false,
+      "scope": "cosmosDb",
+      "nameExpression": "c.name",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosMemoriesContainer",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+      "line": 206,
+      "existing": false,
+      "scope": "cosmosDb",
+      "nameExpression": "'memories'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosPhotoAvatarsContainer",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+      "line": 259,
+      "existing": false,
+      "scope": "cosmosDb",
+      "nameExpression": "'photoAvatars'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosDataRole",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
+      "line": 280,
+      "existing": false,
+      "scope": "cosmos",
+      "nameExpression": "guid(cosmos.id, apiPrincipalId, cosmosDataContributorRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 296,
+      "existing": false,
+      "scope": "cosmos",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentStorage",
+      "type": "Microsoft.Storage/storageAccounts",
+      "line": 320,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "documentStorageName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentBlobService",
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "line": 341,
+      "existing": false,
+      "scope": "documentStorage",
+      "nameExpression": "'default'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 347,
+      "existing": false,
+      "scope": "documentBlobService",
+      "nameExpression": "documentBlobContainer",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "inlineAttachmentContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 360,
+      "existing": false,
+      "scope": "documentBlobService",
+      "nameExpression": "inlineAttachmentBlobContainer",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentBlobLifecycle",
+      "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+      "line": 372,
+      "existing": false,
+      "scope": "documentStorage",
+      "nameExpression": "'default'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentStorageRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 407,
+      "existing": false,
+      "scope": "documentStorage",
+      "nameExpression": "guid(documentStorage.id, apiPrincipalId, storageBlobDataContributorRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentStorageDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 422,
+      "existing": false,
+      "scope": "documentBlobService",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageStorage",
+      "type": "Microsoft.Storage/storageAccounts",
+      "line": 446,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "imageStorageName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageBlobService",
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "line": 467,
+      "existing": false,
+      "scope": "imageStorage",
+      "nameExpression": "'default'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 473,
+      "existing": false,
+      "scope": "imageBlobService",
+      "nameExpression": "imageBlobContainer",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "photoAvatarContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 481,
+      "existing": false,
+      "scope": "imageBlobService",
+      "nameExpression": "photoAvatarBlobContainer",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageStorageRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 489,
+      "existing": false,
+      "scope": "imageStorage",
+      "nameExpression": "guid(imageStorage.id, apiPrincipalId, storageBlobDataContributorRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageStorageDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 501,
+      "existing": false,
+      "scope": "imageBlobService",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/durabletask.bicep",
+      "symbol": "scheduler",
+      "type": "Microsoft.DurableTask/schedulers",
+      "line": 58,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "take('dts-${workload}-${environmentName}-${uniqueSuffix}', 64)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/durabletask.bicep",
+      "symbol": "taskHub",
+      "type": "Microsoft.DurableTask/schedulers/taskHubs",
+      "line": 83,
+      "existing": false,
+      "scope": "scheduler",
+      "nameExpression": "taskHubName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/durabletask.bicep",
+      "symbol": "dataContributorAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 91,
+      "existing": false,
+      "scope": "taskHub",
+      "nameExpression": "guid(taskHub.id, pid, durableTaskDataContributorRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 49,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "accountName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "project",
+      "type": "Microsoft.CognitiveServices/accounts/projects",
+      "line": 53,
+      "existing": true,
+      "scope": "account",
+      "nameExpression": "projectName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "annotateOnlyRaiPolicy",
+      "type": "Microsoft.CognitiveServices/accounts/raiPolicies",
+      "line": 59,
+      "existing": true,
+      "scope": "account",
+      "nameExpression": "'ai4ia-annotate-only'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApim",
+      "type": "Microsoft.ApiManagement/service",
+      "line": 208,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "sharedApimName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "foundryAccounts",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 382,
+      "existing": true,
+      "scope": "resourceGroup",
+      "nameExpression": "backend.accountName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedFoundryEndpointValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 391,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'foundry-${backend.region}-endpoint'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedFoundryServicesEndpointValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 399,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'foundry-${backend.region}-services-endpoint'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "claudeBindingValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 415,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "item.key",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "claudeGatewayKey",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 422,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'claude-gateway-key'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeWssEndpointValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 430,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'foundry-${backend.region}-realtime-wss-endpoint'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelPolicyFragments",
+      "type": "Microsoft.ApiManagement/service/policyFragments",
+      "line": 436,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'${definition.baseName}-${uniqueString(definition.value)}'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelsApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 441,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'openai'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelOperations",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 447,
+      "existing": true,
+      "scope": "sharedModelsApi",
+      "nameExpression": "'proxy-${toLower(method)}'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelsApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 453,
+      "existing": true,
+      "scope": "sharedModelsApi",
+      "nameExpression": "'policy'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyModelSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 459,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "proxyModelSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedAttemptsApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 466,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'ai4ia-attempts-v1'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedAttemptsOperations",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 472,
+      "existing": true,
+      "scope": "sharedAttemptsApi",
+      "nameExpression": "operation.name",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedAttemptsApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 478,
+      "existing": true,
+      "scope": "sharedAttemptsApi",
+      "nameExpression": "'policy'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyAttemptsSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 483,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "proxyAttemptsSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyIngressProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "line": 491,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "proxyIngressProductName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyIngressSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 496,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "proxyIngressSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 503,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'openai-realtime'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeHandshake",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 510,
+      "existing": true,
+      "scope": "sharedRealtimeApi",
+      "nameExpression": "'onHandshake'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/operations/policies",
+      "line": 516,
+      "existing": true,
+      "scope": "sharedRealtimeHandshake",
+      "nameExpression": "'policy'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApiRealtimeSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 521,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "realtimeSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeGaApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 529,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'openai-realtime-ga'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeGaHandshake",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 534,
+      "existing": true,
+      "scope": "sharedRealtimeGaApi",
+      "nameExpression": "'onHandshake'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeGaApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/operations/policies",
+      "line": 540,
+      "existing": true,
+      "scope": "sharedRealtimeGaHandshake",
+      "nameExpression": "'policy'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApiRealtimeGaSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 545,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "realtimeGaSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "codeInterpreterFoundryEndpointValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 555,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'code-interpreter-foundry-endpoint'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "codeInterpreterModelValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 561,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'code-interpreter-model'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 566,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'code-interpreter'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterResponsesOperation",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 572,
+      "existing": true,
+      "scope": "sharedCodeInterpreterApi",
+      "nameExpression": "'code-interpreter-responses'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterFilesOperation",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 578,
+      "existing": true,
+      "scope": "sharedCodeInterpreterApi",
+      "nameExpression": "'code-interpreter-files-create'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterFileDeleteOperation",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 584,
+      "existing": true,
+      "scope": "sharedCodeInterpreterApi",
+      "nameExpression": "'code-interpreter-file-delete'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 590,
+      "existing": true,
+      "scope": "sharedCodeInterpreterApi",
+      "nameExpression": "'policy'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 595,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "codeInterpreterSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "photoAvatarProjectValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 618,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'photo-avatar-project'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedPhotoAvatarApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 623,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'ai4ia-photo-avatars-v1'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedPhotoAvatarOperations",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 629,
+      "existing": true,
+      "scope": "sharedPhotoAvatarApi",
+      "nameExpression": "operation.name",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedPhotoAvatarApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 635,
+      "existing": true,
+      "scope": "sharedPhotoAvatarApi",
+      "nameExpression": "'policy'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyPhotoAvatarSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 640,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "proxyPhotoAvatarSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "speechVoiceLiveWssEndpointValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 652,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'speech-voice-live-wss-endpoint'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "speechVoiceLiveAudienceValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 658,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'speech-voice-live-mi-audience'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 665,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "'speech-voice-live-realtime'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveHandshake",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 672,
+      "existing": true,
+      "scope": "sharedSpeechVoiceLiveApi",
+      "nameExpression": "'onHandshake'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/operations/policies",
+      "line": 678,
+      "existing": true,
+      "scope": "sharedSpeechVoiceLiveHandshake",
+      "nameExpression": "'policy'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 686,
+      "existing": true,
+      "scope": "sharedApim",
+      "nameExpression": "speechVoiceLiveSubscriptionName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApimOpenAiUsers",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 694,
+      "existing": true,
+      "scope": "foundryAccounts",
+      "nameExpression": "guid(foundryAccounts[i].id, sharedApimResourceId, openAiUserRoleId)",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApimCognitiveUsers",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 700,
+      "existing": true,
+      "scope": "foundryAccounts",
+      "nameExpression": "guid(foundryAccounts[i].id, sharedApimResourceId, cognitiveUserRoleId)",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "speechVoiceLiveAccount",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 709,
+      "existing": true,
+      "scope": "resourceGroup",
+      "nameExpression": "speechVoiceLiveAccountName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApimSpeechVoiceLiveFoundryUser",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 719,
+      "existing": true,
+      "scope": "speechVoiceLiveAccount",
+      "nameExpression": "guid(speechVoiceLiveAccount.id, sharedApimResourceId, foundryUserRoleId, 'speech-voice-live')",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "managedEnv",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 870,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "containerEnvName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "proxyCert",
+      "type": "Microsoft.App/managedEnvironments/managedCertificates",
+      "line": 874,
+      "existing": true,
+      "scope": "managedEnv",
+      "nameExpression": "proxyManagedCertName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "proxyApp",
+      "type": "Microsoft.App/containerApps",
+      "line": 888,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "proxyAppName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "proxyDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 894,
+      "existing": true,
+      "scope": "proxyApp",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/identity.bicep",
+      "symbol": "identities",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "line": 24,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'id-${s}-${environmentName}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/identity.bicep",
+      "symbol": "proxyIdentity",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "line": 30,
+      "existing": true,
+      "scope": "resourceGroup",
+      "nameExpression": "empty(proxyIdentityName) ? 'id-proxy-${environmentName}' : proxyIdentityName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "keyVault",
+      "type": "Microsoft.KeyVault/vaults",
+      "line": 43,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "keyVaultName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "appConfig",
+      "type": "Microsoft.AppConfiguration/configurationStores",
+      "line": 61,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "take('appcs-${workload}-${environmentName}-${uniqueSuffix}', 50)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "kvRoleAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 78,
+      "existing": false,
+      "scope": "keyVault",
+      "nameExpression": "guid(keyVault.id, pid, kvSecretsUserRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "kvSecretsOfficerAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 88,
+      "existing": false,
+      "scope": "keyVault",
+      "nameExpression": "guid(keyVault.id, pid, kvSecretsOfficerRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "keyVaultDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 102,
+      "existing": false,
+      "scope": "keyVault",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "appConfigDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 117,
+      "existing": false,
+      "scope": "appConfig",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "apim",
+      "type": "Microsoft.ApiManagement/service",
+      "line": 15,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "apimName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpBackends",
+      "type": "Microsoft.ApiManagement/service/backends",
+      "line": 22,
+      "existing": false,
+      "scope": "apim",
+      "nameExpression": "'${s.name}-backend'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpApis",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 40,
+      "existing": false,
+      "scope": "apim",
+      "nameExpression": "'${s.name}-mcp'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpPolicies",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 106,
+      "existing": false,
+      "scope": "mcpApis",
+      "nameExpression": "'policy'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "line": 117,
+      "existing": true,
+      "scope": "apim",
+      "nameExpression": "mcpProductName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpProductApis",
+      "type": "Microsoft.ApiManagement/service/products/apis",
+      "line": 122,
+      "existing": false,
+      "scope": "mcpProduct",
+      "nameExpression": "mcpApis[i].name",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/models.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 26,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "accountName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/models.bicep",
+      "symbol": "modelDeployments",
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "line": 31,
+      "existing": true,
+      "scope": "account",
+      "nameExpression": "d.deploymentName",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/monitoring-reader-sub.bicep",
+      "symbol": "apiMonitoringReaderSub",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 20,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "guid(subscription().id, principalId, monitoringReaderRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/monitoring.bicep",
+      "symbol": "logAnalytics",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "line": 17,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'log-${workload}-${environmentName}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/monitoring.bicep",
+      "symbol": "appInsights",
+      "type": "Microsoft.Insights/components",
+      "line": 32,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'appi-${workload}-${environmentName}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "search",
+      "type": "Microsoft.Search/searchServices",
+      "line": 63,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "searchName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "apiSearchIndexDataRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 84,
+      "existing": false,
+      "scope": "search",
+      "nameExpression": "guid(search.id, apiPrincipalId, searchIndexDataContributorRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "apiSearchServiceRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 94,
+      "existing": false,
+      "scope": "search",
+      "nameExpression": "guid(search.id, apiPrincipalId, searchServiceContributorRoleId)",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "searchDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 107,
+      "existing": false,
+      "scope": "search",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "managedEnv",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 211,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "containerEnvName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "webCert",
+      "type": "Microsoft.App/managedEnvironments/managedCertificates",
+      "line": 215,
+      "existing": false,
+      "scope": "managedEnv",
+      "nameExpression": "webManagedCertName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "webApp",
+      "type": "Microsoft.App/containerApps",
+      "line": 235,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "appName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "webDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 292,
+      "existing": false,
+      "scope": "webApp",
+      "nameExpression": "'to-log-analytics'",
+      "owner": "app"
+    }
+  ],
+  "operationalSourceInventory": [
+    {
+      "file": ".github/workflows/app-ci.yml",
+      "sha256": "2bffc51a66de82e7323c22575e1317e899159585023b7c7b000217550124de9a"
+    },
+    {
+      "file": ".github/workflows/canary-image.yml",
+      "sha256": "12f4778f11df78316dc424cd704443f8e7c38c0c26dbdc2b91ca90f0f6b61303"
+    },
+    {
+      "file": ".github/workflows/codeql.yml",
+      "sha256": "5316a7ee0974d90e0c898f3fcc3d867e417f6e0141a377ec1a311779ff5f4d40"
+    },
+    {
+      "file": ".github/workflows/deploy.yml",
+      "sha256": "1cd61e7faa522d90a1715db7f203f02cd32b25be0443fd82a5193a9b6690ff03"
+    },
+    {
+      "file": ".github/workflows/docker-build.yml",
+      "sha256": "bdd3a0041b21b0d62bd8df4284bb8f93da6bb602652ca352437ebcc554fdc639"
+    },
+    {
+      "file": ".github/workflows/foundry-assets.yml",
+      "sha256": "330e7f7ad7d77f98c028a57302c7f3c6f4ae9c8e01a680ac380a7e337a4e6db0"
+    },
+    {
+      "file": ".github/workflows/hosted-gateway-permissions-read.yml",
+      "sha256": "b15ff385e0a0f70ee9cb9aae9eec637c897f881d633b54d73e5076623a8218f5"
+    },
+    {
+      "file": ".github/workflows/hosted-gateway-release.yml",
+      "sha256": "db417ac518e85e156b6e17901c7ab17919f34445bec15be5bbdd9be4ca25fdbf"
+    },
+    {
+      "file": ".github/workflows/hosted-web-one-read.yml",
+      "sha256": "b473acc37d2e6f823809fc7306130e43d45fb9c35c77d37277bbdf3c4740d640"
+    },
+    {
+      "file": ".github/workflows/infra-validate.yml",
+      "sha256": "b06685ec68a897a6a2835c6cc9371cbc422114d894ba5d6b156674d2586833fc"
+    },
+    {
+      "file": ".github/workflows/model-retirements.yml",
+      "sha256": "3b9680ce786eb34723c9ba2ea5449b85a2b491b7ff2639b273db6cab965f1bc3"
+    },
+    {
+      "file": ".github/workflows/pages-publish.yml",
+      "sha256": "39ee64a5fca167e38a5f9ea108bee9e0f8a636702b547c75ac14f93d7c6d2be8"
+    },
+    {
+      "file": ".github/workflows/pages.yml",
+      "sha256": "d77bbed7f7d8ca985b6a23d130cf9a551ee70ff6f7ad237124ad1f94d179f371"
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "sha256": "b8758d931b126005873448688c56fd02ce3bb22eaade26b6cab2c08a810a7bc2"
+    },
+    {
+      "file": ".github/workflows/security-scan.yml",
+      "sha256": "4ebf27097303a9b2a4b3d6243a7385712e01ead435f39d6e4a96846cb51a3304"
+    },
+    {
+      "file": ".github/workflows/uptime-publish.yml",
+      "sha256": "2f9fe684e0d5b2e01d8787dd78f006866cd762983638e1be5b58c0d1075d6245"
+    },
+    {
+      "file": ".github/workflows/uptime.yml",
+      "sha256": "8cbeb3caffe2c049ef6d942e0206cb04df3ac321d257a7e7b020c460589945e5"
+    },
+    {
+      "file": "azure.yaml",
+      "sha256": "2b49e26df949940f84f66c8087d109767c93e01befca6033609f943a55bc4672"
+    },
+    {
+      "file": "scripts/_api_private.py",
+      "sha256": "7371942aa6621cebf95b5526c610b5f9162809ec219d80f4d7ab3a0c5b9445b8"
+    },
+    {
+      "file": "scripts/_base_image_refs.py",
+      "sha256": "acff818a2eb25d530477f48d248ce5f9911a14804b53df83766de4b572683281"
+    },
+    {
+      "file": "scripts/_canary_contract.py",
+      "sha256": "99dda3749407ee88470ddb0c67a4159ee28cdf3d724de3b97fe69558c898a083"
+    },
+    {
+      "file": "scripts/_capacity_evidence.py",
+      "sha256": "94374afa1409fb521e32c025435b11f04d1588cd55cb731139d58dcc05545c11"
+    },
+    {
+      "file": "scripts/_capacity_recommendations.py",
+      "sha256": "66d7e675e44f41f2ca67fd7952d48db0ca148f64f4c781149c8f39b25faf010a"
+    },
+    {
+      "file": "scripts/_claude_binding.py",
+      "sha256": "8c470328d11b2e2670bcf1c926db0e82f1dabe2d1a9bab05c5b8b73ea4fc76a5"
+    },
+    {
+      "file": "scripts/_claude_gateway.py",
+      "sha256": "214776c48359807a82516873ab6c216824ea1c241b821992e888488cf26b13e1"
+    },
+    {
+      "file": "scripts/_deletion_assessment.py",
+      "sha256": "8fc2e97c46f17c8656b1034339fa9b44826b4ef3b9dbf5f73f57be1d059c7229"
+    },
+    {
+      "file": "scripts/_deletion_assessment_sdk.py",
+      "sha256": "83d0b64d30f5164ea7f636e48979d1cb6b29821ca4206046e8e5531d051c2751"
+    },
+    {
+      "file": "scripts/_external_model_deployments.py",
+      "sha256": "ef5c262f5afb895405906156a1a0b64a1bc07401e8916c16f0de1088c7ed6c84"
+    },
+    {
+      "file": "scripts/_generator.py",
+      "sha256": "02164acb511dfd1a317453845923c1c1229a0d4fad66dfe0fdfd1bec5499a12e"
+    },
+    {
+      "file": "scripts/_image_refs.py",
+      "sha256": "9c7cf646765859891a41d3a7ba1f9f97563bb67b67fecc0eeda1bda79e8ce67e"
+    },
+    {
+      "file": "scripts/_infra_ownership.py",
+      "sha256": "9e1cc7d262354bdb987f28d595c232e3d8835df3d54c308cff4472e91f06187f"
+    },
+    {
+      "file": "scripts/_json_transport.py",
+      "sha256": "b1d6bb1514fa8a334eaa00a5bd952fc4667a6e4f1949bcdc48bbe75fc643fb0e"
+    },
+    {
+      "file": "scripts/_model_naming.py",
+      "sha256": "5fde026197f203374eac8ce86e8770b9e16f6a189d5244544657e188a68bd34a"
+    },
+    {
+      "file": "scripts/_model_retirement.py",
+      "sha256": "5849f6ae88246bf70b669330f0b13a6026a5e43292889f1802273ce24671bdff"
+    },
+    {
+      "file": "scripts/_model_routing.py",
+      "sha256": "c7cad37426f0d2289c435bff2a7cd24c04be05a46bd708b849533f7a7af05326"
+    },
+    {
+      "file": "scripts/_model_targets.py",
+      "sha256": "15355cb960fd1d897d144d35610ba903474d51cf6ef89278969ae670036fc4f9"
+    },
+    {
+      "file": "scripts/_private_metadata.py",
+      "sha256": "00881d21ab83f70a917259a2b7946e9471f5c6f58589bfbb0cd0f996bccfb665"
+    },
+    {
+      "file": "scripts/_private_recovery_packets.py",
+      "sha256": "1e15ea10bf316d7758c9c99e7af30893a143a4c0ab751dedf7909718427f5785"
+    },
+    {
+      "file": "scripts/_production_capacity.py",
+      "sha256": "0249adcba466cd13e9d2742d7aeecd2c9135e1967e34c6fcad1ef5973152656b"
+    },
+    {
+      "file": "scripts/assess-conversation-deletion.py",
+      "sha256": "7650a14e440936c568f382dfe9bb05869c8855bfc9fdf2cbfba8ae910cb3e006"
+    },
+    {
+      "file": "scripts/azure-cli.ps1",
+      "sha256": "345f99bc7ccdf891857bd7b9ded66e1f4df835bc950a4a9b8dabf941d84d6990"
+    },
+    {
+      "file": "scripts/c2_shared_readiness.py",
+      "sha256": "ad70c4eb19be2c96e1bce592513677a108be7dfc2d8e064cdc471e587d176b82"
+    },
+    {
+      "file": "scripts/capture-data-recovery-state.ps1",
+      "sha256": "e565c8343619cdbec8a6a02e1f7a8007eeeadbc1bde9de28f9a75116001f8558"
+    },
+    {
+      "file": "scripts/check-api-private-network.py",
+      "sha256": "a51d8c536dea7df95c8d074e1c2875b97226bae1459cb2f7916f6c86f0a716de"
+    },
+    {
+      "file": "scripts/check-base-image-drift.py",
+      "sha256": "9dac92e94a11cbfac31fbb0534bdf84b4d3ec427e0d545713d9241e04631d4ab"
+    },
+    {
+      "file": "scripts/check-claude-binding.py",
+      "sha256": "3dcdf9bc1ecfcbccc443a85126652b3e7710e27747c3b7fd0415f0c15cb3484a"
+    },
+    {
+      "file": "scripts/check-infra-ownership.py",
+      "sha256": "3f8f239e59fe1f40f23f13ca8c1ca348c1f4bc266dece5221b69c462a21ba772"
+    },
+    {
+      "file": "scripts/check-model-availability.py",
+      "sha256": "1d1c9959bc9cc378652e4cf796fcb57064e1eb2d646d6385e95a87561d9a683a"
+    },
+    {
+      "file": "scripts/check-resource-providers.py",
+      "sha256": "e0cdeb0e90a463469c69fcf2e40727e547b421e125a9e1254960888657a0827f"
+    },
+    {
+      "file": "scripts/cleanup-lean-azure-retained.ps1",
+      "sha256": "d33c077f9931e97541adf0c1be207c6e63c6e2e00316a858fb520771e51f4710"
+    },
+    {
+      "file": "scripts/derive-json-transport.py",
+      "sha256": "1155a34e7451baf16cdc92e39bb324402733fb8ee4907ef5c7837cbe99be5434"
+    },
+    {
+      "file": "scripts/dispatch_gated_workflow.py",
+      "sha256": "43ac700f95eefb37af3827c0de6ae07beae7a92db83f665d2fd8623775173272"
+    },
+    {
+      "file": "scripts/evaluations/__init__.py",
+      "sha256": "e6b5bf3321fc843317c970c45e34cd8f618c1275e9b16874a35ac8a2db6de7df"
+    },
+    {
+      "file": "scripts/evaluations/__main__.py",
+      "sha256": "4bbd79a5a2efabacfa3be24cb936a0a262800db097d6face251d206b525bfd8a"
+    },
+    {
+      "file": "scripts/evaluations/contracts.py",
+      "sha256": "4396e875196a71cb4c7696c3843331751d2e07ee2d820d054ef3e5d97043fbde"
+    },
+    {
+      "file": "scripts/evaluations/offline.py",
+      "sha256": "e14e0f673e8cf263dcb23a6c4a23a461e0b975132c8a92e3d49b0bf856554c73"
+    },
+    {
+      "file": "scripts/evaluations/oracles.py",
+      "sha256": "3b88144e9e06b4c02d2b93c80b343fa0911ac2241e8c1b469279bf3db42ee05f"
+    },
+    {
+      "file": "scripts/evaluations/runner.py",
+      "sha256": "0bd4222f4d55cdebc30df0301a3aefdbf9ba26cbbc5c38aa9891d56c905a0a7d"
+    },
+    {
+      "file": "scripts/gen-brand-assets.py",
+      "sha256": "ec27dcb46a70e8f42d8a2e3cfbb4546748b88976117439d3c4a497274ed87f4a"
+    },
+    {
+      "file": "scripts/gen-chat-pilot-unicode.py",
+      "sha256": "93ab231a3f3839e0d5a1e339f070551c48a67151573660b0223ba4f2626a3ca6"
+    },
+    {
+      "file": "scripts/gen-docs-catalog.py",
+      "sha256": "8e8b29e3c375c10eb88e541416f625dcc296f2d517d45f808da99d49a2320166"
+    },
+    {
+      "file": "scripts/gen-gateway-policy.py",
+      "sha256": "df95759421b04c71b51f50eb8362f97ee858ec2b5af38773b8714ee3207a97ea"
+    },
+    {
+      "file": "scripts/gen-mcp-catalog.py",
+      "sha256": "ed075979730dc17aca27fd263bdd8c2d5aad51bd6180421990b31772a5d6561c"
+    },
+    {
+      "file": "scripts/gen-model-catalog.py",
+      "sha256": "031ef6bf4fd8fe90a8af004fa9e93d88fd421816436e144a66309e50853278c4"
+    },
+    {
+      "file": "scripts/gen-proxy-provenance.py",
+      "sha256": "47c9fded158913e18bef2a22010fc20393d99b3c50b8ba6113a4755f0b3e5396"
+    },
+    {
+      "file": "scripts/gen-shared-proxy-coverage.py",
+      "sha256": "5830252956ec169ba2eb1b00f6fac5eaecd7ca52ba7b4eacc378b33c9cd87bb0"
+    },
+    {
+      "file": "scripts/gen-voice-migration-docs.py",
+      "sha256": "4c90c58d0829b10b1ed0a9ce46046d9728288b7adb7d07a9580ab8ff59793b5d"
+    },
+    {
+      "file": "scripts/gen-voice-provider-catalog.py",
+      "sha256": "e70024463cc43b0ba78383fa9de2fc91ba7c0b9e0433890e7ba99821270b933a"
+    },
+    {
+      "file": "scripts/hosted_gateway_permissions.py",
+      "sha256": "8bc063f6d609c5e7d4582fea3ba4c7478bfb5657902cf86ed08369961f6ecdd8"
+    },
+    {
+      "file": "scripts/hosted_gateway_release.py",
+      "sha256": "e74b26062a03ce1dfe1160dccf12937a2ee1d0d9b7470872cb4f3064301e1d2e"
+    },
+    {
+      "file": "scripts/hosted_oidc_read.py",
+      "sha256": "a725c289c188f0cccb29815673c189c0d3924ce9ce05899f46f05a42dcbf8e9c"
+    },
+    {
+      "file": "scripts/hosted_oidc_requirements.py",
+      "sha256": "5b306a4cdb5c832f4f9f69bd3e2048cd744bf1d77ab1503e04fed1e916f7bbee"
+    },
+    {
+      "file": "scripts/http_contract.py",
+      "sha256": "ea6375efb2e64c433c0866284ad12883611d7c484dca1d795a295f5321e304fd"
+    },
+    {
+      "file": "scripts/http_dependencies.py",
+      "sha256": "668dee524f6dbb147d0463004cfe81f27c093ae978cc6c1f9abed9d6fd2e7ce2"
+    },
+    {
+      "file": "scripts/http_transport.py",
+      "sha256": "ebf83018557331bd9c106bdadaa4a2dcb1c6d75513179fb011cf747e222135ed"
+    },
+    {
+      "file": "scripts/inventory.ps1",
+      "sha256": "64ab6a0102ae353956c6048642dddabad676c5523d7434a3c87f3a3a9f5b64d3"
+    },
+    {
+      "file": "scripts/migrate-memory-to-cosmos.py",
+      "sha256": "dee90c249dffb4befa66d4cd7d4433946fa4d0faf7224e8de29907266096febe"
+    },
+    {
+      "file": "scripts/post-deploy-verify.py",
+      "sha256": "2136347afeebd75e44908afd553c44b6293f23d846578d4dca463bce87c44f2d"
+    },
+    {
+      "file": "scripts/postprovision.ps1",
+      "sha256": "de3d3f159471f2799ae2176e9a1abe1653ee968b41bb2279c8017b166afc32cf"
+    },
+    {
+      "file": "scripts/prepare-gateway-cutover.py",
+      "sha256": "6e3a25781b99f21f6bb6d98abffd5a6a07199502b966ea26ea2873ccb60beca3"
+    },
+    {
+      "file": "scripts/preview-api-private.py",
+      "sha256": "6f1acfa70a998f75f1b6e217993dcbf1793e87e30621b94e5661ae13f7965ebb"
+    },
+    {
+      "file": "scripts/provision-entra-apps.ps1",
+      "sha256": "07352b859b86b2d3d277476baf98b47105c38bc8b4c4446e742ae77d8fb1edad"
+    },
+    {
+      "file": "scripts/provision-foundry-toolbox.py",
+      "sha256": "1c6004e0c1c5227bb8bd3d1361db937c5acc4a76dee20bc209c7d182488a5db1"
+    },
+    {
+      "file": "scripts/public_status.py",
+      "sha256": "e7c5afda4fe46a47f01edc357855922d60736b4241ffab048684602ecd300249"
+    },
+    {
+      "file": "scripts/purge-soft-deleted.ps1",
+      "sha256": "c5605379706249bbdaf5a2a3fb8c18c4bce783471dd98f2d2d72bb0d5f070973"
+    },
+    {
+      "file": "scripts/recommend-model-capacity.py",
+      "sha256": "1e5708164df3c30e81f768d0a3327084c91136142d2ef00346cbe03f72d214d2"
+    },
+    {
+      "file": "scripts/regenerate-c3-shared-proxy.py",
+      "sha256": "8f9c15221121092026589303822c2346963aa3874e84b12762dd8dcef0f9e611"
+    },
+    {
+      "file": "scripts/report-model-capacity.py",
+      "sha256": "809ea1ab3515949a8e8faedb320a5cf65345abb2f57867e5aab67d541095a537"
+    },
+    {
+      "file": "scripts/seed-models.ps1",
+      "sha256": "997377726d5eb588447ee8446de9fa217941748536d148c6f4df9c66d2944751"
+    },
+    {
+      "file": "scripts/setup-retirement-reader.py",
+      "sha256": "767aab296a6ba9227dfc11c025282c040839572fbdae2f3d3ec2469394ac0e56"
+    },
+    {
+      "file": "scripts/speech-canary.py",
+      "sha256": "d551ca9d8cca6aef2fa16536c13457d7f2d97effb4c5e6953b17ebddb8dc91bd"
+    },
+    {
+      "file": "scripts/status-endpoints.ps1",
+      "sha256": "b1564c1c9eedd7348ae90e01b541d0cc5a852397081f49b79864f8e99dbac9a1"
+    },
+    {
+      "file": "scripts/status-snapshot.ps1",
+      "sha256": "b63641d949faebf1b3be9cf4d3a8a4d26c9855e0f380ab8cad2445cc711ccc7d"
+    },
+    {
+      "file": "scripts/sync-model-capacity.py",
+      "sha256": "56656f367cf1bd927982946fc2c8c8cf2f16b1e7148ac3ac1b34c3064b7560ad"
+    },
+    {
+      "file": "scripts/teardown.ps1",
+      "sha256": "1e2f6ba167024ea490742cedbb2e96aa35dad724677b4b2591a32ed25ccf404f"
+    },
+    {
+      "file": "scripts/test-apim-policy-compiler.ps1",
+      "sha256": "822ef3c8c495dfb5e12eeef6b42d70601613374fe9bc097fe6756021afb031bf"
+    },
+    {
+      "file": "scripts/uptime.py",
+      "sha256": "3e935040db4d6ee96700d2b40c303ecc312bbc5cdbb3272814892dd563925078"
+    },
+    {
+      "file": "scripts/validate-catalog.py",
+      "sha256": "1e9110b8411dd6e4004afe50e41b4a40f9d4737bd5d98715b0c956e82d37622c"
+    },
+    {
+      "file": "scripts/validate-feature-prereqs.py",
+      "sha256": "970778992febb267b7a2ff815095fcbb963cf2a8813f0b67b8b268618ff70e46"
+    },
+    {
+      "file": "scripts/verify-image-provenance.py",
+      "sha256": "9f9934776d539f92c230b4f2d9936aa1a5e40902923fb975c255edb35d3b6964"
+    },
+    {
+      "file": "scripts/voice-live-canary.py",
+      "sha256": "f18875458e6d024982ada4cd21656c2a7f9427a335d729dd9d4dd1aea9b8ae38"
+    }
+  ],
+  "pendingGatewayAdoptionWriters": [
+    {
+      "name": "Live APIM compiler probe",
+      "file": "scripts/test-apim-policy-compiler.ps1",
+      "marker": "$deleteHeaders =",
+      "operation": "Create temporary compiler probes on APIM, publish policy fragments, then remove the probes.",
+      "followUp": "Transfer or gate the live APIM compiler probe after gateway ownership review.",
+      "status": "pending gateway adoption",
+      "line": 301
+    },
+    {
+      "name": "Model retirement reader setup",
+      "file": "scripts/setup-retirement-reader.py",
+      "marker": "\"rest\", \"--method\", \"PUT\"",
+      "operation": "Create reporting UAMI, model-read custom role, assignments and federated trust via approved operator apply.",
+      "followUp": "Transfer/gate model-reporting identity and role setup after gateway reporting adoption.",
+      "status": "pending gateway adoption",
+      "line": 173
+    },
+    {
+      "name": "Retained proxy add-on cleanup",
+      "file": "scripts/cleanup-lean-azure-retained.ps1",
+      "marker": "Invoke-AzureCli -Arguments @('resource', 'delete'",
+      "operation": "Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample).",
+      "followUp": "Reclassify and gate exact retained gateway-supporting cleanup targets after adoption.",
+      "status": "pending gateway adoption",
+      "line": 114
+    },
+    {
+      "name": "Legacy proxy azd service",
+      "file": "azure.yaml",
+      "marker": "  proxy:",
+      "operation": "Build/push/deploy the legacy gateway proxy Container App through azd.",
+      "followUp": "Retire or gate the proxy azd service after gateway import.",
+      "status": "pending gateway adoption",
+      "line": 34
+    },
+    {
+      "name": "Release proxy rollout",
+      "file": ".github/workflows/deploy.yml",
+      "marker": "azd deploy proxy --from-package",
+      "operation": "Patch the gateway proxy image/template; build/push/attest its image earlier in this workflow.",
+      "followUp": "Retire or gate proxy promotion after gateway adoption and preserve app-only release.",
+      "status": "pending gateway adoption",
+      "line": 1690
+    },
+    {
+      "name": "Release proxy custom-domain binding",
+      "file": ".github/workflows/deploy.yml",
+      "marker": "if az containerapp hostname add",
+      "operation": "Add hostname to each selected Container App, including the gateway proxy.",
+      "followUp": "Remove/gate the proxy member after gateway ingress/certificate adoption.",
+      "status": "pending gateway adoption",
+      "line": 984
+    },
+    {
+      "name": "Root reconciliation",
+      "file": ".github/workflows/deploy.yml",
+      "marker": "run: azd provision --no-prompt --no-state",
+      "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
+      "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
+      "status": "pending gateway adoption",
+      "line": 1025
+    },
+    {
+      "name": "Content Understanding defaults",
+      "file": "scripts/postprovision.ps1",
+      "marker": "Invoke-RestMethod -Method Patch",
+      "operation": "PATCH primary AIServices account Content Understanding model defaults.",
+      "followUp": "Transfer default reconciliation to gateway; retain app readiness read.",
+      "status": "pending gateway adoption",
+      "line": 976
+    },
+    {
+      "name": "Proxy App Configuration sentinel",
+      "file": "scripts/postprovision.ps1",
+      "marker": "The documented data-plane \"Set key\" operation",
+      "operation": "PUT proxy hot-reload sentinel in App Configuration (shared app configuration store).",
+      "followUp": "Gate/transfer gateway sentinel mutation after proxy configuration adoption.",
+      "status": "pending gateway adoption",
+      "line": 819
+    },
+    {
+      "name": "Model capacity catalog recorder",
+      "file": "scripts/sync-model-capacity.py",
+      "marker": "MODELS_FILE.write_text(",
+      "operation": "Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer.",
+      "followUp": "Transfer gateway capacity recording; preserve read-only app consumption.",
+      "status": "pending gateway adoption",
+      "line": 830
+    },
+    {
+      "name": "Serving revision restoration",
+      "file": "scripts/post-deploy-verify.py",
+      "marker": "def rollback",
+      "operation": "Restore selected serving Container App revision/traffic, including gateway proxy in the service inventory.",
+      "followUp": "Remove/gate gateway proxy restoration after gateway rollout ownership.",
+      "status": "pending gateway adoption",
+      "line": 1046
+    },
+    {
+      "name": "Resource group teardown",
+      "file": "scripts/teardown.ps1",
+      "marker": "Invoke-AzureCli -Arguments @('group', 'delete'",
+      "operation": "Delete selected workload resource groups, potentially containing retained gateway resources.",
+      "followUp": "Require exact app-only inventory/gate before group deletion after gateway adoption.",
+      "status": "pending gateway adoption",
+      "line": 104
+    },
+    {
+      "name": "Cognitive account purge",
+      "file": "scripts/purge-soft-deleted.ps1",
+      "marker": "'cognitiveservices', 'account', 'purge'",
+      "operation": "Purge explicitly approved soft-deleted gateway Cognitive Services accounts.",
+      "followUp": "Transfer/gate gateway account purge; preserve separate app Key Vault cleanup.",
+      "status": "pending gateway adoption",
+      "line": 61
+    }
+  ],
+  "sourceBefore": "68aabacaaf83e12072160592124243d100971fc1",
+  "previousDeclarations": [
+    {
+      "file": "infra/claude-access.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 14,
+      "existing": true,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/claude-access.bicep",
+      "symbol": "inferenceRole",
+      "type": "Microsoft.Authorization/roleDefinitions",
+      "line": 24,
+      "existing": false,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/claude-access.bicep",
+      "symbol": "inferenceAssignment",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 42,
+      "existing": false,
+      "scope": "account",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/claude-identity.bicep",
+      "symbol": "identity",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "line": 12,
+      "existing": false,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/claude-target.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 40,
+      "existing": false,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/main.bicep",
+      "symbol": "rg",
+      "type": "Microsoft.Resources/resourceGroups",
+      "line": 505,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/alerts.bicep",
+      "symbol": "actionGroup",
+      "type": "Microsoft.Insights/actionGroups",
+      "line": 25,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/alerts.bicep",
+      "symbol": "api5xxAlert",
+      "type": "Microsoft.Insights/metricAlerts",
+      "line": 43,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/alerts.bicep",
+      "symbol": "cosmos429Alert",
+      "type": "Microsoft.Insights/metricAlerts",
+      "line": 89,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "logs",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "line": 14,
+      "existing": true,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "apiNsg",
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "line": 18,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "cosmosNsg",
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "line": 27,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "vnet",
+      "type": "Microsoft.Network/virtualNetworks",
+      "line": 36,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "zone",
+      "type": "Microsoft.Network/privateDnsZones",
+      "line": 66,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "link",
+      "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+      "line": 72,
+      "existing": false,
+      "scope": "zone",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "endpoint",
+      "type": "Microsoft.Network/privateEndpoints",
+      "line": 82,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "zoneGroup",
+      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+      "line": 100,
+      "existing": false,
+      "scope": "endpoint",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api-private-network.bicep",
+      "symbol": "environment",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 110,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api.bicep",
+      "symbol": "secretSource",
+      "type": "Microsoft.App/containerApps",
+      "line": 45,
+      "existing": true,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api.bicep",
+      "symbol": "apiApp",
+      "type": "Microsoft.App/containerApps",
+      "line": 1176,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/api.bicep",
+      "symbol": "apiDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 1277,
+      "existing": false,
+      "scope": "apiApp",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "apiCenter",
+      "type": "Microsoft.ApiCenter/services",
+      "line": 47,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "apiCenterDataReaders",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 58,
+      "existing": false,
+      "scope": "apiCenter",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "defaultWorkspace",
+      "type": "Microsoft.ApiCenter/services/workspaces",
+      "line": 68,
+      "existing": false,
+      "scope": "apiCenter",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "apimEnvironment",
+      "type": "Microsoft.ApiCenter/services/workspaces/environments",
+      "line": 77,
+      "existing": false,
+      "scope": "defaultWorkspace",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpApis",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis",
+      "line": 88,
+      "existing": false,
+      "scope": "defaultWorkspace",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpApiVersions",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis/versions",
+      "line": 99,
+      "existing": false,
+      "scope": "mcpApis",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpApiDefinitions",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis/versions/definitions",
+      "line": 109,
+      "existing": false,
+      "scope": "mcpApiVersions",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apicenter.bicep",
+      "symbol": "mcpDeployments",
+      "type": "Microsoft.ApiCenter/services/workspaces/apis/deployments",
+      "line": 119,
+      "existing": false,
+      "scope": "mcpApis",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "apim",
+      "type": "Microsoft.ApiManagement/service",
+      "line": 37,
+      "existing": false,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "apimDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 57,
+      "existing": false,
+      "scope": "apim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "mcpProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "line": 74,
+      "existing": false,
+      "scope": "apim",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/apimcore.bicep",
+      "symbol": "mcpSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 86,
+      "existing": false,
+      "scope": "apim",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "logAnalytics",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "line": 28,
+      "existing": true,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "acr",
+      "type": "Microsoft.ContainerRegistry/registries",
+      "line": 32,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "acrPullAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 47,
+      "existing": false,
+      "scope": "acr",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/containerapps.bicep",
+      "symbol": "containerEnv",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 57,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/cost.bicep",
+      "symbol": "budget",
+      "type": "Microsoft.Consumption/budgets",
+      "line": 30,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmos",
+      "type": "Microsoft.DocumentDB/databaseAccounts",
+      "line": 55,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosDb",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases",
+      "line": 123,
+      "existing": false,
+      "scope": "cosmos",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosContainers",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+      "line": 187,
+      "existing": false,
+      "scope": "cosmosDb",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosMemoriesContainer",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+      "line": 206,
+      "existing": false,
+      "scope": "cosmosDb",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosPhotoAvatarsContainer",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+      "line": 259,
+      "existing": false,
+      "scope": "cosmosDb",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosDataRole",
+      "type": "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
+      "line": 280,
+      "existing": false,
+      "scope": "cosmos",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "cosmosDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 296,
+      "existing": false,
+      "scope": "cosmos",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentStorage",
+      "type": "Microsoft.Storage/storageAccounts",
+      "line": 320,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentBlobService",
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "line": 341,
+      "existing": false,
+      "scope": "documentStorage",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 347,
+      "existing": false,
+      "scope": "documentBlobService",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "inlineAttachmentContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 360,
+      "existing": false,
+      "scope": "documentBlobService",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentBlobLifecycle",
+      "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+      "line": 372,
+      "existing": false,
+      "scope": "documentStorage",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentStorageRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 407,
+      "existing": false,
+      "scope": "documentStorage",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "documentStorageDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 422,
+      "existing": false,
+      "scope": "documentBlobService",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageStorage",
+      "type": "Microsoft.Storage/storageAccounts",
+      "line": 446,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageBlobService",
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "line": 467,
+      "existing": false,
+      "scope": "imageStorage",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 473,
+      "existing": false,
+      "scope": "imageBlobService",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "photoAvatarContainer",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "line": 481,
+      "existing": false,
+      "scope": "imageBlobService",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageStorageRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 489,
+      "existing": false,
+      "scope": "imageStorage",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/data.bicep",
+      "symbol": "imageStorageDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 501,
+      "existing": false,
+      "scope": "imageBlobService",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/durabletask.bicep",
+      "symbol": "scheduler",
+      "type": "Microsoft.DurableTask/schedulers",
+      "line": 58,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/durabletask.bicep",
+      "symbol": "taskHub",
+      "type": "Microsoft.DurableTask/schedulers/taskHubs",
+      "line": 83,
+      "existing": false,
+      "scope": "scheduler",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/durabletask.bicep",
+      "symbol": "dataContributorAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 91,
+      "existing": false,
+      "scope": "taskHub",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 41,
+      "existing": false,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "project",
+      "type": "Microsoft.CognitiveServices/accounts/projects",
+      "line": 60,
+      "existing": false,
+      "scope": "account",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "annotateOnlyRaiPolicy",
+      "type": "Microsoft.CognitiveServices/accounts/raiPolicies",
+      "line": 85,
+      "existing": false,
+      "scope": "account",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "openAiUserAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 126,
+      "existing": false,
+      "scope": "account",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "contentUnderstandingAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 136,
+      "existing": false,
+      "scope": "account",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "toolboxFoundryUserAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 151,
+      "existing": false,
+      "scope": "project",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/foundry.bicep",
+      "symbol": "accountDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 166,
+      "existing": false,
+      "scope": "account",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApim",
+      "type": "Microsoft.ApiManagement/service",
+      "line": 171,
+      "existing": true,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "foundryAccounts",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 343,
+      "existing": true,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedFoundryEndpointValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 350,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedFoundryServicesEndpointValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 362,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "claudeBindingValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 382,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "claudeGatewayKey",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 393,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeWssEndpointValues",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 405,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelPolicyFragments",
+      "type": "Microsoft.ApiManagement/service/policyFragments",
+      "line": 415,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelsApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 431,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelOperations",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 446,
+      "existing": false,
+      "scope": "sharedModelsApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedModelsApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 463,
+      "existing": false,
+      "scope": "sharedModelsApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyModelSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 476,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedAttemptsApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 493,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedAttemptsOperations",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 506,
+      "existing": false,
+      "scope": "sharedAttemptsApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedAttemptsApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 519,
+      "existing": false,
+      "scope": "sharedAttemptsApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyAttemptsSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 532,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyIngressProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "line": 548,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyIngressSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 560,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 576,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeHandshake",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 596,
+      "existing": true,
+      "scope": "sharedRealtimeApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/operations/policies",
+      "line": 601,
+      "existing": false,
+      "scope": "sharedRealtimeHandshake",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApiRealtimeSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 613,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeGaApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 630,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeGaHandshake",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 648,
+      "existing": true,
+      "scope": "sharedRealtimeGaApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedRealtimeGaApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/operations/policies",
+      "line": 653,
+      "existing": false,
+      "scope": "sharedRealtimeGaHandshake",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApiRealtimeGaSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 665,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "codeInterpreterFoundryEndpointValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 683,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "codeInterpreterModelValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 693,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 703,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterResponsesOperation",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 722,
+      "existing": false,
+      "scope": "sharedCodeInterpreterApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterFilesOperation",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 732,
+      "existing": false,
+      "scope": "sharedCodeInterpreterApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterFileDeleteOperation",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 742,
+      "existing": false,
+      "scope": "sharedCodeInterpreterApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 759,
+      "existing": false,
+      "scope": "sharedCodeInterpreterApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedCodeInterpreterSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 775,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "photoAvatarProjectValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 806,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedPhotoAvatarApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 816,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedPhotoAvatarOperations",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 829,
+      "existing": false,
+      "scope": "sharedPhotoAvatarApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedPhotoAvatarApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 842,
+      "existing": false,
+      "scope": "sharedPhotoAvatarApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedProxyPhotoAvatarSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 856,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "speechVoiceLiveWssEndpointValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 876,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "speechVoiceLiveAudienceValue",
+      "type": "Microsoft.ApiManagement/service/namedValues",
+      "line": 886,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveApi",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 898,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveHandshake",
+      "type": "Microsoft.ApiManagement/service/apis/operations",
+      "line": 918,
+      "existing": true,
+      "scope": "sharedSpeechVoiceLiveApi",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveApiPolicy",
+      "type": "Microsoft.ApiManagement/service/apis/operations/policies",
+      "line": 923,
+      "existing": false,
+      "scope": "sharedSpeechVoiceLiveHandshake",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedSpeechVoiceLiveSubscription",
+      "type": "Microsoft.ApiManagement/service/subscriptions",
+      "line": 939,
+      "existing": false,
+      "scope": "sharedApim",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApimOpenAiUsers",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 955,
+      "existing": false,
+      "scope": "foundryAccounts",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApimCognitiveUsers",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 965,
+      "existing": false,
+      "scope": "foundryAccounts",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "speechVoiceLiveAccount",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 979,
+      "existing": true,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "sharedApimSpeechVoiceLiveFoundryUser",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 987,
+      "existing": false,
+      "scope": "speechVoiceLiveAccount",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "managedEnv",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 1138,
+      "existing": true,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "proxyCert",
+      "type": "Microsoft.App/managedEnvironments/managedCertificates",
+      "line": 1142,
+      "existing": false,
+      "scope": "managedEnv",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "proxyApp",
+      "type": "Microsoft.App/containerApps",
+      "line": 1160,
+      "existing": false,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/gateway.bicep",
+      "symbol": "proxyDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 1272,
+      "existing": false,
+      "scope": "proxyApp",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/identity.bicep",
+      "symbol": "identities",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "line": 18,
+      "existing": false,
+      "scope": null,
+      "owner": "app",
+      "gatewayMembers": [
+        "proxy"
+      ]
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "keyVault",
+      "type": "Microsoft.KeyVault/vaults",
+      "line": 41,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "appConfig",
+      "type": "Microsoft.AppConfiguration/configurationStores",
+      "line": 59,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "kvRoleAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 78,
+      "existing": false,
+      "scope": "keyVault",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "kvSecretsOfficerAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 88,
+      "existing": false,
+      "scope": "keyVault",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "appConfigRoleAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 98,
+      "existing": false,
+      "scope": "appConfig",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "appConfigDataOwnerAssignments",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 108,
+      "existing": false,
+      "scope": "appConfig",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "keyVaultDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 122,
+      "existing": false,
+      "scope": "keyVault",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/keyvault.bicep",
+      "symbol": "appConfigDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 137,
+      "existing": false,
+      "scope": "appConfig",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "apim",
+      "type": "Microsoft.ApiManagement/service",
+      "line": 16,
+      "existing": true,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpBackends",
+      "type": "Microsoft.ApiManagement/service/backends",
+      "line": 23,
+      "existing": false,
+      "scope": "apim",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpApis",
+      "type": "Microsoft.ApiManagement/service/apis",
+      "line": 41,
+      "existing": false,
+      "scope": "apim",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpPolicies",
+      "type": "Microsoft.ApiManagement/service/apis/policies",
+      "line": 108,
+      "existing": false,
+      "scope": "mcpApis",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpProduct",
+      "type": "Microsoft.ApiManagement/service/products",
+      "line": 119,
+      "existing": true,
+      "scope": "apim",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/mcpgateway.bicep",
+      "symbol": "mcpProductApis",
+      "type": "Microsoft.ApiManagement/service/products/apis",
+      "line": 124,
+      "existing": false,
+      "scope": "mcpProduct",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/models.bicep",
+      "symbol": "account",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "line": 23,
+      "existing": true,
+      "scope": null,
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/models.bicep",
+      "symbol": "modelDeployments",
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "line": 28,
+      "existing": false,
+      "scope": "account",
+      "owner": "gateway"
+    },
+    {
+      "file": "infra/modules/monitoring-reader-sub.bicep",
+      "symbol": "apiMonitoringReaderSub",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 20,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/monitoring.bicep",
+      "symbol": "logAnalytics",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "line": 17,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/monitoring.bicep",
+      "symbol": "appInsights",
+      "type": "Microsoft.Insights/components",
+      "line": 32,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "search",
+      "type": "Microsoft.Search/searchServices",
+      "line": 63,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "apiSearchIndexDataRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 84,
+      "existing": false,
+      "scope": "search",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "apiSearchServiceRole",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "line": 94,
+      "existing": false,
+      "scope": "search",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/search.bicep",
+      "symbol": "searchDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 107,
+      "existing": false,
+      "scope": "search",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "managedEnv",
+      "type": "Microsoft.App/managedEnvironments",
+      "line": 211,
+      "existing": true,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "webCert",
+      "type": "Microsoft.App/managedEnvironments/managedCertificates",
+      "line": 215,
+      "existing": false,
+      "scope": "managedEnv",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "webApp",
+      "type": "Microsoft.App/containerApps",
+      "line": 235,
+      "existing": false,
+      "scope": null,
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/web.bicep",
+      "symbol": "webDiagnostics",
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "line": 292,
+      "existing": false,
+      "scope": "webApp",
+      "owner": "app"
+    }
+  ]
+}

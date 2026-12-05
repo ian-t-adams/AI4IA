@@ -55,14 +55,13 @@ class FoundryLocalAuthStaysDisabled(unittest.TestCase):
         )
 
     def test_the_account_actually_consumes_the_parameter(self) -> None:
-        """A secure default is worthless if the resource stops reading it."""
+        """The legacy input cannot become authority to rewrite an adopted account."""
         text = FOUNDRY.read_text(encoding="utf-8")
         self.assertRegex(
             text,
-            r"disableLocalAuth:\s*disableLocalAuth",
-            "the Foundry account resource no longer assigns disableLocalAuth from "
-            "the parameter, so the parameter is inert.",
+            r"resource account 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' existing =",
         )
+        self.assertNotIn("disableLocalAuth:", text)
 
     def test_main_passes_it_explicitly(self) -> None:
         """Relying on the module default would make the posture invisible in main."""

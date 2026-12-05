@@ -55,6 +55,9 @@ on:
       - "scripts/gen-voice-provider-catalog.py"
       - "scripts/tests/test_voice_provider_catalog.py"
       - "scripts/tests/test_lean_azure_iac.py"
+      - "scripts/check-infra-ownership.py"
+      - "scripts/_infra_ownership.py"
+      - "scripts/tests/test_infra_ownership.py"
       - "scripts/tests/test_bicep_compilation.py"
       - "scripts/status-snapshot.ps1"
       - "site/data/services.js"
@@ -197,6 +200,11 @@ jobs:
 
       - name: Lean Azure capability-map contract tests
         run: python -m unittest scripts.tests.test_lean_azure_iac
+
+      - name: App-only infrastructure ownership
+        run: |
+          python scripts/check-infra-ownership.py
+          python -m unittest scripts.tests.test_infra_ownership
 
       - name: Private API migration admission controls
         run: python -m unittest scripts.tests.test_api_private_network scripts.tests.test_private_preview scripts.tests.test_private_recovery_packets scripts.tests.test_private_metadata

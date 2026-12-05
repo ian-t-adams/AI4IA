@@ -179,18 +179,21 @@ class RetainedInventoryContractTests(unittest.TestCase):
     """
 
     RESOURCE = re.compile(
-        r"^resource \w+ '(?P<type>Microsoft\.[\w./]+)@[\w.-]+' = (?:\[for \w+ in \w+: )?"
+        r"^resource \w+ '(?P<type>Microsoft\.[\w./]+)@[\w.-]+'(?P<existing> existing)? = (?:\[for \w+ in \w+: )?"
         r"if \((?P<flag>\w+)\) \{\n(?P<body>.*?)^\}",
         re.MULTILINE | re.DOTALL,
     )
 
-    def _gated(self, module: str, flag: str) -> dict[str, str]:
+    def _gated(self, module: str, flag: str, *, existing: bool = False) -> dict[str, str]:
         """Map each resource type gated on ``flag`` to the token a runbook names it by."""
         source = read(module)
         found: dict[str, str] = {}
         for match in self.RESOURCE.finditer(source):
             if match["flag"] != flag:
                 continue
+            self.assertEqual(bool(match["existing"]), existing, match["type"])
+            if existing:
+                self.assertNotIn("properties:", match["body"])
             name = re.search(r"^  name: (.+)$", match["body"], re.MULTILINE)
             self.assertIsNotNone(name, match["type"])
             assert name is not None
@@ -210,7 +213,7 @@ class RetainedInventoryContractTests(unittest.TestCase):
         return found
 
     def test_photo_avatar_rollback_names_every_object_the_flag_created(self) -> None:
-        apim = self._gated("infra/modules/gateway.bicep", "photoAvatarsEnabled")
+        apim = self._gated("infra/modules/gateway.bicep", "photoAvatarsEnabled", existing=True)
         data = self._gated("infra/modules/data.bicep", "deployPhotoAvatarStorage")
         # Non-vacuity: the derivation still sees every gated object.
         self.assertEqual(sorted(apim), sorted(

@@ -156,7 +156,6 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         self.assertEqual(web["probes"], [])
         for module, expected in (
             ("api", {"Liveness": "/health/live", "Readiness": "/health/ready"}),
-            ("gateway", {"Startup": "/startup", "Liveness": "/liveness", "Readiness": "/readiness"}),
         ):
             with self.subTest(module=module):
                 probes = container(module)["probes"]
@@ -183,8 +182,12 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             "[variables('modelDeploymentsByRegion')[copyIndex()]]",
         )
         resources = model_module["template"]["resources"]
-        deployment = next(r for r in resources if r["type"] == "Microsoft.CognitiveServices/accounts/deployments")
-        self.assertIn("capacity", deployment["sku"]["capacity"])
+        rows = resources.values() if isinstance(resources, dict) else resources
+        self.assertFalse(any(not row.get("existing") for row in rows))
+        self.assertEqual(
+            model_module["template"]["outputs"]["deploymentNames"]["copy"]["input"],
+            "[parameters('deployments')[copyIndex()].deploymentName]",
+        )
 
     def test_claude_entitlement_defaults_off(self) -> None:
         self.assertFalse(self.template["parameters"]["claudeEnabled"]["defaultValue"])
@@ -299,9 +302,10 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         )
         self.assertIn("'modelName', lambdaVariables('m').name", inputs)
         module = self.template["resources"]["modelDeployments"]["properties"]["template"]
-        row = next(r for r in module["resources"] if r["type"] == "Microsoft.CognitiveServices/accounts/deployments")
-        self.assertIn(".deploymentName", row["name"])
-        self.assertIn("'name', parameters('deployments')[copyIndex()].modelName", row["properties"])
+        resources = module["resources"]
+        rows = resources.values() if isinstance(resources, dict) else resources
+        self.assertFalse(any(not row.get("existing") for row in rows))
+        self.assertIn(".deploymentName", module["outputs"]["deploymentNames"]["copy"]["input"])
         source = json.loads(MODELS.read_text(encoding="utf-8"))
         decision = next(row for row in source["catalog"] if row["name"] == "Microsoft-Decision-1")
         self.assertEqual(decision["deploymentNameBase"], "decision-1")
@@ -314,10 +318,10 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
                       if row["name"] == "modelDeploymentsByRegion")
         self.assertIn("__bicep.deploymentRouting", inputs)
         module = self.template["resources"]["modelDeployments"]["properties"]["template"]
-        row = next(resource for resource in module["resources"]
-                   if resource["type"] == "Microsoft.CognitiveServices/accounts/deployments")
-        self.assertIn("'routing'", row["properties"])
-        self.assertIn(".routing", row["properties"])
+        self.assertIn("'routing'", inputs)
+        resources = module["resources"]
+        rows = resources.values() if isinstance(resources, dict) else resources
+        self.assertFalse(any(not row.get("existing") for row in rows))
         actual = json.loads(MODELS.read_text(encoding="utf-8"))
         router = next(model for model in actual["catalog"] if model["name"] == "model-router")
         self.assertEqual(len(router["routing"]["models"]), 3)
@@ -334,13 +338,10 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         resources = gateway["template"]["resources"]
         rows = resources.values() if isinstance(resources, dict) else resources
         key = next(row for row in rows if row["type"] == "Microsoft.ApiManagement/service/namedValues"
-                   and row["properties"].get("displayName") == "claude-gateway-key")
+                   and "claude-gateway-key" in row["name"])
         self.assertNotIn("condition", key)
-        self.assertEqual(
-            key["properties"]["value"],
-            "[if(parameters('claudeGatewayEnabled'), parameters('claudeGatewayApiKey'), 'disabled')]",
-        )
-        self.assertIs(key["properties"]["secret"], True)
+        self.assertIs(key["existing"], True)
+        self.assertNotIn("properties", key)
         self.assertNotIn("claudeGatewayApiKey", json.dumps(self.template["outputs"]))
 
     def test_json_transports_decode_into_the_values_consumers_received_before(self) -> None:
@@ -392,9 +393,9 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         ):
             self.assertEqual(env[name]["value"], value)
         self.assertEqual(env["ValidateAuthKey1"]["secretRef"], "api-proxy-inbound-key")
-        container = gateway["resources"]["proxyApp"]["properties"]["template"]
-        self.assertEqual(container["volumes"], [])
-        self.assertEqual(container["containers"][0]["volumeMounts"], [])
+        proxy = gateway["resources"]["proxyApp"]
+        self.assertIs(proxy["existing"], True)
+        self.assertNotIn("properties", proxy)
         for retired in ("profile-projection", "AsyncBlobStorageConfig", "AsyncSBConfig", "EVENTHUB_NAMESPACE"):
             self.assertNotIn(retired, json.dumps(gateway))
 
@@ -493,10 +494,8 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             ("claude-target.bicep", "provisionClaude", {
                 "Microsoft.CognitiveServices/accounts", "Microsoft.Resources/deployments",
             }),
-            ("claude-identity.bicep", "createIdentity", {"Microsoft.ManagedIdentity/userAssignedIdentities"}),
-            ("claude-access.bicep", "grantInferenceAccess", {
-                "Microsoft.Authorization/roleDefinitions", "Microsoft.Authorization/roleAssignments",
-            }),
+            ("claude-identity.bicep", "createIdentity", set()),
+            ("claude-access.bicep", "grantInferenceAccess", set()),
         ):
             with self.subTest(filename=filename):
                 result = _compile(ROOT / "infra" / filename)
@@ -512,19 +511,30 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
                     expected_condition = (
                         f"[and(parameters('{gate}'), not(empty(variables('deploymentRows'))))]"
                     )
-                self.assertTrue(all(row["condition"] == expected_condition for row in rows))
+                self.assertTrue(all(
+                    row.get("condition") == expected_condition
+                    for row in rows if row["type"] != "Microsoft.CognitiveServices/accounts"
+                    or filename == "claude-target.bicep"
+                ))
+                self.assertTrue(all(
+                    row.get("existing") or row["type"] == "Microsoft.Resources/deployments"
+                    for row in rows
+                ))
                 if filename == "claude-target.bicep":
                     network = template["parameters"]["networkMode"]
                     self.assertNotIn("defaultValue", network)
                     self.assertEqual(network["allowedValues"], ["public-keyless"])
                     account = next(row for row in rows if row["type"] == "Microsoft.CognitiveServices/accounts")
-                    self.assertIs(account["properties"]["disableLocalAuth"], True)
+                    self.assertIs(account["existing"], True)
+                    self.assertNotIn("properties", account)
                 if filename == "claude-access.bicep":
-                    role = next(row for row in rows if row["type"] == "Microsoft.Authorization/roleDefinitions")
-                    self.assertEqual(role["properties"]["permissions"], [{
-                        "actions": [], "notActions": [],
-                        "dataActions": ["Microsoft.CognitiveServices/accounts/AIServices/*"], "notDataActions": [],
-                    }])
+                    self.assertIn(
+                        "if(parameters('grantInferenceAccess')",
+                        template["outputs"]["roleDefinitionId"]["value"],
+                    )
+                if filename == "claude-identity.bicep":
+                    for output in template["outputs"].values():
+                        self.assertIn("if(parameters('createIdentity')", output["value"])
 
     def test_versioned_gateway_has_only_conditional_exact_operations_and_api_only_key(self) -> None:
         flag = "gatewayAttemptsV1Staged"
@@ -548,12 +558,9 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             self.assertEqual(resources[name]["type"], kind)
             self.assertEqual(resources[name]["condition"], f"[parameters('{flag}')]")
         self.assertTrue(resources["sharedApim"]["existing"])
-        self.assertEqual(resources["sharedAttemptsApi"]["properties"], {
-            "displayName": "AI4IA versioned one-attempt model boundary",
-            "path": "ai4ia-attempts-v1", "protocols": ["https"],
-            "serviceUrl": "[variables('foundryOpenAiUrl')]",
-            "subscriptionRequired": True, "apiType": "http",
-        })
+        self.assertIs(resources["sharedAttemptsApi"]["existing"], True)
+        self.assertNotIn("properties", resources["sharedAttemptsApi"])
+        self.assertIn("ai4ia-attempts-v1", resources["sharedAttemptsApi"]["name"])
         operations = gateway["variables"]["attemptsOperations"]
         self.assertEqual(operations, [
             {"name": "responses", "path": "/openai/responses", "deployment": False},
@@ -562,19 +569,14 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         ])
         operation = resources["sharedAttemptsOperations"]
         self.assertEqual(operation["copy"]["count"], "[length(variables('attemptsOperations'))]")
-        self.assertEqual(operation["properties"]["method"], "POST")
-        self.assertEqual(
-            operation["properties"]["urlTemplate"], "[variables('attemptsOperations')[copyIndex()].path]",
-        )
+        self.assertIs(operation["existing"], True)
+        self.assertNotIn("properties", operation)
         self.assertIn("ai4ia-attempts-v1", operation["name"])
         subscription = resources["sharedProxyAttemptsSubscription"]
-        self.assertIn("ai4ia-attempts-v1", subscription["properties"]["scope"])
-        self.assertNotEqual(subscription["properties"]["scope"], resources["sharedProxyModelSubscription"]["properties"]["scope"])
-        self.assertIn("sharedAttemptsApiPolicy", subscription["dependsOn"])
-        self.assertIn("sharedAttemptsOperations", resources["sharedAttemptsApiPolicy"]["dependsOn"])
-        self.assertEqual(
-            resources["sharedAttemptsApiPolicy"]["properties"]["value"], "[variables('attemptsApiPolicyValue')]",
-        )
+        self.assertIs(subscription["existing"], True)
+        self.assertNotIn("properties", subscription)
+        self.assertNotEqual(subscription["name"], resources["sharedProxyModelSubscription"]["name"])
+        self.assertIs(resources["sharedAttemptsApiPolicy"]["existing"], True)
         self.assertIn("proxyAttemptsSubscriptionName", gateway["variables"]["attemptsApiPolicyValue"])
         self.assertIn("normalizedModelPolicyFragmentDefinitions", gateway["variables"]["attemptsApiPolicyValue"])
         policy_input = re.search(r"replace\(variables\('([^']+)'\), '__AI4IA_ATTEMPTS_SUBSCRIPTION_ID__'", gateway["variables"]["attemptsApiPolicyValue"])
@@ -594,10 +596,9 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         self.assertIn("mode=apim;probe=/;processor=OpenAI", host_env)
         self.assertRegex(host_env, r"'Host2', 'value', format\('[^']*;retryafter=false'")
         self.assertIn("Host2-api-key", host_env)
-        secrets = resources["proxyApp"]["properties"]["configuration"]["secrets"]
-        self.assertIn(f"if(parameters('{flag}')", secrets)
-        self.assertIn("proxy-apim-attempts-v1-key", secrets)
-        self.assertIn("listSecrets(", secrets)
+        self.assertNotIn("proxySecrets", gateway["variables"])
+        self.assertIs(resources["proxyApp"]["existing"], True)
+        self.assertNotIn("properties", resources["proxyApp"])
         self.assertNotIn("proxy-apim-attempts-v1-key", json.dumps(api_module))
 
     def test_photo_avatar_gateway_is_default_off_exact_and_proxy_scoped(self) -> None:
@@ -633,10 +634,10 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         for name, kind in expected.items():
             self.assertEqual(resources[name]["type"], kind)
             self.assertEqual(resources[name]["condition"], f"[parameters('{flag}')]")
-        api = resources["sharedPhotoAvatarApi"]["properties"]
-        self.assertEqual(api["path"], "ai4ia-photo-avatars-v1")
-        self.assertIs(api["subscriptionRequired"], True)
-        self.assertEqual(api["protocols"], ["https"])
+        api = resources["sharedPhotoAvatarApi"]
+        self.assertIs(api["existing"], True)
+        self.assertNotIn("properties", api)
+        self.assertIn("ai4ia-photo-avatars-v1", api["name"])
         self.assertEqual(gateway["variables"]["photoAvatarOperations"], [
             {"name": "photo-avatar-features", "method": "GET", "path": "/features", "avatar": False},
             {"name": "photo-avatar-project-read", "method": "GET", "path": "/project", "avatar": False},
@@ -648,15 +649,12 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         operation = resources["sharedPhotoAvatarOperations"]
         self.assertEqual(operation["copy"]["count"], "[length(variables('photoAvatarOperations'))]")
         self.assertNotIn("*", json.dumps(gateway["variables"]["photoAvatarOperations"]))
-        policy = resources["sharedPhotoAvatarApiPolicy"]["properties"]["value"]
+        policy = json.dumps(gateway["variables"]["retainedRoutingPolicies"])
         self.assertIn("'__AI4IA_PHOTO_AVATAR_SUBSCRIPTION_ID__', variables('proxyPhotoAvatarSubscriptionName')", policy)
         subscription = resources["sharedProxyPhotoAvatarSubscription"]
-        self.assertIn("ai4ia-photo-avatars-v1", subscription["properties"]["scope"])
-        self.assertIs(subscription["properties"]["allowTracing"], False)
-        self.assertNotEqual(
-            subscription["properties"]["scope"], resources["sharedProxyModelSubscription"]["properties"]["scope"],
-        )
-        self.assertIn("sharedPhotoAvatarApiPolicy", json.dumps(subscription["dependsOn"]))
+        self.assertIs(subscription["existing"], True)
+        self.assertNotIn("properties", subscription)
+        self.assertNotEqual(subscription["name"], resources["sharedProxyModelSubscription"]["name"])
         # The proxy holds the only key, under a named host that survives an absent Host2.
         host_env = gateway["variables"]["hostEnv"]
         self.assertIn(f"if(parameters('{flag}')", host_env)
@@ -664,8 +662,9 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         self.assertIn("path=/ai4ia-photo-avatars-v1;stripprefix=false", host_env)
         self.assertRegex(host_env, r"'Host-photoavatars', 'value', format\('[^']*probe=/;[^']*retryafter=false'")
         self.assertNotIn("'Host3'", host_env)
-        secrets = resources["proxyApp"]["properties"]["configuration"]["secrets"]
-        self.assertIn("proxy-apim-photo-avatars-key", secrets)
+        self.assertNotIn("proxySecrets", gateway["variables"])
+        self.assertIs(resources["proxyApp"]["existing"], True)
+        self.assertNotIn("properties", resources["proxyApp"])
         api_module = json.dumps(self.template["resources"]["api"])
         self.assertNotIn("proxy-apim-photo-avatars-key", api_module)
         self.assertNotIn("photoAvatarSubscription", api_module)
@@ -758,22 +757,20 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
     def test_versioned_prefix_cannot_resolve_to_any_legacy_gateway_api(self) -> None:
         resources = self.template["resources"]["gateway"]["properties"]["template"]["resources"]
         apis = {
-            name: value["properties"]["path"] for name, value in resources.items()
+            name: value for name, value in resources.items()
             if value["type"] == "Microsoft.ApiManagement/service/apis"
         }
-        self.assertEqual(set(apis.values()), {
-            "openai", "openai/realtime", "openai/v1/realtime",
-            "code-interpreter", "speech/voice-live/realtime", "ai4ia-attempts-v1",
-            "ai4ia-photo-avatars-v1",
+        self.assertEqual(set(apis), {
+            "sharedModelsApi", "sharedRealtimeApi", "sharedRealtimeGaApi",
+            "sharedCodeInterpreterApi", "sharedSpeechVoiceLiveApi", "sharedAttemptsApi",
+            "sharedPhotoAvatarApi",
         })
-        for name, path in apis.items():
-            self.assertTrue(path and "*" not in path)
-            if name != "sharedAttemptsApi":
-                self.assertFalse("ai4ia-attempts-v1/openai/responses".startswith(path + "/"))
-            if name != "sharedPhotoAvatarApi":
-                self.assertFalse("ai4ia-photo-avatars-v1/photoavatars".startswith(path + "/"))
+        for api in apis.values():
+            self.assertIs(api["existing"], True)
+            self.assertNotIn("properties", api)
         wildcard = resources["sharedModelOperations"]
-        self.assertEqual(wildcard["properties"]["urlTemplate"], "/{*path}")
+        self.assertIs(wildcard["existing"], True)
+        self.assertNotIn("properties", wildcard)
         self.assertNotIn("ai4ia-attempts-v1", wildcard["name"])
 
     def test_tool_auto_approval_is_an_explicit_default_off_api_gate(self) -> None:
@@ -1102,9 +1099,13 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             expected_models["deploymentEvidence"],
             "[variables('modelEvidenceByRegion')[copyIndex()]]",
         )
-        self.assertIn("resourceId(subscription().subscriptionId", expected_models["accountId"])
-        self.assertIn("variables('resourceGroupName')", expected_models["accountId"])
-        self.assertIn("Microsoft.CognitiveServices/accounts", expected_models["accountId"])
+        self.assertIn("reference(", expected_models["accountId"])
+        self.assertIn(".outputs.accountId.value", expected_models["accountId"])
+        self.assertEqual(
+            self.template["resources"]["foundry"]["resourceGroup"],
+            "[parameters('foundryResourceGroupName')]",
+        )
+        self.assertNotIn("variables('resourceGroupName')", expected_models["accountId"])
         self.assertEqual(
             outputs["AZURE_PRIMARY_FOUNDRY_REGION"]["value"],
             "[parameters('location')]",
@@ -1342,20 +1343,11 @@ var regionList = map(items(models.regions), r => { name: r.key })
     def test_verification_upgrade_policy_matches_the_compiled_resource(self) -> None:
         result = _compile(ROOT / "infra" / "modules" / "models.bicep")
         self.assertEqual(result.returncode, 0, result.stderr)
-        resource = next(
-            row for row in json.loads(result.stdout)["resources"]
-            if row["type"] == "Microsoft.CognitiveServices/accounts/deployments"
-        )
-        properties = resource["properties"]
-        node = Expression(properties[1:-1]).parse()
-        self.assertEqual(node[:2], ("call", "union"))
-        base = node[2][0]
-        self.assertEqual(base[:2], ("call", "createobject"))
-        fields = {base[2][i][1]: base[2][i + 1] for i in range(0, len(base[2]), 2)}
-        policy = fields["versionUpgradeOption"]
-        self.assertEqual(policy[0], "literal")
+        resources = json.loads(result.stdout)["resources"]
+        rows = resources.values() if isinstance(resources, dict) else resources
+        self.assertFalse(any(not row.get("existing") for row in rows))
         actual = self.selections(production_document())
-        self.assertEqual(actual["evidence"][0][0]["versionUpgradeOption"], policy[1])
+        self.assertEqual(actual["evidence"][0][0]["versionUpgradeOption"], "NoAutoUpgrade")
 
     def test_present_malformed_flags_fail_actual_evaluation(self) -> None:
         for field in ("runtimeEnabled", "provisioningEnabled"):
