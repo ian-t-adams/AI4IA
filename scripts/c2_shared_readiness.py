@@ -67,10 +67,34 @@ LINK_ID = re.compile(
 # The APIM API that /ai4ia-prod/v1 forwards to: name and path are distinct identities.
 APIM_API_NAME = "ai4ia-prod-openai"
 APIM_API_PATH = "ai4ia-prod"
-# Shared S7P user-assigned identity (c2 readback). The APIM system principal is a
-# different identity and never satisfies either field.
-SHARED_S7P_CLIENT_ID = "71d4b74e-729a-4de0-9b7e-a5ff51c6f75a"
-SHARED_S7P_PRINCIPAL_ID = "ff1eb682-bd69-48a1-96d0-14fa667a1f94"
+# OLD shared S7P UAMI -- REJECTED. The serving proxy holds this general-purpose
+# identity with no per-route caller binding, so it can never satisfy AI4IA's
+# per-route-bound trust requirement. _shared_identity below refuses it
+# unconditionally, independent of whatever is currently pinned below, so it can
+# never become trusted again even if some future pin reused it by mistake.
+REJECTED_SHARED_S7P_CLIENT_ID = "71d4b74e-729a-4de0-9b7e-a5ff51c6f75a"
+REJECTED_SHARED_S7P_PRINCIPAL_ID = "ff1eb682-bd69-48a1-96d0-14fa667a1f94"
+# Either retired GUID is refused in *every* shared proxy identity field
+# (sharedS7pClientId and sharedS7pPrincipalId, in both apimPolicy and
+# sharedIdentityAdmission) -- not just the field it was originally issued for.
+# callerBinding is a separate identity (the candidate's own caller client ID)
+# and is unaffected by this set.
+REJECTED_SHARED_S7P_IDENTITIES = frozenset({REJECTED_SHARED_S7P_CLIENT_ID, REJECTED_SHARED_S7P_PRINCIPAL_ID})
+
+# The single pinned candidate-exclusive shared S7P identity (c2 readback). This
+# identity belongs exclusively to the candidate workload and is used across all
+# of that workload's routes -- it is not scoped to one route or caller; S7P
+# enforces the caller-to-route binding separately (see the callerBinding check).
+# Both stay unset (None) until c2 hands back the real client and principal IDs
+# for that candidate-exclusive identity; every check that needs one refuses
+# `shared-identity-not-pinned` until then. See
+# docs/runbooks/c2-shared-readiness-v1.md.
+#
+# Pinned from c2's read-only verification of id-pegw-eus2-s7p-candidate
+# (rg-planetexpress-gateway-eastus2) at 2026-12-03T13:27:54.055753Z. See the
+# runbook's Identities table for provenance.
+SHARED_S7P_CLIENT_ID: str | None = "c1334fad-5f85-4c88-916a-72fff3cb113d"
+SHARED_S7P_PRINCIPAL_ID: str | None = "2405fdc8-bc19-422f-8bea-41c97515c3cb"
 APIM_SYSTEM_PRINCIPAL_ID = "1ed32693-276e-486c-87a9-048d0ffa0b74"
 COMMON = ("evidenceRef", "evidenceSource", "observedAt", "passed")
 CHECKS: dict[str, dict[str, Any]] = {
@@ -475,11 +499,24 @@ def _guid(value: Any, code: str) -> str:
     return value
 
 
-def _shared_identity(value: Any, expected: str, prefix: str) -> str:
-    """Exact full-GUID match to the pinned shared S7P identity; never the APIM principal."""
+def _shared_identity(value: Any, expected: str | None, forbidden: frozenset[str], prefix: str) -> str:
+    """Exact full-GUID match to the pinned shared S7P identity.
+
+    Never the APIM system principal, and never any GUID in ``forbidden`` (the
+    old general-purpose shared UAMI's client *and* principal IDs, rejected in
+    every shared proxy identity field) -- that refusal is unconditional and
+    runs before the pin check, so it holds even once a real identity is
+    pinned. While ``expected`` is unset (``None``), every value refuses
+    ``shared-identity-not-pinned``: a passing result is impossible until c2
+    hands back the real candidate-exclusive identity.
+    """
     actual = _guid(value, f"{prefix}-guid")
     if actual == APIM_SYSTEM_PRINCIPAL_ID:
         raise ReadinessError(f"{prefix}-is-apim-principal")
+    if actual in forbidden:
+        raise ReadinessError(f"{prefix}-is-rejected-shared-identity")
+    if expected is None:
+        raise ReadinessError("shared-identity-not-pinned")
     if actual != expected:
         raise ReadinessError(f"{prefix}-mismatch")
     return actual
@@ -520,8 +557,10 @@ def _verify_check(name: str, check: dict[str, Any], binding: SharedHostBinding,
         if not _is_true(check["bound"]):
             raise ReadinessError("caller-not-bound")
     elif name == "apimPolicy":
-        client = _shared_identity(check["sharedS7pClientId"], SHARED_S7P_CLIENT_ID, "apim-client")
-        _shared_identity(check["sharedS7pPrincipalId"], SHARED_S7P_PRINCIPAL_ID, "apim-principal")
+        client = _shared_identity(check["sharedS7pClientId"], SHARED_S7P_CLIENT_ID,
+                                   REJECTED_SHARED_S7P_IDENTITIES, "apim-client")
+        _shared_identity(check["sharedS7pPrincipalId"], SHARED_S7P_PRINCIPAL_ID,
+                          REJECTED_SHARED_S7P_IDENTITIES, "apim-principal")
         if check["sharedS7pClientIdComparedAgainst"] != "apim-policy-token-appid-azp":
             raise ReadinessError("apim-client-comparison-source")
         if check["sharedS7pPrincipalIdComparedAgainst"] != "managed-identity-principal-id":
@@ -535,7 +574,8 @@ def _verify_check(name: str, check: dict[str, Any], binding: SharedHostBinding,
         if not isinstance(check["policySha256"], str) or not HEX64.fullmatch(check["policySha256"]):
             raise ReadinessError("apim-policy-digest")
     elif name == "sharedIdentityAdmission":
-        _shared_identity(check["sharedS7pClientId"], SHARED_S7P_CLIENT_ID, "admission-client")
+        _shared_identity(check["sharedS7pClientId"], SHARED_S7P_CLIENT_ID,
+                          REJECTED_SHARED_S7P_IDENTITIES, "admission-client")
         if check["apimApiName"] != APIM_API_NAME:
             raise ReadinessError("admission-api-name")
         if check["gatewayHost"] != binding.gateway_host:

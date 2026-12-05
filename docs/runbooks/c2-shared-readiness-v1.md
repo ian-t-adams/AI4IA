@@ -34,8 +34,9 @@ python scripts/c2_shared_readiness.py validate --artifact <path> --manifest-sha2
 - The output is JSON containing only the artifact's sha256, byte length, schema
   id, `activationReady`, and one `pass` or `fail:<reason-code>` result for each
   check. It never prints field values, ARM IDs, GUIDs or artifact bytes.
-- Exit status: `0` ready, `1` not ready, `2` refused before validation (for
-  example an unreadable file, an unpinned binding or `placement-not-pinned`).
+- Exit status: `0` ready, `1` not ready (including `shared-identity-not-pinned`
+  on a per-check result), `2` refused before validation (for example an
+  unreadable file, an unpinned binding or `placement-not-pinned`).
 
 `python scripts/c2_shared_readiness.py scope` prints the frozen qualified-scope
 set's hash and counts for the pinned binding.
@@ -147,8 +148,8 @@ derived only from metadata is never accepted as proof.
 |---|---|---|
 | `routeForwarding` | `arm-get` | `pathPrefix` equals the binding; `stripPrefix` is `false`; `apimApiName` is `ai4ia-prod-openai`; `apimApiPath` is `ai4ia-prod`; `s7pRouteConfigSha256` is 64-hex. |
 | `callerBinding` | `arm-get` | `callerClientId` is a full GUID equal to the binding; `comparedAgainst` is `shared-s7p-caller-allowlist`; `bound` is `true`. |
-| `apimPolicy` | `arm-get` | `sharedS7pClientId` equals the pinned client ID and `sharedS7pClientIdComparedAgainst` is `apim-policy-token-appid-azp`. `sharedS7pPrincipalId` equals the pinned principal ID and `sharedS7pPrincipalIdComparedAgainst` is `managed-identity-principal-id`. Plus `apimApiName`, `apimApiPath` and a 64-hex `policySha256`. |
-| `sharedIdentityAdmission` | `c2-test-run` | `sharedS7pClientId` equals the pinned client; `apimApiName`; `gatewayHost` equals the binding; `positiveCalls` is an integer from 1 to 1000 and `positiveCallsSucceeded` equals it. |
+| `apimPolicy` | `arm-get` | `sharedS7pClientId` equals the pinned client ID and `sharedS7pClientIdComparedAgainst` is `apim-policy-token-appid-azp`. `sharedS7pPrincipalId` equals the pinned principal ID and `sharedS7pPrincipalIdComparedAgainst` is `managed-identity-principal-id`. Plus `apimApiName`, `apimApiPath` and a 64-hex `policySha256`. The pinned client/principal IDs are currently unset (see [Identities](#identities)), so this check cannot pass yet. |
+| `sharedIdentityAdmission` | `c2-test-run` | `sharedS7pClientId` equals the pinned client; `apimApiName`; `gatewayHost` equals the binding; `positiveCalls` is an integer from 1 to 1000 and `positiveCallsSucceeded` equals it. The pinned client ID is currently unset (see [Identities](#identities)), so this check cannot pass yet. |
 | `crossAppIsolation` | `c2-test-run` | `negativeCases` is an integer from 1 to 1000, and `negativeCasesRefused` equals it. |
 | `peerings` | `arm-get` | `items` holds 1–8 unique peerings, each `Connected` and `FullyInSync`, with a valid ARM peering ID and remote VNet ID. |
 | `callerDnsLink` | `arm-get` | Valid zone, link and VNet IDs; the link belongs to the zone. The zone name must equal the pinned placement's zone, which contains the bound host; any other zone is refused (`dns-zone-not-gateway-domain`). The linked VNet must be AI4IA's caller VNet (`10.241.0.0/25`), compared case-insensitively against its exact pinned ARM ID (`dns-link-not-caller-vnet`). Also requires `Completed` and `Succeeded`. Never sufficient alone. |
@@ -158,10 +159,46 @@ derived only from metadata is never accepted as proof.
 Shared S7P identity values are compared as full lowercase GUIDs. Prefixes are
 never accepted. The parser pins:
 
-| Field | Meaning | Pinned value |
+| Field | Meaning |
+|---|---|
+| `sharedS7pClientId` | Entra application (client) ID, which appears as the token's `appid`/`azp`. |
+| `sharedS7pPrincipalId` | The managed identity's object ID, used in RBAC and policy. |
+
+The old general-purpose shared UAMI (client `71d4b74e-729a-4de0-9b7e-a5ff51c6f75a`,
+principal `ff1eb682-bd69-48a1-96d0-14fa667a1f94`) was rejected for AI4IA trust
+because the serving proxy holds it with no per-route caller binding. Both
+values are permanently denylisted in source as a single forbidden set
+(`REJECTED_SHARED_S7P_IDENTITIES`, built from
+`REJECTED_SHARED_S7P_CLIENT_ID` / `REJECTED_SHARED_S7P_PRINCIPAL_ID`): either
+retired GUID, named in *any* shared proxy identity field -- `sharedS7pClientId`
+or `sharedS7pPrincipalId`, in either `apimPolicy` or
+`sharedIdentityAdmission` -- is refused
+(`<prefix>-is-rejected-shared-identity`), unconditionally and regardless of
+whether a real identity is pinned. This applies only to those shared proxy
+identity fields. `callerBinding` is a different identity (AI4IA's own caller
+client ID) and this denylist does not apply to it.
+
+AI4IA instead trusts a new UAMI belonging exclusively to the candidate
+workload, used across all of that workload's routes -- it is not scoped to
+this one route or caller. Caller-to-route binding is a separate concern,
+enforced by S7P itself and verified independently by the `callerBinding`
+check above; it is not part of the shared identity. Its client and principal
+IDs (`SHARED_S7P_CLIENT_ID` / `SHARED_S7P_PRINCIPAL_ID`) are **pinned** to the
+candidate-exclusive UAMI c2 created and verified read-only below. Until pinned,
+every check that needs the shared identity refuses `shared-identity-not-pinned`
+— a passing readiness result is impossible, mirroring `placement-not-pinned`
+above. This pin is a one-time, reviewed update to source constants, never a
+runtime default or an automatic fallback to the old shared identity.
+
+| Field | Value | Provenance |
 |---|---|---|
-| `sharedS7pClientId` | Entra application (client) ID, which appears as the token's `appid`/`azp`. | `71d4b74e-729a-4de0-9b7e-a5ff51c6f75a` |
-| `sharedS7pPrincipalId` | The managed identity's object ID, used in RBAC and policy. | `ff1eb682-bd69-48a1-96d0-14fa667a1f94` |
+| `SHARED_S7P_CLIENT_ID` | `c1334fad-5f85-4c88-916a-72fff3cb113d` | c2 readback: `id-pegw-eus2-s7p-candidate` (`rg-planetexpress-gateway-eastus2`) |
+| `SHARED_S7P_PRINCIPAL_ID` | `2405fdc8-bc19-422f-8bea-41c97515c3cb` | c2 readback: `id-pegw-eus2-s7p-candidate` (`rg-planetexpress-gateway-eastus2`) |
+| Readback timestamp | `2026-12-03T13:27:54.055753Z` | c2's read-only verification of the candidate-exclusive UAMI |
+
+Both values were read-only verified by c2 against the candidate-exclusive UAMI
+`id-pegw-eus2-s7p-candidate` in `rg-planetexpress-gateway-eastus2`, sourced
+from deployment `uami-candidate-20261203-7d6f4a91` (Succeeded).
 
 APIM's own system principal (`1ed32693-276e-486c-87a9-048d0ffa0b74`) is a
 different identity and is refused in every identity field. The shared identity
