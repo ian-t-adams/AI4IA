@@ -1930,7 +1930,7 @@
     },
     {
       "file": "scripts/setup-retirement-reader.py",
-      "sha256": "767aab296a6ba9227dfc11c025282c040839572fbdae2f3d3ec2469394ac0e56"
+      "sha256": "150bc8d984bac3022c2347f40223783c1cb565697c2b45442f2ef49a9ee72f3f"
     },
     {
       "file": "scripts/speech-canary.py",

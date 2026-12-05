@@ -1483,6 +1483,71 @@ assignment IDs and federation first, and remove only this reader's grants/trust,
 then the dedicated identity/custom role after confirming no other consumers.
 Never remove an unrelated role or use a broad cleanup command.
 
+#### Retirement-reader role-mismatch remediation
+
+Use this path only when a fresh plan refuses with `Assignment role reference
+mismatch.` for the resource-group grant (`group_reader`), because a deterministic
+assignment already exists under the expected name with a different role. Sources
+before the built-in Reader correction could create the grant with built-in
+Contributor (`b24988ac-6180-42a0-ab88-20f7382dd24c`). This is documentation of an
+operator procedure, not an automated step. It needs **specific Azure RBAC
+approval** for the exact assignment ID, and must not run alongside other
+identity/RBAC maintenance.
+
+The fix is **delete, then create under the same assignment name**. Updating in
+place does not work, for two reasons:
+
+- ARM does not allow an existing role assignment's `roleDefinitionId` to change.
+  A PUT with a different role on an existing assignment name is refused, so the
+  role cannot be corrected in place.
+- The setup script creates each assignment with `If-None-Match: *` and has no
+  replace/update fallback. Re-running it while the old assignment exists
+  collides on the same deterministic name and refuses.
+
+The assignment name is derived from the workload/environment key and the
+dedicated identity, so the recreated Reader grant keeps the same ID the reviewed
+plan expects.
+
+1. **Capture the preimage.** Read the exact assignment ID from the refused plan's
+   `group_reader` intent, then save the current assignment to private storage
+   outside the repository. It contains principal and scope IDs; do not commit or
+   paste it into chat.
+
+   ```powershell
+   $assignment = '<exact-group_reader-assignment-id-from-the-plan>'
+   az rest --method GET --url "https://management.azure.com${assignment}?api-version=2022-04-01" --output json > '<private-path>\group_reader-preimage.json'
+   if ($LASTEXITCODE -ne 0) { throw 'Preimage read failed; do not delete.' }
+   ```
+
+   Confirm that the preimage's `principalId`, `scope` and assignment name match
+   the plan, and that only `roleDefinitionId` differs.
+
+2. **Delete only that assignment.** The identity loses resource-group metadata
+   access until step 3 finishes, so a scheduled report in that window may report
+   unknown coverage.
+
+   ```powershell
+   az rest --method DELETE --url "https://management.azure.com${assignment}?api-version=2022-04-01"
+   if ($LASTEXITCODE -ne 0) { throw 'Delete outcome unknown; re-read before acting.' }
+   ```
+
+3. **Recreate it as Reader through the normal setup path.** Obtain a fresh plan.
+   It should now classify `group_reader` as a missing step with built-in Reader
+   `acdd72a7-3385-48ef-bd42-f606fba81ae7`. Review and approve that new digest,
+   then run the same `--what-if` and `--apply` commands shown above. Do not
+   hand-write a Reader PUT when the reviewed plan can create it.
+
+4. **Verify.** Run the read-only plan or `--verify-configuration` again, and
+   confirm that the assignment at that exact ID now references Reader.
+
+**Rollback** is a re-PUT of the saved preimage to the same assignment ID. Send
+only its writable `roleDefinitionId`, `principalId` and `principalType`
+properties (plus `condition`/`conditionVersion` if present); ARM computes the
+read-only fields. A rollback restores the previous, over-privileged Contributor
+grant, so it also needs explicit approval and should be temporary. If step 3 has
+already created the Reader assignment, delete that exact assignment first, for
+the same reason the role cannot change in place.
+
 #### Configure and activate separately
 
 A completely read-back setup emits seven **manual** `configuration_commands`
