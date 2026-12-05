@@ -835,7 +835,10 @@ exhaustive field/env/secret classification policy; unknown fields or secret
 relevance refuse. Thin R1 parses its own raw schema but additionally refuses
 without trust pins and authenticated receipts through
 `scripts/thin_r1_readiness.py`; the legacy sidecar parser cannot qualify a thin
-binding. Do not wire these seams or reuse another revision's evidence without
+binding. The four manual-only `thin-prod-*` stages reuse the existing ARM
+PATCH/readiness/exec/deactivation helpers through `scripts/thin_production_release.py`;
+authenticated stage approvals/artifacts/facts remain absent and refusing.
+Do not populate trust roots or reuse another revision's evidence without
 gateway-owner/coordinator review of the missing contracts. The thin R1 Responses
 smoke alone uses a reduction-only 128-token ceiling and the first catalog effort;
 ordinary Responses retains its floor. Completed and explicit max-output-token

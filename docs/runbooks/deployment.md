@@ -3345,8 +3345,8 @@ with `readiness-not-pinned`. The gates run in this order:
    canary recognition in step 6. The decision is still enforced, as
    **`owner-decision-pending`** (gate `promotable-revision-creation`), before
    any Stage R payload is built for a promotable revision (candidate not
-   `True`), through any stage or helper. No stage builds one yet
-   (`REPIN_PROMOTABLE_STAGES` is empty). It passes only when the record has
+   `True`), through any stage or helper. The separate `thin-prod-create-api`
+   stage requires this decision and its own unset trust roots. It passes only when the record has
    status `accepted-by-owner`, decision `accept-durable-worker-risk`, and
    non-empty `acceptor` and `acceptedAt`. The shipped record is
    `pending-owner-decision` with all three fields empty. Only a reviewed source
@@ -3554,7 +3554,7 @@ The thin canary instead requires its separately pinned canary image and
 `canary-image.json` receipt; neither is production provenance or promotion
 authority.
 
-#### Proposed thin production preparation (not executable)
+#### Guarded thin production source (not activated)
 
 `scripts/thin_production_readiness.py` implements the exact outer
 `ai4ia-thin-production-readiness/v1` envelope, seven closed evidence schemas,
@@ -3593,9 +3593,15 @@ previous C3 rollback/full-traffic preimage. Missing pins refuse
 
 Even with all pins set, shipping defaults unconditionally refuse
 `thin-prod-evidence-verifier-unavailable`, `thin-prod-projection-unavailable`,
-and `thin-prod-executor-unavailable`. There is no new workflow dispatch,
-transport, staging command, label write or wired production release stage.
-Fake-only tests exercise the decision order, zero/unexpected traffic,
+and `thin-prod-executor-unavailable` at the decision seams. The four manual-only
+`thin-prod-create-api`, `thin-prod-qualify-api`, `thin-prod-promote-api` and
+`thin-prod-rollback-api` stages use `scripts/thin_production_release.py` behind
+the same unset roots. They additionally require an independently authenticated
+stage approval/artifact/facts provider; its shipping value is absent and refuses
+`thin-prod-stage-approval-unavailable`. No new credentials, permission grants,
+secret inputs, signing stack, transport or label writes are added.
+Synthetic tests exercise the actual existing ARM helper orchestration and
+exact-revision exec selection, as well as the decision order, zero/unexpected traffic,
 worker/DTS/background safety, image/configuration/revision drift, full rollback
 binding and guarded inverse decision; they prove no live execution capability.
 Named structural refusals are `thin-prod-encoding`, `thin-prod-schema`,
@@ -3603,6 +3609,27 @@ Named structural refusals are `thin-prod-encoding`, `thin-prod-schema`,
 `thin-prod-pins`, `thin-prod-manifest`, `thin-prod-drift`,
 `thin-prod-traffic`, `thin-prod-workers`, `thin-prod-rollback`, and
 `thin-prod-concurrent-writer`.
+
+Creation requires the separate pending promotable-worker owner decision,
+independent production provenance and explicit exposure/worker approval **before**
+its exact template PATCH. The exact immutable image, issued manifest and source
+template bind the new revision at zero traffic; only that untrafficked candidate
+may be contained after a known failure. C3 stays active and pinned. Qualification
+uses the existing exact-revision ARM exec helper and the same bounded smoke,
+but requires the production revision's already-pinned `candidate=false` setting.
+R0/R1 still require `candidate=true`; neither mode flips the setting or weakens
+the HTTP 503 guard. The smoke records **transport/path qualification only**.
+It is not the independent application-origin/ingress positive evidence.
+Full readiness and the exact template/app-state hashes are required for promotion.
+The traffic-only write is single-use, immediately rechecked, and followed by
+fresh full-state/health validation. A mismatch or uncertain write stops without
+replay or automatic traffic overwrite. Separately approved rollback restores
+only the pinned C3 traffic map, even if the new revision is unhealthy, after
+checking the exact full-state inverse. No atomic ARM CAS is claimed.
+Additional fixed refusals are `thin-prod-stage-binding`,
+`thin-prod-executor-reused`, `thin-prod-promotion-readback`,
+`thin-prod-projection-shape`, `thin-prod-secret-state`,
+`thin-r1-schema`, `thin-r1-binding` and `thin-r1-evidence`.
 
 Thin R1 additionally calls `scripts/thin_r1_readiness.py` for the distinct
 `ai4ia-thin-r1-readiness/v1`. Its exact outer object binds the canary,
@@ -3619,8 +3646,10 @@ bounded Responses transport/path smoke.
 
 Before enabling, joint review must implement the independently authenticated
 producers/verifiers for those seven schemas and the raw R1 references, approve
-exhaustive effective-template/app/gateway field classification and implement
-the single-writer exact-revision transport. The provenance
+exhaustive effective-template/app/gateway field classification and wire the
+authenticated stage approvals/artifact resolution and single-writer evidence.
+The exact-revision transport and guarded executor source are implemented, but
+cannot establish those missing facts. The provenance
 verifier must reuse the existing signed SLSA/SPDX/image-scan policy, not accept
 an assembler assertion. Positive tests must prove the exact production
 revision's app-origin call. Negative tests need a correlated unauthorized

@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
@@ -152,7 +152,7 @@ def bounded_json(data: bytes) -> dict[str, Any]:
 def timestamp(value: Any) -> datetime:
     require(matches(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value), "thin-prod-freshness")
     try:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     except ValueError:
         raise Refused("thin-prod-freshness") from None
 
@@ -475,29 +475,33 @@ def bind(data: bytes, manifest: bytes, now: datetime, pins: Pins) -> dict[str, A
     validate_bindings(expected)
     require(digest(data) == pins.readiness_sha256
             and encode({k: doc[k] for k in FIELDS}) == pins.bindings, "thin-prod-pins")
-    require(type(manifest) is bytes and len(manifest) == doc["manifest"]["bytes"]
-            and digest(manifest) == doc["manifest"]["sha256"], "thin-prod-manifest")
+    validate_manifest(doc["manifest"], manifest)
+    return doc
+
+
+def validate_manifest(binding: dict[str, Any], manifest: bytes) -> None:
+    require(type(manifest) is bytes and len(manifest) == binding["bytes"]
+            and digest(manifest) == binding["sha256"], "thin-prod-manifest")
     from ai4ia_api.catalog import load_catalog
     from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 
     try:
         issued = load_thin_gateway_manifest(
-            manifest.decode("utf-8"), api_identity_client_id=doc["manifest"]["callerClientId"],
+            manifest.decode("utf-8"), api_identity_client_id=binding["callerClientId"],
         )
-        targets = [key for key, value in issued.models.items() if value == doc["manifest"]["model"]]
+        targets = [key for key, value in issued.models.items() if value == binding["model"]]
         require(len(targets) == 1, "thin-prod-manifest")
         profile = load_catalog().get(targets[0])
         require(
-            issued.base_url == doc["manifest"]["baseUrl"]
-            and issued.scope == doc["manifest"]["audience"] + "/.default"
+            issued.base_url == binding["baseUrl"]
+            and issued.scope == binding["audience"] + "/.default"
             and profile is not None and profile.runtimeEnabled and profile.conversational
             and {"chat": "/chat/completions", "responses": "/responses"}.get(profile.api)
-            == doc["manifest"]["operation"],
+            == binding["operation"],
             "thin-prod-manifest",
         )
     except (UnicodeError, ValueError):
         raise Refused("thin-prod-manifest") from None
-    return doc
 
 
 def check_snapshot(doc: dict, snapshot: Snapshot, now: datetime, *, rollback: bool) -> None:
@@ -559,7 +563,7 @@ def decide(
 
 
 def execute(decision: Decision, *, pins: Pins | None = None, executor: Executor | None = None) -> None:
-    """Unavailable by default; no real release stage calls this preparation seam."""
+    """Dispatch only through an explicitly pinned executor; unavailable by default."""
     pins = source_pins() if pins is None else pins
     if executor is None:
         UnavailableExecutor().execute(decision)

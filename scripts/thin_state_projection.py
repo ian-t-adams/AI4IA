@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from scripts import thin_production_readiness as common
 
@@ -37,6 +38,28 @@ class State:
     template: bytes
     app_state: bytes
     traffic: bytes
+
+
+def classify_template(template: Any, policy: Policy, secret_names: set[str]) -> None:
+    common.require(isinstance(template, dict) and isinstance(template.get("containers"), list)
+                   and bool(template["containers"]), "thin-prod-projection-shape")
+    for container in [*template["containers"], *template.get("initContainers", [])]:
+        common.require(isinstance(container, dict) and common.matches(
+            r"[a-z0-9][a-z0-9./:_-]+@sha256:" + common.HEX64, container.get("image"),
+        ), "thin-prod-projection-shape")
+        env_names = set()
+        for env in container.get("env", []):
+            common.require(isinstance(env, dict)
+                           and common.matches(r"[A-Za-z_][A-Za-z0-9_]{0,255}", env.get("name"))
+                           and env["name"] not in env_names, "thin-prod-secret-state")
+            env_names.add(env["name"])
+            if "value" in env:
+                common.require(set(env) == {"name", "value"}
+                               and env["name"] in policy.nonsecret_env
+                               and isinstance(env["value"], str), "thin-prod-secret-state")
+            else:
+                common.require(set(env) == {"name", "secretRef"}
+                               and env["secretRef"] in secret_names, "thin-prod-secret-state")
 
 
 def project(
@@ -93,29 +116,8 @@ def project(
                     common.HEX64, policy.excluded_secret_proofs.get(secret["name"]),
                 ), "thin-prod-secret-state")
         template = revision["properties"]["template"]
-        common.require(isinstance(template["containers"], list) and bool(template["containers"]),
-                       "thin-prod-projection-shape")
-        for container in [*template["containers"], *template.get("initContainers", [])]:
-            common.require(isinstance(container, dict) and common.matches(
-                r"[a-z0-9][a-z0-9./:_-]+@sha256:" + common.HEX64, container.get("image"),
-            ), "thin-prod-projection-shape")
-            env_names = set()
-            for env in container.get("env", []):
-                common.require(isinstance(env, dict)
-                               and common.matches(r"[A-Za-z_][A-Za-z0-9_]{0,255}", env.get("name"))
-                               and env["name"] not in env_names, "thin-prod-secret-state")
-                env_names.add(env["name"])
-                if "value" in env:
-                    common.require(set(env) == {"name", "value"}
-                                   and env["name"] in policy.nonsecret_env
-                                   and isinstance(env["value"], str), "thin-prod-secret-state")
-                else:
-                    common.require(set(env) == {"name", "secretRef"}
-                                   and env["secretRef"] in secret_names, "thin-prod-secret-state")
-        # Desired template can differ from the selected revision. Classify both;
-        # never persist an unclassified literal merely because it was not serving.
-        desired = app["properties"].get("template")
-        common.require(common.encode(desired) == common.encode(template), "thin-prod-projection-shape")
+        classify_template(template, policy, secret_names)
+        classify_template(app["properties"]["template"], policy, secret_names)
         traffic = configuration["ingress"]["traffic"]
         common.require(isinstance(traffic, list) and bool(traffic), "thin-prod-traffic")
         names = set()

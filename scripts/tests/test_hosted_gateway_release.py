@@ -999,8 +999,11 @@ class RepinPreflightTests(unittest.TestCase):
                 self.assertEqual(arm.calls, [])
 
     def test_no_stage_can_build_a_promotable_revision_while_decision_pending(self):
-        self.assertEqual(release.REPIN_PROMOTABLE_STAGES, ())
-        self.assertFalse(set(release.REPIN_PROMOTABLE_STAGES) & set(release.STAGES))
+        self.assertEqual(len(release.REPIN_PROMOTABLE_STAGES), 4)
+        self.assertTrue(set(release.REPIN_PROMOTABLE_STAGES) <= set(release.STAGES))
+        for stage in release.REPIN_PROMOTABLE_STAGES:
+            with self.subTest(stage=stage), self.assertRaisesRegex(release.Refused, "thin-prod-not-pinned"):
+                release.require_stage_pins(stage)
         self.assertFalse(release.repin_decision_accepted(release.REPIN_OWNER_DECISION))
         for candidate in (False, None, "true", 1):
             with self.subTest(candidate=candidate), \

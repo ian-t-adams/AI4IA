@@ -141,7 +141,8 @@ SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
           "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
-          "repin-create-pending-api", "repin-qualify-api")
+          "repin-create-pending-api", "repin-qualify-api",
+          "thin-prod-create-api", "thin-prod-qualify-api", "thin-prod-promote-api", "thin-prod-rollback-api")
 REPIN_STAGES = ("repin-create-pending-api", "repin-qualify-api")
 # Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
 # source has been established, production-replica exec is vetoed, and DTS metrics alone
@@ -155,12 +156,14 @@ C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal"
 # C3's workers while C3 remains the untouched rollback target, so that risk needs an
 # explicit owner decision. The R0/R1 qualification stages create and use only the
 # worker-free canary, so they record this record but do not require it. It gates only
-# promotable-revision creation, which no stage performs yet (REPIN_PROMOTABLE_STAGES is
-# empty and build_payload refuses a stage-R candidate=false build while it is pending).
+# promotable-revision creation. The separate thin stages additionally require unset
+# provenance, evidence, projection and executor trust roots before any ARM access.
 # This reviewed record ships PENDING with empty decision fields; never pre-fill, default
 # or infer an acceptance.
 REPIN_OWNER_DECISION_GATE = "promotable-revision-creation"
-REPIN_PROMOTABLE_STAGES: tuple[str, ...] = ()
+REPIN_PROMOTABLE_STAGES = (
+    "thin-prod-create-api", "thin-prod-qualify-api", "thin-prod-promote-api", "thin-prod-rollback-api",
+)
 REPIN_DECISION_ACCEPTED = "accept-durable-worker-risk"
 REPIN_OWNER_DECISION: dict[str, Any] = {
     "status": "pending-owner-decision",
@@ -472,6 +475,20 @@ def require_stage_pins(stage: str) -> None:
         require_repin_create_pins()
     elif stage == "repin-qualify-api":
         require_repin_pins()
+    elif stage in REPIN_PROMOTABLE_STAGES:
+        thin_release = thin_release_module()
+        try:
+            thin_release.require_available(stage)
+        except thin_release.thin.Refused as error:
+            raise Refused(error.code) from None
+
+
+def thin_release_module():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts import thin_production_release
+
+    return thin_production_release
 
 
 def _safe(fn: Any) -> bool | None:
@@ -642,9 +659,10 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api", "c3s-api", *REPIN_STAGES)) != bool(rollback):
+                  "stream-probe-api", "c3s-api", *REPIN_STAGES, *REPIN_PROMOTABLE_STAGES)) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api", "c3s-api", *REPIN_STAGES) and rollback != C3_REVISION:
+    if stage in ("c4-api", "rollback-c4-api", "c3s-api", *REPIN_STAGES,
+                 *REPIN_PROMOTABLE_STAGES) and rollback != C3_REVISION:
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
@@ -653,9 +671,10 @@ def validate_environment(env: dict[str, str]) -> str:
     if (stage == "stream-probe-api") != bool(env.get("AI4IA_PROBE_REVISION", "")):
         raise Refused("admission")
     image = env.get("AI4IA_REPIN_API_IMAGE", "")
-    if (stage in REPIN_STAGES) != bool(image):
+    if (stage in (*REPIN_STAGES, *REPIN_PROMOTABLE_STAGES)) != bool(image):
         raise Refused("admission")
-    if image and (not repin_image_valid(image) or image == IMAGES["api"]):
+    valid_image = bool(REPIN_IMAGE.fullmatch(image)) if stage in REPIN_PROMOTABLE_STAGES else repin_image_valid(image)
+    if image and (not valid_image or image == IMAGES["api"]):
         raise Refused("admission")
     canary = env.get("AI4IA_REPIN_CANDIDATE_REVISION", "")
     canary_sha = env.get("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", "")
@@ -1603,7 +1622,7 @@ async def run():
         s = get_settings()
         manifest_text = s.shared_gateway_activation_manifest
         if (not s.shared_gateway_enabled or s.chat_pilot_isolation_enabled
-                or not s.private_recovery_candidate
+                or s.private_recovery_candidate is not __RECOVERY_CANDIDATE__
                 or getattr(s, "shared_gateway_consumer_mode", "legacy") != MODE
                 or s.shared_gateway_deployment_set != (frozenset() if MODE == "thin" else CONFIGURED)
                 or s.shared_gateway_scope_set != (frozenset() if MODE == "thin" else SCOPES)
@@ -1726,8 +1745,8 @@ exec(S7P_CORRELATION_SOURCE, _correlation_namespace)  # noqa: S102 - fixed revie
 s7p_correlation = _correlation_namespace["s7p_correlation"]
 
 
-def repin_smoke_program(manifest_sha: str) -> str:
-    if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha):
+def repin_smoke_program(manifest_sha: str, *, recovery_candidate: bool = True) -> str:
+    if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha) or type(recovery_candidate) is not bool:
         raise Refused("repin-smoke-input")
     cut = cutover()
     readiness = cut.readiness_module()
@@ -1740,7 +1759,7 @@ def repin_smoke_program(manifest_sha: str) -> str:
     program = REPIN_SMOKE_PROGRAM
     for key, value in {
         "DEPLOYMENT": deployment, "SKU": C4_SKUS[REPIN_SMOKE_DEPLOYMENT] if mode == "legacy" else None,
-        "MODE": mode,
+        "MODE": mode, "RECOVERY_CANDIDATE": recovery_candidate,
         "CONFIGURED": sorted(readiness.STAGE_A_DEPLOYMENTS),
         "SCOPES": sorted(readiness.QUALIFIABLE_SCOPES),
         "TIMEOUT": C4_CALL_TIMEOUT, "CAP": C4_MAX_OUTPUT_TOKENS, "MANIFEST_SHA": manifest_sha,
@@ -3312,6 +3331,13 @@ class Release:
                                         manifest_size=REPIN_MANIFEST_SIZE))
 
     def run(self, stage: str) -> None:
+        if stage in REPIN_PROMOTABLE_STAGES:
+            thin_release = thin_release_module()
+            try:
+                thin_release.run(self, stage)
+            except thin_release.thin.Refused as error:
+                raise Refused(error.code) from None
+            return
         if stage in ("c1-web", "c1-api"):
             self.c1(stage[3:])
         elif stage in ("c2-web", "c2-api"):

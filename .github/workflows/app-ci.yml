@@ -59,9 +59,11 @@ on:
       - "scripts/thin_r1_readiness.py"
       - "scripts/thin_production_readiness.py"
       - "scripts/thin_state_projection.py"
+      - "scripts/thin_production_release.py"
       - "scripts/tests/test_thin_r1_readiness.py"
       - "scripts/tests/test_thin_state_projection.py"
       - "scripts/tests/test_thin_production_readiness.py"
+      - "scripts/tests/test_thin_production_release.py"
       - ".github/workflows/app-ci.yml"
 
 permissions:
@@ -174,9 +176,9 @@ jobs:
         working-directory: .
         run: |
           ruff check --config app/api/pyproject.toml scripts/c2_shared_readiness.py scripts/tests/test_c2_shared_readiness.py
-          ruff check --config app/api/pyproject.toml scripts/thin_r1_readiness.py scripts/thin_production_readiness.py scripts/thin_state_projection.py scripts/tests/test_thin_production_readiness.py scripts/tests/test_thin_r1_readiness.py scripts/tests/test_thin_state_projection.py
+          ruff check --config app/api/pyproject.toml scripts/thin_r1_readiness.py scripts/thin_production_readiness.py scripts/thin_state_projection.py scripts/thin_production_release.py scripts/tests/test_thin_production_readiness.py scripts/tests/test_thin_r1_readiness.py scripts/tests/test_thin_state_projection.py scripts/tests/test_thin_production_release.py
           pyright --pythonversion 3.12 --level error scripts/c2_shared_readiness.py
-          python -m unittest scripts.tests.test_gateway_cutover scripts.tests.test_c2_shared_readiness scripts.tests.test_thin_production_readiness scripts.tests.test_thin_r1_readiness scripts.tests.test_thin_state_projection
+          python -m unittest scripts.tests.test_gateway_cutover scripts.tests.test_c2_shared_readiness scripts.tests.test_thin_production_readiness scripts.tests.test_thin_r1_readiness scripts.tests.test_thin_state_projection scripts.tests.test_thin_production_release
       - name: Memory migration script tests
         working-directory: .
         run: pytest -q scripts/tests/test_memory_cosmos_migration.py
