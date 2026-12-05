@@ -206,7 +206,7 @@ async def test_responses_smoke_bound_is_reduction_only_and_keeps_production_floo
         async def send(maximum):
             await gateway.complete(
                 deployment="gpt-6-astra", api="responses", messages=[],
-                params={"max_output_tokens": maximum, "reasoning_effort": "none"},
+                params={"max_output_tokens": maximum, "reasoning_effort": "low"},
             )
             return json.loads(requests[-1].content)
 
@@ -214,7 +214,7 @@ async def test_responses_smoke_bound_is_reduction_only_and_keeps_production_floo
         with constrain_request(tools=False, automatic_memory=False), constrain_responses_smoke(128):
             bounded = await send(128)
             assert bounded["max_output_tokens"] == 128
-            assert bounded["reasoning"] == {"effort": "none"}
+            assert bounded["reasoning"] == {"effort": "low"}
             assert bounded["store"] is False
             assert not tools_allowed() and not automatic_memory_allowed()
             with constrain_responses_smoke(64):

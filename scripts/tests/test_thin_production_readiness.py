@@ -35,7 +35,7 @@ class Fixture:
             "audience": AUDIENCE, "scope": AUDIENCE + "/.default",
             "callerClientId": CLIENT, "models": {"gpt-5.4": "issued-synthetic-model"},
         })
-        self.evidence = {name: thin.encode({"synthetic-control": name}) for name in thin.CHECKS}
+        self.evidence = {}
         image = "example.azurecr.io/ai4ia/api-synthetic@sha256:" + "a" * 64
         self.doc = {
             "schema": thin.SCHEMA_ID, "generatedAt": STAMP,
@@ -75,11 +75,83 @@ class Fixture:
                 for name, data in self.evidence.items()
             },
         }
+        self.make_evidence()
         self.snapshot = thin.Snapshot(
             thin.encode(self.doc["productionRevision"]), thin.encode(self.doc["rollback"]),
             thin.encode(self.doc["gateway"]), ((PROD, 0), (C3, 100)), "thin",
             True, True, True, True, True, True, NOW, "synthetic-state-v1",
         )
+
+    def make_evidence(self):
+        doc = self.doc
+        ref = "sha256:" + "d" * 64
+        revision, rollback, r1, image = (
+            doc[key] for key in ("productionRevision", "rollback", "r1", "productionImage")
+        )
+        facts = {
+            "r1Qualified": {
+                "canaryRevisionId": R1, "canaryImageDigest": r1["imageDigest"],
+                "canaryTemplateSha256": r1["templateSha256"],
+                "canaryManifestSha256": doc["manifest"]["sha256"], "canaryCallerClientId": CLIENT,
+                "model": doc["manifest"]["model"], "operation": "/chat/completions",
+                "legacyPrerequisitesEvidenceRef": ref, "workerSafetyEvidenceRef": ref,
+                "smokeEvidenceRef": ref,
+            },
+            "productionProvenance": {
+                "imageRepository": image["image"].split("@")[0],
+                "imageDigest": image["image"].split("@")[1], "sourceRepository": "example/synthetic",
+                "sourceCommit": image["sourceCommit"], "workflowCommit": image["sourceCommit"],
+                "workflowPath": ".github/workflows/deploy.yml", "runId": image["runId"],
+                "runAttempt": image["runAttempt"], "provenanceEvidenceRef": ref,
+                "registryReceiptEvidenceRef": ref, "productionProof": True,
+            },
+            "productionRevisionReadback": {
+                "revisionId": PROD, "provisioned": True, "running": True,
+                "imageDigest": image["image"].split("@")[1],
+                "templateProjectionRef": "sha256:" + revision["templateSha256"],
+                "appStateProjectionRef": "sha256:" + revision["appStateSha256"],
+                "appEtag": "synthetic-etag", "trafficWeight": 0,
+            },
+            "productionOriginPositive": {
+                "targetRevisionId": PROD, "targetHostname": "synthetic.example.invalid",
+                "challengeId": "synthetic-positive", "requestedModel": doc["manifest"]["model"],
+                "operation": "/chat/completions", "correlationId": "synthetic-correlation",
+                "responseClass": "http-200", "platformTraceEvidenceRef": ref,
+                "gatewayTraceEvidenceRef": ref,
+            },
+            "productionCrossAppIsolation": {
+                "testedPrincipalId": CLIENT, "requestedPartition": "synthetic-other",
+                "targetRevisionId": PROD, "challengeId": "synthetic-negative",
+                "expectedDecision": "deny", "observedDecision": "deny",
+                "correlationId": "synthetic-correlation", "gatewayTraceEvidenceRef": ref,
+                "backendTraceEvidenceRef": ref,
+            },
+            "workersAndRollback": {
+                "revisionId": PROD, "workerConfigProjectionRef": ref, "triggerInventoryRef": ref,
+                "workerDisableEvidenceRef": ref, "runtimeObservationEvidenceRef": ref,
+                "previousRevisionId": C3, "previousTemplateSha256": rollback["previousTemplateSha256"],
+                "previousReady": True, "fullTrafficPreimageRef": "sha256:" + rollback["trafficStateSha256"],
+                "recoveryOwner": "synthetic-owner", "guardedExecutorSourceCommit": "1" * 40,
+            },
+            "gatewayAndNetwork": {
+                "gatewayResourceId": APP, "gatewayImageDigest": "sha256:" + "e" * 64,
+                "gatewayPolicySha256": doc["gateway"]["apiPolicySha256"],
+                "admissionProjectionRef": ref, "routeProjectionRef": ref, "networkProjectionRef": ref,
+                "positiveEvidenceRef": ref, "negativeEvidenceRef": ref, "ingressSourceEvidenceRef": ref,
+            },
+        }
+        for name in thin.CHECKS:
+            data = thin.encode({
+                "schema": thin.EVIDENCE_SCHEMAS[name][0], "observedAt": STAMP, "result": "pass",
+                "producer": {"repository": "example/synthetic", "workflow": ".github/workflows/evidence.yml",
+                             "workflowCommit": "1" * 40, "runId": "789", "runAttempt": 1},
+                "binding": thin.evidence_binding(doc), "facts": facts[name],
+            })
+            self.evidence[name] = data
+            doc["checks"][name] = {
+                "evidenceRef": "sha256:" + thin.digest(data), "sha256": thin.digest(data),
+                "bytes": len(data), "observedAt": STAMP, "passed": True,
+            }
 
     def pins(self, doc=None):
         doc = self.doc if doc is None else doc
@@ -175,6 +247,37 @@ class ThinProductionTests(unittest.TestCase):
         self.refused("thin-prod-projection-unavailable", lambda: self.decide(projection=None))
         self.refused("thin-prod-executor-unavailable",
                      lambda: thin.execute(self.decide(), pins=self.fixture.pins()))
+
+    def test_seven_closed_evidence_schemas_and_exact_production_binding(self):
+        import json
+
+        for name, data in self.fixture.evidence.items():
+            good = json.loads(data)
+            self.assertEqual(thin.parse_evidence(name, data, self.doc, NOW), good)
+            for change in (
+                lambda e: e.update(schema="unknown"),
+                lambda e: e.update(result="timeout"),
+                lambda e: e["facts"].update(unknown=True),
+                lambda e: e["binding"].update(revisionId=R1),
+                lambda e: e["binding"].update(appStateSha256="0" * 64),
+                lambda e: e["binding"].update(manifestSha256="0" * 64),
+                lambda e: e["producer"].update(runAttempt=True),
+                lambda e: e.update(observedAt="2026-12-01T23:00:00Z"),
+            ):
+                bad = copy.deepcopy(good)
+                change(bad)
+                with self.subTest(name=name, bad=bad), self.assertRaises(thin.Refused):
+                    thin.parse_evidence(name, thin.encode(bad), self.doc, NOW)
+            for field in good["facts"]:
+                bad = copy.deepcopy(good)
+                del bad["facts"][field]
+                with self.subTest(name=name, missing=field), self.assertRaises(thin.Refused):
+                    thin.parse_evidence(name, thin.encode(bad), self.doc, NOW)
+        provenance = json.loads(self.fixture.evidence["productionProvenance"])
+        provenance["facts"]["productionProof"] = False
+        self.refused("thin-prod-evidence", lambda: thin.parse_evidence(
+            "productionProvenance", thin.encode(provenance), self.doc, NOW,
+        ))
 
     def test_canonical_encoding_and_depth_are_required(self):
         data = thin.encode(self.doc)

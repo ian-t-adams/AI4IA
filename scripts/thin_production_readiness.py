@@ -1,9 +1,4 @@
-"""Proposed thin production envelope and decision logic, not a shipping executor.
-
-Evidence contents, effective-state projections and the guarded executor have no
-reviewed implementation. Their defaults always refuse, independently of pins.
-Only offline tests inject substitutes. No CLI, workflow or Azure transport is added.
-"""
+"""Strict thin readiness schemas; independently authenticated facts default to refusal."""
 
 from __future__ import annotations
 
@@ -41,6 +36,47 @@ FIELDS = {
                 "admissionConfigVersionSha256", "networkStateSha256"),
 }
 CHECK_FIELDS = ("evidenceRef", "sha256", "bytes", "observedAt", "passed")
+PRODUCER_FIELDS = ("repository", "workflow", "workflowCommit", "runId", "runAttempt")
+BINDING_FIELDS = (
+    "subscriptionId", "resourceGroup", "appResourceId", "revisionId", "imageDigest",
+    "revisionTemplateSha256", "appStateSha256", "manifestSha256", "callerClientId",
+    "audience", "model", "operation",
+)
+EVIDENCE_SCHEMAS = {
+    "r1Qualified": ("ai4ia-thin-r1-evidence/v1", (
+        "canaryRevisionId", "canaryImageDigest", "canaryTemplateSha256", "canaryManifestSha256",
+        "canaryCallerClientId", "model", "operation", "legacyPrerequisitesEvidenceRef",
+        "workerSafetyEvidenceRef", "smokeEvidenceRef",
+    )),
+    "productionProvenance": ("ai4ia-production-image-evidence/v1", (
+        "imageRepository", "imageDigest", "sourceRepository", "sourceCommit", "workflowPath",
+        "workflowCommit", "runId", "runAttempt", "provenanceEvidenceRef",
+        "registryReceiptEvidenceRef", "productionProof",
+    )),
+    "productionRevisionReadback": ("ai4ia-revision-template-evidence/v1", (
+        "revisionId", "provisioned", "running", "imageDigest", "templateProjectionRef",
+        "appStateProjectionRef", "appEtag", "trafficWeight",
+    )),
+    "productionOriginPositive": ("ai4ia-revision-positive-evidence/v1", (
+        "targetRevisionId", "targetHostname", "challengeId", "requestedModel", "operation",
+        "correlationId", "responseClass", "platformTraceEvidenceRef", "gatewayTraceEvidenceRef",
+    )),
+    "productionCrossAppIsolation": ("ai4ia-revision-negative-evidence/v1", (
+        "testedPrincipalId", "requestedPartition", "targetRevisionId", "challengeId",
+        "expectedDecision", "observedDecision", "correlationId", "gatewayTraceEvidenceRef",
+        "backendTraceEvidenceRef",
+    )),
+    "workersAndRollback": ("ai4ia-worker-safety-evidence/v1", (
+        "revisionId", "workerConfigProjectionRef", "triggerInventoryRef", "workerDisableEvidenceRef",
+        "runtimeObservationEvidenceRef", "previousRevisionId", "previousTemplateSha256",
+        "previousReady", "fullTrafficPreimageRef", "recoveryOwner", "guardedExecutorSourceCommit",
+    )),
+    "gatewayAndNetwork": ("ai4ia-admission-isolation-evidence/v1", (
+        "gatewayResourceId", "gatewayImageDigest", "gatewayPolicySha256", "admissionProjectionRef",
+        "routeProjectionRef", "networkProjectionRef", "positiveEvidenceRef", "negativeEvidenceRef",
+        "ingressSourceEvidenceRef",
+    )),
+}
 HEX64 = r"[0-9a-f]{64}"
 HEX40 = r"[0-9a-f]{40}"
 GUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -214,6 +250,112 @@ def parse(data: bytes, now: datetime) -> dict[str, Any]:
         addresses.append(check["sha256"])
     require(len(set(addresses)) == len(CHECKS), "thin-prod-evidence")
     return doc
+
+
+def validate_producer(producer: Any) -> None:
+    exact(producer, PRODUCER_FIELDS)
+    require(
+        matches(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}", producer["repository"])
+        and matches(r"\.github/workflows/[A-Za-z0-9_-]+\.ya?ml", producer["workflow"])
+        and matches(HEX40, producer["workflowCommit"])
+        and matches(r"[1-9][0-9]{0,19}", producer["runId"])
+        and type(producer["runAttempt"]) is int and 1 <= producer["runAttempt"] <= 999999,
+        "thin-prod-evidence",
+    )
+
+
+def evidence_binding(doc: dict[str, Any]) -> dict[str, Any]:
+    revision, manifest = doc["productionRevision"], doc["manifest"]
+    app = revision["appId"]
+    return {
+        "subscriptionId": app.split("/")[2], "resourceGroup": app.split("/")[4],
+        "appResourceId": app, "revisionId": revision["revisionId"],
+        "imageDigest": revision["image"].split("@")[1],
+        "revisionTemplateSha256": revision["templateSha256"],
+        "appStateSha256": revision["appStateSha256"], "manifestSha256": manifest["sha256"],
+        "callerClientId": manifest["callerClientId"], "audience": manifest["audience"],
+        "model": manifest["model"], "operation": manifest["operation"],
+    }
+
+
+def parse_evidence(name: str, data: bytes, doc: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Validate schema and defined bindings, never authenticate a producer or infer facts."""
+    require(name in EVIDENCE_SCHEMAS, "thin-prod-evidence")
+    evidence = bounded_json(data)
+    exact(evidence, ("schema", "observedAt", "producer", "binding", "facts", "result"))
+    schema, fields = EVIDENCE_SCHEMAS[name]
+    require(evidence["schema"] == schema and evidence["result"] == "pass", "thin-prod-evidence")
+    validate_producer(evidence["producer"])
+    observed = timestamp(evidence["observedAt"])
+    fresh(observed, now)
+    require(
+        observed == timestamp(doc["checks"][name]["observedAt"])
+        and observed <= timestamp(doc["generatedAt"]) + timedelta(minutes=5),
+        "thin-prod-freshness",
+    )
+    exact(evidence["binding"], BINDING_FIELDS)
+    require(encode(evidence["binding"]) == encode(evidence_binding(doc)), "thin-prod-binding")
+    facts = evidence["facts"]
+    exact(facts, fields)
+    for key, value in facts.items():
+        if key.endswith("Ref"):
+            valid = matches("sha256:" + HEX64, value)
+        elif key.endswith("Sha256"):
+            valid = matches(HEX64, value)
+        elif key.endswith("ImageDigest") or key == "imageDigest":
+            valid = matches("sha256:" + HEX64, value)
+        elif key in ("productionProof", "provisioned", "running", "previousReady"):
+            valid = value is True
+        elif key == "trafficWeight":
+            valid = type(value) is int and value == 0
+        elif key == "runAttempt":
+            valid = type(value) is int and 1 <= value <= 999999
+        else:
+            valid = isinstance(value, str) and 1 <= len(value) <= 1024 and value.isascii()
+        require(valid, "thin-prod-evidence")
+    revision, manifest, rollback, r1, image = (
+        doc[key] for key in ("productionRevision", "manifest", "rollback", "r1", "productionImage")
+    )
+    expected: dict[str, Any] = {}
+    if name == "r1Qualified":
+        expected = {
+            "canaryRevisionId": r1["revisionId"], "canaryImageDigest": r1["imageDigest"],
+            "canaryTemplateSha256": r1["templateSha256"], "canaryManifestSha256": manifest["sha256"],
+            "canaryCallerClientId": manifest["callerClientId"], "model": manifest["model"],
+            "operation": manifest["operation"],
+        }
+    elif name == "productionProvenance":
+        repository, image_digest = image["image"].split("@")
+        expected = {
+            "imageRepository": repository, "imageDigest": image_digest,
+            "sourceRepository": image["workflowIdentity"].removeprefix("https://github.com/").split("/.github/")[0],
+            "sourceCommit": image["sourceCommit"], "workflowCommit": image["sourceCommit"],
+            "workflowPath": ".github/workflows/deploy.yml", "runId": image["runId"],
+            "runAttempt": image["runAttempt"],
+        }
+    elif name == "productionRevisionReadback":
+        expected = {
+            "revisionId": revision["revisionId"], "imageDigest": revision["image"].split("@")[1],
+            "templateProjectionRef": "sha256:" + revision["templateSha256"],
+            "appStateProjectionRef": "sha256:" + revision["appStateSha256"],
+        }
+    elif name == "productionOriginPositive":
+        expected = {"targetRevisionId": revision["revisionId"], "requestedModel": manifest["model"],
+                    "operation": manifest["operation"]}
+        require(matches(r"[a-z0-9][a-z0-9.-]{0,252}", facts["targetHostname"]), "thin-prod-evidence")
+    elif name == "productionCrossAppIsolation":
+        expected = {"targetRevisionId": revision["revisionId"],
+                    "expectedDecision": "deny", "observedDecision": "deny"}
+        require(matches(GUID, facts["testedPrincipalId"]), "thin-prod-evidence")
+    elif name == "workersAndRollback":
+        expected = {
+            "revisionId": revision["revisionId"], "previousRevisionId": rollback["previousRevisionId"],
+            "previousTemplateSha256": rollback["previousTemplateSha256"],
+            "fullTrafficPreimageRef": "sha256:" + rollback["trafficStateSha256"],
+        }
+        require(matches(HEX40, facts["guardedExecutorSourceCommit"]), "thin-prod-evidence")
+    require(all(facts[key] == value for key, value in expected.items()), "thin-prod-binding")
+    return evidence
 
 
 @dataclass(frozen=True)
@@ -403,7 +545,7 @@ def decide(
             require(verifier.source_sha256 == pins.verifier_sha256, "thin-prod-pins")
             require(type(evidence) is bytes and len(evidence) == check["bytes"]
                     and digest(evidence) == check["sha256"], "thin-prod-evidence")
-            bounded_json(evidence)
+            parse_evidence(name, evidence, doc, now)
     projection = UnavailableProjection() if projection is None else projection
     snapshot = projection.read(pins.bindings, now)
     require(projection.source_sha256 == pins.projection_sha256, "thin-prod-pins")

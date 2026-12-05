@@ -3556,14 +3556,16 @@ authority.
 
 #### Proposed thin production preparation (not executable)
 
-`scripts/thin_production_readiness.py` implements only the exact outer
-`ai4ia-thin-production-readiness/v1` envelope and offline promotion/rollback
-decision seams. This is **PROPOSED, pending gateway-owner and coordinator
+`scripts/thin_production_readiness.py` implements the exact outer
+`ai4ia-thin-production-readiness/v1` envelope, seven closed evidence schemas,
+binding checks and promotion/rollback decision seams.
+`scripts/thin_r1_readiness.py` implements the distinct raw thin-R1 schema.
+This is **PROPOSED, pending gateway-owner and coordinator
 co-review**, not a working release path. The source proposal reviewed for this
 preparation has SHA-256
-`b383d77c02008346169ca82b50965a901af6e83e6e13034061979f83d56d5550`;
+`e9892822e5a077fb5b221133b650b0557a8ecb89af15c710f840478dab5d846a`;
 the associated evidence/projection/executor proposal has SHA-256
-`15f91a56e5a48b7670500db3be52f076e317b68a56d2d3e39bee32a61440acad`.
+`7ce6de03f27751c449992b0ecbcc20125a865dde42342ae3abf5fa37a6ddf1c3`.
 Neither proposal is issued evidence or permission for live operations.
 
 The envelope is UTF-8 canonical JSON using
@@ -3602,19 +3604,23 @@ Named structural refusals are `thin-prod-encoding`, `thin-prod-schema`,
 `thin-prod-traffic`, `thin-prod-workers`, `thin-prod-rollback`, and
 `thin-prod-concurrent-writer`.
 
-Thin R1 now additionally calls the reserved
-`scripts/thin_r1_readiness.py` boundary for the proposed distinct
-`ai4ia-thin-r1-readiness/v1`. It always refuses
-`thin-r1-readiness-unavailable`: **thin R1 cannot report qualified**, even
+Thin R1 additionally calls `scripts/thin_r1_readiness.py` for the distinct
+`ai4ia-thin-r1-readiness/v1`. Its exact outer object binds the canary,
+manifest, producer, generation time and three content-addressed receipts
+(legacy prerequisites, worker safety and transport smoke). The seven assembled
+check envelopes belong to production readiness, not this raw R1 artifact.
+Its three trust pins remain unset and the real referenced-receipt verifier
+is absent, so it refuses `thin-r1-readiness-unavailable`:
+**thin R1 cannot report qualified**, even
 with the retained legacy inputs and a successful legacy sidecar check.
 R0 zero-traffic creation, the legacy R1 behavior and the sidecar-bound v1 parser
-are unchanged. `r1Qualified` remains unavailable. The Responses cap blocker
-above is independent and remains in force.
+are unchanged. `r1Qualified` remains unavailable despite the implemented
+bounded Responses transport/path smoke.
 
-Before any wiring, joint review must define and implement the seven evidence
-content schemas and independently authenticated producers/verifiers, the thin
-R1 evidence body, exhaustive canonical effective-template/app/gateway
-projections, and a single-writer exact-revision executor. The provenance
+Before enabling, joint review must implement the independently authenticated
+producers/verifiers for those seven schemas and the raw R1 references, approve
+exhaustive effective-template/app/gateway field classification and implement
+the single-writer exact-revision transport. The provenance
 verifier must reuse the existing signed SLSA/SPDX/image-scan policy, not accept
 an assembler assertion. Positive tests must prove the exact production
 revision's app-origin call. Negative tests need a correlated unauthorized
@@ -3627,14 +3633,18 @@ application state, including pre-promotion traffic.
 `rollback.trafficStateSha256` independently pins the traffic projection of
 that same snapshot, not a derivation of the app-state digest.
 Both require real byte recomputation and traffic consistency from the
-unimplemented reviewed projection. The proposed
+reviewed projection policy. The proposed
 `binding.revisionTemplateSha256` maps to outer
 `productionRevision.templateSha256`, and `binding.appStateSha256` maps to
-`productionRevision.appStateSha256`. Outer Python JSON canonicalization is
-not the proposed RFC 8785 projection algorithm; they must not be interchanged.
-Current code hashes neither effective application state nor secret contents.
-Unversioned or sensitive effective state must refuse until a reviewed safe
-projection exists; do not export secrets to fill the gap.
+`productionRevision.appStateSha256`. The latest proposal uses the same strict
+Python JSON canonicalization for versioned projections; no RFC 8785 dependency
+or alternate encoding is used. `scripts/thin_state_projection.py` implements
+versioned template, full app-state and independent full-traffic projections,
+excluding only explicitly enumerated volatile metadata. It preserves array
+order, absence versus null and numeric spelling. The source-owned exhaustive
+field inventory and nonsecret-env/per-secret relevance policy remain unset;
+unknown fields or unresolved literal secrets refuse rather than being dropped
+or hashed. No secret contents are read or hashed.
 Readable/pinnable metadata without secret-value reads includes secret names and
 Key Vault-reference metadata, nonsecret environment values (including the current
 literal manifest), immutable image references, revision configuration and
