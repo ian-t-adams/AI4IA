@@ -56,6 +56,10 @@ def parse(data: bytes, now: datetime) -> dict[str, Any]:
         and common.matches(common.HEX64, manifest["sha256"])
         and type(manifest["bytes"]) is int and 1 <= manifest["bytes"] <= common.MAX_BYTES
         and common.matches(common.GUID, manifest["callerClientId"])
+        and common.matches(r"api://[A-Za-z0-9._-]+", manifest["audience"])
+        and common.matches(r"[a-z0-9]+(?:-[a-z0-9]+)*", manifest["model"])
+        and len(manifest["model"]) <= 128
+        and common.matches(r"https://[a-z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9_-]+)*", manifest["baseUrl"])
         and manifest["operation"] in ("/chat/completions", "/responses")
         and all(common.matches("sha256:" + common.HEX64, ref) for ref in doc["evidence"].values())
         and len(set(doc["evidence"].values())) == len(EVIDENCE),
@@ -90,22 +94,10 @@ def require_ready(
         and len(manifest) == doc["manifest"]["bytes"],
         "thin-r1-binding",
     )
-    from ai4ia_api.catalog import load_catalog
-    from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
-
-    issued = load_thin_gateway_manifest(
-        manifest.decode("utf-8"), api_identity_client_id=doc["manifest"]["callerClientId"],
-    )
-    targets = [key for key, value in issued.models.items() if value == doc["manifest"]["model"]]
-    profile = load_catalog().get(targets[0]) if len(targets) == 1 else None
-    common.require(
-        issued.base_url == doc["manifest"]["baseUrl"]
-        and issued.scope == doc["manifest"]["audience"] + "/.default"
-        and profile is not None and profile.runtimeEnabled and profile.conversational
-        and {"chat": "/chat/completions", "responses": "/responses"}.get(profile.api)
-        == doc["manifest"]["operation"],
-        "thin-r1-binding",
-    )
+    try:
+        common.validate_manifest(doc["manifest"], manifest)
+    except common.Refused:
+        raise common.Refused("thin-r1-binding") from None
     for name, reference in doc["evidence"].items():
         evidence = verifier.verify(name, reference, data, now)
         common.require(type(evidence) is bytes and 1 <= len(evidence) <= common.MAX_BYTES

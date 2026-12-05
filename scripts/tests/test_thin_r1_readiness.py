@@ -71,6 +71,9 @@ class ThinR1Tests(unittest.TestCase):
             lambda d: d["canary"].update(trafficWeight=1),
             lambda d: d["canary"].update(trafficWeight=False),
             lambda d: d["canary"].update(appStateSha256="bad"),
+            lambda d: d["manifest"].update(audience={}),
+            lambda d: d["manifest"].update(model=1),
+            lambda d: d["manifest"].update(baseUrl="http://not-https"),
             lambda d: d["evidence"].update(smokeEvidenceRef="not-a-content-address"),
         ):
             bad = copy.deepcopy(self.doc)
