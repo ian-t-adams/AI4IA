@@ -299,7 +299,7 @@ For Azure Authorization assignments, the role definition expression is
 | Foundry asset/toolbox reconciliation | Deployment principal needs project-scoped Foundry User; APIM needs it for toolbox invocation; compatibility principal union described above | App-owned asset writer, no role creation: `scripts/provision-foundry-toolbox.py:880`; `.github/workflows/deploy.yml:1148`; `.github/workflows/foundry-assets.yml:166` |
 | Legacy API inference-grant refusal | `api_principal` is read from the API UAMI; literal assignment inventory at each account scope checks prohibited legacy inference roles | Read/refuse and print a manual deletion command only; no grant/revoke dispatch: `.github/workflows/deploy.yml:1176`–`1218` |
 | App Configuration sentinel operation | Uses exported `AZURE_PRINCIPAL_ID`; requires separately adopted writer permission, never grants runtime identities write access | Retained operational sentinel writer, no role creation: `scripts/postprovision.ps1:806`–`828` |
-| Dedicated retirement-reader RG grant | Observed dedicated identity `identity["properties"]["principalId"]`; source symbol `READER` is `b24988ac-6180-42a0-ab88-20f7382dd24c`; assignment UUID from `uuid5(NAMESPACE_URL, key + identity + "/group_reader")` | Separate default-read-only operator plan; explicit approved apply only. Scope `target.group`; `scripts/setup-retirement-reader.py:41`, `274`–`288`, `525`–`526`; see discrepancy below |
+| Dedicated retirement-reader RG grant | Observed dedicated identity `identity["properties"]["principalId"]`; source symbol `READER` is built-in Reader `acdd72a7-3385-48ef-bd42-f606fba81ae7`; assignment UUID from `uuid5(NAMESPACE_URL, key + identity + "/group_reader")` | Separate default-read-only operator plan; explicit approved apply only. Scope `target.group`; `scripts/setup-retirement-reader.py:41`, `274`–`288`, `525`–`526`; see correction below |
 | Dedicated retirement-reader subscription grant | Same dedicated principal; custom `target.role_id = subscription_scope + ... + uuid5(NAMESPACE_URL, key + "/models")`; role name derived from workload/environment/role ID | Custom role permits only `Microsoft.CognitiveServices/locations/models/read`; no data actions. Scope `target.subscription_scope`; assignment suffix `/model_reader`; `scripts/setup-retirement-reader.py:226`–`265`, `274`–`288` |
 | Retirement-reader pipeline trust | Identity FIC `github-main`; issuer/audience constants and subject `repo:{repository}:ref:refs/heads/main` | Separate approved setup operation, not deployment identity reuse; `scripts/setup-retirement-reader.py:267`–`272`; no workflow activation implied |
 
@@ -308,13 +308,21 @@ prove any current Azure role grant. GitHub job-token permissions are not Azure
 RBAC. No deployment, role mutation, token acquisition, secret read, or cloud
 inventory was performed to produce these tables.
 
-**Separate source discrepancy requiring review:** the retirement setup's
-`READER` constant at `scripts/setup-retirement-reader.py:41` names the public
-Contributor role ID, not the Reader ID
-`acdd72a7-3385-48ef-bd42-f606fba81ae7`. The table records the literal source
-contract rather than relabeling it as a narrow Reader grant. This PR does not
-change that operational writer, execute its apply path, or establish whether
-any live assignment exists.
+**Retirement-reader role correction:** the retirement setup's `READER`
+constant at `scripts/setup-retirement-reader.py:41` previously named the
+built-in Contributor role ID `b24988ac-6180-42a0-ab88-20f7382dd24c`. It now
+names built-in Reader `acdd72a7-3385-48ef-bd42-f606fba81ae7`, matching the
+resource-group grant documented in
+[the reporting runbook](deployment.md#read-only-model-retirement-reporting).
+The live Contributor assignment `201c36a4` created from the earlier source was
+remediated to Reader by the gateway coordinator at 2026-12-05T17:18:46Z; that
+remediation was a separate operator action, not something this source change
+performs. After that Reader re-create, a `workflow_dispatch` of
+`model-retirements` on main ([run 47547116715](https://github.com/ian-t-adams/AI4IA/actions/runs/47547116715),
+created 2026-12-05T17:19:04Z) completed with both `activation` and `report`
+jobs successful, so built-in Reader is sufficient for the current workflow.
+A future role mismatch on this grant follows
+[the role-mismatch remediation path](deployment.md#retirement-reader-role-mismatch-remediation).
 
 ## Offline contract checks
 
