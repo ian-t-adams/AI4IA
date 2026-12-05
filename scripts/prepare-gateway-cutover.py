@@ -666,7 +666,9 @@ def validate_repin_thin_binding(
         raise readiness.ReadinessError("repin-thin-target")
     model_id = next(key for key, value in thin.models.items() if value == name)
     entry = catalog.get(model_id)
-    if entry is None or not entry.runtimeEnabled or not entry.conversational or entry.api != "chat":
+    if (entry is None or not entry.runtimeEnabled or not entry.conversational
+            or entry.api not in ("chat", "responses")
+            or entry.api == "responses" and not entry.reasoningEffort):
         raise readiness.ReadinessError("repin-thin-target")
     return thin
 
@@ -704,6 +706,17 @@ def validate_repin_canary_receipt(data: bytes, image: str) -> dict[str, str | bo
     if receipt["sourceSha"] != REPIN_THIN_IMAGE_SOURCE_SHA:
         raise readiness.ReadinessError("repin-canary-source")
     return receipt
+
+
+def require_thin_r1_ready() -> None:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts.thin_r1_readiness import ThinR1Unavailable, require_ready
+
+    try:
+        require_ready()
+    except ThinR1Unavailable:
+        raise readiness_module().ReadinessError("thin-r1-readiness-unavailable") from None
 
 
 def admit_shared_readiness(
@@ -1266,6 +1279,8 @@ def _build_repin(
     if REPIN_CONSUMER_MODE == "thin":
         assert thin_manifest_bytes is not None
         validate_repin_thin_binding(thin_manifest_bytes, identity["value"], manifest_bytes, sidecar_bytes)
+        if not pending:
+            require_thin_r1_ready()
         env = [item for item in env if item["name"] not in (
             C3_DEPLOYMENTS, C3_MANIFEST, C3_SCOPES, C3_CONSUMER_MODE, RECOVERY_CANDIDATE,
         )]
@@ -1329,6 +1344,8 @@ def qualify_repin(
     # receipt links the admitted evidence to the recognized canary. Not a gate.
     checks = json.loads(readiness_bytes)["checks"]
     receipt["evidenceRefs"] = {name: checks[name]["evidenceRef"] for name in readiness.CHECKS}
+    if REPIN_CONSUMER_MODE == "thin":
+        require_thin_r1_ready()
     return receipt
 
 

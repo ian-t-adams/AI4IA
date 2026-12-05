@@ -27,6 +27,26 @@ class RequestConstraints:
 _current: ContextVar[RequestConstraints] = ContextVar(
     "request_constraints", default=RequestConstraints()
 )
+_responses_smoke_bound: ContextVar[int | None] = ContextVar("responses_smoke_bound", default=None)
+
+
+@contextmanager
+def constrain_responses_smoke(max_output_tokens: int) -> Iterator[None]:
+    """Lower only the Responses adaptation floor for an explicitly bounded smoke."""
+    if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 128:
+        raise ValueError("Responses smoke requires a positive output bound at most 128.")
+    parent = _responses_smoke_bound.get()
+    token = _responses_smoke_bound.set(
+        min(parent, max_output_tokens) if parent is not None else max_output_tokens,
+    )
+    try:
+        yield
+    finally:
+        _responses_smoke_bound.reset(token)
+
+
+def responses_smoke_output_bound() -> int | None:
+    return _responses_smoke_bound.get()
 
 
 @dataclass

@@ -999,8 +999,11 @@ class RepinPreflightTests(unittest.TestCase):
                 self.assertEqual(arm.calls, [])
 
     def test_no_stage_can_build_a_promotable_revision_while_decision_pending(self):
-        self.assertEqual(release.REPIN_PROMOTABLE_STAGES, ())
-        self.assertFalse(set(release.REPIN_PROMOTABLE_STAGES) & set(release.STAGES))
+        self.assertEqual(len(release.REPIN_PROMOTABLE_STAGES), 4)
+        self.assertTrue(set(release.REPIN_PROMOTABLE_STAGES) <= set(release.STAGES))
+        for stage in release.REPIN_PROMOTABLE_STAGES:
+            with self.subTest(stage=stage), self.assertRaisesRegex(release.Refused, "thin-prod-not-pinned"):
+                release.require_stage_pins(stage)
         self.assertFalse(release.repin_decision_accepted(release.REPIN_OWNER_DECISION))
         for candidate in (False, None, "true", 1):
             with self.subTest(candidate=candidate), \
@@ -2702,6 +2705,14 @@ class StreamProbeTests(ReleaseFlowBase):
 class RepinSmokeProgramTests(unittest.TestCase):
     """Runs the actual in-replica smoke program with fake imports only."""
     MANIFEST = '{"fake":"repin-manifest"}'
+
+    def test_legacy_smoke_does_not_import_responses_only_constraints(self):
+        with mock.patch.dict("sys.modules", {"ai4ia_api.request_constraints": None}):
+            result, sends = self.run_program(["one-safe-correlation"])
+        self.assertEqual(len(sends), 1)
+        self.assertTrue(release.repin_smoke_passed(
+            release.sanitize_repin_smoke(result), hashlib.sha256(b"gateway.invalid").hexdigest(),
+        ))
 
     def run_program(self, headers, *, hard_quota=False, group_policy=False):
         readiness = release.cutover().readiness_module()

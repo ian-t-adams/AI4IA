@@ -3298,6 +3298,25 @@ with `readiness-not-pinned`. The gates run in this order:
    must equal the image pin exactly (`repin-image`); a well-formed but
    different digest refuses. The Stage R builder repeats these checks, and
    candidate recognition (`repin_candidate`) requires the same pinned image.
+   The thin R1 smoke supports catalog-selected Chat Completions and stateless
+   Responses without aliasing models. The
+   [OpenAI Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create)
+   specifies a `max_output_tokens` minimum of 16. The smoke keeps its 128-token
+   cap through a default-absent, reduction-only Responses ceiling; absent,
+   non-integer, nonpositive and over-ceiling request limits refuse. Nested
+   ceilings cannot widen, and ordinary Responses keeps its 16,384-token floor.
+   This context grants no no-replay capability, fresh-session claim or policy
+   bypass. For `gpt-6.1-sol`, the
+   [provider's supported efforts](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
+   and catalog start at `low`, not `none`. The smoke sends the first catalog
+   effort and refuses missing/empty options or an out-of-contract effort.
+   Its final request hook binds `/responses`, the issued name, exact cap,
+   stateless nonstreaming body and a single send. HTTP 200 from the manifest
+   host through the shared client passes only for `completed` or
+   `incomplete` with exactly `incomplete_details.reason=max_output_tokens`.
+   Empty text is permitted: this is bounded route/authentication evidence,
+   not answer-quality, backend-identity or thin-R1 qualification proof.
+
    The thin variant is a separate, reviewed source selection, not an operator
    environment override. Its manifest, issued smoke name, image, producer source
    SHA and receipt pins ship unset. It admits only the existing registry's
@@ -3326,8 +3345,8 @@ with `readiness-not-pinned`. The gates run in this order:
    canary recognition in step 6. The decision is still enforced, as
    **`owner-decision-pending`** (gate `promotable-revision-creation`), before
    any Stage R payload is built for a promotable revision (candidate not
-   `True`), through any stage or helper. No stage builds one yet
-   (`REPIN_PROMOTABLE_STAGES` is empty). It passes only when the record has
+   `True`), through any stage or helper. The separate `thin-prod-create-api`
+   stage requires this decision and its own unset trust roots. It passes only when the record has
    status `accepted-by-owner`, decision `accept-durable-worker-risk`, and
    non-empty `acceptor` and `acceptedAt`. The shipped record is
    `pending-owner-decision` with all three fields empty. Only a reviewed source
@@ -3534,6 +3553,181 @@ digest is pinned by a reviewed change; it does not authorize the repin.
 The thin canary instead requires its separately pinned canary image and
 `canary-image.json` receipt; neither is production provenance or promotion
 authority.
+
+#### Guarded thin production source (not activated)
+
+`scripts/thin_production_readiness.py` implements the exact outer
+`ai4ia-thin-production-readiness/v1` envelope, seven closed evidence schemas,
+binding checks and promotion/rollback decision seams.
+`scripts/thin_r1_readiness.py` implements the distinct raw thin-R1 schema.
+This is **PROPOSED, pending gateway-owner and coordinator
+co-review**, not a working release path. The source proposal reviewed for this
+preparation has SHA-256
+`e9892822e5a077fb5b221133b650b0557a8ecb89af15c710f840478dab5d846a`;
+the associated evidence/projection/executor proposal has SHA-256
+`7ce6de03f27751c449992b0ecbcc20125a865dde42342ae3abf5fa37a6ddf1c3`.
+Neither proposal is issued evidence or permission for live operations.
+
+The envelope is UTF-8 canonical JSON using
+`json.dumps(sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False)`
+plus one LF, with exact keys, duplicate rejection, a 64 KiB limit and bounded
+depth. Evidence addresses are exactly `"sha256:" + sha256`; `sha256` itself is
+unprefixed. All seven checks are required, fresh within 24 hours with at most
+five minutes' future skew, and carry distinct evidence addresses. The outer
+R1 and build proof references identify underlying receipts, not the separate
+assembled `r1Qualified` and `productionProvenance` check objects.
+`productionImage.verifiedEvidenceBytes` permits the existing image verifier's
+64 MiB verification-result bound; check envelopes remain at most 64 KiB.
+The workflow identity uses the existing verifier's
+`https://github.com/<repository>/.github/workflows/deploy.yml@refs/heads/main`
+form. A boolean `productionProof`, including true, is never verification.
+
+All five new source pins are unset: `THIN_PRODUCTION_BINDINGS`,
+`THIN_PRODUCTION_READINESS_SHA256`, `THIN_PRODUCTION_VERIFIER_SHA256`,
+`THIN_PRODUCTION_PROJECTION_SHA256`, and `THIN_PRODUCTION_EXECUTOR_SHA256`.
+The bindings pin must contain every exact reviewed producer, issued thin
+manifest identity/length/digest/model/operation, R1 identity, production
+image/source/run/proof reference, target revision/template, gateway state and
+previous C3 rollback/full-traffic preimage. Missing pins refuse
+`thin-prod-not-pinned`; no artifact can supply its own pins.
+
+Even with all pins set, shipping defaults unconditionally refuse
+`thin-prod-evidence-verifier-unavailable`, `thin-prod-projection-unavailable`,
+and `thin-prod-executor-unavailable` at the decision seams. The four manual-only
+`thin-prod-create-api`, `thin-prod-qualify-api`, `thin-prod-promote-api` and
+`thin-prod-rollback-api` stages use `scripts/thin_production_release.py` behind
+the same unset roots. They additionally require an independently authenticated
+stage approval/artifact/facts provider; its shipping value is absent and refuses
+`thin-prod-stage-approval-unavailable`. No new credentials, permission grants,
+secret inputs, signing stack, transport or label writes are added.
+Synthetic tests exercise the actual existing ARM helper orchestration and
+exact-revision exec selection, as well as the decision order, zero/unexpected traffic,
+worker/DTS/background safety, image/configuration/revision drift, full rollback
+binding and guarded inverse decision; they prove no live execution capability.
+Named structural refusals are `thin-prod-encoding`, `thin-prod-schema`,
+`thin-prod-binding`, `thin-prod-freshness`, `thin-prod-evidence`,
+`thin-prod-pins`, `thin-prod-manifest`, `thin-prod-drift`,
+`thin-prod-traffic`, `thin-prod-workers`, `thin-prod-rollback`, and
+`thin-prod-concurrent-writer`.
+
+Creation requires the separate pending promotable-worker owner decision,
+independent production provenance and explicit exposure/worker approval **before**
+its exact template PATCH. The exact immutable image, issued manifest and source
+template bind the new revision at zero traffic; only that untrafficked candidate
+may be contained after a known failure. C3 stays active and pinned. Qualification
+uses the existing exact-revision ARM exec helper and the same bounded smoke,
+but requires the production revision's already-pinned `candidate=false` setting.
+Its thin model name comes from the hash-pinned production bindings' issued
+manifest, so it does not need or change the legacy R0/R1 `REPIN_CONSUMER_MODE`,
+which stays `legacy` by default.
+R0/R1 still require `candidate=true`; neither mode flips the setting or weakens
+the HTTP 503 guard. The smoke records **transport/path qualification only**.
+It is not the independent application-origin/ingress positive evidence.
+Full readiness and the exact template/app-state hashes are required for promotion.
+The traffic-only write is single-use, immediately rechecked, and followed by
+fresh full-state/health validation. A mismatch or uncertain write stops without
+replay or automatic traffic overwrite. Separately approved rollback restores
+only the pinned C3 traffic map, even if the new revision is unhealthy, after
+checking the exact full-state inverse. No atomic ARM CAS is claimed.
+Additional fixed refusals are `thin-prod-stage-binding`,
+`thin-prod-executor-reused`, `thin-prod-promotion-readback`,
+`thin-prod-projection-shape`, `thin-prod-secret-state`,
+`thin-r1-schema`, `thin-r1-binding` and `thin-r1-evidence`.
+
+Thin R1 additionally calls `scripts/thin_r1_readiness.py` for the distinct
+`ai4ia-thin-r1-readiness/v1`. Its exact outer object binds the canary,
+manifest, producer, generation time and three content-addressed receipts
+(legacy prerequisites, worker safety and transport smoke). The seven assembled
+check envelopes belong to production readiness, not this raw R1 artifact.
+Its three trust pins remain unset and the real referenced-receipt verifier
+is absent, so it refuses `thin-r1-readiness-unavailable`:
+**thin R1 cannot report qualified**, even
+with the retained legacy inputs and a successful legacy sidecar check.
+R0 zero-traffic creation, the legacy R1 behavior and the sidecar-bound v1 parser
+are unchanged. `r1Qualified` remains unavailable despite the implemented
+bounded Responses transport/path smoke.
+
+Before enabling, joint review must implement the independently authenticated
+producers/verifiers for those seven schemas and the raw R1 references, approve
+exhaustive effective-template/app/gateway field classification and wire the
+authenticated stage approvals/artifact resolution and single-writer evidence.
+The exact-revision transport and guarded executor source are implemented, but
+cannot establish those missing facts. The provenance
+verifier must reuse the existing signed SLSA/SPDX/image-scan policy, not accept
+an assembler assertion. Positive tests must prove the exact production
+revision's app-origin call. Negative tests need a correlated unauthorized
+denial and credible independent proof of no backend invocation; timeout,
+invalid authentication and missing logs cannot pass.
+
+The updated outer `r1.manifestSha256` must equal `manifest.sha256`.
+`productionRevision.appStateSha256` separately pins the full effective
+application state, including pre-promotion traffic.
+`rollback.trafficStateSha256` independently pins the traffic projection of
+that same snapshot, not a derivation of the app-state digest.
+Both require real byte recomputation and traffic consistency from the
+reviewed projection policy. The proposed
+`binding.revisionTemplateSha256` maps to outer
+`productionRevision.templateSha256`, and `binding.appStateSha256` maps to
+`productionRevision.appStateSha256`. The latest proposal uses the same strict
+Python JSON canonicalization for versioned projections; no RFC 8785 dependency
+or alternate encoding is used. `scripts/thin_state_projection.py` implements
+versioned template, full app-state and independent full-traffic projections,
+excluding only explicitly enumerated volatile metadata. It preserves array
+order, absence versus null and numeric spelling. The source-owned exhaustive
+field inventory and nonsecret-env/per-secret relevance policy remain unset;
+unknown fields or unresolved literal secrets refuse rather than being dropped
+or hashed. No secret contents are read or hashed.
+Readable/pinnable metadata without secret-value reads includes secret names and
+Key Vault-reference metadata, nonsecret environment values (including the current
+literal manifest), immutable image references, revision configuration and
+ingress/traffic. The seven app-scoped literal secret values (model gateway,
+realtime, realtime GA, Speech Voice Live, Code Interpreter, official MCP and
+WebIQ) have no versioned references and remain unresolved. Before excluding any,
+joint review needs a per-secret data-flow proof covering routing, admission,
+workers and rollback; otherwise a separately approved versioned-reference
+change is required. Never fetch or hash those literal values.
+
+The coordinator's read-only exposure observation found external ingress on port
+8080, HTTPS only, no IP rules, Multiple revision mode and no platform-auth
+configuration. Entra validation is in the application, not the ingress:
+a tenant principal with the API-audience token can reach a 0%-weight revision's
+FQDN. Zero traffic weight is not isolation. The pre-existing legacy 0% revision
+was observed with candidate blocking off; deactivation requires separate approval.
+Thin R0/R1 retain `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, so HTTP blocking remains
+load-bearing. The minimum proposed staging/proof approach keeps candidate
+blocking for qualification with bounded exec-only smokes and gateway correlation.
+The exact final production revision still needs its own 0% qualification; any
+later template change, including removing candidate blocking, invalidates that
+proof. A short-lived candidate-false staging window would have C3's public Entra
+posture, not isolation, and needs explicit exposure approval plus fresh proof for
+that exact final template. Gateway-owned cross-app denial must be correlated with
+independent backend-noninvocation evidence. These choices and any stronger
+network isolation remain unresolved, not implemented authorization.
+
+Candidate HTTP blocking
+and Entra stay intact; no short-lived test assertion, header bypass, label,
+ingress change or secret migration is implemented. An inverse traffic change
+also changes app state: its fresh pre/post projections and unknown-write
+handling still need the separately reviewed executor, not the fake snapshot.
+
+Execution still needs separate approved source pins; independent production
+image publication/verification; safe staging at 0% of the exact final
+production revision/image/configuration; an Azure-returned unambiguous
+revision endpoint; fresh ingress/DNS/transport/roles/APIM/loaded-admission
+evidence; separately approved bounded positive and negative tests; worker
+safety; re-read complete traffic/rollback state; and a separately approved
+promotion or rollback dispatch through the reviewed executor. Label access is
+independent of weighted traffic and is not authorized here. The current C3
+path remains the pinned rollback until qualification and approved promotion;
+never transfer a canary's readiness to another image or revision.
+
+The measured user route for context only is
+`ai4ia.nomad-analytics.com` -> `ca-web-slurmfactory`, whose API origins point
+to `https://ca-api-private-slurmfactory.purplemeadow-f874216c.eastus2.azurecontainerapps.io`.
+The retained rollback is
+`ca-api-private-slurmfactory--c3-d6f03ff-82642864` at 100%.
+These historical route observations are not new pins, current readiness,
+user-facing acceptance or permission to expose the gateway.
 
 **Executable rollback.** Rollback never reuses or modifies C3. While the
 candidate is untrafficked, C3 keeps serving 100% on the dedicated proxy:

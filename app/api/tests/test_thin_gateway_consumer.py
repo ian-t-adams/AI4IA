@@ -185,6 +185,63 @@ async def test_stateless_responses_and_embeddings_use_existing_shared_transport(
     ]
 
 
+async def test_responses_smoke_bound_is_reduction_only_and_keeps_production_floor():
+    from ai4ia_api.request_constraints import (
+        automatic_memory_allowed,
+        constrain_request,
+        constrain_responses_smoke,
+        responses_smoke_output_bound,
+        tools_allowed,
+    )
+
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"status": "completed", "output": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_settings(), http, shared_gateway_token_provider=_token)
+
+        async def send(maximum):
+            await gateway.complete(
+                deployment="gpt-6-astra", api="responses", messages=[],
+                params={"max_output_tokens": maximum, "reasoning_effort": "low"},
+            )
+            return json.loads(requests[-1].content)
+
+        assert (await send(128))["max_output_tokens"] == 16384
+        with constrain_request(tools=False, automatic_memory=False), constrain_responses_smoke(128):
+            bounded = await send(128)
+            assert bounded["max_output_tokens"] == 128
+            assert bounded["reasoning"] == {"effort": "low"}
+            assert bounded["store"] is False
+            assert not tools_allowed() and not automatic_memory_allowed()
+            with constrain_responses_smoke(64):
+                assert (await send(64))["max_output_tokens"] == 64
+                with constrain_responses_smoke(128):
+                    assert responses_smoke_output_bound() == 64
+                    before = len(requests)
+                    with pytest.raises(ValueError, match="within its bound"):
+                        await send(128)
+                    assert len(requests) == before
+            assert responses_smoke_output_bound() == 128
+            for params in ({}, {"max_output_tokens": None}, {"max_tokens": 129},
+                           {"max_tokens": True}, {"max_tokens": 0},
+                           {"max_tokens": 128, "max_output_tokens": 128}):
+                before = len(requests)
+                with pytest.raises(ValueError, match="explicit output maximum"):
+                    await gateway.complete(
+                        deployment="gpt-6-astra", api="responses", messages=[], params=params,
+                    )
+                assert len(requests) == before
+        assert responses_smoke_output_bound() is None
+        assert (await send(128))["max_output_tokens"] == 16384
+        for bound in (None, True, 0, 129, "128"):
+            with pytest.raises(ValueError, match="positive output bound"), constrain_responses_smoke(bound):
+                pytest.fail("invalid bound entered the context")
+
+
 def test_managed_identity_is_the_issued_workload_not_default_credentials(monkeypatch):
     created = []
     monkeypatch.setattr(

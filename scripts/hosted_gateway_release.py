@@ -141,7 +141,8 @@ SUBJECT = f"repo:{REPOSITORY}:environment:production"
 MAX_BODY = 4 * 1024 * 1024
 STAGES = ("c1-web", "c1-api", "c2-web", "c2-api", "c3-api", "c4-api",
           "rollback-api", "rollback-c4-api", "deactivate-api", "stream-probe-api", "c3s-api",
-          "repin-create-pending-api", "repin-qualify-api")
+          "repin-create-pending-api", "repin-qualify-api",
+          "thin-prod-create-api", "thin-prod-qualify-api", "thin-prod-promote-api", "thin-prod-rollback-api")
 REPIN_STAGES = ("repin-create-pending-api", "repin-qualify-api")
 # Both c3s quiet-window gates need these fresh, production-wide signals. No authorized
 # source has been established, production-replica exec is vetoed, and DTS metrics alone
@@ -155,12 +156,14 @@ C3S_QUIET_WINDOW_SIGNALS = ("documents_analyzing", "automation_runs_nonterminal"
 # C3's workers while C3 remains the untouched rollback target, so that risk needs an
 # explicit owner decision. The R0/R1 qualification stages create and use only the
 # worker-free canary, so they record this record but do not require it. It gates only
-# promotable-revision creation, which no stage performs yet (REPIN_PROMOTABLE_STAGES is
-# empty and build_payload refuses a stage-R candidate=false build while it is pending).
+# promotable-revision creation. The separate thin stages additionally require unset
+# provenance, evidence, projection and executor trust roots before any ARM access.
 # This reviewed record ships PENDING with empty decision fields; never pre-fill, default
 # or infer an acceptance.
 REPIN_OWNER_DECISION_GATE = "promotable-revision-creation"
-REPIN_PROMOTABLE_STAGES: tuple[str, ...] = ()
+REPIN_PROMOTABLE_STAGES = (
+    "thin-prod-create-api", "thin-prod-qualify-api", "thin-prod-promote-api", "thin-prod-rollback-api",
+)
 REPIN_DECISION_ACCEPTED = "accept-durable-worker-risk"
 REPIN_OWNER_DECISION: dict[str, Any] = {
     "status": "pending-owner-decision",
@@ -472,6 +475,20 @@ def require_stage_pins(stage: str) -> None:
         require_repin_create_pins()
     elif stage == "repin-qualify-api":
         require_repin_pins()
+    elif stage in REPIN_PROMOTABLE_STAGES:
+        thin_release = thin_release_module()
+        try:
+            thin_release.require_available(stage)
+        except thin_release.thin.Refused as error:
+            raise Refused(error.code) from None
+
+
+def thin_release_module():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts import thin_production_release
+
+    return thin_production_release
 
 
 def _safe(fn: Any) -> bool | None:
@@ -642,9 +659,10 @@ def validate_environment(env: dict[str, str]) -> str:
         raise Refused("admission")
     rollback = env.get("AI4IA_ROLLBACK_REVISION", "")
     if (stage in ("rollback-api", "rollback-c4-api", "deactivate-api", "c4-api",
-                  "stream-probe-api", "c3s-api", *REPIN_STAGES)) != bool(rollback):
+                  "stream-probe-api", "c3s-api", *REPIN_STAGES, *REPIN_PROMOTABLE_STAGES)) != bool(rollback):
         raise Refused("admission")
-    if stage in ("c4-api", "rollback-c4-api", "c3s-api", *REPIN_STAGES) and rollback != C3_REVISION:
+    if stage in ("c4-api", "rollback-c4-api", "c3s-api", *REPIN_STAGES,
+                 *REPIN_PROMOTABLE_STAGES) and rollback != C3_REVISION:
         raise Refused("admission")
     if env.get("AI4IA_C4_EXCLUDE_DEPLOYMENTS", "") and stage != "c4-api":
         raise Refused("admission")
@@ -653,9 +671,10 @@ def validate_environment(env: dict[str, str]) -> str:
     if (stage == "stream-probe-api") != bool(env.get("AI4IA_PROBE_REVISION", "")):
         raise Refused("admission")
     image = env.get("AI4IA_REPIN_API_IMAGE", "")
-    if (stage in REPIN_STAGES) != bool(image):
+    if (stage in (*REPIN_STAGES, *REPIN_PROMOTABLE_STAGES)) != bool(image):
         raise Refused("admission")
-    if image and (not repin_image_valid(image) or image == IMAGES["api"]):
+    valid_image = bool(REPIN_IMAGE.fullmatch(image)) if stage in REPIN_PROMOTABLE_STAGES else repin_image_valid(image)
+    if image and (not valid_image or image == IMAGES["api"]):
         raise Refused("admission")
     canary = env.get("AI4IA_REPIN_CANDIDATE_REVISION", "")
     canary_sha = env.get("AI4IA_REPIN_CANARY_TEMPLATE_SHA256", "")
@@ -1578,6 +1597,7 @@ def s7p_correlation(values):
 '''
 REPIN_SMOKE_PROGRAM = S7P_CORRELATION_SOURCE + r'''
 import asyncio, hashlib, json, logging, sys
+from contextlib import nullcontext
 logging.disable(logging.CRITICAL)
 DEPLOYMENT = __DEPLOYMENT__
 SKU = __SKU__
@@ -1601,7 +1621,7 @@ async def run():
         s = get_settings()
         manifest_text = s.shared_gateway_activation_manifest
         if (not s.shared_gateway_enabled or s.chat_pilot_isolation_enabled
-                or not s.private_recovery_candidate
+                or s.private_recovery_candidate is not __RECOVERY_CANDIDATE__
                 or getattr(s, "shared_gateway_consumer_mode", "legacy") != MODE
                 or s.shared_gateway_deployment_set != (frozenset() if MODE == "thin" else CONFIGURED)
                 or s.shared_gateway_scope_set != (frozenset() if MODE == "thin" else SCOPES)
@@ -1615,7 +1635,9 @@ async def run():
         for model in catalog.models:
             for option in model.options:
                 if option.deploymentName == DEPLOYMENT:
-                    if (profile is not None or model.api != "chat" or not model.runtimeEnabled
+                    if (profile is not None or not model.runtimeEnabled
+                            or model.api not in (("chat", "responses") if MODE == "thin" else ("chat",))
+                            or model.api == "responses" and not model.reasoningEffort
                             or (MODE != "thin" and option.sku != SKU)):
                         return out
                     profile = model
@@ -1637,8 +1659,14 @@ async def run():
             body = json.loads(request.content)
             if (out["sends"] > 1 or request.method != "POST" or request.url.host != base
                     or request.url.path != path or body.get("stream")
-                    or body.get("max_completion_tokens", body.get("max_tokens")) != CAP
-                    or body.get("model") != model_key):
+                    or body.get("max_output_tokens" if profile.api == "responses"
+                                else "max_completion_tokens", body.get("max_tokens")) != CAP
+                    or body.get("model") != model_key
+                    or profile.api == "responses" and (
+                        body.get("reasoning") != {"effort": profile.reasoningEffortOptions[0]}
+                        or body.get("store") is not False
+                        or any(k in body for k in ("previous_response_id", "conversation", "background"))
+                    )):
                 raise ValueError("request refused")
 
         async def after(response):
@@ -1646,6 +1674,13 @@ async def run():
             out["status"] = response.status_code
             out["host"] = response.url.host == base
             out["s7p_id_sha256"] = s7p_correlation(list(response.headers.get_list("x-S7P-ID")))
+            if profile.api == "responses":
+                await response.aread()
+                body = response.json()
+                if not (body.get("status") == "completed" or (
+                        body.get("status") == "incomplete"
+                        and body.get("incomplete_details") == {"reason": "max_output_tokens"})):
+                    raise ValueError("response refused")
 
         async with httpx.AsyncClient(timeout=TIMEOUT, trust_env=False, follow_redirects=False,
                 event_hooks={"request": [before], "response": [after]}) as http:
@@ -1655,7 +1690,8 @@ async def run():
                 if manifest is None:
                     return out
                 base = urlsplit(manifest.base_url).hostname
-                path = urlsplit(manifest.base_url).path.rstrip("/") + "/chat/completions"
+                operation = "/responses" if profile.api == "responses" else "/chat/completions"
+                path = urlsplit(manifest.base_url).path.rstrip("/") + operation
                 out["base"] = hashlib.sha256(base.encode()).hexdigest()
                 if MODE == "thin":
                     model_key = DEPLOYMENT if DEPLOYMENT in manifest.models.values() else None
@@ -1671,16 +1707,21 @@ async def run():
                     shared.append(url is not None)
                     return request, url
                 gateway._shared_request = observed
-                params = {"max_tokens": CAP}
+                params = {"max_output_tokens" if profile.api == "responses" else "max_tokens": CAP}
                 efforts = profile.reasoningEffortOptions
                 if efforts:
-                    params["reasoning_effort"] = "none" if "none" in efforts else efforts[0]
+                    params["reasoning_effort"] = (
+                        efforts[0] if profile.api == "responses" else "none" if "none" in efforts else efforts[0]
+                    )
                 try:
-                    call = {"deployment": DEPLOYMENT, "api": "chat", "params": params,
+                    call = {"deployment": DEPLOYMENT, "api": profile.api, "params": params,
                             "messages": [{"role": "user", "content": "Reply with OK."}]}
                     if MODE != "thin":
                         call.update(shared_gateway_eligible=True, shared_gateway_sku=SKU)
-                    await asyncio.wait_for(gateway.complete(**call), TIMEOUT)
+                    if profile.api == "responses":
+                        from ai4ia_api.request_constraints import constrain_responses_smoke
+                    with constrain_responses_smoke(CAP) if profile.api == "responses" else nullcontext():
+                        await asyncio.wait_for(gateway.complete(**call), TIMEOUT)
                     out["done"] = len(seen) == 1
                 except Exception:
                     return out
@@ -1705,21 +1746,34 @@ exec(S7P_CORRELATION_SOURCE, _correlation_namespace)  # noqa: S102 - fixed revie
 s7p_correlation = _correlation_namespace["s7p_correlation"]
 
 
-def repin_smoke_program(manifest_sha: str) -> str:
-    if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha):
-        raise Refused("repin-smoke-input")
-    cut = cutover()
-    readiness = cut.readiness_module()
+def _smoke_target(cut: Any, thin_name: str | None) -> tuple[str, Any]:
+    # An explicit thin name comes only from the separately hash-pinned thin
+    # production bindings; it never changes the legacy R0/R1 consumer mode.
+    if thin_name is not None:
+        if (not isinstance(thin_name, str) or len(thin_name) > 128
+                or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", thin_name) is None):
+            raise Refused("repin-smoke-input")
+        return "thin", thin_name
     mode = cut.REPIN_CONSUMER_MODE
     if mode not in ("legacy", "thin"):
         raise Refused("repin-consumer-mode")
-    deployment = REPIN_SMOKE_DEPLOYMENT if mode == "legacy" else cut.REPIN_THIN_SMOKE_NAME
+    return mode, REPIN_SMOKE_DEPLOYMENT if mode == "legacy" else cut.REPIN_THIN_SMOKE_NAME
+
+
+def repin_smoke_program(
+    manifest_sha: str, *, recovery_candidate: bool = True, thin_name: str | None = None,
+) -> str:
+    if not re.fullmatch(r"[0-9a-f]{64}", manifest_sha) or type(recovery_candidate) is not bool:
+        raise Refused("repin-smoke-input")
+    cut = cutover()
+    readiness = cut.readiness_module()
+    mode, deployment = _smoke_target(cut, thin_name)
     if not isinstance(deployment, str) or not deployment:
         raise Refused("repin-thin-not-pinned")
     program = REPIN_SMOKE_PROGRAM
     for key, value in {
         "DEPLOYMENT": deployment, "SKU": C4_SKUS[REPIN_SMOKE_DEPLOYMENT] if mode == "legacy" else None,
-        "MODE": mode,
+        "MODE": mode, "RECOVERY_CANDIDATE": recovery_candidate,
         "CONFIGURED": sorted(readiness.STAGE_A_DEPLOYMENTS),
         "SCOPES": sorted(readiness.QUALIFIABLE_SCOPES),
         "TIMEOUT": C4_CALL_TIMEOUT, "CAP": C4_MAX_OUTPUT_TOKENS, "MANIFEST_SHA": manifest_sha,
@@ -1728,13 +1782,14 @@ def repin_smoke_program(manifest_sha: str) -> str:
     return program
 
 
-def sanitize_repin_smoke(result: Any) -> dict:
+def sanitize_repin_smoke(result: Any, *, thin_name: str | None = None) -> dict:
     if not isinstance(result, dict):
         result = {}
     status, sends = result.get("status"), result.get("sends")
     controls = result.get("controls") if isinstance(result.get("controls"), dict) else {}
     cut = cutover()
-    deployment = REPIN_SMOKE_DEPLOYMENT if cut.REPIN_CONSUMER_MODE == "legacy" else cut.REPIN_THIN_SMOKE_NAME
+    deployment = (thin_name if thin_name is not None else
+                  REPIN_SMOKE_DEPLOYMENT if cut.REPIN_CONSUMER_MODE == "legacy" else cut.REPIN_THIN_SMOKE_NAME)
     return {
         "phase": (result.get("phase") if result.get("phase") in ("config", "controls", "call", "complete")
                   else None),
@@ -3291,6 +3346,13 @@ class Release:
                                         manifest_size=REPIN_MANIFEST_SIZE))
 
     def run(self, stage: str) -> None:
+        if stage in REPIN_PROMOTABLE_STAGES:
+            thin_release = thin_release_module()
+            try:
+                thin_release.run(self, stage)
+            except thin_release.thin.Refused as error:
+                raise Refused(error.code) from None
+            return
         if stage in ("c1-web", "c1-api"):
             self.c1(stage[3:])
         elif stage in ("c2-web", "c2-api"):

@@ -838,6 +838,22 @@ nonterminal runs, active owner handles and outstanding or unknown effects,
 including on terminal runs. Never add a bypass, manual override,
 production-replica exec, exec token or grant to make it pass. Admin or manual
 attestation is unproven, and the stage is not a migration.
+Thin production preparation has separate exact outer/evidence parsers
+and guarded decision seams in `scripts/thin_production_readiness.py`.
+Every production pin is unset; authenticated evidence and executor defaults
+refuse. `scripts/thin_state_projection.py` requires an unset source-reviewed
+exhaustive field/env/secret classification policy; unknown fields or secret
+relevance refuse. Thin R1 parses its own raw schema but additionally refuses
+without trust pins and authenticated receipts through
+`scripts/thin_r1_readiness.py`; the legacy sidecar parser cannot qualify a thin
+binding. The four manual-only `thin-prod-*` stages reuse the existing ARM
+PATCH/readiness/exec/deactivation helpers through `scripts/thin_production_release.py`;
+authenticated stage approvals/artifacts/facts remain absent and refusing.
+Do not populate trust roots or reuse another revision's evidence without
+gateway-owner/coordinator review of the missing contracts. The thin R1 Responses
+smoke alone uses a reduction-only 128-token ceiling and the first catalog effort;
+ordinary Responses retains its floor. Completed and explicit max-output-token
+incompletes are route evidence, not answer-quality or qualification proof.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
 the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
 smoke is not per-request backend-identity proof: promotion unconditionally

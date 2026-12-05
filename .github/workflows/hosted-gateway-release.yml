@@ -14,10 +14,10 @@ on:
       stage:
         description: "Exactly one release stage"
         type: choice
-        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api, repin-create-pending-api, repin-qualify-api]
+        options: [c1-web, c2-web, c1-api, c2-api, c3-api, c4-api, rollback-api, rollback-c4-api, deactivate-api, stream-probe-api, repin-create-pending-api, repin-qualify-api, thin-prod-create-api, thin-prod-qualify-api, thin-prod-promote-api, thin-prod-rollback-api]
         required: true
       rollback_revision:
-        description: "Recovery target; c4-api / rollback-c4-api / repin-create-pending-api / repin-qualify-api: exact C3; deactivate-api: untrafficked candidate"
+        description: "Recovery target; c4-api / rollback-c4-api / repin-* / thin-prod-*: exact C3; deactivate-api: untrafficked candidate"
         type: string
         default: ""
       probe_revision:
@@ -29,7 +29,7 @@ on:
         type: string
         default: ""
       repin_api_image:
-        description: "repin-create-pending-api / repin-qualify-api: reviewed API image by digest; production proof for legacy, canary receipt for thin"
+        description: "repin-* / thin-prod-*: reviewed API image by digest; thin-prod requires independent production provenance, never a canary receipt"
         type: string
         default: ""
       repin_candidate_revision:

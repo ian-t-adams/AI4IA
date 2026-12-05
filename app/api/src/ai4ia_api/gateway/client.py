@@ -30,7 +30,8 @@ from ..chat_timing import current_chat_timing
 from ..genai_telemetry import ModelSpan, ModelTelemetry
 from ..model_evidence import CapturedModelCall, begin_model_call
 from ..request_constraints import (
-    constrain_tool_parameters, contains_tool_output, fresh_session_required, tools_allowed,
+    constrain_tool_parameters, contains_tool_output, fresh_session_required,
+    responses_smoke_output_bound, tools_allowed,
 )
 from ..http_retry import parse_retry_after
 from ..hard_quota.coverage import AttemptEnvelope
@@ -337,12 +338,21 @@ def _normalize_params_for_responses(
 
     - ``max_output_tokens``/``max_completion_tokens``/``max_tokens`` ->
       ``max_output_tokens`` (floored so reasoning models can't truncate to an
-      empty message; a larger caller value wins).
+      empty message; explicit reduction-only scopes retain their bounds).
     - ``reasoning_effort`` -> ``reasoning: {effort}``.
     - drops the sampling params reasoning models reject and the chat-only
       ``stream``/``stream_options`` keys (``stream`` is set by the builder).
     """
     out: dict[str, Any] = dict(params or {})
+    smoke_bound = responses_smoke_output_bound()
+    if smoke_bound is not None:
+        limits = [
+            out[name] for name in ("max_output_tokens", "max_completion_tokens", "max_tokens")
+            if name in out
+        ]
+        if (len(limits) != 1 or type(limits[0]) is not int
+                or not 0 < limits[0] <= smoke_bound):
+            raise ValueError("Responses smoke requires one explicit output maximum within its bound.")
     if no_replay_selected() and any(
         type(out[name]) is not int or out[name] <= 0
         for name in ("max_output_tokens", "max_completion_tokens", "max_tokens")
@@ -364,6 +374,8 @@ def _normalize_params_for_responses(
     if no_replay_selected() and type(max_out) is int and max_out > 0:
         # A reduction-only request must not silently widen its admitted maximum.
         # This does not select or grant the distinct fresh-session actor path.
+        out["max_output_tokens"] = max_out
+    if smoke_bound is not None:
         out["max_output_tokens"] = max_out
 
     effort = out.pop("reasoning_effort", None)
