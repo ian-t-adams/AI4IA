@@ -1618,7 +1618,6 @@ async def run():
         from ai4ia_api.catalog import load_catalog
         from ai4ia_api.config import get_settings
         from ai4ia_api.gateway.client import ModelGatewayClient
-        from ai4ia_api.request_constraints import constrain_responses_smoke
         s = get_settings()
         manifest_text = s.shared_gateway_activation_manifest
         if (not s.shared_gateway_enabled or s.chat_pilot_isolation_enabled
@@ -1719,6 +1718,8 @@ async def run():
                             "messages": [{"role": "user", "content": "Reply with OK."}]}
                     if MODE != "thin":
                         call.update(shared_gateway_eligible=True, shared_gateway_sku=SKU)
+                    if profile.api == "responses":
+                        from ai4ia_api.request_constraints import constrain_responses_smoke
                     with constrain_responses_smoke(CAP) if profile.api == "responses" else nullcontext():
                         await asyncio.wait_for(gateway.complete(**call), TIMEOUT)
                     out["done"] = len(seen) == 1
