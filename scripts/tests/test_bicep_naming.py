@@ -113,12 +113,32 @@ def _module_args(caller_text: str, module_filename: str, param: str) -> str | No
 
 def _resolve(expr: str, path: Path, depth: int = 0) -> str:
     """Expand identifiers until the expression shows how the name is built."""
-    if depth > 6 or not expr:
+    if depth > 12 or not expr:
         return expr
     if any(marker in expr for marker in UNIQUENESS_MARKERS):
         return expr
     text = path.read_text(encoding="utf-8")
     bare = expr.strip()
+    output = re.fullmatch(r"(\w+)(?:\[[^\]]+\])?\.outputs\.(\w+)", bare)
+    if output:
+        module = re.search(
+            rf"^module {re.escape(output[1])} '([^']+)'", text, re.MULTILINE,
+        )
+        if module:
+            target = path.parent / module[1]
+            source = target.read_text(encoding="utf-8")
+            value = re.search(
+                rf"^output {re.escape(output[2])} \w+ = (.+)$", source, re.MULTILINE,
+            )
+            if value:
+                return _resolve(value[1], target, depth + 1)
+    resource_name = re.fullmatch(r"(\w+)(?:\[[^\]]+\])?\.name", bare)
+    if resource_name:
+        for symbol, _, body in _blocks(text):
+            if symbol == resource_name[1]:
+                value = _first_name_expr(body)
+                if value:
+                    return _resolve(value, path, depth + 1)
     # Index into an array var, e.g. foundryAccountNames[i].
     bare = re.sub(r"\[[^\]]*\]$", "", bare).strip()
     if not re.fullmatch(r"\w+", bare):
@@ -128,7 +148,8 @@ def _resolve(expr: str, path: Path, depth: int = 0) -> str:
     if bare in local_vars:
         return _resolve(local_vars[bare], path, depth + 1)
 
-    if bare in _assignments(text, "param"):
+    local_params = _assignments(text, "param")
+    if bare in local_params:
         # A module parameter: resolve against whatever the caller supplies.
         for caller in _bicep_files():
             if caller == path:
@@ -136,7 +157,22 @@ def _resolve(expr: str, path: Path, depth: int = 0) -> str:
             supplied = _module_args(caller.read_text(encoding="utf-8"), path.name, bare)
             if supplied is not None:
                 return _resolve(supplied, caller, depth + 1)
+        if local_params[bare]:
+            return _resolve(local_params[bare], path, depth + 1)
     return expr
+
+
+def _external_existing_name(expr: str, path: Path) -> bool:
+    """An explicit imported name defines no new/default global namespace."""
+    bare = expr.strip()
+    params = _assignments(path.read_text(encoding="utf-8"), "param")
+    if bare in params and not params[bare]:
+        return not any(
+            _module_args(caller.read_text(encoding="utf-8"), path.name, bare) is not None
+            for caller in _bicep_files() if caller != path
+        )
+    # Collection elements forward account names already defined by the caller.
+    return bool(re.fullmatch(r"\w+\.accountName", bare))
 
 
 class GloballyUniqueNamingTests(unittest.TestCase):
@@ -146,21 +182,21 @@ class GloballyUniqueNamingTests(unittest.TestCase):
         for path in _bicep_files():
             text = path.read_text(encoding="utf-8")
             for symbol, rtype, body in _blocks(text):
-                if not rtype.startswith(GLOBALLY_UNIQUE):
+                if rtype.split("@", 1)[0] not in GLOBALLY_UNIQUE:
                     continue
-                # `existing` references and child resources do not create a
-                # globally unique name of their own.
+                # Adopted default identities still need portability coverage.
+                # Only explicit externally supplied names mint no namespace.
                 header = body.splitlines()[0]
-                if "existing" in header:
-                    continue
                 if re.search(r"^\s*parent:\s*\w+", body, re.MULTILINE):
                     continue
                 expr = _first_name_expr(body)
                 if expr is None:
                     failures.append(f"{path.name}: {symbol} has no name: property")
                     continue
-                checked += 1
                 resolved = _resolve(expr, path)
+                if "existing" in header and _external_existing_name(resolved, path):
+                    continue
+                checked += 1
                 if not any(marker in resolved for marker in UNIQUENESS_MARKERS):
                     failures.append(
                         f"{path.name}: {symbol} ({rtype}) name {expr!r} resolves to "
@@ -188,6 +224,13 @@ class GloballyUniqueNamingTests(unittest.TestCase):
                 f"{filename}: no '{prefix}...' name interpolates uniqueSuffix; "
                 "this is the exact defect that broke the tenant migration.",
             )
+
+        # The adoption parameter now supplies APIM's name instead of the
+        # module-local fallback; both default-name builders must stay portable.
+        main = (INFRA / "main.bicep").read_text(encoding="utf-8")
+        apim_default = _assignments(main, "param")["gatewayApimName"]
+        self.assertIn("apim-mcp-${workload}-${environmentName}", apim_default)
+        self.assertIn("uniqueString(subscription().id, environmentName)", apim_default)
 
         # gateway.bicep used to be a fourth entry here, for the Consumption APIM it
         # created as a migration rollback plane. That service has been deleted and
@@ -270,8 +313,6 @@ class ApimChildNamingTests(unittest.TestCase):
             for symbol, rtype, body in _blocks(text):
                 # products/apis is a link table, not a credential; match exactly.
                 if not any(rtype.startswith(f"{t}@") for t in APIM_CHILD_CREDENTIALS):
-                    continue
-                if "existing" in body.splitlines()[0]:
                     continue
                 expr = _first_name_expr(body)
                 if expr is None:

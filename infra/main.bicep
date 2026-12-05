@@ -15,6 +15,24 @@ param workload string = 'ai4ia'
 @description('Lowercase azd environment name (for example ai4ia-dev). Use only letters, digits, and internal hyphens; the preprovision validator enforces this before Azure receives resource names.')
 param environmentName string
 
+@description('Existing gateway APIM/proxy resource group. Legacy name remains the default; gateway adoption must precede use.')
+param gatewayResourceGroupName string = 'rg-${workload}-${environmentName}'
+
+@description('Existing gateway APIM name; does not replace the legacy source default.')
+param gatewayApimName string = take('apim-mcp-${workload}-${environmentName}-${uniqueString(subscription().id, environmentName)}', 50)
+
+@description('Existing gateway proxy Container App name.')
+param gatewayProxyAppName string = 'ca-proxy-${environmentName}'
+
+@description('Existing gateway proxy managed identity name.')
+param gatewayProxyIdentityName string = 'id-proxy-${environmentName}'
+
+@description('Existing gateway-owned Cognitive Services resource group.')
+param foundryResourceGroupName string = 'rg-${workload}-${environmentName}'
+
+@description('Optional region-keyed existing account names. Unspecified regions retain catalog-derived legacy names.')
+param foundryAccountNameOverrides object = {}
+
 @description('Primary location for the resource group and shared resources. Must be a catalog region marked primary; scripts/tests/test_bicep_compilation.py keeps this list synchronized with models.json.')
 @allowed([
   'eastus2'
@@ -516,6 +534,8 @@ module identity 'modules/identity.bicep' = {
     location: location
     tags: tags
     environmentName: environmentName
+    proxyIdentityResourceGroupName: gatewayResourceGroupName
+    proxyIdentityName: gatewayProxyIdentityName
   }
 }
 
@@ -532,7 +552,7 @@ module monitoring 'modules/monitoring.bicep' = {
 
 // All app identities pull images; runtime data-plane access is split below by
 // demonstrated need. Never reuse this array for Key Vault or App Configuration.
-var allPrincipalIds = map(identity.outputs.identities, x => x.principalId)
+var allPrincipalIds = map(filter(identity.outputs.identities, x => x.service != 'proxy'), x => x.principalId)
 // The api identity owns the canonical data store (Cosmos).
 var apiIdentity = filter(identity.outputs.identities, x => x.service == 'api')[0]
 // The proxy identity runs the SimpleL7Proxy gateway container.
@@ -736,8 +756,9 @@ var effectiveRealtimeAllowedOrigins = join(union(derivedRealtimeOrigins, supplie
 
 module apimcore 'modules/apimcore.bicep' = {
   name: 'apimcore'
-  scope: rg
+  scope: resourceGroup(gatewayResourceGroupName)
   params: {
+    existingApimName: gatewayApimName
     location: location
     tags: tags
     workload: workload
@@ -757,8 +778,10 @@ module gateway 'modules/gateway.bicep' = {
   dependsOn: [
     mcpgateway
   ]
-  scope: rg
+  scope: resourceGroup(gatewayResourceGroupName)
   params: {
+    existingProxyAppName: gatewayProxyAppName
+    foundryResourceGroupName: foundryResourceGroupName
     proxyImage: apiNetworkPhase == 'legacy' ? 'mcr.microsoft.com/k8se/quickstart:latest' : privateProxyImage
     location: location
     tags: tags
@@ -836,7 +859,7 @@ module gateway 'modules/gateway.bicep' = {
 // deploy into a *different* subscription collides with whichever environment
 // already holds the unsuffixed name. Project names are NOT suffixed -- a project is
 // a child of the account, so it only has to be unique within it.
-var foundryAccountNames = [for r in regionList: take('mf-${foundryToken}-${environmentName}-${r.name}-${uniqueSuffix}', 60)]
+var foundryAccountNames = [for r in regionList: foundryAccountNameOverrides[?r.name] ?? take('mf-${foundryToken}-${environmentName}-${r.name}-${uniqueSuffix}', 60)]
 var foundryProjectNames = [for r in regionList: take('proj-default-${foundryToken}-${environmentName}-${r.name}', 60)]
 var primaryFoundryAccountNameComputed = foundryAccountNames[primaryFoundryIndex]
 var primaryFoundryProjectNameComputed = foundryProjectNames[primaryFoundryIndex]
@@ -849,7 +872,7 @@ var officialMcpServers = [
 ]
 module mcpgateway 'modules/mcpgateway.bicep' = if (enableOfficialMcp) {
   name: 'mcpgateway'
-  scope: rg
+  scope: resourceGroup(gatewayResourceGroupName)
   params: {
     apimName: apimcore.outputs.apimName
     gatewayBaseUrl: apimcore.outputs.gatewayUrl
@@ -1186,7 +1209,7 @@ module alerts 'modules/alerts.bicep' = if (enableAlerts) {
 // Deployment (model endpoint) names keep the region/datazone notation via subscriptionToken.
 module foundry 'modules/foundry.bicep' = [for (r, i) in regionList: {
   name: 'foundry-${r.name}'
-  scope: rg
+  scope: resourceGroup(foundryResourceGroupName)
   params: {
     location: r.name
     tags: tags
@@ -1203,7 +1226,7 @@ module foundry 'modules/foundry.bicep' = [for (r, i) in regionList: {
 // --- Curated model deployments per region (serial within each account) ---
 module modelDeployments 'modules/models.bicep' = [for (r, i) in regionList: {
   name: 'models-${r.name}'
-  scope: rg
+  scope: resourceGroup(foundryResourceGroupName)
   params: {
     accountName: foundry[i].outputs.accountName
     raiPolicyName: foundry[i].outputs.raiPolicyName
@@ -1269,7 +1292,7 @@ output AZURE_EXPECTED_MODEL_DEPLOYMENTS array = [for (r, i) in regionList: {
   accountName: foundry[i].outputs.accountName
   deploymentNames: map(modelDeploymentsByRegion[i], d => d.deploymentName)
   verificationVersion: 1
-  accountId: resourceId(subscription().subscriptionId, resourceGroupName, 'Microsoft.CognitiveServices/accounts', foundry[i].outputs.accountName)
+  accountId: foundry[i].outputs.accountId
   deploymentEvidence: modelEvidenceByRegion[i]
 }]
 // Explicit primary-region facts for the postprovision CU data-plane PATCH. The

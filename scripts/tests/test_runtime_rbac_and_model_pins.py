@@ -45,8 +45,14 @@ class ModelVersionPinTests(unittest.TestCase):
 
     def test_deployments_never_auto_upgrade_away_from_the_catalog(self) -> None:
         module = (REPO / "infra" / "modules" / "models.bicep").read_text(encoding="utf-8")
-        self.assertIn("version: d.version", module)
-        self.assertIn("versionUpgradeOption: 'NoAutoUpgrade'", module)
+        main = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
+        self.assertIn("version: d.version", main)
+        self.assertIn("versionUpgradeOption: 'NoAutoUpgrade'", main)
+        self.assertIn(
+            "'Microsoft.CognitiveServices/accounts/deployments@2025-10-01-preview' existing =",
+            module,
+        )
+        self.assertNotIn("properties:", module)
         self.assertNotIn("OnceNewDefaultVersionAvailable", module)
 
 
