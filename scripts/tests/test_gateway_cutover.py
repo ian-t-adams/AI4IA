@@ -1429,14 +1429,23 @@ class ThinRepinTests(unittest.TestCase):
             payload = self.build()
             program = release.repin_smoke_program(hashlib.sha256(self.thin).hexdigest())
 
-            def run(settings):
+            def run(settings, *, status="completed", text="ok", reason="max_output_tokens",
+                    request_change=None):
                 requests, clients = [], []
 
                 def respond(request):
                     requests.append(request)
+                    body = (
+                        {"status": status, "incomplete_details": {"reason": reason}, "output": [
+                            {"type": "message", "role": "assistant", "content": [
+                                {"type": "output_text", "text": text},
+                            ]},
+                        ]} if request.url.path.endswith("/responses")
+                        else {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+                    )
                     return httpx.Response(
                         200, headers={"x-S7P-ID": "synthetic-route"},
-                        json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]},
+                        json=body,
                     )
 
                 async def token(scope):
@@ -1444,6 +1453,12 @@ class ThinRepinTests(unittest.TestCase):
                     return "synthetic-bearer"
 
                 def http_client(*args, **kwargs):
+                    if request_change is not None:
+                        async def change(request):
+                            body = json.loads(request.content)
+                            request_change(body, request)
+                            request._content = json.dumps(body).encode()
+                        kwargs["event_hooks"]["request"].insert(0, change)
                     return real_http(*args, **kwargs, transport=httpx.MockTransport(respond))
 
                 def gateway(gateway_settings, *, http_client):
@@ -1477,19 +1492,65 @@ class ThinRepinTests(unittest.TestCase):
             responses["models"] = {"gpt-6.1-sol": self.ISSUED}
             response_bytes = json.dumps(responses, separators=(",", ":")).encode()
             with self.pins(thin=response_bytes):
-                with self.assertRaises(self.rm.ReadinessError) as caught:
-                    self.build(thin=response_bytes)
-                self.assertEqual(caught.exception.code, "repin-thin-target")
-                response_payload = copy.deepcopy(payload)
-                next(item for item in self.items(response_payload)
-                     if item["name"] == CUTOVER.C3_MANIFEST)["value"] = response_bytes.decode()
+                response_payload = self.build(thin=response_bytes)
                 program = release.repin_smoke_program(hashlib.sha256(response_bytes).hexdigest())
                 result, requests, clients = run(self.settings(response_payload))
-                self.assertFalse(release.repin_smoke_passed(
+                self.assertTrue(release.repin_smoke_passed(
                     release.sanitize_repin_smoke(result),
                     hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
                 ))
-                self.assertEqual((result["phase"], requests, clients), ("config", [], []))
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(str(requests[0].url), self.fixture.placement.base_url + "/responses")
+                body = json.loads(requests[0].content)
+                self.assertEqual(body["model"], self.ISSUED)
+                self.assertEqual(body["max_output_tokens"], 128)
+                from ai4ia_api.catalog import load_catalog
+
+                self.assertEqual(body["reasoning"], {
+                    "effort": load_catalog().get("gpt-6.1-sol").reasoningEffortOptions[0],
+                })
+                self.assertIs(body["store"], False)
+                for status, text in (("incomplete", ""), ("completed", "")):
+                    accepted, sent, _ = run(self.settings(response_payload), status=status, text=text)
+                    self.assertEqual(len(sent), 1)
+                    self.assertTrue(release.repin_smoke_passed(
+                        release.sanitize_repin_smoke(accepted),
+                        hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
+                    ))
+                for status, reason in (("in_progress", "max_output_tokens"), ("incomplete", "content_filter")):
+                    failed, sent, _ = run(self.settings(response_payload), status=status, reason=reason)
+                    self.assertEqual(len(sent), 1)
+                    self.assertFalse(release.repin_smoke_passed(
+                        release.sanitize_repin_smoke(failed),
+                        hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
+                    ))
+                for change in (
+                    lambda body, _: body.update(stream=True),
+                    lambda body, _: body.update(store=True),
+                    lambda body, _: body.update(previous_response_id="prior"),
+                    lambda body, _: body.update(reasoning={"effort": "none"}),
+                    lambda body, request: setattr(request, "url", request.url.copy_with(path="/chat/completions")),
+                ):
+                    failed, sent, _ = run(self.settings(response_payload), request_change=change)
+                    self.assertEqual(sent, [])
+                    self.assertFalse(release.repin_smoke_passed(
+                        release.sanitize_repin_smoke(failed),
+                        hashlib.sha256(self.fixture.placement.host.encode()).hexdigest(),
+                    ))
+                catalog = load_catalog()
+                target = catalog.get("gpt-6.1-sol")
+                for field, value in (("api", "embedding"), ("api", "mai"),
+                                     ("reasoningEffort", []), ("reasoningEffort", None)):
+                    with (
+                        self.subTest(field=field, value=value),
+                        patch.object(target, field, value),
+                        patch("ai4ia_api.catalog.load_catalog", return_value=catalog),
+                    ):
+                        with self.assertRaises(self.rm.ReadinessError) as caught:
+                            self.build(thin=response_bytes)
+                        self.assertEqual(caught.exception.code, "repin-thin-target")
+                        failed, sent, clients = run(self.settings(response_payload))
+                        self.assertEqual((failed["phase"], sent, clients), ("config", [], []))
                 gateway = real_gateway(self.settings(response_payload))
                 request = gateway.build_responses_request(
                     deployment=self.ISSUED, messages=[{"role": "user", "content": "Reply with OK."}],

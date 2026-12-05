@@ -1578,6 +1578,7 @@ def s7p_correlation(values):
 '''
 REPIN_SMOKE_PROGRAM = S7P_CORRELATION_SOURCE + r'''
 import asyncio, hashlib, json, logging, sys
+from contextlib import nullcontext
 logging.disable(logging.CRITICAL)
 DEPLOYMENT = __DEPLOYMENT__
 SKU = __SKU__
@@ -1598,6 +1599,7 @@ async def run():
         from ai4ia_api.catalog import load_catalog
         from ai4ia_api.config import get_settings
         from ai4ia_api.gateway.client import ModelGatewayClient
+        from ai4ia_api.request_constraints import constrain_responses_smoke
         s = get_settings()
         manifest_text = s.shared_gateway_activation_manifest
         if (not s.shared_gateway_enabled or s.chat_pilot_isolation_enabled
@@ -1615,7 +1617,9 @@ async def run():
         for model in catalog.models:
             for option in model.options:
                 if option.deploymentName == DEPLOYMENT:
-                    if (profile is not None or model.api != "chat" or not model.runtimeEnabled
+                    if (profile is not None or not model.runtimeEnabled
+                            or model.api not in (("chat", "responses") if MODE == "thin" else ("chat",))
+                            or model.api == "responses" and not model.reasoningEffort
                             or (MODE != "thin" and option.sku != SKU)):
                         return out
                     profile = model
@@ -1637,8 +1641,14 @@ async def run():
             body = json.loads(request.content)
             if (out["sends"] > 1 or request.method != "POST" or request.url.host != base
                     or request.url.path != path or body.get("stream")
-                    or body.get("max_completion_tokens", body.get("max_tokens")) != CAP
-                    or body.get("model") != model_key):
+                    or body.get("max_output_tokens" if profile.api == "responses"
+                                else "max_completion_tokens", body.get("max_tokens")) != CAP
+                    or body.get("model") != model_key
+                    or profile.api == "responses" and (
+                        body.get("reasoning") != {"effort": profile.reasoningEffortOptions[0]}
+                        or body.get("store") is not False
+                        or any(k in body for k in ("previous_response_id", "conversation", "background"))
+                    )):
                 raise ValueError("request refused")
 
         async def after(response):
@@ -1646,6 +1656,13 @@ async def run():
             out["status"] = response.status_code
             out["host"] = response.url.host == base
             out["s7p_id_sha256"] = s7p_correlation(list(response.headers.get_list("x-S7P-ID")))
+            if profile.api == "responses":
+                await response.aread()
+                body = response.json()
+                if not (body.get("status") == "completed" or (
+                        body.get("status") == "incomplete"
+                        and body.get("incomplete_details") == {"reason": "max_output_tokens"})):
+                    raise ValueError("response refused")
 
         async with httpx.AsyncClient(timeout=TIMEOUT, trust_env=False, follow_redirects=False,
                 event_hooks={"request": [before], "response": [after]}) as http:
@@ -1655,7 +1672,8 @@ async def run():
                 if manifest is None:
                     return out
                 base = urlsplit(manifest.base_url).hostname
-                path = urlsplit(manifest.base_url).path.rstrip("/") + "/chat/completions"
+                operation = "/responses" if profile.api == "responses" else "/chat/completions"
+                path = urlsplit(manifest.base_url).path.rstrip("/") + operation
                 out["base"] = hashlib.sha256(base.encode()).hexdigest()
                 if MODE == "thin":
                     model_key = DEPLOYMENT if DEPLOYMENT in manifest.models.values() else None
@@ -1671,16 +1689,19 @@ async def run():
                     shared.append(url is not None)
                     return request, url
                 gateway._shared_request = observed
-                params = {"max_tokens": CAP}
+                params = {"max_output_tokens" if profile.api == "responses" else "max_tokens": CAP}
                 efforts = profile.reasoningEffortOptions
                 if efforts:
-                    params["reasoning_effort"] = "none" if "none" in efforts else efforts[0]
+                    params["reasoning_effort"] = (
+                        efforts[0] if profile.api == "responses" else "none" if "none" in efforts else efforts[0]
+                    )
                 try:
-                    call = {"deployment": DEPLOYMENT, "api": "chat", "params": params,
+                    call = {"deployment": DEPLOYMENT, "api": profile.api, "params": params,
                             "messages": [{"role": "user", "content": "Reply with OK."}]}
                     if MODE != "thin":
                         call.update(shared_gateway_eligible=True, shared_gateway_sku=SKU)
-                    await asyncio.wait_for(gateway.complete(**call), TIMEOUT)
+                    with constrain_responses_smoke(CAP) if profile.api == "responses" else nullcontext():
+                        await asyncio.wait_for(gateway.complete(**call), TIMEOUT)
                     out["done"] = len(seen) == 1
                 except Exception:
                     return out

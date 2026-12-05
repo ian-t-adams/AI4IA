@@ -666,7 +666,9 @@ def validate_repin_thin_binding(
         raise readiness.ReadinessError("repin-thin-target")
     model_id = next(key for key, value in thin.models.items() if value == name)
     entry = catalog.get(model_id)
-    if entry is None or not entry.runtimeEnabled or not entry.conversational or entry.api != "chat":
+    if (entry is None or not entry.runtimeEnabled or not entry.conversational
+            or entry.api not in ("chat", "responses")
+            or entry.api == "responses" and not entry.reasoningEffort):
         raise readiness.ReadinessError("repin-thin-target")
     return thin
 

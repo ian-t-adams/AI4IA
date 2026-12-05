@@ -3266,13 +3266,24 @@ with `readiness-not-pinned`. The gates run in this order:
    must equal the image pin exactly (`repin-image`); a well-formed but
    different digest refuses. The Stage R builder repeats these checks, and
    candidate recognition (`repin_candidate`) requires the same pinned image.
-   The thin R1 smoke currently supports Chat Completions only. Although the thin
-   client supports stateless Responses, its ordinary Responses adapter floors the
-   output maximum at 16,384 tokens, above this smoke's 128-token cap. In particular,
-   `gpt-6.1-sol` uses Responses and remains refused as `repin-thin-target`, before
-   HTTP or token acquisition. Do not alias it to chat, silently raise the smoke cap,
-   or borrow a restricted execution actor's authority to suppress the floor.
-   Responses qualification requires a separately reviewed bounded smoke design.
+   The thin R1 smoke supports catalog-selected Chat Completions and stateless
+   Responses without aliasing models. The
+   [OpenAI Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create)
+   specifies a `max_output_tokens` minimum of 16. The smoke keeps its 128-token
+   cap through a default-absent, reduction-only Responses ceiling; absent,
+   non-integer, nonpositive and over-ceiling request limits refuse. Nested
+   ceilings cannot widen, and ordinary Responses keeps its 16,384-token floor.
+   This context grants no no-replay capability, fresh-session claim or policy
+   bypass. For `gpt-6.1-sol`, the
+   [provider's supported efforts](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
+   and catalog start at `low`, not `none`. The smoke sends the first catalog
+   effort and refuses missing/empty options or an out-of-contract effort.
+   Its final request hook binds `/responses`, the issued name, exact cap,
+   stateless nonstreaming body and a single send. HTTP 200 from the manifest
+   host through the shared client passes only for `completed` or
+   `incomplete` with exactly `incomplete_details.reason=max_output_tokens`.
+   Empty text is permitted: this is bounded route/authentication evidence,
+   not answer-quality, backend-identity or thin-R1 qualification proof.
 
    The thin variant is a separate, reviewed source selection, not an operator
    environment override. Its manifest, issued smoke name, image, producer source
@@ -3592,8 +3603,34 @@ not the proposed RFC 8785 projection algorithm; they must not be interchanged.
 Current code hashes neither effective application state nor secret contents.
 Unversioned or sensitive effective state must refuse until a reviewed safe
 projection exists; do not export secrets to fill the gap.
-The proposal's secret classification/versioning and safe public
-revision-specific test access remain unresolved. Candidate HTTP blocking
+Readable/pinnable metadata without secret-value reads includes secret names and
+Key Vault-reference metadata, nonsecret environment values (including the current
+literal manifest), immutable image references, revision configuration and
+ingress/traffic. The seven app-scoped literal secret values (model gateway,
+realtime, realtime GA, Speech Voice Live, Code Interpreter, official MCP and
+WebIQ) have no versioned references and remain unresolved. Before excluding any,
+joint review needs a per-secret data-flow proof covering routing, admission,
+workers and rollback; otherwise a separately approved versioned-reference
+change is required. Never fetch or hash those literal values.
+
+The coordinator's read-only exposure observation found external ingress on port
+8080, HTTPS only, no IP rules, Multiple revision mode and no platform-auth
+configuration. Entra validation is in the application, not the ingress:
+a tenant principal with the API-audience token can reach a 0%-weight revision's
+FQDN. Zero traffic weight is not isolation. The pre-existing legacy 0% revision
+was observed with candidate blocking off; deactivation requires separate approval.
+Thin R0/R1 retain `AI4IA_PRIVATE_RECOVERY_CANDIDATE=true`, so HTTP blocking remains
+load-bearing. The minimum proposed staging/proof approach keeps candidate
+blocking for qualification with bounded exec-only smokes and gateway correlation.
+The exact final production revision still needs its own 0% qualification; any
+later template change, including removing candidate blocking, invalidates that
+proof. A short-lived candidate-false staging window would have C3's public Entra
+posture, not isolation, and needs explicit exposure approval plus fresh proof for
+that exact final template. Gateway-owned cross-app denial must be correlated with
+independent backend-noninvocation evidence. These choices and any stronger
+network isolation remain unresolved, not implemented authorization.
+
+Candidate HTTP blocking
 and Entra stay intact; no short-lived test assertion, header bypass, label,
 ingress change or secret migration is implemented. An inverse traffic change
 also changes app state: its fresh pre/post projections and unknown-write

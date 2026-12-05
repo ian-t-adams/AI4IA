@@ -828,8 +828,10 @@ Every production pin is unset; evidence, effective-state projection and executor
 defaults permanently refuse. Thin R1 additionally refuses through
 `scripts/thin_r1_readiness.py`; the legacy sidecar parser cannot qualify a thin
 binding. Do not wire these seams or reuse another revision's evidence without
-gateway-owner/coordinator review of the missing contracts. Responses R1 remains
-refused because its ordinary output floor exceeds the bounded smoke cap.
+gateway-owner/coordinator review of the missing contracts. The thin R1 Responses
+smoke alone uses a reduction-only 128-token ceiling and the first catalog effort;
+ordinary Responses retains its floor. Completed and explicit max-output-token
+incompletes are route evidence, not answer-quality or qualification proof.
 The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
 the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
 smoke is not per-request backend-identity proof: promotion unconditionally
