@@ -1342,7 +1342,7 @@ The reviewed reader grants are deliberately asymmetric:
 
 | Scope | Reader authority |
 | --- | --- |
-| Exact existing `rg-<workload>-<environment>` | Built-in **Reader**, `b24988ac-6180-42a0-ab88-20f7382dd24c`, for group/account/deployment metadata |
+| Exact existing `rg-<workload>-<environment>` | Built-in **[Reader](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/general#reader)**, `acdd72a7-3385-48ef-bd42-f606fba81ae7`, for group/account/deployment metadata |
 | Exact subscription | One custom role with **only** `Microsoft.CognitiveServices/locations/models/read`; empty `notActions`, `dataActions`, and `notDataActions`; exactly that subscription in `assignableScopes` |
 
 Do not substitute subscription Reader, Contributor, Cognitive Services User,

@@ -987,6 +987,18 @@ class ReaderSetupExecutionTests(unittest.TestCase):
 
 
 class ReaderSetupSourceContracts(unittest.TestCase):
+    def test_group_grant_uses_builtin_reader_at_exact_workload_scope(self) -> None:
+        target = setup.Target(SUB, TENANT, "rg-demo-example", "example", "demo", REPO,
+                              "baseline", "false", None)
+        grant = target.intents("eastus2", PRINCIPAL)["group_reader"]["body"]["properties"]
+        self.assertEqual(grant["scope"], target.group)
+        self.assertEqual(grant["principalId"], PRINCIPAL)
+        self.assertEqual(
+            grant["roleDefinitionId"],
+            f"/subscriptions/{SUB}/providers/Microsoft.Authorization/roleDefinitions/"
+            "acdd72a7-3385-48ef-bd42-f606fba81ae7",
+        )
+
     def test_existing_quality_job_runs_behavioral_cli_tests(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "quality.yml").read_text())
         steps = workflow["jobs"]["script-tests"]["steps"]
