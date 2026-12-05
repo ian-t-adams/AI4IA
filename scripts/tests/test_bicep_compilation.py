@@ -864,6 +864,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             "sharedGatewayEnabled": False,
             "sharedGatewayActivationManifest": "",
             "sharedGatewayDeployments": "",
+            "sharedGatewayStrict": False,
         }
         # Legacy (the default) must keep the pre-thin container template unchanged.
         self.assertEqual(
@@ -878,6 +879,19 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             ],
         )
         self.assertIn("variables('sharedGatewayEnv')", json.dumps(api["variables"]["apiEnv"]))
+        for template in (self.template, api):
+            self.assertIs(template["parameters"]["sharedGatewayStrict"]["defaultValue"], False)
+        self.assertEqual(
+            module["parameters"]["sharedGatewayStrict"]["value"], "[parameters('sharedGatewayStrict')]",
+        )
+        self.assertEqual(
+            evaluate(expression, {**base, "sharedGatewayConsumerMode": "thin", "sharedGatewayStrict": True}),
+            [
+                {"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "false"},
+                {"name": "AI4IA_SHARED_GATEWAY_CONSUMER_MODE", "value": "thin"},
+                {"name": "AI4IA_SHARED_GATEWAY_STRICT", "value": "true"},
+            ],
+        )
 
     def test_hard_quota_rollout_defaults_off_and_reaches_api(self) -> None:
         module = self.template["resources"]["api"]["properties"]

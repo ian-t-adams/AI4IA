@@ -322,7 +322,7 @@ class ModelCatalog(BaseModel):
     # sovereignty control.
     residencyPolicy: str = GLOBAL_RESIDENCY
 
-    def with_gateway_models(self, models: dict[str, str]) -> ModelCatalog:
+    def with_gateway_models(self, models: dict[str, str], *, strict: bool = False) -> ModelCatalog:
         """Replace selected physical options with logical, non-geographic targets."""
         # Transitional: app capabilities, authorization and quota seams still
         # consume catalog metadata; these options carry no Azure SKU/location.
@@ -336,6 +336,8 @@ class ModelCatalog(BaseModel):
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
         for entry in self.models:
+            if strict and entry.id not in models:
+                continue
             if entry.id in models:
                 entry = entry.model_copy(update={"options": [DeploymentOption(
                     deploymentName=models[entry.id], sku="gateway", region="gateway",
