@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import Any, TYPE_CHECKING
+from typing import Any, Literal, TYPE_CHECKING
 from urllib.parse import quote
 
 import httpx
@@ -65,7 +65,9 @@ from .attempts import (
     versioned_target,
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
-from ..thin_gateway_contract import ThinGatewayManifest, load_thin_gateway_manifest
+from ..thin_gateway_contract import (
+    ThinGatewayManifest, load_thin_gateway_manifest, thin_gateway_operation,
+)
 
 if TYPE_CHECKING:
     from ..catalog import ModelCatalog, ModelEntry
@@ -523,12 +525,14 @@ class ModelGatewayError(Exception):
     def __init__(
         self, status_code: int, detail: str, *, retry_after_seconds: int | None = None,
         shared_gateway: bool = False, provider_responded: bool = False,
+        gateway_error_source: Literal["s7p", "apim"] | None = None,
     ) -> None:
         super().__init__(f"gateway error {status_code}: {detail}")
         self.status_code = status_code
         self.detail = detail
         self.retry_after_seconds = retry_after_seconds
         self.shared_gateway = shared_gateway
+        self.gateway_error_source = gateway_error_source
         # True only when an actual provider HTTP response was received; a
         # pre-dispatch or transport (unknown-outcome) failure leaves it False.
         self.provider_responded = provider_responded
@@ -657,6 +661,7 @@ class ModelGatewayClient:
         self._base = settings.model_gateway_url.rstrip("/")
         self._shared_enabled = settings.shared_gateway_enabled
         self._thin_mode = settings.shared_gateway_consumer_mode == "thin"
+        self._apps_gateway = settings.apps_gateway_enabled
         self._strict = settings.shared_gateway_strict
         self._thin_manifest = (
             load_thin_gateway_manifest(
@@ -810,6 +815,20 @@ class ModelGatewayClient:
             raise ModelGatewayError(
                 400, "Thin gateway model or operation is unavailable.", shared_gateway=True,
             )
+        self._require_thin_path(deployment, thin_gateway_operation(profile) if profile else None)
+
+    def _require_thin_path(self, deployment: str, path: str | None) -> None:
+        manifest = self._thin_manifest
+        profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog else None
+        if (
+            manifest is None or profile is None or path is None
+            or path != thin_gateway_operation(profile)
+            or manifest.model_operations is not None
+            and path not in manifest.model_operations.get(profile.id, frozenset())
+        ):
+            raise ModelGatewayError(
+                400, "Thin gateway model or operation is unavailable.", shared_gateway=True,
+            )
 
     def _guard_thin_params(
         self, deployment: str, api: str, params: dict[str, Any] | None,
@@ -885,6 +904,10 @@ class ModelGatewayClient:
             if api == "responses" and _stateful_responses_body(req.json):
                 raise ModelGatewayError(
                     400, "Thin gateway only supports stateless Responses.", shared_gateway=True,
+                )
+            if self._apps_gateway and req.json.get("stream") is True:
+                raise ModelGatewayError(
+                    400, "Apps gateway streaming is not qualified.", shared_gateway=True,
                 )
             if no_replay_selected():
                 raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
@@ -1004,6 +1027,19 @@ class ModelGatewayClient:
         from ..shared_gateway_contract import PROVIDER_PATHS
 
         if self._thin_selected(deployment):
+            profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog else None
+            path = thin_gateway_operation(profile) if profile else None
+            if scope == "images" and not edit and not streaming and path in {
+                "/images/generations", "/mai/images/generations",
+            }:
+                self._require_thin_path(deployment, path)
+                if no_replay_selected():
+                    raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
+                manifest = self._thin_manifest
+                if manifest is None:
+                    raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
+                token = await self._shared_token(manifest)
+                return f"{manifest.base_url}{path}", token, manifest.base_url
             raise ModelGatewayError(
                 400, "This operation is not supported by the thin gateway consumer.", shared_gateway=True,
             )
@@ -1079,9 +1115,9 @@ class ModelGatewayClient:
             return req, None
         url, token, base_url = target
         body = dict(req.json)
-        if native_model:
+        if native_model or self._thin_mode:
             body["model"] = deployment
-        query = httpx.URL(req.url).query.decode("ascii")
+        query = "" if self._thin_mode else httpx.URL(req.url).query.decode("ascii")
         return GatewayRequest(
             url=url + (f"?{query}" if query else ""),
             headers={
@@ -1274,6 +1310,14 @@ class ModelGatewayClient:
         ) as admission:
             if "json" in kwargs:
                 kwargs["json"] = admission.payload
+            if self._apps_gateway:
+                body_bytes = json.dumps(
+                    admission.payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")
+                if len(body_bytes) > 1024 * 1024:
+                    raise ModelGatewayError(
+                        413, "Apps gateway request exceeds the 1 MiB limit.", shared_gateway=True,
+                    )
             if telemetry is not None:
                 telemetry.request(admission.payload)
             async with AsyncExitStack() as stack:
@@ -1304,6 +1348,15 @@ class ModelGatewayClient:
                                 deployment,
                             )
                         response = await client.post(url, **kwargs)
+                if self._apps_gateway and response.is_error:
+                    raise ModelGatewayError(
+                        response.status_code, _REQUEST_FAILED,
+                        retry_after_seconds=_retry_after_seconds(response, shared=True),
+                        shared_gateway=True,
+                        gateway_error_source=(
+                            "apim" if "apim-request-id" in response.headers else "s7p"
+                        ),
+                    )
                 if attempt is not None:
                     attempt.check_response(response)
             if (admission.reservation is not None or admission.workflow_observed) and response.is_success:
@@ -1675,6 +1728,12 @@ class ModelGatewayClient:
     ) -> dict[str, Any]:
         """Generate one or more images; returns the parsed provider JSON
         (``{data: [{b64_json}], usage, ...}``). Uses the longer image timeout."""
+        if self._thin_selected(deployment):
+            profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog else None
+            if profile is None or profile.category != "image" or profile.api != api:
+                raise ModelGatewayError(
+                    400, "Thin gateway image model or operation is unavailable.", shared_gateway=True,
+                )
         binding = self._direct_image_bindings.get(deployment) if api == "chat" else None
         if binding is not None:
             return await self._generate_image_direct(
@@ -1718,6 +1777,9 @@ class ModelGatewayClient:
             if resp.status_code >= 400:
                 raise ModelGatewayError(
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
+                    retry_after_seconds=(
+                        _retry_after_seconds(resp, shared=True) if shared_gateway_url else None
+                    ),
                     shared_gateway=shared_gateway_url is not None,
                 )
             if shared_gateway_url is None:
@@ -2411,6 +2473,35 @@ class ModelGatewayClient:
         shared_gateway_eligible: bool = False,
         shared_gateway_sku: str | None = None,
     ) -> AsyncGenerator[ChatChunk, None]:
+        if self._apps_gateway:
+            data = await self.complete(
+                deployment=deployment, messages=messages, params=params,
+                correlation_id=correlation_id, api=api,
+                shared_gateway_eligible=shared_gateway_eligible,
+                shared_gateway_sku=shared_gateway_sku,
+            )
+            choices = data.get("choices") or []
+            for choice in choices:
+                message = choice.get("message") or {}
+                delta = dict(message)
+                delta.pop("role", None)
+                if isinstance(delta.get("tool_calls"), list):
+                    delta["tool_calls"] = [
+                        {**call, "index": index}
+                        for index, call in enumerate(delta["tool_calls"])
+                    ]
+                yield ChatChunk(
+                    delta=message.get("content") or "",
+                    raw=json.dumps({"choices": [{"delta": delta}]}),
+                    safety=parse_safety(data),
+                )
+            yield ChatChunk(
+                done=True, raw="[DONE]", usage=data.get("usage"),
+                incomplete=data.get("_responses_status") == "incomplete",
+                incompleteReason=data.get("_responses_incomplete_reason"),
+                response_output_items=data.get(RESPONSES_OUTPUT_ITEMS_KEY),
+            )
+            return
         timing = current_chat_timing()
         timing_started = timing.gateway_started() if timing is not None else None
         client: httpx.AsyncClient | None = None

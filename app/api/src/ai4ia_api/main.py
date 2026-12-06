@@ -160,7 +160,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         http = httpx.AsyncClient(
             timeout=settings.gateway_timeout_seconds,
-            trust_env=not settings.chat_pilot_isolation_enabled,
+            trust_env=not (settings.chat_pilot_isolation_enabled or settings.apps_gateway_enabled),
         )
         app.state.settings = settings
         app.state.auth_provider = build_auth_provider(settings)

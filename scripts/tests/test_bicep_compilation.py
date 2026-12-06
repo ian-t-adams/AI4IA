@@ -856,6 +856,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         expression = Expression(api["variables"]["sharedGatewayEnv"][1:-1]).parse()
         base = {
             "sharedGatewayEnabled": False,
+            "appsGatewayEnabled": False,
             "sharedGatewayActivationManifest": "",
             "sharedGatewayDeployments": "",
             "sharedGatewayStrict": False,
@@ -873,6 +874,18 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             ],
         )
         self.assertIn("variables('sharedGatewayEnv')", json.dumps(api["variables"]["apiEnv"]))
+        for template in (self.template, api):
+            self.assertIs(template["parameters"]["appsGatewayEnabled"]["defaultValue"], False)
+        self.assertEqual(
+            module["parameters"]["appsGatewayEnabled"]["value"], "[parameters('appsGatewayEnabled')]",
+        )
+        self.assertEqual(
+            evaluate(expression, {**base, "sharedGatewayConsumerMode": "legacy", "appsGatewayEnabled": True}),
+            [
+                {"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "false"},
+                {"name": "AI4IA_APPS_GATEWAY_ENABLED", "value": "true"},
+            ],
+        )
         for template in (self.template, api):
             self.assertIs(template["parameters"]["sharedGatewayStrict"]["defaultValue"], False)
         self.assertEqual(

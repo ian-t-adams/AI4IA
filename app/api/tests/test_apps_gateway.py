@@ -1,0 +1,273 @@
+"""The apps switch owns every model dispatch, with a reversible legacy posture."""
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from ai4ia_api.catalog import load_catalog
+from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
+from ai4ia_api.gateway.client import GatewayRequest
+from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
+from ai4ia_api.config import Settings
+from tests.test_thin_gateway_consumer import _settings, _token, _manifest
+
+
+def _apps_settings(tmp_path, **changes):
+    manifest = _manifest(
+        models={
+            "gpt-5.4": "gpt-5-4", "gpt-6-astra": "gpt-6-astra",
+            "gpt-image-2": "gpt-image-2", "MAI-Image-2.6": "mai-image-2-6",
+            "text-embedding-3-large": "text-embedding-3-large",
+        },
+        modelOperations={
+            "gpt-5.4": ["/chat/completions"], "gpt-6-astra": ["/responses"],
+            "gpt-image-2": ["/images/generations"], "MAI-Image-2.6": ["/mai/images/generations"],
+            "text-embedding-3-large": ["/embeddings"],
+        },
+    )
+    path = tmp_path / "apps.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return _settings(**{
+        "apps_gateway_enabled": True, "apps_gateway_config_path": str(path),
+        "realtime_enabled": True, "image_editing_enabled": True, **changes,
+    })
+
+
+@pytest.mark.parametrize("api,model", [("chat", "gpt-5-4"), ("responses", "gpt-6-astra")])
+async def test_stream_facade_sends_one_nonstreaming_request_and_keeps_tools_usage(
+    tmp_path, api, model,
+):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        usage = {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5}
+        if api == "responses":
+            return httpx.Response(200, json={
+                "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                "usage": usage, "output": [
+                    {"type": "function_call", "id": "item", "call_id": "call",
+                     "name": "synthetic", "arguments": "{}"},
+                ],
+            })
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "ok", "tool_calls": [{
+                "id": "call", "type": "function",
+                "function": {"name": "synthetic", "arguments": "{}"},
+            }]}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        })
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            _apps_settings(tmp_path), http, shared_gateway_token_provider=_token,
+        )
+        chunks = [chunk async for chunk in gateway.stream(
+            deployment=model, api=api, messages=[], params={
+                "tools": [{"type": "function", "function": {"name": "synthetic"}}],
+            },
+        )]
+    assert len(requests) == 1
+    body = json.loads(requests[0].content)
+    assert body.get("stream", False) is False
+    assert body["model"] == model
+    assert "api-version" not in requests[0].url.params
+    assert json.loads(chunks[0].raw)["choices"][0]["delta"]["tool_calls"][0]["index"] == 0
+    assert chunks[-1].done
+    assert chunks[-1].usage["total_tokens"] == 5
+    if api == "responses":
+        assert body["store"] is False
+        assert chunks[-1].response_output_items[0]["call_id"] == "call"
+        assert chunks[-1].incomplete
+
+
+@pytest.mark.parametrize("api,model,model_id,path", [
+    ("chat", "gpt-image-2", "gpt-image-2", "/images/generations"),
+    ("mai", "mai-image-2-6", "MAI-Image-2.6", "/mai/images/generations"),
+])
+async def test_images_are_canonical_json_without_native_query_or_direct_escape(
+    tmp_path, api, model, model_id, path,
+):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": "synthetic"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            _apps_settings(tmp_path), http, shared_gateway_token_provider=_token,
+        )
+        await gateway.generate_image(
+            deployment=model, prompt="synthetic", api=api, model_id=model_id,
+        )
+    assert len(requests) == 1
+    assert str(requests[0].url).endswith(path)
+    assert not requests[0].url.query
+    assert json.loads(requests[0].content)["model"] == model
+    assert requests[0].headers["authorization"] == "Bearer synthetic-bearer"
+    assert "S7P-KEY" not in requests[0].headers
+
+
+async def test_switch_disables_unsupported_capabilities_and_dispatches(tmp_path):
+    settings = _apps_settings(tmp_path)
+    assert not settings.realtime_enabled
+    assert not settings.image_editing_enabled
+    assert not settings.gateway_direct_image_enabled
+    catalog = settings.gateway_consumer_catalog(load_catalog())
+    assert catalog.get("gpt-realtime") is None
+    assert catalog.get("FLUX.2-pro") is None
+    assert not catalog.get("gpt-image-2").imageEditing
+    gateway = ModelGatewayClient(settings, shared_gateway_token_provider=_token)
+    with pytest.raises(ModelGatewayError):
+        await gateway.complete(deployment="gpt-realtime", messages=[])
+    with pytest.raises(ModelGatewayError):
+        await gateway._shared_provider_target(deployment="gpt-image-2", scope="image_edits", edit=True)
+
+
+async def test_switch_off_restores_exact_legacy_transport(tmp_path):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"choices": []})
+
+    settings = _apps_settings(tmp_path, apps_gateway_enabled=False,
+                              shared_gateway_enabled=False, shared_gateway_consumer_mode="legacy")
+    assert settings.realtime_enabled
+    assert settings.image_editing_enabled
+    physical = load_catalog().resolve_deployment("gpt-5.4").deploymentName
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        await gateway.complete(deployment=physical, messages=[])
+    assert len(requests) == 1
+    assert str(requests[0].url).startswith("https://legacy.example.invalid/openai/deployments/")
+    assert requests[0].headers["S7P-KEY"] == "synthetic-legacy-key"
+
+
+@pytest.mark.parametrize("failure", [429, 403, 404, 503, 307])
+async def test_images_never_retry_fallback_or_follow_redirect(tmp_path, failure):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(failure, headers={
+            "Retry-After": "9", "Location": "https://legacy.example.invalid/",
+        })
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as http:
+        gateway = ModelGatewayClient(
+            _apps_settings(tmp_path), http, shared_gateway_token_provider=_token,
+        )
+        with pytest.raises(ModelGatewayError) as error:
+            await gateway.generate_image(deployment="gpt-image-2", prompt="synthetic")
+        assert error.value.shared_gateway
+        if failure == 429:
+            assert error.value.retry_after_seconds == 9
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("apim_response", [False, True])
+@pytest.mark.parametrize("operation", ["chat", "responses", "embedding", "image", "mai"])
+async def test_plain_text_denials_use_status_and_apim_header_only(tmp_path, apim_response, operation):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(
+            403, text="Synthetic admission denial, not JSON.",
+            headers={"apim-request-id": "synthetic-apim-id"} if apim_response else {},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            _apps_settings(tmp_path), http, shared_gateway_token_provider=_token,
+        )
+        with pytest.raises(ModelGatewayError) as error:
+            if operation == "embedding":
+                await gateway.embed(deployment="text-embedding-3-large", inputs=["synthetic"])
+            elif operation in {"image", "mai"}:
+                await gateway.generate_image(
+                    deployment="gpt-image-2" if operation == "image" else "mai-image-2-6",
+                    api="chat" if operation == "image" else "mai", prompt="synthetic",
+                )
+            else:
+                await gateway.complete(
+                    deployment="gpt-5-4" if operation == "chat" else "gpt-6-astra",
+                    api="chat" if operation == "chat" else "responses",
+                    messages=[{"role": "user", "content": "synthetic"}],
+                )
+        assert error.value.status_code == 403
+        assert error.value.gateway_error_source == ("apim" if apim_response else "s7p")
+        assert error.value.detail == "Model gateway request failed."
+        assert error.value.shared_gateway
+    assert len(requests) == 1
+
+
+async def test_final_apps_dispatch_refuses_streaming_before_auth(tmp_path):
+    gateway = ModelGatewayClient(
+        _apps_settings(tmp_path),
+        shared_gateway_token_provider=lambda _: pytest.fail("Must not acquire a token"),
+    )
+    with pytest.raises(ModelGatewayError, match="streaming"):
+        await gateway._shared_request(
+            GatewayRequest("https://unused.invalid", {}, {"stream": True}),
+            deployment="gpt-5-4", api="chat", eligible=False, sku=None,
+        )
+
+
+def test_packaged_allowlist_matches_catalog_protocol_and_real_caller():
+    settings = Settings(
+        _env_file=None, env="dev", auth_provider="entra",
+        AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+        apps_gateway_enabled=True,
+    )
+    manifest = load_thin_gateway_manifest(
+        settings.shared_gateway_activation_manifest,
+        api_identity_client_id=settings.api_identity_client_id,
+    )
+    projected = settings.gateway_consumer_catalog(load_catalog())
+    assert len(projected.models) == len(manifest.models)
+    assert all(projected.available(entry) for entry in projected.models)
+
+
+def test_incorrect_operation_allowlist_refuses_before_dispatch(tmp_path):
+    path = tmp_path / "wrong.json"
+    path.write_text(json.dumps(_manifest(modelOperations={
+        key: ["/images/generations"] for key in _manifest()["models"]
+    })), encoding="utf-8")
+    settings = _settings(apps_gateway_enabled=True, apps_gateway_config_path=str(path))
+    with pytest.raises(RuntimeError, match="operation"):
+        ModelGatewayClient(settings, shared_gateway_token_provider=_token)
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_exact_gateway_body_limit(tmp_path, overflow):
+    payload = {"model": "gpt-5-4", "messages": [{"role": "user", "content": ""}]}
+    overhead = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+    payload["messages"][0]["content"] = "x" * (1024 * 1024 - overhead + int(overflow))
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"choices": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        call = gateway._post(
+            http, "https://gateway.example.invalid/issued/v1/chat/completions",
+            surface="chat", deployment="gpt-5-4", payload=payload,
+            gateway_url="https://gateway.example.invalid/issued/v1",
+            headers={"Authorization": "Bearer synthetic"}, json=payload,
+        )
+        if overflow:
+            with pytest.raises(ModelGatewayError) as error:
+                await call
+            assert error.value.status_code == 413
+            assert requests == []
+        else:
+            await call
+            assert len(requests) == 1
+            assert len(requests[0].content) == 1024 * 1024

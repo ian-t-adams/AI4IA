@@ -811,6 +811,43 @@ acceptance case rather than adding a retry/probe loop.
 
 ### Thin gateway consumer
 
+**Apps-lane cutover (December 6):** the replacement target is the gateway-owned
+`s7p-apps` `/ai4ia/v1` route, not the candidate `/ai4ia-prod/v1` route below.
+The packaged secretless `apps_gateway.json` retains the gateway-issued allowlist
+received at 22:04:58Z, projected onto existing AI4IA catalog IDs and their
+protocols. It is staged, not live qualification. The API caller is the existing
+`id-api-slurmfactory` UAMI; its ACA environment uses subnet `10.241.0.0/26`
+without a NAT gateway. That configuration matches gateway ingress admission;
+an app-origin accepted call is still required to prove reachability.
+
+Deploy signed API code with `AI4IA_APPS_GATEWAY_ENABLED=false`, retaining the
+exact healthy serving revision and its 100% traffic assignment. Only after the
+gateway owner's **ai4ia policy live** signal, create an app revision with the
+single flag `true`, check live/ready health, and perform one minimal app-origin
+call per supported operation, with no retry. Record only HTTP status, UTC time,
+latency, `x-gw-request-id`, `apim-request-id`, `x-gw-partition` and
+`x-gw-model`; never record prompts, output or credentials. Classify errors only
+by HTTP status and the presence of `apim-request-id`: S7P admission denials
+are plain-text 401/403 without APIM/gateway headers; APIM policy JSON codes are
+informational, never classification authority. Before committing
+the cutover, exercise rollback to the captured OFF revision and then restore
+the verified ON revision. Before legacy retirement, setting the flag to
+`false` on a fresh process also restores the untouched original selector,
+manifest, URL and credential references. Do not delete either rollback
+revision or the app-local proxy until this acceptance is complete.
+
+All app model clients share strict dispatch: chat, Responses, agents/tool
+loops, workflow/summarization/memory planning, embeddings/library retrieval and
+images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
+Image edits, FLUX, Claude, realtime/Voice Live, audio/TTS/transcription,
+Mistral document OCR, Cohere embeddings, MAI Thinking and Code Interpreter
+remain unavailable while selected. Required follow-up operations must be
+qualified by the gateway owner, not restored through an app escape path.
+The toolbox MCP uses its existing APIM data/tool path, not model inference.
+CU, Search, Blob, Cosmos, identity and telemetry control/data planes remain
+separate. Retirement of old AI4IA catalog fragments and source wiring is
+app-source cleanup only; the gateway owner deletes live APIM/Foundry objects.
+
 Source only, default off. This is the existing shared transport's thin consumer
 mode, not a second gateway or authorization system. No model is marked migrated
 until an operator supplies and qualifies its exact issued binding. Configuration

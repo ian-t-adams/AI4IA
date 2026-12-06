@@ -5,6 +5,10 @@ import json
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .catalog import ModelEntry
 
 from .shared_gateway_contract import (
     _AUDIENCE,
@@ -22,6 +26,19 @@ class ThinGatewayManifest:
     caller_client_id: str
     scope: str
     models: dict[str, str]
+    model_operations: dict[str, frozenset[str]] | None = None
+
+
+def thin_gateway_operation(entry: ModelEntry) -> str | None:
+    if entry.category == "embedding":
+        return "/embeddings"
+    if entry.category == "image":
+        return {
+            "chat": "/images/generations", "mai": "/mai/images/generations",
+        }.get(entry.api)
+    if entry.conversational:
+        return {"chat": "/chat/completions", "responses": "/responses"}.get(entry.api)
+    return None
 
 
 def load_thin_gateway_manifest(
@@ -34,8 +51,12 @@ def load_thin_gateway_manifest(
         value = json.loads(raw, object_pairs_hook=_unique_keys)
     except (ValueError, RecursionError) as exc:
         raise SharedGatewayManifestError("Thin gateway configuration is invalid JSON.") from exc
+    required = {"baseUrl", "audience", "scope", "callerClientId", "models"}
     value = _object(
-        value, {"baseUrl", "audience", "scope", "callerClientId", "models"}, "thin gateway",
+        value, required | (
+            {"modelOperations"} if isinstance(value, dict) and "modelOperations" in value else set()
+        ),
+        "thin gateway",
     )
     base = value["baseUrl"]
     if not isinstance(base, str) or re.fullmatch(
@@ -80,4 +101,22 @@ def load_thin_gateway_manifest(
         or len(set(models.values())) != len(models)
     ):
         raise SharedGatewayManifestError("Thin gateway requires explicit unique canonical model names.")
-    return ThinGatewayManifest(base, caller, value["scope"], dict(models))
+    operations = value.get("modelOperations")
+    parsed_operations = None
+    if "modelOperations" in value:
+        allowed = {
+            "/chat/completions", "/responses", "/embeddings",
+            "/images/generations", "/mai/images/generations",
+        }
+        if (
+            not isinstance(operations, dict) or set(operations) != set(models)
+            or any(
+                not isinstance(paths, list) or not paths
+                or any(not isinstance(path, str) or path not in allowed for path in paths)
+                or len(set(paths)) != len(paths)
+                for paths in operations.values()
+            )
+        ):
+            raise SharedGatewayManifestError("Thin gateway model operation allowlist is invalid.")
+        parsed_operations = {key: frozenset(paths) for key, paths in operations.items()}
+    return ThinGatewayManifest(base, caller, value["scope"], dict(models), parsed_operations)

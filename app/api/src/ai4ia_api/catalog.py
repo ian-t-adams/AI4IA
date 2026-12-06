@@ -332,14 +332,15 @@ class ModelCatalog(BaseModel):
             if (
                 entry is None or not entry.runtimeEnabled
                 or not (entry.conversational and entry.api in {"chat", "responses"}
-                        or entry.category == "embedding")
+                        or entry.category == "embedding"
+                        or entry.category == "image" and entry.api in {"chat", "mai"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
         for entry in self.models:
             if strict and entry.id not in models:
                 continue
             if entry.id in models:
-                entry = entry.model_copy(update={"options": [DeploymentOption(
+                entry = entry.model_copy(update={"imageEditing": False, "options": [DeploymentOption(
                     deploymentName=models[entry.id], sku="gateway", region="gateway",
                 )]})
             entries.append(entry)

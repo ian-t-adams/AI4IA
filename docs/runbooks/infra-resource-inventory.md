@@ -13,7 +13,7 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/claude-access.bicep` | `inferenceRole` | `Microsoft.Authorization/roleDefinitions` | gateway | 24 / write | 25 / existing |
 | `infra/claude-identity.bicep` | `identity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | 12 / write | 13 / existing |
 | `infra/claude-target.bicep` | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 40 / write | 40 / existing |
-| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 523 / write |
+| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 526 / write |
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
@@ -26,8 +26,8 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 36 / write |
 | `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 66 / write |
 | `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 100 / write |
-| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 1176 / write |
-| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 1277 / write |
+| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 1184 / write |
+| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 1285 / write |
 | `infra/modules/api.bicep` | `secretSource` | `Microsoft.App/containerApps` | app | 45 / existing | 45 / existing |
 | `infra/modules/apicenter.bicep` | `apiCenter` | `Microsoft.ApiCenter/services` | app | 47 / write | 47 / write |
 | `infra/modules/apicenter.bicep` | `apiCenterDataReaders` | `Microsoft.Authorization/roleAssignments` | app | 58 / write | 58 / write |
@@ -172,9 +172,9 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | Model retirement reader setup | `scripts/setup-retirement-reader.py:173` | Create reporting UAMI, model-read custom role, assignments and federated trust via approved operator apply. | Transfer/gate model-reporting identity and role setup after gateway reporting adoption. |
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
 | Legacy proxy azd service | `azure.yaml:34` | Build/push/deploy the legacy gateway proxy Container App through azd. | Retire or gate the proxy azd service after gateway import. |
-| Release proxy rollout | `.github/workflows/deploy.yml:1690` | Patch the gateway proxy image/template; build/push/attest its image earlier in this workflow. | Retire or gate proxy promotion after gateway adoption and preserve app-only release. |
-| Release proxy custom-domain binding | `.github/workflows/deploy.yml:984` | Add hostname to each selected Container App, including the gateway proxy. | Remove/gate the proxy member after gateway ingress/certificate adoption. |
-| Root reconciliation | `.github/workflows/deploy.yml:1025` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
+| Release proxy rollout | `.github/workflows/deploy.yml:1768` | Patch the gateway proxy image/template; build/push/attest its image earlier in this workflow. | Retire or gate proxy promotion after gateway adoption and preserve app-only release. |
+| Release proxy custom-domain binding | `.github/workflows/deploy.yml:1062` | Add hostname to each selected Container App, including the gateway proxy. | Remove/gate the proxy member after gateway ingress/certificate adoption. |
+| Root reconciliation | `.github/workflows/deploy.yml:1103` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
 | Content Understanding defaults | `scripts/postprovision.ps1:976` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
 | Proxy App Configuration sentinel | `scripts/postprovision.ps1:819` | PUT proxy hot-reload sentinel in App Configuration (shared app configuration store). | Gate/transfer gateway sentinel mutation after proxy configuration adoption. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
@@ -188,6 +188,9 @@ These remain AI4IA-owned. They are not pending transfer to the gateway.
 
 | Writer | File:line | App operation |
 | --- | --- | --- |
+| AI4IA signed OFF API revision and traffic | `scripts/apps_gateway_release.py:316` | Create the signed OFF revision or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes. |
+| AI4IA OFF revision rollback deactivation | `scripts/apps_gateway_release.py:324` | Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration. |
+| AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:183` | Invoke the independently gated app-only signed OFF staging/rollback lane, preserving its exact target and one-use dispatch checks. |
 | AI4IA skill reconciliation | `scripts/provision-foundry-toolbox.py:677` | Create AI4IA skill versions and activate their defaults on the existing Foundry project. |
 | AI4IA toolbox reconciliation | `scripts/provision-foundry-toolbox.py:840` | Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project. |
 | AI4IA Foundry asset workflow | `.github/workflows/foundry-assets.yml:167` | Invoke AI4IA toolbox and skill reconciliation; preserve its independent admission controls. |

@@ -104,6 +104,14 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    headers or add a speculative sink. See the configuration reference's
    shared-gateway canary boundary before changing it.
 2. **Catalog-driven models.** Do not hardcode deployment names or model lists.
+   `AI4IA_APPS_GATEWAY_ENABLED` is the default-off single apps-lane selector.
+   Its packaged `apps_gateway.json` binds catalog IDs to gateway-issued opaque
+   names and exact JSON operations; it contains no provider targets or budgets.
+   It selects strict thin routing for all chat/tool/agent/memory/library/image
+   callers and denies unsupported model surfaces, including image edits and
+   the direct-image exception. The browser SSE facade uses one nonstreaming
+   model request and retains tool continuation/usage. Off preserves the original
+   configuration for rollback; enabling source is not live qualification.
    The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
    manifest-issued chat/Responses/embedding models and forbids every legacy
    model route, including separately configured realtime/Voice Live, Claude,
@@ -402,6 +410,18 @@ ruff check --config app/api/pyproject.toml scripts/evaluations scripts/tests/tes
 pyright --project scripts/evaluations
 python -m pytest -q scripts/tests/test_behavioral_evaluations.py
 ```
+
+The apps gateway release lane is a separate manual-main API-only operation:
+`apps-preview`, `apps-stage`, or `apps-rollback`, gated by
+`AI4IA_APPS_GATEWAY_STAGE_ENABLED`. It consumes the existing signed
+`private-image` producer receipt through the unchanged cryptographic verifier.
+OFF staging preserves C3 at 100% and labels only the new revision at zero.
+The exact production gateway peering is admitted read-only; other peers refuse.
+The raw ACA GET currently has no ETag, so identical fresh snapshots and exclusive
+dispatch receipts bind writes without claiming a distributed ARM CAS.
+Never replay an uncertain write or turn this OFF staging lane into ON promotion.
+`scripts.tests.test_apps_gateway_release` runs in quality with offline ARM state
+and paired dry-run/stage/rollback controls.
 
 `scripts/evaluations` drives real API, provider-adapter, orchestration, ownership,
 approval and receipt seams with committed synthetic fixtures, not live models.

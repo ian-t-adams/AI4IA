@@ -119,6 +119,30 @@
   ],
   "appOperationalWriters": [
     {
+      "name": "AI4IA signed OFF API revision and traffic",
+      "file": "scripts/apps_gateway_release.py",
+      "marker": "azure.patch(plan, fresh_etag)",
+      "operation": "Create the signed OFF revision or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes.",
+      "status": "app-owned",
+      "line": 316
+    },
+    {
+      "name": "AI4IA OFF revision rollback deactivation",
+      "file": "scripts/apps_gateway_release.py",
+      "marker": "azure.deactivate(name)",
+      "operation": "Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration.",
+      "status": "app-owned",
+      "line": 324
+    },
+    {
+      "name": "AI4IA apps gateway release workflow",
+      "file": ".github/workflows/deploy.yml",
+      "marker": "python scripts/apps_gateway_release.py",
+      "operation": "Invoke the independently gated app-only signed OFF staging/rollback lane, preserving its exact target and one-use dispatch checks.",
+      "status": "app-owned",
+      "line": 183
+    },
+    {
       "name": "AI4IA skill reconciliation",
       "file": "scripts/provision-foundry-toolbox.py",
       "marker": "project.beta.skills.update(",
@@ -194,7 +218,7 @@
       "file": "infra/main.bicep",
       "symbol": "rg",
       "type": "Microsoft.Resources/resourceGroups",
-      "line": 523,
+      "line": 526,
       "existing": false,
       "scope": null,
       "nameExpression": "resourceGroupName",
@@ -334,7 +358,7 @@
       "file": "infra/modules/api.bicep",
       "symbol": "apiApp",
       "type": "Microsoft.App/containerApps",
-      "line": 1176,
+      "line": 1184,
       "existing": false,
       "scope": null,
       "nameExpression": "apiAppName",
@@ -344,7 +368,7 @@
       "file": "infra/modules/api.bicep",
       "symbol": "apiDiagnostics",
       "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 1277,
+      "line": 1285,
       "existing": false,
       "scope": "apiApp",
       "nameExpression": "'to-log-analytics'",
@@ -1586,7 +1610,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "1cd61e7faa522d90a1715db7f203f02cd32b25be0443fd82a5193a9b6690ff03"
+      "sha256": "e9f55527eb4f8cd4b1e0bdf0ac6dbcdd01e6139b3bbe0b5e134d807386db6ac6"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1626,7 +1650,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "b8758d931b126005873448688c56fd02ce3bb22eaade26b6cab2c08a810a7bc2"
+      "sha256": "6466755bb81ae390fa7fb041b890a1debed6925276515dc00cdcbcd89991d6f6"
     },
     {
       "file": ".github/workflows/security-scan.yml",
@@ -1729,6 +1753,10 @@
       "sha256": "0249adcba466cd13e9d2742d7aeecd2c9135e1967e34c6fcad1ef5973152656b"
     },
     {
+      "file": "scripts/apps_gateway_release.py",
+      "sha256": "f67e93851bed73fe69af5e6b67158e42aa0fd48045a83fceaef1e161aef5636a"
+    },
+    {
       "file": "scripts/assess-conversation-deletion.py",
       "sha256": "7650a14e440936c568f382dfe9bb05869c8855bfc9fdf2cbfba8ae910cb3e006"
     },
@@ -1746,7 +1774,7 @@
     },
     {
       "file": "scripts/check-api-private-network.py",
-      "sha256": "a51d8c536dea7df95c8d074e1c2875b97226bae1459cb2f7916f6c86f0a716de"
+      "sha256": "42be3332ffb4529a8e9c78b858c134e328e41901c86ff696af508502aa59f4b5"
     },
     {
       "file": "scripts/check-base-image-drift.py",
@@ -2021,7 +2049,7 @@
       "operation": "Patch the gateway proxy image/template; build/push/attest its image earlier in this workflow.",
       "followUp": "Retire or gate proxy promotion after gateway adoption and preserve app-only release.",
       "status": "pending gateway adoption",
-      "line": 1690
+      "line": 1768
     },
     {
       "name": "Release proxy custom-domain binding",
@@ -2030,7 +2058,7 @@
       "operation": "Add hostname to each selected Container App, including the gateway proxy.",
       "followUp": "Remove/gate the proxy member after gateway ingress/certificate adoption.",
       "status": "pending gateway adoption",
-      "line": 984
+      "line": 1062
     },
     {
       "name": "Root reconciliation",
@@ -2039,7 +2067,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
       "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
       "status": "pending gateway adoption",
-      "line": 1025
+      "line": 1103
     },
     {
       "name": "Content Understanding defaults",

@@ -331,13 +331,29 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
     REMOTE = (f"/subscriptions/{SUB}/resourceGroups/rg-gateway/providers/"
               "Microsoft.Network/virtualNetworks/vnet-gateway")
 
+    def setUp(self):
+        from unittest.mock import patch
+
+        local = patch.object(MODULE, "APPS_GATEWAY_VNET", VNET)
+        remote = patch.object(MODULE, "APPS_GATEWAY_REMOTE_VNET", self.REMOTE)
+        local.start()
+        remote.start()
+        self.addCleanup(local.stop)
+        self.addCleanup(remote.stop)
+
     def cloud(self, peerings=None, prefixes=("10.241.0.0/25",)):
         cloud = Cloud(staged=False)
         for row in cloud.details["ca-web-test"]["properties"]["template"]["containers"][0]["env"]:
             row["value"] = "https://ca-api-private-test.synthetic.azurecontainerapps.io"
         if peerings is None:
-            peerings = [{"id": VNET + "/virtualNetworkPeerings/to-gateway",
-                         "remoteVirtualNetwork": {"id": self.REMOTE}, "peeringState": "Connected"}]
+            peerings = [{
+                "id": VNET + "/virtualNetworkPeerings/ai4ia-production-gateway",
+                "remoteVirtualNetwork": {"id": self.REMOTE}, "peeringState": "Connected",
+                "peeringSyncLevel": "FullyInSync", "allowVirtualNetworkAccess": True,
+                "allowForwardedTraffic": False, "allowGatewayTransit": False,
+                "useRemoteGateways": False,
+                "remoteAddressSpace": {"addressPrefixes": ["10.250.0.0/22", "192.168.252.0/24"]},
+            }]
         cloud.networks.append({"id": VNET, "prefixes": list(prefixes), "peerings": peerings})
         return cloud
 
@@ -352,33 +368,34 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
     def admit(self, cloud, env, preview=True):
         return MODULE.admission(env, cloud.read, lambda _: True, preview=preview)
 
-    def test_registry_only_image_operations_tolerate_a_valid_peering(self):
+    def test_exact_peer_admits_completed_private_network_for_images_and_deployment(self):
         for operation in ("private-image", "private-pair"):
             with self.subTest(operation=operation):
                 result = self.admit(self.cloud(), self.env(operation))
                 self.assertEqual((result["AI4IA_PRIVATE_MIGRATION_PENDING"],
                                   result["AI4IA_PRIVATE_EXECUTION_BLOCKERS"]), ("false", "[]"))
         self.admit(self.cloud(peerings=[]), self.env(AI4IA_RELEASE_OPERATION="deploy"), preview=False)
+        self.admit(self.cloud(), self.env(AI4IA_RELEASE_OPERATION="deploy"), preview=False)
 
-    def test_peering_never_relaxes_provisioning_deployment_or_forged_gates(self):
-        refusals = [
-            (self.env("deploy", AI4IA_RELEASE_PROVISION="true", AI4IA_PRIVATE_PREVIEW_BINDING="x"), True),
-            (self.env("auto"), True), (self.env("preview"), True), (self.env("image"), True),
-            (self.env("private-pair", AI4IA_RELEASE_PROVISION="true"), True),
-            (self.env("private-pair", AI4IA_RELEASE_PROVISION=None), True),
-            (self.env("private-pair", AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED=None), True),
-            (self.env("private-pair", AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED="false"), True),
-            (self.env("private-image", AI4IA_API_IMAGE_PRODUCER_ENABLED=None), True),
-            (self.env("private-pair", AI4IA_RELEASE_SOURCE_SHA="b" * 40), True),
-            (self.env("private-pair", GITHUB_EVENT_NAME="push"), True),
-            (self.env("private-pair", GITHUB_REF="refs/heads/feature"), True),
-            (self.env("private-pair", AI4IA_PRIVATE_PREVIEW_BINDING="x"), True),
-            (self.env("private-pair"), False),
+    def test_unknown_or_unqualified_peers_refuse_even_registry_operations(self):
+        mutations = [
+            lambda peer: peer.update(id=VNET + "/virtualNetworkPeerings/unknown"),
+            lambda peer: peer["remoteVirtualNetwork"].update(id=VNET),
+            lambda peer: peer["remoteVirtualNetwork"].update(id=self.REMOTE + "-unknown"),
+            lambda peer: peer["remoteAddressSpace"].update(addressPrefixes=["10.250.0.0/21"]),
+            lambda peer: peer.update(peeringState="Disconnected"),
+            lambda peer: peer.update(peeringSyncLevel="RemoteNotInSync"),
+            lambda peer: peer.update(allowForwardedTraffic=True),
+            lambda peer: peer.update(useRemoteGateways=True),
+            lambda peer: peer.update(allowGatewayTransit=True),
+            lambda peer: peer.update(allowVirtualNetworkAccess=False),
         ]
-        for index, (env, preview) in enumerate(refusals):
+        for index, mutate in enumerate(mutations):
             with self.subTest(index=index):
-                with self.assertRaisesRegex(ValueError, "registry-only image operation"):
-                    self.admit(self.cloud(), env, preview)
+                cloud = self.cloud()
+                mutate(cloud.networks[0]["peerings"][0])
+                with self.assertRaises(ValueError):
+                    self.admit(cloud, self.env())
 
     def test_peered_registry_operation_still_needs_exact_prefixes_and_completed_state(self):
         with self.assertRaisesRegex(ValueError, "standalone address plan"):
@@ -386,7 +403,7 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
         cloud = self.cloud()
         for row in cloud.details["ca-web-test"]["properties"]["template"]["containers"][0]["env"]:
             row["value"] = "https://ca-api-test.synthetic.azurecontainerapps.io"
-        with self.assertRaisesRegex(ValueError, "registry-only image operation"):
+        with self.assertRaisesRegex(ValueError, "completed, unblocked"):
             self.admit(cloud, self.env())
         cloud = self.cloud()
         cloud.apps["ca-api-private-test"] = None

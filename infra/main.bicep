@@ -187,6 +187,9 @@ param sharedGatewayConsumerMode string = 'legacy'
 @description('Refuse every legacy model route in thin consumer mode. Requires sharedGatewayEnabled and thin; default OFF.')
 param sharedGatewayStrict bool = false
 
+@description('Select the gateway-owned apps lane for all supported model calls; default OFF preserves the rollback route.')
+param appsGatewayEnabled bool = false
+
 @description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty keeps every deployment on the legacy proxy; non-empty requires sharedGatewayEnabled.')
 param sharedGatewayDeployments string = ''
 
@@ -989,6 +992,7 @@ module api 'modules/api.bicep' = {
     sharedGatewayEnabled: sharedGatewayEnabled
     sharedGatewayConsumerMode: sharedGatewayConsumerMode
     sharedGatewayStrict: sharedGatewayStrict
+    appsGatewayEnabled: appsGatewayEnabled
     sharedGatewayDeployments: sharedGatewayDeployments
     sharedGatewayActivationManifest: sharedGatewayActivationManifest
     activeRevisionsMode: apiActiveRevisionsMode
