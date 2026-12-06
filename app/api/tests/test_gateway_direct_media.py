@@ -7,7 +7,11 @@ import httpx
 import pytest
 
 from ai4ia_api.catalog import load_catalog
-from ai4ia_api.config import GATEWAY_DIRECT_MEDIA_SCOPE, GatewayDirectBinding
+from ai4ia_api.config import (
+    GATEWAY_DIRECT_MEDIA_SCOPE,
+    GatewayDirectBinding,
+    GatewayDirectVideoTarget,
+)
 from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from tests.conftest import make_settings
 
@@ -120,6 +124,55 @@ def test_unsafe_direct_image_posture_refuses(overrides, message):
 def test_video_is_reserved_and_refuses():
     with pytest.raises(RuntimeError, match="VIDEO"):
         make_settings(gateway_direct_video_enabled=True).validate_gateway_direct_media()
+
+
+VIDEO_ENDPOINT = "https://pegw-models-slurmfactory-eastus2.cognitiveservices.azure.com/"
+
+
+def test_video_target_is_staged_default_off():
+    assert make_settings().gateway_direct_video_target is None
+    settings = make_settings(
+        gateway_direct_video_endpoint=VIDEO_ENDPOINT,
+        gateway_direct_video_deployment="fal-ltx-2-5-fast",
+    )
+    settings.validate_gateway_direct_media()
+    assert settings.gateway_direct_video_enabled is False
+    target = settings.gateway_direct_video_target
+    assert target == GatewayDirectVideoTarget(
+        "pegw-models-slurmfactory-eastus2", "fal-ltx-2-5-fast",
+    )
+    assert target is not None and target.endpoint == VIDEO_ENDPOINT.rstrip("/")
+    with pytest.raises(RuntimeError, match="VIDEO_ENABLED is reserved"):
+        make_settings(
+            gateway_direct_video_enabled=True,
+            gateway_direct_video_endpoint=VIDEO_ENDPOINT,
+            gateway_direct_video_deployment="fal-ltx-2-5-fast",
+        ).validate_gateway_direct_media()
+
+
+@pytest.mark.parametrize(("endpoint", "deployment"), [
+    (VIDEO_ENDPOINT, None),
+    (None, "fal-ltx-2-5-fast"),
+    ("http://pegw-models-slurmfactory-eastus2.cognitiveservices.azure.com", "d"),
+    ("https://acct.cognitiveservices.azure.com.evil.example", "d"),
+    ("https://acct.openai.azure.com", "d"),
+    ("https://acct.cognitiveservices.azure.com/openai", "d"),
+    (VIDEO_ENDPOINT, "../d"),
+])
+def test_malformed_or_partial_video_target_refuses(endpoint, deployment):
+    with pytest.raises(RuntimeError, match="VIDEO_ENDPOINT"):
+        make_settings(
+            gateway_direct_video_endpoint=endpoint,
+            gateway_direct_video_deployment=deployment,
+        ).validate_gateway_direct_media()
+
+
+@pytest.mark.parametrize("timeout", [0, 601])
+def test_video_timeout_is_bounded(timeout):
+    with pytest.raises(RuntimeError, match="VIDEO_TIMEOUT"):
+        make_settings(
+            gateway_direct_video_timeout_seconds=timeout,
+        ).validate_gateway_direct_media()
 
 
 def test_catalog_accepts_exact_gpt_image_binding():

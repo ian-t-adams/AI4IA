@@ -40,6 +40,9 @@ GATEWAY_DIRECT_MEDIA_SCOPE = "https://cognitiveservices.azure.com/.default"
 _GATEWAY_DIRECT_ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$")
 _GATEWAY_DIRECT_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _GATEWAY_DIRECT_SKUS = frozenset({"GlobalStandard", "DataZoneStandard", "Standard"})
+_GATEWAY_DIRECT_ENDPOINT_RE = re.compile(
+    r"^https://([a-z0-9-]+)\.cognitiveservices\.azure\.com/?$"
+)
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,18 @@ class GatewayDirectBinding:
     provider_model: str
     region: str
     sku: str
+
+    @property
+    def endpoint(self) -> str:
+        return f"https://{self.account}.cognitiveservices.azure.com"
+
+
+@dataclass(frozen=True)
+class GatewayDirectVideoTarget:
+    """Staged gateway-owned video account plus one opaque deployment."""
+
+    account: str
+    deployment: str
 
     @property
     def endpoint(self) -> str:
@@ -258,9 +273,15 @@ class Settings(BaseSettings):
     gateway_direct_image_enabled: bool = False
     gateway_direct_image_bindings: str | None = None
     gateway_direct_image_timeout_seconds: float = 120.0
-    # Reserved for the gateway's Fal video deployments. No video job surface
-    # exists yet, so enabling this refuses startup rather than doing nothing.
+    # Staged target for the gateway's Fal video deployments: one exact account
+    # endpoint (https://<account>.cognitiveservices.azure.com) and one opaque
+    # deployment, both-or-neither, shape-checked at startup. No video job
+    # surface exists yet, so enabling the flag refuses startup rather than
+    # doing nothing; the staged values are never called.
     gateway_direct_video_enabled: bool = False
+    gateway_direct_video_endpoint: str | None = None
+    gateway_direct_video_deployment: str | None = None
+    gateway_direct_video_timeout_seconds: float = 120.0
     # Voice — speech-to-text (whisper) and text-to-speech
     # (gpt-4o-mini-tts / tts-hd) ride the same gateway/auth path as chat. They
     # track their own api-version and a generous timeout (audio synthesis /
@@ -952,12 +973,39 @@ class Settings(BaseSettings):
             bindings[catalog_name] = GatewayDirectBinding(*fields)
         return bindings
 
+    @property
+    def gateway_direct_video_target(self) -> GatewayDirectVideoTarget | None:
+        """The one staged gateway-owned video endpoint/deployment, or None."""
+        endpoint = (self.gateway_direct_video_endpoint or "").strip()
+        deployment = (self.gateway_direct_video_deployment or "").strip()
+        if not endpoint and not deployment:
+            return None
+        match = _GATEWAY_DIRECT_ENDPOINT_RE.fullmatch(endpoint)
+        if (
+            match is None
+            or not _GATEWAY_DIRECT_ACCOUNT_RE.fullmatch(match.group(1))
+            or not _GATEWAY_DIRECT_TOKEN_RE.fullmatch(deployment)
+        ):
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_VIDEO_ENDPOINT and "
+                "AI4IA_GATEWAY_DIRECT_VIDEO_DEPLOYMENT must be set together: "
+                "https://<account>.cognitiveservices.azure.com and one opaque "
+                "deployment name."
+            )
+        return GatewayDirectVideoTarget(match.group(1), deployment)
+
     def validate_gateway_direct_media(self) -> None:
         """Fail closed on the owner-requested direct gateway media path."""
+        _ = self.gateway_direct_video_target
+        if not 0 < self.gateway_direct_video_timeout_seconds <= 600:
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_VIDEO_TIMEOUT_SECONDS must be in (0, 600]."
+            )
         if self.gateway_direct_video_enabled:
             raise RuntimeError(
                 "AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED is reserved: AI4IA has no video "
-                "job surface yet. Leave it false."
+                "job surface yet, so the staged video endpoint/deployment are never "
+                "called. Leave it false."
             )
         if not self.gateway_direct_image_enabled:
             return

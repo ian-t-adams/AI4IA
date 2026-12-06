@@ -209,6 +209,14 @@ unchanged when unset.
 - `AI4IA_GATEWAY_DIRECT_IMAGE_TIMEOUT_SECONDS` (default `120`, range `(0, 300]`)
   bounds each direct call. Timeouts and transport failures are reported as an
   unknown outcome, never retried; 429 keeps the provider `Retry-After`.
+- `AI4IA_GATEWAY_DIRECT_VIDEO_ENDPOINT` (an exact
+  `https://<account>.cognitiveservices.azure.com` URL) and
+  `AI4IA_GATEWAY_DIRECT_VIDEO_DEPLOYMENT` (one opaque deployment name) stage the
+  gateway-owned video target. Both are unset by default and must be set
+  together; startup refuses a partial, non-HTTPS or non-account-host value.
+  There is one target and no fallback list. Staged values are never called.
+- `AI4IA_GATEWAY_DIRECT_VIDEO_TIMEOUT_SECONDS` (default `120`, range `(0, 600]`)
+  is the staged per-request bound for that future job surface.
 - `AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED` is reserved. Setting it `true` refuses
   startup until a reviewed video job contract exists.
 
