@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,6 +60,8 @@ def test_resolve_deployment_unknown_model_returns_none():
         ("FLUX.1-Kontext-pro", "FLUX.2-pro"),
         ("FLUX-1.1-pro", "FLUX.2-flex"),
         ("gpt-audio", "gpt-audio-1.5"),
+        ("o3-deep-research", "gpt-6-astra"),
+        ("Microsoft-Decision-1", "gpt-6-astra"),
     ],
 )
 def test_retired_models_are_unavailable_not_aliased(client, retired, retained):
@@ -89,6 +92,23 @@ def test_tts_ga_version_keeps_the_existing_runtime_deployment():
             "gpt-4o-mini-tts-slurmfactory-eastus2-glbl",
         )
     ]
+
+
+def test_retired_decision_has_no_options_or_dispatch(client, monkeypatch):
+    dispatch = AsyncMock()
+    monkeypatch.setattr(client.app.state.gateway, "decide", dispatch, raising=False)
+    options = client.get("/api/decisions/options")
+    assert options.status_code == 200
+    assert options.json()["models"] == []
+    response = client.post("/api/decisions/run", json={
+        "model": "Microsoft-Decision-1",
+        "input": "Synthetic",
+        "inputFormat": "text",
+        "questions": [{"name": "repeat", "type": "noul", "instructions": "Repeated?"}],
+    })
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Decision model is unavailable under the current policy."
+    dispatch.assert_not_awaited()
 
 
 def test_resolve_deployment_rejects_unsatisfiable_region():
@@ -161,7 +181,6 @@ def test_conversational_categories_are_chat_targets():
         "claude-sonnet-5",
         "DeepSeek-V3.2",    # reasoning-oss
         "model-router",     # router
-        "o3-deep-research", # research
     ):
         entry = catalog.get(model_id)
         assert entry is not None, model_id
@@ -216,7 +235,6 @@ def test_reasoning_models_do_not_advertise_sampling():
         "gpt-5.5",
         "gpt-5.4",
         "gpt-5.2",
-        "o3-deep-research",
         "gpt-5.3-codex",
         "MAI-Thinking-1",
         "claude-opus-5",
@@ -421,18 +439,6 @@ def test_mai_images_use_native_api_and_single_region():
         assert entry.conversational is False
 
 
-def test_o_series_excludes_minimal_reasoning_effort():
-    # Sending "minimal" or "none" to an o-series deployment is a 400, so the
-    # option list is per-model and must come from the server rather than a
-    # hardcoded UI array.
-    catalog = load_catalog()
-    entry = catalog.get("o3-deep-research")
-    assert entry is not None
-    assert entry.reasoningEffortOptions == ["low", "medium", "high", "xhigh"]
-    assert "minimal" not in entry.reasoningEffortOptions
-    assert "none" not in entry.reasoningEffortOptions
-
-
 def test_gpt54_pro_offers_only_its_probed_efforts():
     catalog = load_catalog()
     entry = catalog.get("gpt-5.4-pro")
@@ -524,14 +530,11 @@ def test_flux_models_are_image_only_and_provider_constrained():
 def test_provider_capabilities_distinguish_chat_from_agent_models():
     catalog = load_catalog()
     deepseek = catalog.get("DeepSeek-V3.2")
-    deep_research = catalog.get("o3-deep-research")
     mistral = catalog.get("Mistral-Large-3")
-    assert deepseek is not None and deep_research is not None and mistral is not None
+    assert deepseek is not None and mistral is not None
     assert deepseek.conversational is True
     assert deepseek.supportsTools is False
     assert deepseek.inputModalities == ["text"]
-    assert deep_research.conversational is True
-    assert deep_research.supportsTools is False
     assert mistral.supportsTools is True
     assert mistral.inputModalities == ["text", "image"]
 

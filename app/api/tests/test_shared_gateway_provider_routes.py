@@ -18,6 +18,7 @@ from ai4ia_api.shared_gateway_contract import (
     load_shared_gateway_manifest,
 )
 from tests.test_decisions import BODY, NATIVE
+from tests.decision_fixture import write_decision_catalog
 from tests.test_shared_gateway_staging import (
     CALLER_CLIENT_ID, SCOPE, TOKEN, _catalog_manifest, _settings, _token,
 )
@@ -36,6 +37,19 @@ ROUTES = {
 # Synthetic MP3 frame header plus bytes that are not valid UTF-8.
 AUDIO = b"\xff\xf3\x84\xc4" + bytes(range(256))
 SCOPES = {"images_mai": "images", "images_bfl": "images"}
+
+
+@pytest.fixture(autouse=True)
+def synthetic_catalog(tmp_path, monkeypatch):
+    path = write_decision_catalog(tmp_path)
+    original = _settings
+
+    def configured(*args, **kwargs):
+        settings = original(*args, **kwargs)
+        settings.model_catalog_path = str(path)
+        return settings
+
+    monkeypatch.setitem(globals(), "_settings", configured)
 
 
 def _scope(route: str) -> str:

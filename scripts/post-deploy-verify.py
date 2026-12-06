@@ -2025,7 +2025,9 @@ def _canary_failures(
         }
         rows = payload.get("models") if isinstance(payload, dict) and set(payload) == {"models"} else None
         valid = (
-            result.status == 200 and isinstance(rows, list) and 0 < len(rows) <= 16
+            # An empty catalog Decision set accepts only an authenticated empty list.
+            result.status == 200 and isinstance(rows, list)
+            and (1 if expected else 0) <= len(rows) <= 16
             and all(
                 isinstance(row, dict) and set(row) == {"id", "displayName", "residencies"}
                 and isinstance(row["id"], str) and row["id"] in expected

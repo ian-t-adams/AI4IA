@@ -530,12 +530,13 @@ class NonbillableOptionsTests(unittest.TestCase):
         args = VERIFIER.build_parser().parse_args([
             "verify", "--state", "unused.json", "--skip-canary", "--decision-options",
         ])
-        catalog = json.loads((ROOT / "infra/models.json").read_text())
-        model_id = next(row["name"] for row in catalog["catalog"] if row["category"] == "decision")
+        model_id = "Synthetic-Decision"
+        synthetic = {"catalog": [{"name": model_id, "category": "decision"}]}
         payload = {"models": [{"id": model_id, "displayName": "Decision", "residencies": ["US"]}]}
         with patch.dict(os.environ, {**ENV, args.token_env: "synthetic-token"}), \
              patch.object(VERIFIER, "emit"), \
              patch.object(VERIFIER, "run_canary", side_effect=AssertionError("No model/session work allowed")), \
+             patch.object(VERIFIER, "load_model_catalog", return_value=synthetic), \
              patch.object(VERIFIER, "http_request") as http:
             http.return_value = VERIFIER.HttpOutcome(status=200, body=json.dumps(payload).encode())
             self.assertEqual(VERIFIER._canary_failures(args, "https://candidate.test"), [])
@@ -559,6 +560,25 @@ class NonbillableOptionsTests(unittest.TestCase):
             os.environ["AI4IA_API_NETWORK_PHASE"] = "legacy"
             self.assertTrue(VERIFIER._canary_failures(args, "https://candidate.test"))
             http.assert_not_called()
+
+    def test_postdeploy_options_accept_authenticated_empty_list_only_for_empty_catalog_set(self):
+        args = VERIFIER.build_parser().parse_args([
+            "verify", "--state", "unused.json", "--skip-canary", "--decision-options",
+        ])
+        catalog = json.loads((ROOT / "infra/models.json").read_text())
+        self.assertFalse([row for row in catalog["catalog"] if row["category"] == "decision"])
+        with patch.dict(os.environ, {**ENV, args.token_env: "synthetic-token"}), \
+             patch.object(VERIFIER, "emit"), \
+             patch.object(VERIFIER, "run_canary", side_effect=AssertionError("No model/session work allowed")), \
+             patch.object(VERIFIER, "http_request") as http:
+            http.return_value = VERIFIER.HttpOutcome(status=200, body=b'{"models": []}')
+            self.assertEqual(VERIFIER._canary_failures(args, "https://candidate.test"), [])
+            stale = {"models": [{"id": "Microsoft-Decision-1", "displayName": "D", "residencies": ["US"]}]}
+            for status, document in ((401, {"models": []}), (403, {"models": []}), (200, stale),
+                                     (200, {"notModels": []})):
+                with self.subTest(status=status, document=document):
+                    http.return_value = VERIFIER.HttpOutcome(status=status, body=json.dumps(document).encode())
+                    self.assertTrue(VERIFIER._canary_failures(args, "https://candidate.test"))
 
 
 class ReleaseModeOutputTests(unittest.TestCase):

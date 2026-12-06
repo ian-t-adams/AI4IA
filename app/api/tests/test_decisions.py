@@ -16,6 +16,7 @@ from ai4ia_api.main import create_app
 from ai4ia_api.usage.models import cost_bearing_attempt
 from tests.test_shared_gateway_staging import _manifest, _settings as shared_gateway_settings
 from tests.conftest import FakeUsage, make_settings
+from tests.decision_fixture import decision_catalog, write_decision_catalog
 
 MODEL = "Microsoft-Decision-1"
 DEPLOYMENT = "decision-1-slurmfactory-eastus2-dz"
@@ -57,6 +58,20 @@ class NativeTransport:
             self.status, headers={"Content-Type": "application/json", **self.headers},
             stream=httpx.ByteStream(self.raw if self.raw is not None else json.dumps(self.body).encode()),
         )
+
+
+@pytest.fixture(autouse=True)
+def synthetic_catalog(tmp_path, monkeypatch):
+    path = write_decision_catalog(tmp_path)
+    for name in ("make_settings", "shared_gateway_settings"):
+        original = globals()[name]
+
+        def configured(*args, _original=original, **kwargs):
+            settings = _original(*args, **kwargs)
+            settings.model_catalog_path = str(path)
+            return settings
+
+        monkeypatch.setitem(globals(), name, configured)
 
 
 @pytest.fixture
@@ -443,13 +458,12 @@ def test_attempt_failure_is_cost_unknown_in_ledger(rig):
     {"requestsPerMinute": 0}, {"tokensPerDay": 1000}, {"costPerDayMicroUsd": 1_000_000},
 ])
 async def test_hard_admission_refuses_unknown_bounds_with_allowed_control(limits):
-    from ai4ia_api.catalog import load_catalog
     from ai4ia_api.hard_quota.dispatch import admission_scope
     from ai4ia_api.hard_quota.models import QuotaError
     from tests.test_hard_quota_dispatch import Harness
 
     h = Harness()
-    h.catalog.models.append(load_catalog().get(MODEL).model_copy(deep=True))
+    h.catalog.models.extend(decision_catalog().models)
     native = NativeTransport()
     async with httpx.AsyncClient(transport=httpx.MockTransport(native.handle)) as http:
         gateway = ModelGatewayClient(h.settings, http)
@@ -470,12 +484,16 @@ async def test_hard_admission_refuses_unknown_bounds_with_allowed_control(limits
 
 
 @pytest.mark.asyncio
-async def test_group_model_policy_is_rechecked_and_does_not_grant_chat():
+async def test_group_model_policy_is_rechecked_and_does_not_grant_chat(monkeypatch, tmp_path):
     from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
     from tests.test_group_policy import service, user
+    from tests import test_group_policy
+
+    monkeypatch.setattr(test_group_policy, "load_catalog", decision_catalog)
 
     config = {"domains": {"models": {"default": {"allow": ["decision"]}}}}
     policy, _ = service(config)
+    policy.settings.model_catalog_path = str(write_decision_catalog(tmp_path))
     native = NativeTransport()
     async with httpx.AsyncClient(transport=httpx.MockTransport(native.handle)) as http:
         gateway = ModelGatewayClient(policy.settings, http)

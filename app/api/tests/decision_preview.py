@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from contextlib import asynccontextmanager, contextmanager
 from unittest.mock import patch
 
@@ -14,6 +16,7 @@ from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 from ai4ia_api.config import Settings
 from ai4ia_api.gateway.client import ModelGatewayClient
 from ai4ia_api.main import create_app
+from tests.decision_fixture import write_decision_catalog
 
 
 class OfflineSettings(Settings):
@@ -29,9 +32,11 @@ class OfflineSettings(Settings):
 
 
 def build_preview():
+    catalog_dir = TemporaryDirectory()
     settings = OfflineSettings(
         env="local", auth_provider="dev", allow_dev_auth=True,
         session_store="memory", model_gateway_url="http://gateway.test",
+        model_catalog_path=str(write_decision_catalog(Path(catalog_dir.name))),
     )
     app = create_app(settings)
     original_lifespan = app.router.lifespan_context
@@ -65,11 +70,12 @@ def build_preview():
 
     @asynccontextmanager
     async def lifespan(app):
-        async with original_lifespan(app):
-            async with httpx.AsyncClient(transport=httpx.MockTransport(native)) as client:
-                app.state.gateway = ModelGatewayClient(settings, client)
-                app.state.preview_native_calls = calls
-                yield
+        with catalog_dir:
+            async with original_lifespan(app):
+                async with httpx.AsyncClient(transport=httpx.MockTransport(native)) as client:
+                    app.state.gateway = ModelGatewayClient(settings, client)
+                    app.state.preview_native_calls = calls
+                    yield
 
     app.router.lifespan_context = lifespan
     return app

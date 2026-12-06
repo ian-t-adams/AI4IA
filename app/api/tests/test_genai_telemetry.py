@@ -105,13 +105,16 @@ def _frames(api, model, *, done=True):
     return wire
 
 
-def _gateway(http, *, enabled=True, include_usage=True):
-    return ModelGatewayClient(make_settings(
+def _gateway(http, *, enabled=True, include_usage=True, catalog_path=None):
+    settings = make_settings(
         model_gateway_url=f"https://gateway.invalid/{POISON}",
         model_gateway_api_key=POISON, claude_enabled=True, claude_external_enabled=True,
         applicationinsights_connection_string="InstrumentationKey=synthetic" if enabled else None,
         gateway_stream_include_usage=include_usage,
-    ), http_client=http)
+    )
+    if catalog_path is not None:
+        settings.model_catalog_path = str(catalog_path)
+    return ModelGatewayClient(settings, http_client=http)
 
 
 def _assert_clean(span):
@@ -136,9 +139,13 @@ def _assert_clean(span):
     assert span.attributes["gen_ai.provider.name"] == span.attributes["gen_ai.system"]
 
 
-async def test_decision_native_usage_is_content_free_and_not_labeled_chat(capture):
+async def test_decision_native_usage_is_content_free_and_not_labeled_chat(capture, tmp_path):
     from ai4ia_api.decisions import DecisionExecution, DecisionRequest
+    from tests.decision_fixture import write_decision_catalog
     from tests.test_decisions import BODY, NATIVE, DEPLOYMENT
+
+    # The shipped catalog has no Decision row, so a synthetic one is required.
+    catalog_path = write_decision_catalog(tmp_path)
 
     exporter, provider = capture
     request = DecisionRequest.model_validate({**BODY, "input": POISON, "inputFormat": "text"})
@@ -151,7 +158,7 @@ async def test_decision_native_usage_is_content_free_and_not_labeled_chat(captur
                 stream=httpx.ByteStream(json.dumps(NATIVE).encode()),
             )
         )) as http:
-            await _gateway(http).decide(
+            await _gateway(http, catalog_path=catalog_path).decide(
                 deployment=DEPLOYMENT,
                 request=request, execution=DecisionExecution(), correlation_id=POISON,
             )

@@ -1219,7 +1219,12 @@ Video generation was subsequently removed; see
 Content Understanding's `gpt-5.2`,
 memory/Code Interpreter's `gpt-5.4-mini`, `text-embedding-3-large` and its
 3072-dimensional vectors, the `gpt-5-mini` canary, preview `gpt-realtime`,
-explicit Mistral analyzer names and `o3-deep-research` remain unchanged.
+explicit Mistral analyzer names remain unchanged.
+The subsequent December 6, 2026 source cleanup removes `o3-deep-research` and
+Microsoft-Decision-1 after their gateway-owned deployments were deleted.
+Neither is desired inventory or runtime-selectable; Decision remains unavailable
+because the external Microsoft-Decision-1.1 declaration is not an AI4IA-owned
+catalog binding. This removal creates no deployment or capacity.
 Speech Voice Live's independent managed `gpt-5.1` is not a deployment row in
 this removal set. Claude remains disabled by default.
 

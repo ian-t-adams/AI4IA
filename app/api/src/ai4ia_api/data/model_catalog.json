@@ -1811,37 +1811,6 @@
       ]
     },
     {
-      "id": "o3-deep-research",
-      "displayName": "o3-deep-research",
-      "category": "research",
-      "format": "OpenAI",
-      "api": "chat",
-      "requiredRealtimeProtocol": null,
-      "contextWindow": 200000,
-      "maxOutputTokens": 100000,
-      "toolCalling": false,
-      "inputModalities": [
-        "text"
-      ],
-      "imageSizes": null,
-      "imageQualities": null,
-      "reasoningEffort": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "options": [
-        {
-          "region": "westus",
-          "dataZone": "US",
-          "sku": "GlobalStandard",
-          "modelVersion": "2025-06-26",
-          "deploymentName": "o3-deep-research-slurmfactory-westus-glbl"
-        }
-      ]
-    },
-    {
       "id": "MAI-Thinking-1",
       "displayName": "MAI Thinking 1",
       "category": "reasoning",
@@ -2066,34 +2035,6 @@
           "sku": "DataZoneStandard",
           "modelVersion": "2",
           "deploymentName": "claude-haiku-5-5-slurmfactory-eastus2-dz"
-        }
-      ]
-    },
-    {
-      "id": "Microsoft-Decision-1",
-      "displayName": "Microsoft Decision 1 (Preview)",
-      "category": "decision",
-      "format": "Microsoft",
-      "api": "decision",
-      "requiredRealtimeProtocol": null,
-      "contextWindow": null,
-      "maxOutputTokens": null,
-      "toolCalling": false,
-      "inputModalities": [
-        "text",
-        "json"
-      ],
-      "imageSizes": null,
-      "imageQualities": null,
-      "reasoningEffort": [],
-      "samplingSupported": false,
-      "options": [
-        {
-          "region": "eastus2",
-          "dataZone": "US",
-          "sku": "DataZoneStandard",
-          "modelVersion": "1",
-          "deploymentName": "decision-1-slurmfactory-eastus2-dz"
         }
       ]
     }

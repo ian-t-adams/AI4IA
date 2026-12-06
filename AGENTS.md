@@ -1481,6 +1481,12 @@ Four rules follow:
 
 ### Add a model
 
+Decision is currently unavailable: the December 6 source cleanup removes
+Microsoft-Decision-1 and `o3-deep-research` after their gateway-owned deletions.
+The fleet-owned Microsoft-Decision-1.1 external declaration is not an AI4IA-owned
+catalog binding; do not turn it into desired capacity or an automatic runtime
+replacement. Offline Decision fixtures retain the adapter contract.
+
 The Decision playground uses the non-conversational `decision` category
 and provider protocol. Its bounded native `state` / named `questions` request
 travels through the existing proxy deployment path to APIM's catalog-owned

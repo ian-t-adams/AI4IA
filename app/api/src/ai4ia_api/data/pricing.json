@@ -48,7 +48,6 @@
     "DeepSeek-V4-Flash": { "inputPer1M": 0.19, "outputPer1M": 0.51 },
     "text-embedding-3-large": { "inputPer1M": 0.13, "outputPer1M": 0.0 },
     "embed-v-4-0": { "inputPer1M": 0.12, "outputPer1M": 0.0 },
-    "o3-deep-research": { "inputPer1M": 10.0, "outputPer1M": 40.0 },
     "content-understanding-contextualization-standard": { "inputPer1M": 1.0, "outputPer1M": 0.0 },
     "content-understanding-contextualization-advanced": { "inputPer1M": 3.0, "outputPer1M": 0.0 }
   },

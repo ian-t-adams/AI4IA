@@ -1834,7 +1834,7 @@
     },
     {
       "file": "scripts/gen-shared-proxy-coverage.py",
-      "sha256": "5830252956ec169ba2eb1b00f6fac5eaecd7ca52ba7b4eacc378b33c9cd87bb0"
+      "sha256": "f57e3628b5b7c673c3bf6c8ef9461b5b1d8f87e6d144295d1baedad287b1c34e"
     },
     {
       "file": "scripts/gen-voice-migration-docs.py",
@@ -1882,7 +1882,7 @@
     },
     {
       "file": "scripts/post-deploy-verify.py",
-      "sha256": "2136347afeebd75e44908afd553c44b6293f23d846578d4dca463bce87c44f2d"
+      "sha256": "4382fb82e16423806fabbb8fca1ed731ec5f40916f32091c6fd520a4b0a4b069"
     },
     {
       "file": "scripts/postprovision.ps1",
@@ -1894,7 +1894,7 @@
     },
     {
       "file": "scripts/preview-api-private.py",
-      "sha256": "6f1acfa70a998f75f1b6e217993dcbf1793e87e30621b94e5661ae13f7965ebb"
+      "sha256": "fc93a123a83eb25548daa48f11fabe9e4352e20aa89646bb725db437925d80c6"
     },
     {
       "file": "scripts/provision-entra-apps.ps1",
