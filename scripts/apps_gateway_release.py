@@ -247,7 +247,7 @@ def admit_release(env: dict) -> None:
             and env.get("AZURE_ENV_NAME") == "slurmfactory"
             and env.get("AI4IA_API_NETWORK_PHASE") == "private"
             and env.get("AI4IA_APPS_GATEWAY_STAGE_ENABLED") == "true"
-            and env.get("AI4IA_APPS_GATEWAY_ENABLED", "false") == "false",
+            and env.get("AI4IA_APPS_GATEWAY_ENABLED", "") in ("", "false"),
             "release-admission")
 
 

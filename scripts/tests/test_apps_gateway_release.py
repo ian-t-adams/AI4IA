@@ -170,6 +170,7 @@ class AppsReleaseTests(unittest.TestCase):
                     self.run_release(cloud, **env)
                 self.assertEqual(cloud.writes, [])
         self.assertEqual(len(self.run_release(Cloud())["traffic"]), 2)
+        self.assertEqual(len(self.run_release(Cloud(), AI4IA_APPS_GATEWAY_ENABLED="")["traffic"]), 2)
 
     def test_unknown_peer_and_template_drift_refuse_before_writes(self):
         cloud = Cloud()

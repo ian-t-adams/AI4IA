@@ -134,7 +134,7 @@ jobs:
       AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
       AI4IA_API_NETWORK_PHASE: ${{ vars.AI4IA_API_NETWORK_PHASE }}
       AI4IA_APPS_GATEWAY_STAGE_ENABLED: ${{ vars.AI4IA_APPS_GATEWAY_STAGE_ENABLED }}
-      AI4IA_APPS_GATEWAY_ENABLED: ${{ vars.AI4IA_APPS_GATEWAY_ENABLED || 'false' }}
+      AI4IA_APPS_GATEWAY_ENABLED: ${{ vars.AI4IA_APPS_GATEWAY_ENABLED }}
       AI4IA_APPS_RELEASE_ACTION: ${{ inputs.operation == 'apps-rollback' && 'rollback' || 'stage' }}
       AI4IA_RELEASE_KIND: deploy
       GH_TOKEN: ${{ github.token }}
