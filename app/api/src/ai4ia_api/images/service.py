@@ -211,6 +211,7 @@ class ImageGenerationService:
                 extra=None if resolved_quality == "auto" else {"quality": resolved_quality},
                 api=entry.api,
                 correlation_id=correlation_id,
+                model_id=entry.id,
             )
         except ModelGatewayError as exc:
             # Sanitize: surface user-actionable 400s (content policy / invalid
@@ -234,7 +235,7 @@ class ImageGenerationService:
                 raise ImageGenerationError(
                     429,
                     "Image provider is rate limited. Try again shortly.",
-                    retry_after=30,
+                    retry_after=exc.retry_after_seconds or 30,
                 ) from exc
             raise ImageGenerationError(502, "Image generation failed.") from exc
 

@@ -237,11 +237,16 @@ class CapacityAllocationTests(unittest.TestCase):
 class ExternalDeploymentInventoryTests(unittest.TestCase):
     def test_external_manifest_is_literal_exact_and_unique(self):
         declarations = load_external_model_deployments()
-        self.assertEqual(len(declarations), 14)
+        self.assertEqual(len(declarations), 9)
         self.assertEqual(len({
             (row["accountId"].casefold(), row["deploymentName"].casefold())
             for row in declarations
-        }), 14)
+        }), 9)
+        # The Fal video deployments moved to the gateway-owned account.
+        self.assertFalse([
+            row for row in declarations
+            if row["deploymentName"].casefold().startswith("fal-")
+        ])
         decision = [row for row in declarations if row["modelName"] == "Microsoft-Decision-1.1"]
         self.assertEqual(decision, [{
             "accountId": (

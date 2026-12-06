@@ -186,6 +186,36 @@ patterns, prefixes, extra fields, missing rows and mismatches fail closed.
 Matching declarations are reported as `INFO` and are excluded from Bicep,
 catalog inventory and AI4IA capacity planning. `sync-model-capacity.py` checks
 the same declarations and does not project them into its allocation plan.
+The five Fal video deployments moved into the gateway-owned account are no
+longer declared there; AI4IA must not recreate or re-capacity them.
+
+### Direct gateway-owned image deployments (API env only)
+
+These are API container environment settings, not azd/CI variables; no Bicep
+parameter forwards them yet. All are default-off and current behavior is
+unchanged when unset.
+
+- `AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED` (default `false`) sends image generation
+  for bound gpt-image deployments directly to the gateway-owned account.
+  It requires `AI4IA_IMAGE_GENERATION_ENABLED`, at least one binding, and is
+  refused under strict thin-consumer mode, chat-pilot isolation, or the shared
+  gateway `images` scope.
+- `AI4IA_GATEWAY_DIRECT_IMAGE_BINDINGS` is a comma-separated list of
+  `<catalog-deployment>=<account>/<gateway-deployment>/<provider-model>/<region>/<sku>`.
+  Each catalog deployment has exactly one binding; there is no fallback list.
+  Startup refuses malformed or duplicate rows, non-`chat` (MAI/FLUX) image
+  protocols, and any provider model, region or SKU that does not equal the
+  catalog row. Gateway deployment names are opaque and never interpreted.
+- `AI4IA_GATEWAY_DIRECT_IMAGE_TIMEOUT_SECONDS` (default `120`, range `(0, 300]`)
+  bounds each direct call. Timeouts and transport failures are reported as an
+  unknown outcome, never retried; 429 keeps the provider `Retry-After`.
+- `AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED` is reserved. Setting it `true` refuses
+  startup until a reviewed video job contract exists.
+
+Calls use the API managed identity (`AZURE_CLIENT_ID`) for the
+`https://cognitiveservices.azure.com/.default` scope. The gateway owns the
+deployments and the inference role assignment (Cognitive Services OpenAI User
+on each bound account); AI4IA never grants it.
 
 Verification capacity uses the selected profile, never an observed value as its
 own expectation. For an optional production row lacking a configured allocation,

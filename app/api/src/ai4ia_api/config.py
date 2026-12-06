@@ -10,6 +10,7 @@ Fail-closed posture (per security review):
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 import os
@@ -33,6 +34,28 @@ from .voice_provider_catalog import (
 if TYPE_CHECKING:
     from .catalog import ModelCatalog, ModelEntry
     from .http_retry import RetryPolicy
+
+# Entra scope for direct calls to gateway-owned Cognitive Services accounts.
+GATEWAY_DIRECT_MEDIA_SCOPE = "https://cognitiveservices.azure.com/.default"
+_GATEWAY_DIRECT_ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$")
+_GATEWAY_DIRECT_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_GATEWAY_DIRECT_SKUS = frozenset({"GlobalStandard", "DataZoneStandard", "Standard"})
+
+
+@dataclass(frozen=True)
+class GatewayDirectBinding:
+    """One gateway-owned account plus one opaque deployment. Every field is
+    explicit configuration; nothing is derived from the deployment name."""
+
+    account: str
+    deployment: str
+    provider_model: str
+    region: str
+    sku: str
+
+    @property
+    def endpoint(self) -> str:
+        return f"https://{self.account}.cognitiveservices.azure.com"
 
 
 class Environment(str, Enum):
@@ -224,6 +247,20 @@ class Settings(BaseSettings):
     # 2025-04-01-preview inference version; GA 2024-10-21 has no edits
     # operation. Kept separate so the verified generation version is unchanged.
     gateway_image_edit_api_version: str = "2025-04-01-preview"
+    # Owner-requested, default-off direct path to gateway-owned image
+    # deployments (see AGENTS.md rule 1). The gateway owns the accounts and
+    # their deployments; AI4IA only calls one configured binding per catalog
+    # deployment with the API identity's Entra token. Each comma-separated
+    # binding is an exact identity:
+    # ``<catalog-deployment>=<account>/<gateway-deployment>/<provider-model>/<region>/<sku>``.
+    # Unbound deployments stay on the governed proxy path; a bound call never
+    # falls back to it or to another account.
+    gateway_direct_image_enabled: bool = False
+    gateway_direct_image_bindings: str | None = None
+    gateway_direct_image_timeout_seconds: float = 120.0
+    # Reserved for the gateway's Fal video deployments. No video job surface
+    # exists yet, so enabling this refuses startup rather than doing nothing.
+    gateway_direct_video_enabled: bool = False
     # Voice — speech-to-text (whisper) and text-to-speech
     # (gpt-4o-mini-tts / tts-hd) ride the same gateway/auth path as chat. They
     # track their own api-version and a generous timeout (audio synthesis /
@@ -889,6 +926,98 @@ class Settings(BaseSettings):
     @property
     def shared_gateway_scope_set(self) -> frozenset[str]:
         return frozenset(_csv_items(self.shared_gateway_scopes))
+
+    @property
+    def gateway_direct_image_binding_map(self) -> dict[str, GatewayDirectBinding]:
+        """Exact catalog deployment name -> one gateway-owned binding."""
+        bindings: dict[str, GatewayDirectBinding] = {}
+        for item in _csv_items(self.gateway_direct_image_bindings):
+            catalog_name, sep, target = item.partition("=")
+            catalog_name = catalog_name.strip()
+            fields = [field.strip() for field in target.split("/")]
+            if (
+                not sep
+                or not catalog_name
+                or catalog_name in bindings
+                or len(fields) != 5
+                or not _GATEWAY_DIRECT_ACCOUNT_RE.fullmatch(fields[0])
+                or not all(_GATEWAY_DIRECT_TOKEN_RE.fullmatch(field) for field in fields[1:4])
+                or fields[4] not in _GATEWAY_DIRECT_SKUS
+            ):
+                raise RuntimeError(
+                    "AI4IA_GATEWAY_DIRECT_IMAGE_BINDINGS must be a comma-separated list "
+                    "of unique <catalog-deployment>=<account>/<gateway-deployment>/"
+                    "<provider-model>/<region>/<sku> bindings."
+                )
+            bindings[catalog_name] = GatewayDirectBinding(*fields)
+        return bindings
+
+    def validate_gateway_direct_media(self) -> None:
+        """Fail closed on the owner-requested direct gateway media path."""
+        if self.gateway_direct_video_enabled:
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED is reserved: AI4IA has no video "
+                "job surface yet. Leave it false."
+            )
+        if not self.gateway_direct_image_enabled:
+            return
+        if not self.gateway_direct_image_binding_map:
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED requires "
+                "AI4IA_GATEWAY_DIRECT_IMAGE_BINDINGS."
+            )
+        if not self.image_generation_enabled:
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED requires AI4IA_IMAGE_GENERATION_ENABLED."
+            )
+        if self.shared_gateway_strict or self.chat_pilot_isolation_enabled:
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED is incompatible with the strict "
+                "shared-gateway consumer and chat-pilot isolation."
+            )
+        if "images" in self.shared_gateway_scope_set:
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED and the shared-gateway 'images' "
+                "scope cannot both own image dispatch."
+            )
+        if not 0 < self.gateway_direct_image_timeout_seconds <= 300:
+            raise RuntimeError(
+                "AI4IA_GATEWAY_DIRECT_IMAGE_TIMEOUT_SECONDS must be in (0, 300]."
+            )
+
+    def validate_gateway_direct_media_catalog(self, catalog: ModelCatalog) -> None:
+        """Every binding must name a runtime-eligible catalog image deployment of a
+        family the direct path implements, with the same provider model, region
+        and SKU, so the binding cannot weaken the catalog's residency claim."""
+        if not self.gateway_direct_image_enabled:
+            return
+        for deployment, binding in sorted(self.gateway_direct_image_binding_map.items()):
+            entry = catalog.for_deployment(deployment)
+            options = [
+                option for option in (catalog.eligible_options(entry) if entry else [])
+                if option.deploymentName == deployment
+            ]
+            if entry is None or len(options) != 1 or entry.category != "image":
+                raise RuntimeError(
+                    f"Direct gateway image binding {deployment!r} is not an eligible "
+                    "catalog image deployment."
+                )
+            if entry.api != "chat":
+                raise RuntimeError(
+                    f"Direct gateway image binding {deployment!r} uses the "
+                    f"{entry.api!r} provider protocol; only Azure OpenAI gpt-image "
+                    "models are supported on the direct path."
+                )
+            option = options[0]
+            if (
+                binding.provider_model != entry.id
+                or binding.region != option.region
+                or binding.sku != option.sku
+            ):
+                raise RuntimeError(
+                    f"Direct gateway image binding {deployment!r} must match the catalog "
+                    "provider model, region and SKU exactly."
+                )
 
     @property
     def model_gateway_allowed_host_set(self) -> set[str]:
@@ -1609,6 +1738,8 @@ class Settings(BaseSettings):
             "asset_publishing_enabled",
             "shared_gateway_claude_messages_enabled",
             "shared_gateway_video_jobs_enabled",
+            "gateway_direct_image_enabled",
+            "gateway_direct_video_enabled",
             "gateway_attempts_v1_staged",
             "claude_enabled",
             "claude_external_enabled",
@@ -1663,6 +1794,7 @@ class Settings(BaseSettings):
         """Enforce fail-closed invariants. Call at startup."""
         self.validate_chat_pilot_isolation()
         self.validate_shared_gateway()
+        self.validate_gateway_direct_media()
         if self.claude_external_enabled and self.claude_gateway_enabled:
             raise RuntimeError("Claude gateway-key and federated authentication modes are mutually exclusive.")
         if self.claude_enabled and not (self.claude_external_enabled or self.claude_gateway_enabled):
@@ -1724,6 +1856,12 @@ class Settings(BaseSettings):
             )
         self.validate_shared_gateway()
         self.validate_shared_gateway_catalog()
+        if self.gateway_direct_image_enabled:
+            from .catalog import load_catalog
+
+            self.validate_gateway_direct_media_catalog(load_catalog(
+                self.model_catalog_path, self.data_residency, self.claude_runtime_enabled,
+            ))
         if not pilot_shared_only:
             self._validate_model_gateway_posture()
         self.validate_gateway_attempts_v1()
