@@ -233,11 +233,13 @@ def serving_revision(app: dict, *, registry_only: bool) -> str:
     require(registry_only and mode == "Multiple",
             "Private recovery requires stable Single-mode web/proxy image evidence.")
     traffic = (props["configuration"].get("ingress") or {}).get("traffic")
-    require(isinstance(traffic, list) and len(traffic) == 1 and isinstance(traffic[0], dict)
-            and set(traffic[0]) == {"revisionName", "weight"} and traffic[0]["weight"] == 100
-            and isinstance(traffic[0]["revisionName"], str) and traffic[0]["revisionName"],
+    row = traffic[0] if isinstance(traffic, list) and len(traffic) == 1 else None
+    name = row.get("revisionName") if isinstance(row, dict) else None
+    require(isinstance(row, dict) and set(row) == {"revisionName", "weight"} and row["weight"] == 100
+            and isinstance(name, str) and bool(name),
             "Multiple-mode app must pin all traffic to exactly one named revision.")
-    return traffic[0]["revisionName"]
+    assert isinstance(name, str)
+    return name
 
 
 def prove_ready(origin: str) -> bool:
