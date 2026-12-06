@@ -22,7 +22,14 @@ from urllib.parse import quote
 
 import httpx
 
-from ..config import SHARED_GATEWAY_SCOPES, GatewayAuthMode, GatewayProviderStyle, Settings
+from ..config import (
+    GATEWAY_DIRECT_MEDIA_SCOPE,
+    SHARED_GATEWAY_SCOPES,
+    GatewayAuthMode,
+    GatewayDirectBinding,
+    GatewayProviderStyle,
+    Settings,
+)
 from ..decisions import (
     MAX_RESPONSE_BYTES, DecisionExecution, DecisionRequest, decision_usage, read_json, validate_answers,
 )
@@ -483,6 +490,8 @@ def _responses_json_to_chat(obj: dict[str, Any]) -> dict[str, Any]:
 
 
 _REQUEST_FAILED = "Model gateway request failed."
+_DIRECT_REQUEST_FAILED = "Direct gateway image request failed."
+_DIRECT_UNKNOWN_OUTCOME = "Direct gateway image request failed or timed out; outcome may be unknown."
 _SHARED_UNKNOWN_OUTCOME = "Shared gateway request failed or timed out; outcome may be unknown."
 _STREAM_FAILED = "Model stream failed."
 MAI_API = "mai"
@@ -633,8 +642,18 @@ class ModelGatewayClient:
         self, settings: Settings, http_client: httpx.AsyncClient | None = None, *,
         attempt_verifier: GatewayCapabilityVerifier | None = None,
         shared_gateway_token_provider: Callable[[str], Awaitable[str]] | None = None,
+        direct_media_token_provider: Callable[[str], Awaitable[str]] | None = None,
     ) -> None:
         settings.validate_shared_gateway()
+        settings.validate_gateway_direct_media()
+        self._direct_image_bindings: dict[str, GatewayDirectBinding] = (
+            settings.gateway_direct_image_binding_map
+            if settings.gateway_direct_image_enabled else {}
+        )
+        self._direct_image_timeout = settings.gateway_direct_image_timeout_seconds
+        self._direct_token_provider = direct_media_token_provider
+        self._direct_client_id = settings.api_identity_client_id
+        self._direct_credential: Any = None
         self._base = settings.model_gateway_url.rstrip("/")
         self._shared_enabled = settings.shared_gateway_enabled
         self._thin_mode = settings.shared_gateway_consumer_mode == "thin"
@@ -808,6 +827,8 @@ class ModelGatewayClient:
     async def close(self) -> None:
         if self._shared_credential is not None:
             await self._shared_credential.close()
+        if self._direct_credential is not None:
+            await self._direct_credential.close()
 
     def chat_pilot_model_key(
         self, api: str, deployment: str, sku: str | None, *,
@@ -1588,6 +1609,7 @@ class ModelGatewayClient:
         extra: dict[str, Any] | None = None,
         api: str = "chat",
         correlation_id: str | None = None,
+        model_id: str | None = None,
     ) -> GatewayRequest:
         """Build an image-generation request. Uses the image-specific api-version
         (image models may track a different supported version than chat) and the
@@ -1595,7 +1617,8 @@ class ModelGatewayClient:
 
         ``extra`` is for trusted, internally-constructed parameters only; the
         public router builds it from an explicit allowlist and never forwards
-        arbitrary client keys.
+        arbitrary client keys. ``model_id`` is the catalog model id; provider
+        behavior keys on it rather than on an opaque deployment name.
         """
         path = self._images_path.format(deployment=deployment)
         url = f"{self._base}{path if path.startswith('/') else '/' + path}"
@@ -1622,7 +1645,9 @@ class ModelGatewayClient:
                 "width": int(width),
                 "height": int(height),
             }
-            if deployment.lower().startswith("mai-image-2.6"):
+            if (model_id or "").lower().startswith("mai-image-2.6") or deployment.lower().startswith(
+                "mai-image-2.6"
+            ):
                 # Provider-side search is not an approved image tool capability.
                 body["web_grounding"] = False
                 body["auto_aspect_ratio"] = False
@@ -1646,9 +1671,16 @@ class ModelGatewayClient:
         extra: dict[str, Any] | None = None,
         api: str = "chat",
         correlation_id: str | None = None,
+        model_id: str | None = None,
     ) -> dict[str, Any]:
         """Generate one or more images; returns the parsed provider JSON
         (``{data: [{b64_json}], usage, ...}``). Uses the longer image timeout."""
+        binding = self._direct_image_bindings.get(deployment) if api == "chat" else None
+        if binding is not None:
+            return await self._generate_image_direct(
+                binding, deployment=deployment, prompt=prompt, size=size, n=n,
+                extra=extra, correlation_id=correlation_id,
+            )
         req = self.build_image_request(
             deployment=deployment,
             prompt=prompt,
@@ -1657,6 +1689,7 @@ class ModelGatewayClient:
             extra=extra,
             api=api,
             correlation_id=correlation_id,
+            model_id=model_id,
         )
         req, shared_gateway_url = await self._shared_provider_request(
             req, deployment=deployment, scope="images",
@@ -1699,6 +1732,91 @@ class ModelGatewayClient:
                 raise ModelGatewayError(
                     502, _REQUEST_FAILED, shared_gateway=True, provider_responded=True,
                 )
+            return result
+        finally:
+            if owned:
+                await client.aclose()
+
+    def is_direct_image_deployment(self, deployment: str) -> bool:
+        return deployment in self._direct_image_bindings
+
+    async def _direct_media_token(self) -> str:
+        unavailable = ModelGatewayError(503, "Direct gateway image authentication is unavailable.")
+        try:
+            if self._direct_token_provider is not None:
+                token = await self._direct_token_provider(GATEWAY_DIRECT_MEDIA_SCOPE)
+            else:
+                if self._direct_credential is None:
+                    from azure.identity.aio import (
+                        DefaultAzureCredential,
+                        ManagedIdentityCredential,
+                    )
+
+                    self._direct_credential = (
+                        ManagedIdentityCredential(client_id=self._direct_client_id)
+                        if self._direct_client_id else DefaultAzureCredential()
+                    )
+                token = (await self._direct_credential.get_token(GATEWAY_DIRECT_MEDIA_SCOPE)).token
+        except ModelGatewayError:
+            raise
+        except Exception as exc:
+            raise unavailable from exc
+        if not token or "\r" in token or "\n" in token:
+            raise unavailable
+        return token
+
+    async def _generate_image_direct(
+        self, binding: GatewayDirectBinding, *, deployment: str, prompt: str,
+        size: str | None, n: int, extra: dict[str, Any] | None,
+        correlation_id: str | None,
+    ) -> dict[str, Any]:
+        """Call one configured gateway-owned Azure OpenAI image deployment with
+        the API identity's Entra token. Single attempt; no proxy, cross-account
+        or alternate-deployment fallback. Admission/accounting stays keyed on
+        the catalog deployment."""
+        body: dict[str, Any] = {"prompt": prompt, "n": n, **(extra or {})}
+        if size:
+            body["size"] = size
+        url = (
+            f"{binding.endpoint}/openai/deployments/{binding.deployment}/images/generations"
+            f"?api-version={self._image_api_version}"
+        )
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {await self._direct_media_token()}",
+        }
+        if correlation_id:
+            headers["x-correlation-id"] = correlation_id
+        if self._http is not None:
+            client, owned = self._http, False
+        else:
+            client, owned = self._new_client(timeout=self._direct_image_timeout), True
+        try:
+            try:
+                resp = await self._post(
+                    client, surface="image", deployment=deployment, payload=body,
+                    url=url, gateway_url=binding.endpoint,
+                    headers=headers, json=body, timeout=self._direct_image_timeout,
+                )
+            except ModelGatewayError as exc:
+                if exc.status_code == 502 and exc.shared_gateway:
+                    raise ModelGatewayError(502, _DIRECT_REQUEST_FAILED) from None
+                raise
+            except (httpx.HTTPError, TimeoutError):
+                raise ModelGatewayError(502, _DIRECT_UNKNOWN_OUTCOME) from None
+            if resp.status_code >= 400:
+                raise ModelGatewayError(
+                    resp.status_code,
+                    resp.text if resp.status_code == 400 else _DIRECT_REQUEST_FAILED,
+                    retry_after_seconds=_retry_after_seconds(resp),
+                    provider_responded=True,
+                )
+            try:
+                result = resp.json()
+            except ValueError:
+                result = None
+            if not isinstance(result, dict):
+                raise ModelGatewayError(502, _DIRECT_REQUEST_FAILED, provider_responded=True)
             return result
         finally:
             if owned:

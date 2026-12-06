@@ -37,6 +37,7 @@ class FakeImageGateway:
         extra=None,
         api="chat",
         correlation_id=None,
+        model_id=None,
     ):
         self.calls.append(
             {
@@ -46,6 +47,7 @@ class FakeImageGateway:
                 "n": n,
                 "extra": extra,
                 "api": api,
+                "model_id": model_id,
             }
         )
         if self.error is not None:

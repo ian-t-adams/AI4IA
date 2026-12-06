@@ -64,6 +64,14 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Blob (HTTPS, catalog host only, pinned public IP, no redirects, size/PNG
    checks), and the link is never stored, logged or returned
    (`photo_avatars/preview.py`).
+   The default-off `AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED` path is a third,
+   reviewed exception for gateway-owned gpt-image deployments only: one exact
+   configured binding per catalog deployment (account/deployment/provider
+   model/region/SKU, validated against the catalog at startup), Entra
+   `https://cognitiveservices.azure.com/.default`, no api-key, no cross-account
+   fallback, and admission/accounting unchanged. MAI, FLUX, edits and video stay
+   on their current paths; `AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED` is reserved and
+   refuses startup. AI4IA never declares or re-capacities those deployments.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
    requires a resolved v2 manifest validated before provisioning and at API
    startup, including exact operation/deployment/alias/SKU allowlists and a
