@@ -83,13 +83,31 @@ def test_checked_in_models_json_declares_both_tokens():
     assert naming["foundryToken"] == "aiforia"
 
 
-def test_decision_resource_alias_preserves_provider_identity_and_all_legacy_names():
+def _synthetic_decision_models() -> dict:
+    source = _synthetic_models("slurmfactory")
+    source["naming"]["skuShort"]["DataZoneStandard"] = "dz"
+    source["catalog"] = [{
+        "name": "Microsoft-Decision-1",
+        "deploymentNameBase": "decision-1",
+        "format": "Microsoft",
+        "category": "decision",
+        "api": "decision",
+        "toolCalling": False,
+        "samplingSupported": False,
+        "inputModalities": ["text", "json"],
+        "reasoningEffort": [],
+        "deployments": [{
+            "region": "eastus2", "sku": "DataZoneStandard", "capacity": 5, "version": "1",
+        }],
+    }]
+    return source
+
+
+def test_resource_names_preserve_all_retained_catalog_names():
     from ai4ia_api.catalog import _transform_infra_models
 
     source = json.loads(_MODELS.read_text(encoding="utf-8"))
     rows = {row["name"]: row for row in source["catalog"]}
-    assert rows["Microsoft-Decision-1"]["deploymentNameBase"] == "decision-1"
-    assert len(rows) >= 52
     assert "sora-2" not in rows
     generated = _load_gen().build_catalog(source)
     fallback = _transform_infra_models(source)
@@ -99,17 +117,12 @@ def test_decision_resource_alias_preserves_provider_identity_and_all_legacy_name
     for model in generated["models"]:
         original = rows[model["id"]]
         for option in model["options"]:
-            if model["id"] == "Microsoft-Decision-1":
-                assert option["deploymentName"] == "decision-1-slurmfactory-eastus2-dz"
-                assert model["format"] == "Microsoft" and option["modelVersion"] == "1"
-                assert model["api"] == "decision"
-            else:
-                assert "deploymentNameBase" not in original
-                expected = (
-                    f"{original['name']}-{source['naming']['subscriptionToken']}-{option['region']}"
-                    f"-{source['naming']['skuShort'][option['sku']]}"
-                )
-                assert option["deploymentName"] == expected
+            assert "deploymentNameBase" not in original
+            expected = (
+                f"{original['name']}-{source['naming']['subscriptionToken']}-{option['region']}"
+                f"-{source['naming']['skuShort'][option['sku']]}"
+            )
+            assert option["deploymentName"] == expected
 
 
 def test_decision_alias_is_required_bounded_and_cannot_rename_other_models():
@@ -118,9 +131,8 @@ def test_decision_alias_is_required_bounded_and_cannot_rename_other_models():
     import pytest
     from ai4ia_api.catalog import _transform_infra_models
 
-    source = json.loads(_MODELS.read_text(encoding="utf-8"))
+    source = _synthetic_decision_models()
     schema = json.loads((_REPO_ROOT / "infra" / "models.schema.json").read_text(encoding="utf-8"))
-    source["catalog"] = [next(m for m in source["catalog"] if m["name"] == "Microsoft-Decision-1")]
     for bad in (None, "", "Microsoft-Decision-1", "microsoft-decision-1", "invalid/name", "x" * 33, True):
         changed = copy.deepcopy(source)
         row = changed["catalog"][0]
@@ -139,7 +151,12 @@ def test_decision_alias_is_required_bounded_and_cannot_rename_other_models():
         with pytest.raises(ValueError, match="deploymentNameBase"):
             transform(changed)
     jsonschema.validate(source, schema)
-    assert _load_gen().build_catalog(source)["models"][0]["options"][0]["deploymentName"].startswith("decision-1-")
+    for transform in (_load_gen().build_catalog, _transform_infra_models):
+        model = transform(source)["models"][0]
+        assert model["id"] == "Microsoft-Decision-1"
+        assert model["format"] == "Microsoft" and model["api"] == "decision"
+        assert model["options"][0]["modelVersion"] == "1"
+        assert model["options"][0]["deploymentName"] == "decision-1-slurmfactory-eastus2-dz"
 
 
 def test_required_realtime_protocol_survives_generator_and_dev_fallback():

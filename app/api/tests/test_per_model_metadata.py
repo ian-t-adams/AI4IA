@@ -351,9 +351,8 @@ def test_effective_params_drops_minimal_for_gpt56():
     )
 
 
-def test_effective_params_drops_minimal_for_o_series():
-    # "minimal" is a GPT-5-only value; o-series deployments 400 on it.
-    entry = load_catalog().get("o3-deep-research")
+def test_effective_params_drops_unsupported_effort_for_restricted_profile():
+    entry = load_catalog().get("gpt-5.4-pro")
     assert entry is not None
     assert "minimal" not in entry.reasoningEffortOptions
     out = _effective_params({"reasoning_effort": "minimal"}, entry)

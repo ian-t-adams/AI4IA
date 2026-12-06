@@ -1152,8 +1152,14 @@ class GatewayPolicyTests(unittest.TestCase):
                     self.assertNotIn(name.lower(), fragment.lower())
                     continue
                 self.assertIn(name, fragment)
+                endpoint = "services-endpoint" if model.get("api") in {"mai", "decision"} else "endpoint"
+                url = (
+                    "{{claude-target-endpoint}}"
+                    if model.get("deploymentTarget") == "external-claude"
+                    else f"{{{{foundry-{deployment['region']}-{endpoint}}}}}"
+                )
                 self.assertIn(
-                    f"{{{{foundry-{deployment['region']}-endpoint}}}}", fragment
+                    url, fragment
                 )
         self.assertGreater(disabled, 0)
 

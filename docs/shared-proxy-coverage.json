@@ -10,8 +10,8 @@
     "c3": {
       "revision": "--c3-d6f03ff-82642864",
       "commit": "d6f03ff265deed38af6fe48b8b1b13422737f3c4",
-      "catalogIdenticalToMain": true,
-      "note": "source: C3's catalog at its commit has the same models and deployment names as main"
+      "catalogIdenticalToMain": false,
+      "note": "historical source: C3 predates the December 6 removal of o3-deep-research and Microsoft-Decision-1; it is not current catalog or runtime evidence"
     },
     "pr716": {
       "mergeCommit": "f471e2a58eb6a8ce6be02cc7358c3b1637781ab5",
@@ -101,9 +101,9 @@
   },
   "candidateSharedRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
   "counts": {
-    "compatible-existing-proxy": 22,
+    "compatible-existing-proxy": 21,
     "app-gap": 6,
-    "qualification-required": 17,
+    "qualification-required": 16,
     "proxy-feature-request": 5,
     "held": 1,
     "no-app-caller": 1,
@@ -2936,62 +2936,6 @@
       "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     },
     {
-      "id": "o3-deep-research",
-      "displayName": "o3-deep-research",
-      "category": "research",
-      "api": "chat",
-      "runtimeEnabled": true,
-      "requiredRealtimeProtocol": null,
-      "deploymentTarget": "source-regional",
-      "deployments": [
-        {
-          "deploymentName": "o3-deep-research-slurmfactory-westus-glbl",
-          "account": "mf-slurmfactory-<env>-westus-<uniqueSuffix>",
-          "region": "westus",
-          "dataZone": "US",
-          "sku": "GlobalStandard",
-          "modelVersion": "2025-06-26",
-          "optionCName": "o3-deep-research"
-        }
-      ],
-      "operation": "chat/completions",
-      "protocol": "HTTPS JSON + SSE",
-      "callsites": [
-        "chat-final",
-        "chat-shared-select",
-        "chat-fallback",
-        "agent-loop",
-        "agent-stream",
-        "workflow-runner",
-        "summarization",
-        "summarize-command",
-        "memory-planner",
-        "document-processing"
-      ],
-      "currentRoute": "legacy-proxy",
-      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "compatible-existing-proxy",
-      "evidence": [
-        {
-          "label": "source",
-          "note": "api=chat is shared-eligible in the chat router and the shared contract path allowlist"
-        },
-        {
-          "label": "source",
-          "note": "on main, with AI4IA_SHARED_GATEWAY_SCOPES empty (the default), only the chat router's stateless final dispatch for a turn with no tool loop may select shared; agent/tool loops, durable workflows, the post-tool-loop fallback, summarization, the memory planner and document processing stay legacy unless their scope is listed"
-        },
-        {
-          "label": "offline",
-          "note": "chat-router shared routing covered by test_shared_gateway_staging"
-        },
-        {
-          "label": "source",
-          "note": "merged #716 lets tool loops (tool_loop), summarization, the memory planner (memory_planner) and document processing (document_processing) select shared for listed deployments via shared_gateway_options_for, each only when its API-only AI4IA_SHARED_GATEWAY_SCOPES entry is set (empty by default; startup refuses unknown scopes, or any scope with the selector off or pilot isolation on). source: main (merged #716 as f471e2a5); offline: #716 tests on main; deployed/live: none"
-        }
-      ],
-      "blocker": "long-running research latency through the shared proxy is unverified; single westus deployment; c2 APIM mapping for this deployment (an existing native mapping may suffice; a new Option C plain/-dz deployment only where c2 confirms no mapping exists, as a separately evidenced decision)"
-    },
-    {
       "id": "MAI-Thinking-1",
       "displayName": "MAI Thinking 1",
       "category": "reasoning",
@@ -3335,56 +3279,6 @@
         }
       ],
       "blocker": "needs c2 contract/APIM Messages route to the external target and a reviewed cross-tenant auth design; no FDPO change is authorized here"
-    },
-    {
-      "id": "Microsoft-Decision-1",
-      "displayName": "Microsoft Decision 1 (Preview)",
-      "category": "decision",
-      "api": "decision",
-      "runtimeEnabled": true,
-      "requiredRealtimeProtocol": null,
-      "deploymentTarget": "source-regional",
-      "deployments": [
-        {
-          "deploymentName": "decision-1-slurmfactory-eastus2-dz",
-          "account": "mf-slurmfactory-<env>-eastus2-<uniqueSuffix>",
-          "region": "eastus2",
-          "dataZone": "US",
-          "sku": "DataZoneStandard",
-          "modelVersion": "1",
-          "optionCName": "decision-1-dz"
-        }
-      ],
-      "operation": "Decision POST /deployments/{d}/systemone (no api-version)",
-      "protocol": "HTTPS JSON, one non-SSE POST <=64 KiB, single attempt",
-      "callsites": [
-        "decision"
-      ],
-      "currentRoute": "legacy-proxy",
-      "candidateRoute": "shared /ai4ia-prod/v1 on ca-pegw-eus2-s7p",
-      "status": "qualification-required",
-      "evidence": [
-        {
-          "label": "source",
-          "note": "decide stays legacy unless the 'decision' scope is listed (merged #718); one backend attempt, no proxy requeue; needs a c2 contract/APIM operation mapping for systemone"
-        },
-        {
-          "label": "source",
-          "note": "the existing proxy already carries this HTTP operation on the legacy path; main's shared contract admits it only when its scope is listed, its deployment is listed and the owner manifest declares the operation (shared_gateway_contract.py _PATHS / PROVIDER_PATHS); all default off"
-        },
-        {
-          "label": "offline",
-          "note": "coordinator-reported local frozen-worker transport check passed; not live qualification"
-        },
-        {
-          "label": "source",
-          "note": "main (merged #718) routes POST /deployments/{deployment}/systemone over the 2.2.0 shared lane only with the 'decision' scope, a listed deployment and a manifest deployment-name key; default off, no fallback or retry once selected. source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
-        }
-      ],
-      "blocker": "qualification: owner-manifest operation (and deployment-name key where required), c2 APIM operation mapping, plus offline and live evidence; the default-off app source is on main; no proxy-source claim",
-      "sharedOperation718": "POST /deployments/{deployment}/systemone",
-      "sharedScope718": "decision",
-      "scopeSource718": "source: main (merged #718 as 520fdad9); offline: #718 tests on main; deployed/live: none"
     }
   ],
   "heldAliases": [
@@ -3710,21 +3604,21 @@
     {
       "id": "claude-adapter",
       "path": "app/api/src/ai4ia_api/gateway/client.py",
-      "line": 505,
+      "line": 514,
       "anchor": "if api == \"chat\" and is_anthropic_messages_deployment(deployment)",
       "description": "Anthropic Messages adapter selection (chat/agent callers)"
     },
     {
       "id": "realtime-ws",
       "path": "app/api/src/ai4ia_api/routers/realtime.py",
-      "line": 977,
+      "line": 979,
       "anchor": "async with session.ws_connect(url, headers=headers) as ws:",
       "description": "Realtime / Voice Live WebSocket relay"
     },
     {
       "id": "photo-avatar",
       "path": "app/api/src/ai4ia_api/photo_avatars/provider.py",
-      "line": 228,
+      "line": 230,
       "anchor": "base = httpx.URL(settings.model_gateway_url)",
       "description": "Photo avatar create/preview (proxy -> photo-avatar APIM API)"
     },
@@ -3738,7 +3632,7 @@
     {
       "id": "code-interpreter",
       "path": "app/api/src/ai4ia_api/code_interpreter/client.py",
-      "line": 158,
+      "line": 160,
       "anchor": "response = await client.post(url, **kwargs)",
       "description": "Code Interpreter Files + stateful sandbox (APIM exception)"
     },

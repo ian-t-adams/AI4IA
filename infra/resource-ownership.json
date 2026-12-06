@@ -1834,7 +1834,7 @@
     },
     {
       "file": "scripts/gen-shared-proxy-coverage.py",
-      "sha256": "5830252956ec169ba2eb1b00f6fac5eaecd7ca52ba7b4eacc378b33c9cd87bb0"
+      "sha256": "f57e3628b5b7c673c3bf6c8ef9461b5b1d8f87e6d144295d1baedad287b1c34e"
     },
     {
       "file": "scripts/gen-voice-migration-docs.py",

@@ -1458,30 +1458,6 @@
       ]
     },
     {
-      "name": "o3-deep-research",
-      "format": "OpenAI",
-      "category": "research",
-      "toolCalling": false,
-      "contextWindow": 200000,
-      "maxOutputTokens": 100000,
-      "reasoningEffort": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "deployments": [
-        {
-          "region": "westus",
-          "sku": "GlobalStandard",
-          "capacity": 5,
-          "version": "2025-06-26",
-          "maxCapacity": 3000,
-          "maxCapacityPool": "global"
-        }
-      ]
-    },
-    {
       "name": "MAI-Thinking-1",
       "displayName": "MAI Thinking 1",
       "format": "Microsoft",
@@ -1647,26 +1623,6 @@
           "sku": "DataZoneStandard",
           "capacity": 27,
           "version": "2"
-        }
-      ]
-    },
-    {
-      "name": "Microsoft-Decision-1",
-      "deploymentNameBase": "decision-1",
-      "displayName": "Microsoft Decision 1 (Preview)",
-      "format": "Microsoft",
-      "category": "decision",
-      "api": "decision",
-      "toolCalling": false,
-      "samplingSupported": false,
-      "inputModalities": ["text", "json"],
-      "reasoningEffort": [],
-      "deployments": [
-        {
-          "region": "eastus2",
-          "sku": "DataZoneStandard",
-          "capacity": 5,
-          "version": "1"
         }
       ]
     }

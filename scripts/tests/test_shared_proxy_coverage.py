@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/gen-shared-proxy-coverage.py"
@@ -18,6 +20,16 @@ CATALOG = json.loads((ROOT / "app/api/src/ai4ia_api/data/model_catalog.json").re
 
 
 class SharedProxyCoverageTests(unittest.TestCase):
+    def test_check_detects_stale_markdown_with_current_control(self) -> None:
+        text = gen.MARKDOWN.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "coverage.md"
+            with patch.object(gen, "MARKDOWN", path):
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(gen.main(["--check"]), 0)
+                path.write_text(text.replace("| `gpt-6-astra` |", "| `stale-model` |"), encoding="utf-8")
+                self.assertEqual(gen.main(["--check"]), 1)
+
     def test_committed_inventory_is_current(self) -> None:
         self.assertEqual(gen.main(["--check"]), 0)
 

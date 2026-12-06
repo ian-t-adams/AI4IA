@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -106,14 +107,25 @@ class CatalogRequirementTests(unittest.TestCase):
         source = json.loads((ROOT / "infra" / "models.json").read_text(encoding="utf-8"))
         generator = load_script("decision_model_catalog_generator", ROOT / "scripts" / "gen-model-catalog.py")
         gateway = load_script("decision_gateway_generator", ROOT / "scripts" / "gen-gateway-policy.py")
-        model = next(row for row in source["catalog"] if row["name"] == "Microsoft-Decision-1")
+        model = {
+            "name": "Microsoft-Decision-1", "deploymentNameBase": "decision-1",
+            "format": "Microsoft", "category": "decision", "api": "decision",
+            "toolCalling": False, "samplingSupported": False, "reasoningEffort": [],
+            "deployments": [
+                {"region": "eastus2", "sku": "DataZoneStandard", "capacity": 5, "version": "1"},
+            ],
+        }
+        source["catalog"] = [model]
         desired = next(row for row in AVAILABILITY.catalog_requirements(source)["eastus2"] if row["name"] == model["name"])
         runtime = next(row for row in generator.build_catalog(source)["models"] if row["id"] == model["name"])
         name = "decision-1-slurmfactory-eastus2-dz"
         self.assertEqual(desired["deploymentName"], name)
         self.assertEqual(deployment_name(source, model["name"], model["deployments"][0]), name)
         self.assertEqual(runtime["options"][0]["deploymentName"], name)
-        parsed = AVAILABILITY.capacity_evidence.load_catalog(ROOT / "infra" / "models.json")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "models.json"
+            path.write_text(json.dumps(source), encoding="utf-8")
+            parsed = AVAILABILITY.capacity_evidence.load_catalog(path)
         observed = next(row for row in parsed.deployments if row.model.name == model["name"])
         self.assertEqual(observed.name, name)
         self.assertEqual(observed.model.name, "Microsoft-Decision-1")

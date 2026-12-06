@@ -307,11 +307,8 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         self.assertFalse(any(not row.get("existing") for row in rows))
         self.assertIn(".deploymentName", module["outputs"]["deploymentNames"]["copy"]["input"])
         source = json.loads(MODELS.read_text(encoding="utf-8"))
-        decision = next(row for row in source["catalog"] if row["name"] == "Microsoft-Decision-1")
-        self.assertEqual(decision["deploymentNameBase"], "decision-1")
-        self.assertEqual(decision["deployments"], [
-            {"region": "eastus2", "sku": "DataZoneStandard", "capacity": 5, "version": "1"},
-        ])
+        self.assertFalse(any(row["name"] in {"Microsoft-Decision-1", "o3-deep-research"}
+                             for row in source["catalog"]))
 
     def test_router_subset_reaches_deployment_properties_not_only_catalog_labels(self) -> None:
         inputs = next(row["input"] for row in self.template["variables"]["copy"]

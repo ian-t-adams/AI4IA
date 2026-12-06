@@ -90,14 +90,18 @@ authenticated `/api/decisions/options` endpoint, as does the playground; failed
 availability reads show a retry state, not confirmed absence or a grant. Only
 successful nonempty options advertise the destination. The `#/decisions`
 link still opens the playground's availability and reload states. The desired
-inventory adds only Microsoft-Decision-1 version `1`
-in eastus2 `DataZoneStandard`, capacity `5` raw units. The offering's advertised
-one request per 60 seconds per unit makes five units a small interactive
-edit-and-rerun allocation, not a claim about token throughput. No second region, quota
-increase, new identity, role or provider credential is required by this source
-change. Do not mistake catalog availability for live deployment acceptance.
+inventory no longer includes Microsoft-Decision-1 version `1` or
+`o3-deep-research`: the gateway owner removed their deployments on December 6,
+2026. Decision is unavailable with the current catalog; successful options reads
+return an empty model list and saved Decision-1 selections are refused, not aliased.
+The external deployment declaration retains Microsoft-Decision-1.1 version `1`
+at `decision-1-1-slurmfactory-eastus2-dz` in the eastus2 app account.
+That fleet-owned inventory exception is not an AI4IA catalog binding or permission
+to create capacity. A separately reviewed binding is required before Decision
+can become available again. No deployment, quota, identity or credential change
+is part of this source cleanup.
 
-Its catalog-owned `deploymentNameBase: decision-1` changes only the deployment
+The retained adapter's catalog-owned `deploymentNameBase` changes only the deployment
 resource-name token, not the canonical model name, version or logical API id.
 Azure rejected the original `Microsoft-Decision-1-...` resource name with
 `ContainsReservedWord` during the October 23 rollout. Never silently strip
