@@ -1308,6 +1308,14 @@ class ModelGatewayClient:
         ) as admission:
             if "json" in kwargs:
                 kwargs["json"] = admission.payload
+            if self._apps_gateway:
+                body_bytes = json.dumps(
+                    admission.payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")
+                if len(body_bytes) > 1024 * 1024:
+                    raise ModelGatewayError(
+                        413, "Apps gateway request exceeds the 1 MiB limit.", shared_gateway=True,
+                    )
             if telemetry is not None:
                 telemetry.request(admission.payload)
             async with AsyncExitStack() as stack:

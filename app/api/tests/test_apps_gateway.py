@@ -204,3 +204,33 @@ def test_incorrect_operation_allowlist_refuses_before_dispatch(tmp_path):
     settings = _settings(apps_gateway_enabled=True, apps_gateway_config_path=str(path))
     with pytest.raises(RuntimeError, match="operation"):
         ModelGatewayClient(settings, shared_gateway_token_provider=_token)
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_exact_gateway_body_limit(tmp_path, overflow):
+    payload = {"model": "gpt-5-4", "messages": [{"role": "user", "content": ""}]}
+    overhead = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+    payload["messages"][0]["content"] = "x" * (1024 * 1024 - overhead + int(overflow))
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"choices": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        call = gateway._post(
+            http, "https://gateway.example.invalid/issued/v1/chat/completions",
+            surface="chat", deployment="gpt-5-4", payload=payload,
+            gateway_url="https://gateway.example.invalid/issued/v1",
+            headers={"Authorization": "Bearer synthetic"}, json=payload,
+        )
+        if overflow:
+            with pytest.raises(ModelGatewayError) as error:
+                await call
+            assert error.value.status_code == 413
+            assert requests == []
+        else:
+            await call
+            assert len(requests) == 1
+            assert len(requests[0].content) == 1024 * 1024

@@ -2578,6 +2578,44 @@ configuration or traffic; it still uses the existing deploy job's Azure/registry
 identity. A separate reviewed web/API staging, readback and rollback procedure
 is still required before either artifact can be promoted.
 
+### Shared apps gateway OFF staging
+
+This replacement lane uses the existing `deploy.yml` production identity and
+serialization, but never runs root provisioning, azd packaging, model calls or
+the source-pinned C3/candidate promotion. It is independently default-off under
+`AI4IA_APPS_GATEWAY_STAGE_ENABLED` and accepts manual-main operations only.
+
+1. Build/sign the current main API through `operation=private-image`,
+   `provision=false`, exact `image_source_sha`, with its existing
+   `AI4IA_API_IMAGE_PRODUCER_ENABLED` gate. Retain the producer's original
+   API-image receipt and canonical SPDX fingerprint.
+2. Set the separate stage gate true and retain
+   `AI4IA_APPS_GATEWAY_ENABLED=false`. Dispatch `operation=apps-preview` with
+   the exact receipt in `api_image_receipt`; it verifies both published
+   signatures through the unchanged private-image consumer and emits only a
+   content-free plan. Unknown/extra gateway peerings, non-Multiple mode,
+   changed C3, unknown inventory, mutable images and rerun attempts refuse.
+3. Dispatch `operation=apps-stage` with the same receipt. A template-only PATCH
+   changes only the API image, deterministic `apps-off-<source>-<producer-run>`
+   suffix and explicit OFF flag, omitting only documented read-only ephemeral
+   storage. C3 stays 100%. After exact template/health readback, one separate
+   ingress-traffic PATCH labels the healthy new revision `apps-off` at 0%.
+   Secret references, identity, ingress, probes, scale and all other template
+   intent remain unchanged; secret values are never fetched.
+4. `operation=apps-rollback` with that receipt restores C3's original traffic
+   before deactivating only the exact new OFF revision, then confirms both
+   changes. The stage lane has no ON promotion or model acceptance permission;
+   those are separate owner-approved cutover work.
+
+The current raw ACA API does not return an ETag. Fresh identical raw snapshots,
+exact resource/operation scope, a deterministic unique revision and an exclusive
+dispatch receipt therefore bind the single writes, without pretending to offer
+a distributed ARM CAS. Any error after dispatch is uncertain and never
+replayed. The 30-day artifact retains only revision/image/source, payload hash,
+status and health metadata; raw templates and credentials stay in process
+memory. Offline controls exercise the actual stage/rollback path and paired
+dry-run controls in `scripts/tests/test_apps_gateway_release.py`.
+
 ### Hosted OIDC read qualification
 
 The default-off `hosted-web-one-read.yml` workflow admits one exact web-app ARM
@@ -3957,13 +3995,16 @@ CLI writes no cloud state; the explicit `--azd-env` preprovision hook stores onl
 validated nonsecret target/image values in local azd state. It refuses incomplete
 inventory, unapproved/mismatched PE/DNS, different identity/account, unsettled
 images, active/terminating legacy workers or public DNS. The private VNet must
-keep exactly its reviewed prefix. It must also have no peerings unless the
-release-mode `deployment_operation` validation selects an authorized
-registry-only `private-image` or `private-pair` operation for a completed,
-unblocked cutover; those peerings must be well-formed and point to another VNet.
-Provisioning, deployment, `--azd-env` hooks and every other operation still
-refuse a peered VNet. This tolerance is read-only and does not validate gateway
-peering health. It bounds reads to
+keep exactly its reviewed prefix. A completed, unblocked private cutover may
+retain only its owner-approved `ai4ia-production-gateway` peer from
+`vnet-ai4ia-slurmfactory-api-private` to `vnet-pegw-eus2` in
+`rg-planetexpress-gateway-eastus2`, in the same explicit subscription. The peer
+must be Connected/FullyInSync with virtual-network access enabled, no forwarded
+traffic, gateway transit or remote gateway use, and exact remote prefixes
+`10.250.0.0/22` and `192.168.252.0/24`. Unknown, extra, unqualified or changed
+peers refuse every operation, including registry-only production.
+This is read-only admission of gateway-owned connectivity, not permission to
+repair or declare it. It bounds reads to
 64 calls, a 120-second admission budget and 45 seconds/512 KiB per CLI result;
 each call's timeout also respects the remaining overall deadline. Legacy
 inventory uses the raw `2024-10-02-preview` revisions endpoint with `pageSize=20`,

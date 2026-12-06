@@ -411,6 +411,18 @@ pyright --project scripts/evaluations
 python -m pytest -q scripts/tests/test_behavioral_evaluations.py
 ```
 
+The apps gateway release lane is a separate manual-main API-only operation:
+`apps-preview`, `apps-stage`, or `apps-rollback`, gated by
+`AI4IA_APPS_GATEWAY_STAGE_ENABLED`. It consumes the existing signed
+`private-image` producer receipt through the unchanged cryptographic verifier.
+OFF staging preserves C3 at 100% and labels only the new revision at zero.
+The exact production gateway peering is admitted read-only; other peers refuse.
+The raw ACA GET currently has no ETag, so identical fresh snapshots and exclusive
+dispatch receipts bind writes without claiming a distributed ARM CAS.
+Never replay an uncertain write or turn this OFF staging lane into ON promotion.
+`scripts.tests.test_apps_gateway_release` runs in quality with offline ARM state
+and paired dry-run/stage/rollback controls.
+
 `scripts/evaluations` drives real API, provider-adapter, orchestration, ownership,
 approval and receipt seams with committed synthetic fixtures, not live models.
 Every declared case stays in the report denominator, including worker failures,

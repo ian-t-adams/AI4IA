@@ -1,0 +1,220 @@
+"""Drive the actual single-send release path with offline ARM state."""
+from __future__ import annotations
+
+from copy import deepcopy
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    spec = importlib.util.spec_from_file_location("apps_gateway_release", ROOT / "scripts" / "apps_gateway_release.py")
+    MODULE = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = MODULE
+    spec.loader.exec_module(MODULE)
+finally:
+    sys.path.pop(0)
+
+IMAGE = "synthetic.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "b" * 64
+RECEIPT = {
+    "schemaVersion": 1, "operation": "private-api-image", "repository": "ian-t-adams/AI4IA",
+    "sourceCommit": "a" * 40, "runId": "123", "runAttempt": "1",
+    "image": IMAGE, "sbomCanonicalSha256": "c" * 64,
+}
+ENV = {
+    "GITHUB_REPOSITORY": "ian-t-adams/AI4IA", "GITHUB_REF": "refs/heads/main",
+    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
+    "AZURE_SUBSCRIPTION_ID": MODULE.SUBSCRIPTION, "AZURE_ENV_NAME": "slurmfactory",
+    "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_APPS_GATEWAY_STAGE_ENABLED": "true",
+    "AI4IA_APPS_GATEWAY_ENABLED": "false", "AI4IA_APPS_RELEASE_ACTION": "stage",
+}
+
+
+class Cloud:
+    def __init__(self):
+        template = {
+            "revisionSuffix": "c3-d6f03ff-82642864",
+            "containers": [{
+                "name": "api", "image": "synthetic.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "d" * 64,
+                "resources": {"cpu": 1, "memory": "2Gi", "ephemeralStorage": "4Gi"},
+                "probes": [{"type": "Liveness", "httpGet": {"path": "/health/live", "port": 8080}}],
+                "env": [
+                    {"name": "AI4IA_PRIVATE_RECOVERY_CANDIDATE", "value": "false"},
+                    {"name": "AI4IA_PRIVATE_COSMOS_REQUIRED", "value": "true"},
+                    {"name": "AI4IA_MODEL_GATEWAY_API_KEY", "secretRef": "gateway-key"},
+                    {"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "true"},
+                ],
+            }],
+            "scale": {"minReplicas": 1, "maxReplicas": 3},
+        }
+        self.app = {
+            "id": MODULE.APP_ID, "location": "eastus2", "tags": {"owner": "synthetic"},
+            "identity": {"type": "UserAssigned", "userAssignedIdentities": {
+                MODULE.IDENTITY_ID: {"clientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"},
+            }},
+            "properties": {
+                "environmentId": MODULE.ENVIRONMENT_ID,
+                "configuration": {
+                    "activeRevisionsMode": "Multiple",
+                    "secrets": [{"name": "gateway-key", "keyVaultUrl": "https://synthetic.vault.azure.net/secrets/key"}],
+                    "ingress": {
+                        "fqdn": MODULE.APP + ".synthetic.azurecontainerapps.io",
+                        "external": True, "targetPort": 8080,
+                        "traffic": [{"revisionName": MODULE.BASELINE, "weight": 100}],
+                    },
+                },
+                "template": template,
+            },
+        }
+        self.revisions = {MODULE.BASELINE: self.revision(MODULE.BASELINE, template)}
+        self.peer = {
+            "id": MODULE.NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings/ai4ia-production-gateway",
+            "remoteVirtualNetwork": {"id": MODULE.NETWORK.APPS_GATEWAY_REMOTE_VNET},
+            "remoteAddressSpace": {"addressPrefixes": ["10.250.0.0/22", "192.168.252.0/24"]},
+            "peeringState": "Connected", "peeringSyncLevel": "FullyInSync",
+            "allowVirtualNetworkAccess": True, "allowForwardedTraffic": False,
+            "allowGatewayTransit": False, "useRemoteGateways": False,
+        }
+        self.writes = []
+
+    @staticmethod
+    def revision(name, template):
+        return {
+            "name": name, "properties": {
+                "active": True, "healthState": "Healthy", "provisioningState": "Provisioned",
+                "fqdn": name + ".synthetic.azurecontainerapps.io", "template": deepcopy(template),
+            },
+        }
+
+    def get(self, path):
+        if path == MODULE.APP_ID:
+            result = self.app
+        elif path == MODULE.APP_ID + "/revisions":
+            result = {"value": list(self.revisions.values())}
+        elif path == MODULE.NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings":
+            result = {"value": [{
+                "id": self.peer["id"],
+                "properties": {key: value for key, value in self.peer.items() if key != "id"},
+            }]}
+        else:
+            result = self.revisions[path.rsplit("/", 1)[-1]]
+        return deepcopy(result), None
+
+    def patch(self, body, etag):
+        self.writes.append(deepcopy(body))
+        props = body["properties"]
+        if "template" in props:
+            self.app["properties"]["template"] = deepcopy(props["template"])
+            name = MODULE.APP + "--" + props["template"]["revisionSuffix"]
+            self.revisions[name] = self.revision(name, props["template"])
+        else:
+            self.app["properties"]["configuration"]["ingress"]["traffic"] = deepcopy(
+                props["configuration"]["ingress"]["traffic"],
+            )
+
+    def deactivate(self, name):
+        self.writes.append({"deactivate": name})
+        self.revisions[name]["properties"]["active"] = False
+
+
+class AppsReleaseTests(unittest.TestCase):
+    def run_release(self, cloud, *, action="stage", dry_run=False, **env):
+        with tempfile.TemporaryDirectory() as directory:
+            return MODULE.execute(
+                {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}, cloud, RECEIPT,
+                Path(directory) / "execution.json", dry_run=dry_run,
+                verifier=lambda receipt, _: {"receipt": receipt},
+                health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
+            )
+
+    def test_stage_and_rollback_dry_runs_pair_with_real_single_send_controls(self):
+        cloud = Cloud()
+        self.assertTrue(self.run_release(cloud, dry_run=True)["dryRun"])
+        self.assertEqual(cloud.writes, [])
+        result = self.run_release(cloud)
+        self.assertEqual(len(cloud.writes), 2)
+        self.assertEqual(result["health"], {"/health/live": 200, "/health/ready": 200})
+        self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"], [
+            {"revisionName": MODULE.BASELINE, "weight": 100},
+            {"revisionName": result["revision"], "weight": 0, "label": "apps-off"},
+        ])
+        staged = cloud.revisions[result["revision"]]["properties"]["template"]
+        self.assertEqual(MODULE.env_rows(staged)[MODULE.FLAG], {"name": MODULE.FLAG, "value": "false"})
+        self.assertEqual(MODULE.env_rows(staged)["AI4IA_MODEL_GATEWAY_API_KEY"]["secretRef"], "gateway-key")
+        self.assertEqual(staged["containers"][0]["resources"], {"cpu": 1, "memory": "2Gi"})
+        before = len(cloud.writes)
+        self.run_release(cloud, action="rollback", dry_run=True)
+        self.assertEqual(len(cloud.writes), before)
+        rollback = self.run_release(cloud, action="rollback")
+        self.assertTrue(rollback["rolledBack"])
+        self.assertEqual(cloud.writes[-1], {"deactivate": result["revision"]})
+        self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"],
+                         [{"revisionName": MODULE.BASELINE, "weight": 100}])
+        self.assertFalse(cloud.revisions[result["revision"]]["properties"]["active"])
+        self.assertTrue(cloud.revisions[MODULE.BASELINE]["properties"]["active"])
+
+    def test_gate_off_wrong_scope_and_reruns_never_dispatch(self):
+        for env in (
+            {"AI4IA_APPS_GATEWAY_STAGE_ENABLED": "false"},
+            {"AI4IA_APPS_GATEWAY_ENABLED": "true"}, {"GITHUB_RUN_ATTEMPT": "2"},
+            {"AZURE_SUBSCRIPTION_ID": "wrong"}, {"GITHUB_REF": "refs/heads/feature"},
+            {"AI4IA_API_NETWORK_PHASE": "candidate"},
+        ):
+            with self.subTest(env=env):
+                cloud = Cloud()
+                with self.assertRaises(MODULE.Refused):
+                    self.run_release(cloud, **env)
+                self.assertEqual(cloud.writes, [])
+        self.assertEqual(len(self.run_release(Cloud())["traffic"]), 2)
+
+    def test_unknown_peer_and_template_drift_refuse_before_writes(self):
+        cloud = Cloud()
+        cloud.peer["remoteAddressSpace"]["addressPrefixes"] = ["10.250.0.0/21"]
+        with self.assertRaisesRegex(MODULE.Refused, "peering"):
+            self.run_release(cloud)
+        self.assertEqual(cloud.writes, [])
+        cloud = Cloud()
+        cloud.app["properties"]["template"]["containers"][0]["probes"] = []
+        with self.assertRaisesRegex(MODULE.Refused, "template"):
+            self.run_release(cloud)
+        self.assertEqual(cloud.writes, [])
+
+    def test_existing_stage_refuses_replay(self):
+        cloud = Cloud()
+        self.run_release(cloud)
+        before = len(cloud.writes)
+        with self.assertRaises(MODULE.Refused):
+            self.run_release(cloud)
+        self.assertEqual(len(cloud.writes), before)
+
+    def test_write_failure_keeps_dispatch_receipt_without_replay(self):
+        cloud = Cloud()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "execution.json"
+            with patch.object(cloud, "patch", side_effect=OSError("synthetic")) as send:
+                with self.assertRaises(OSError):
+                    MODULE.execute(ENV, cloud, RECEIPT, output,
+                                   verifier=lambda receipt, _: {"receipt": receipt})
+            self.assertTrue(output.exists())
+            self.assertIn('"dispatched": true', output.read_text())
+            self.assertEqual(send.call_count, 1)
+
+    def test_health_uses_only_exact_revision_anonymous_gets(self):
+        cloud = Cloud()
+        result = self.run_release(cloud)
+        calls = []
+
+        def http(method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return 200, {}, b'{"status":"ok"}'
+
+        with patch.object(MODULE.transport, "http_request", http):
+            MODULE.health(cloud.revisions[result["revision"]])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all(method == "GET" and "headers" not in kwargs and "body" not in kwargs
+                            for method, _, kwargs in calls))
+        self.assertTrue(all(result["revision"] in url for _, url, _ in calls))

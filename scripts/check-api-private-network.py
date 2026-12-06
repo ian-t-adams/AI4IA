@@ -174,6 +174,15 @@ def legacy_revision_inventory(
 
 REGISTRY_ONLY_OPERATIONS = ("private-image", "private-pair")
 PEERING_REFUSAL = "Peered private VNet is admitted only for an authorized registry-only image operation."
+APPS_GATEWAY_VNET = (
+    "/subscriptions/e852113b-6cb5-441c-ac68-26cff884e479/resourceGroups/"
+    "rg-ai4ia-slurmfactory/providers/Microsoft.Network/virtualNetworks/"
+    "vnet-ai4ia-slurmfactory-api-private"
+)
+APPS_GATEWAY_REMOTE_VNET = (
+    "/subscriptions/e852113b-6cb5-441c-ac68-26cff884e479/resourceGroups/"
+    "rg-planetexpress-gateway-eastus2/providers/Microsoft.Network/virtualNetworks/vnet-pegw-eus2"
+)
 
 
 def valid_peering(peering: object, vnet: str) -> bool:
@@ -188,6 +197,28 @@ def valid_peering(peering: object, vnet: str) -> bool:
             and re.fullmatch(r"/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]{1,90}/providers/"
                              r"Microsoft\.Network/virtualNetworks/[^/]{2,64}", remote_id, re.IGNORECASE) is not None
             and remote_id.casefold() != vnet.casefold())
+
+
+def valid_apps_gateway_peering(peering: object, vnet: str) -> bool:
+    """Only the owner-approved, connected production peer changes admission."""
+    if not valid_peering(peering, vnet) or not isinstance(peering, dict):
+        return False
+    return (
+        vnet.casefold() == APPS_GATEWAY_VNET.casefold()
+        and peering["id"].casefold() == (
+            APPS_GATEWAY_VNET + "/virtualNetworkPeerings/ai4ia-production-gateway"
+        ).casefold()
+        and peering["remoteVirtualNetwork"]["id"].casefold() == APPS_GATEWAY_REMOTE_VNET.casefold()
+        and peering.get("remoteAddressSpace") == {
+            "addressPrefixes": ["10.250.0.0/22", "192.168.252.0/24"],
+        }
+        and peering.get("peeringState") == "Connected"
+        and peering.get("peeringSyncLevel") == "FullyInSync"
+        and peering.get("allowVirtualNetworkAccess") is True
+        and peering.get("allowForwardedTraffic") is False
+        and peering.get("allowGatewayTransit") is False
+        and peering.get("useRemoteGateways") is False
+    )
 
 
 def prove_ready(origin: str) -> bool:
@@ -249,6 +280,11 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
             require(isinstance(peerings, list) and len(peerings) <= 8
                     and all(valid_peering(peering, expected_vnet) for peering in peerings),
                     "Existing private VNet peering inventory is invalid.")
+            require(
+                not peerings or len(peerings) == 1
+                and valid_apps_gateway_peering(peerings[0], expected_vnet),
+                "Existing private VNet has an unknown or unqualified gateway peer.",
+            )
             peered = bool(peerings)
         else:
             require(all(not space.overlaps(ipaddress.ip_network(prefix)) for prefix in network["prefixes"]),
@@ -397,12 +433,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     require(again == candidate, "Candidate changed during admission; stop without mutation.")
     completed = selected == "private" and not staged and not blockers and web_values["API_BASE_URL"] == origin
     if peered:
-        require(preview, PEERING_REFUSAL)
-        try:
-            operation = deployment_operation(env, pending=not completed, blocked=bool(blockers))
-        except ValueError as exc:
-            raise AdmissionError(PEERING_REFUSAL) from exc
-        require(operation in REGISTRY_ONLY_OPERATIONS, PEERING_REFUSAL)
+        require(completed, "Gateway peering requires a completed, unblocked private cutover.")
     return {"AZURE_API_APP_NAME": target, "AI4IA_API_PRIVATE_INITIAL_IMAGE": image,
             "AI4IA_PRIVATE_MIGRATION_PENDING": "false" if completed else "true",
             "AI4IA_PRIVATE_EXECUTION_BLOCKERS": json.dumps(blockers, separators=(",", ":")),

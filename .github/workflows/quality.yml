@@ -399,7 +399,7 @@ jobs:
           # primitives, and the wrong one is a silent no-op), and redaction (the
           # canary holds a bearer token and receives model output). PyYAML is
           # needed only for the workflow-wiring assertions.
-          python3 -m unittest scripts.tests.test_post_deploy_verify
+          python3 -m unittest scripts.tests.test_post_deploy_verify scripts.tests.test_apps_gateway_release
 
       - name: Run configuration-reference reachability tests
         run: |
