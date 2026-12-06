@@ -32,6 +32,7 @@ from .entitlements.service import EntitlementService
 from .directory.factory import build_user_directory_repository
 from .directory.service import UserDirectoryService
 from .gateway.client import ModelGatewayClient
+from .gateway.response_metadata import capture_gateway_response_metadata
 from .hard_quota.dispatch import AdmissionController
 from .hard_quota.factory import build_admission_binding
 from .hard_quota.models import QuotaError
@@ -603,7 +604,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Tag the active App Insights request span so traces line up with the
         # correlation id used in stdout/Log Analytics. No-op when telemetry off.
         annotate_current_span(incoming)
-        response = await call_next(request)
+        if settings.apps_gateway_enabled:
+            with capture_gateway_response_metadata() as metadata:
+                response = await call_next(request)
+                response.headers.update(metadata.response_headers())
+        else:
+            response = await call_next(request)
         response.headers[_CORRELATION_HEADER] = get_correlation_id()
         return response
 

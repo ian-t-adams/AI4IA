@@ -1774,7 +1774,7 @@
     },
     {
       "file": "scripts/check-api-private-network.py",
-      "sha256": "42be3332ffb4529a8e9c78b858c134e328e41901c86ff696af508502aa59f4b5"
+      "sha256": "9f8423e89f48ef0de5653a50d6d81619ee77600ee859011a2f06e84f6b2a3466"
     },
     {
       "file": "scripts/check-base-image-drift.py",

@@ -397,6 +397,53 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.admit(cloud, self.env())
 
+    def multiple(self, cloud, *names, traffic=None):
+        for name in names:
+            config = cloud.apps[name]["properties"]["configuration"]
+            config["activeRevisionsMode"] = "Multiple"
+            config["ingress"]["traffic"] = copy.deepcopy(
+                traffic if traffic is not None else [{"revisionName": name + "--ready", "weight": 100}])
+            cloud.apps[name]["properties"]["latestRevisionName"] = name + "--newer"
+        return cloud
+
+    def test_registry_only_producers_accept_pinned_multiple_mode_without_recovery_evidence(self):
+        names = ("ca-web-test", "ca-proxy-test", "ca-api-private-test")
+        for operation in ("private-image", "private-pair"):
+            with self.subTest(operation=operation):
+                result = self.admit(self.multiple(self.cloud(), *names), self.env(operation))
+                self.assertEqual(result["AI4IA_PRIVATE_EXECUTION_BLOCKERS"], "[]")
+                self.assertNotIn("AI4IA_PRIVATE_WEB_IMAGE", result)
+                self.assertNotIn("AI4IA_PRIVATE_PROXY_IMAGE", result)
+        # Control: Single-mode recovery evidence is still captured for non-producer admission.
+        result = self.admit(self.cloud(), self.env(AI4IA_RELEASE_OPERATION="deploy"), preview=False)
+        self.assertIn("AI4IA_PRIVATE_WEB_IMAGE", result)
+
+    def test_deploy_and_recovery_admission_still_refuse_multiple_mode(self):
+        for name, message in (("ca-web-test", "Single-mode web/proxy"),
+                              ("ca-proxy-test", "Single-mode web/proxy"),
+                              ("ca-api-private-test", "Single revision mode")):
+            for operation, preview in (("deploy", False), ("deploy", True), ("auto", True),
+                                       ("image", True), ("private-image", False)):
+                with self.subTest(name=name, operation=operation, preview=preview):
+                    cloud = self.multiple(self.cloud(), name)
+                    with self.assertRaisesRegex(ValueError, message):
+                        self.admit(cloud, self.env(operation), preview=preview)
+
+    def test_registry_only_multiple_mode_must_pin_one_full_weight_revision(self):
+        for traffic in ([], [{"revisionName": "ca-web-test--ready", "weight": 50},
+                             {"revisionName": "ca-web-test--newer", "weight": 50}],
+                        [{"revisionName": "ca-web-test--ready", "weight": 99}],
+                        [{"latestRevision": True, "weight": 100}],
+                        [{"revisionName": "ca-web-test--ready", "weight": 100, "label": "x"}]):
+            with self.subTest(traffic=traffic):
+                cloud = self.multiple(self.cloud(), "ca-web-test", traffic=traffic)
+                with self.assertRaisesRegex(ValueError, "exactly one named revision"):
+                    self.admit(cloud, self.env("private-image"))
+        cloud = self.multiple(self.cloud(), "ca-web-test")
+        cloud.details["ca-web-test"]["properties"]["healthState"] = "Unhealthy"
+        with self.assertRaises(ValueError):
+            self.admit(cloud, self.env("private-image"))
+
     def test_peered_registry_operation_still_needs_exact_prefixes_and_completed_state(self):
         with self.assertRaisesRegex(ValueError, "standalone address plan"):
             self.admit(self.cloud(prefixes=("10.241.0.0/24",)), self.env())
