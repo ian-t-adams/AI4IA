@@ -2558,6 +2558,14 @@ from `main`, `AI4IA_API_NETWORK_PHASE=private`, no pending or blocked migration,
 `AI4IA_DEPLOYMENT_ENABLED=false`; the candidate-phase `operation=image` gate and
 its restrictions are unchanged.
 
+Registry-only producers (`private-image` and `private-pair`) read the serving
+web, proxy and private API revisions without capturing them as recovery
+evidence. Each app can be in Single mode (settled latest-ready revision) or in
+Multiple mode with all traffic pinned to exactly one named revision at weight
+100. That revision must still be active, Healthy, Provisioned and stable when
+read again. Every other admission, including deploy, recovery, provision and
+preview, still requires Single-mode web/proxy/API evidence.
+
 This lane builds only the API artifact in the existing ACR, scans the exact
 registry digest for HIGH/CRITICAL vulnerabilities, and uses the existing
 `deploy.yml@main` identity/source checks for signed SLSA provenance and SPDX.
