@@ -15,11 +15,12 @@ from enum import Enum
 from functools import lru_cache
 import os
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agents.approvals import ApprovalPolicy as ToolApprovalMode
@@ -220,6 +221,8 @@ class Settings(BaseSettings):
     shared_gateway_enabled: bool = False
     shared_gateway_consumer_mode: Literal["legacy", "thin"] = "legacy"
     shared_gateway_strict: bool = False
+    apps_gateway_enabled: bool = False
+    apps_gateway_config_path: str | None = None
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
     shared_gateway_activation_manifest: str | None = None
@@ -1245,6 +1248,33 @@ class Settings(BaseSettings):
             "single tenant."
         )
 
+    @model_validator(mode="after")
+    def select_apps_gateway(self) -> Settings:
+        """One process setting selects the strict apps lane; off preserves legacy."""
+        if not self.apps_gateway_enabled:
+            return self
+        path = (
+            Path(self.apps_gateway_config_path) if self.apps_gateway_config_path
+            else Path(__file__).with_name("data") / "apps_gateway.json"
+        )
+        self.shared_gateway_activation_manifest = path.read_text(encoding="utf-8")
+        self.shared_gateway_enabled = True
+        self.shared_gateway_consumer_mode = "thin"
+        self.shared_gateway_strict = True
+        self.shared_gateway_deployments = None
+        self.shared_gateway_scopes = None
+        self.shared_gateway_claude_messages_enabled = False
+        self.shared_gateway_video_jobs_enabled = False
+        for name in (
+            "realtime_enabled", "realtime_ga_enabled", "speech_voice_live_enabled",
+            "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
+            "photo_avatars_enabled", "document_compute_enabled", "inline_document_compute_enabled",
+            "gateway_direct_image_enabled", "gateway_direct_video_enabled", "image_editing_enabled",
+        ):
+            setattr(self, name, False)
+        self.validate_shared_gateway()
+        return self
+
     def validate_shared_gateway(self) -> None:
         """Validate the resolved, versioned shared gateway contract before selection."""
         if self.shared_gateway_strict:
@@ -1278,10 +1308,12 @@ class Settings(BaseSettings):
                     "and no legacy shared-gateway deployment/scope/capability selectors."
                 )
             try:
-                load_thin_gateway_manifest(
+                manifest = load_thin_gateway_manifest(
                     self.shared_gateway_activation_manifest,
                     api_identity_client_id=self.api_identity_client_id,
                 )
+                if self.apps_gateway_enabled and manifest.model_operations is None:
+                    raise ValueError("Apps gateway requires an explicit per-model operation allowlist.")
             except ValueError as exc:
                 raise RuntimeError(str(exc)) from exc
             return
@@ -1422,7 +1454,16 @@ class Settings(BaseSettings):
             self.shared_gateway_activation_manifest,
             api_identity_client_id=self.api_identity_client_id,
         )
-        return catalog.with_gateway_models(manifest.models, strict=self.shared_gateway_strict)
+        projected = catalog.with_gateway_models(manifest.models, strict=self.shared_gateway_strict)
+        if manifest.model_operations is not None:
+            from .thin_gateway_contract import thin_gateway_operation
+
+            for entry in projected.models:
+                if entry.id in manifest.models:
+                    path = thin_gateway_operation(entry)
+                    if path not in manifest.model_operations[entry.id]:
+                        raise RuntimeError("Apps gateway does not enable the catalog model's operation.")
+        return projected
 
     def _validate_model_gateway_posture(self) -> None:
         """Require the deployed HTTP/SSE path to terminate at SimpleL7Proxy."""

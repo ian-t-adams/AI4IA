@@ -194,7 +194,7 @@
       "file": "infra/main.bicep",
       "symbol": "rg",
       "type": "Microsoft.Resources/resourceGroups",
-      "line": 523,
+      "line": 526,
       "existing": false,
       "scope": null,
       "nameExpression": "resourceGroupName",
@@ -334,7 +334,7 @@
       "file": "infra/modules/api.bicep",
       "symbol": "apiApp",
       "type": "Microsoft.App/containerApps",
-      "line": 1176,
+      "line": 1184,
       "existing": false,
       "scope": null,
       "nameExpression": "apiAppName",
@@ -344,7 +344,7 @@
       "file": "infra/modules/api.bicep",
       "symbol": "apiDiagnostics",
       "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 1277,
+      "line": 1285,
       "existing": false,
       "scope": "apiApp",
       "nameExpression": "'to-log-analytics'",
@@ -1586,7 +1586,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "1cd61e7faa522d90a1715db7f203f02cd32b25be0443fd82a5193a9b6690ff03"
+      "sha256": "acc766f75cc0aa617d613dea0aba2f0cecd3714e2362f3b1a7f43d8532b06fc2"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -2021,7 +2021,7 @@
       "operation": "Patch the gateway proxy image/template; build/push/attest its image earlier in this workflow.",
       "followUp": "Retire or gate proxy promotion after gateway adoption and preserve app-only release.",
       "status": "pending gateway adoption",
-      "line": 1690
+      "line": 1691
     },
     {
       "name": "Release proxy custom-domain binding",
@@ -2030,7 +2030,7 @@
       "operation": "Add hostname to each selected Container App, including the gateway proxy.",
       "followUp": "Remove/gate the proxy member after gateway ingress/certificate adoption.",
       "status": "pending gateway adoption",
-      "line": 984
+      "line": 985
     },
     {
       "name": "Root reconciliation",
@@ -2039,7 +2039,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
       "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
       "status": "pending gateway adoption",
-      "line": 1025
+      "line": 1026
     },
     {
       "name": "Content Understanding defaults",

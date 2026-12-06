@@ -406,6 +406,36 @@ Treat skipping either phase as an outage risk, not as a harmless omission.
 
 ### Thin gateway consumer (default OFF)
 
+`AI4IA_APPS_GATEWAY_ENABLED=false` (Bicep `appsGatewayEnabled`) preserves the
+current proxy/C3 configuration. `true` selects strict thin routing for every
+model caller using the packaged gateway-issued
+`app/api/src/ai4ia_api/data/apps_gateway.json`. This single switch replaces the
+legacy selector in the process, not the stored rollback configuration. An
+operator may supply `AI4IA_APPS_GATEWAY_CONFIG_PATH` pointing to an exact,
+secretless consumer JSON file with the same schema; missing, malformed,
+identity-mismatched or unsupported catalog/operation bindings refuse startup.
+The allowlist contains `baseUrl`, `audience`, `scope`, `callerClientId`, `models`
+and mandatory per-catalog-ID `modelOperations`. Canonical names are opaque;
+never derive a deployment name or infer another operation.
+
+The apps lane supports only nonstreaming JSON chat completions, stateless
+Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
+image generation. Browser SSE remains an application delivery facade: one
+nonstreaming model response is translated to the existing chunks, including
+tool calls, private stateless continuation, usage and incomplete state.
+There is no application retry, redirect following or cross-model fallback.
+429 retains bounded Retry-After guidance; the gateway's monthly dollar figure
+is a soft alert, not an application bill cap.
+
+The selected catalog contains only existing app models with gateway-issued
+routes. Image editing, direct images, realtime/Voice Live, photo avatars, Claude
+and Code Interpreter model surfaces are disabled in the selected process.
+FLUX, MAI Thinking, Mistral document OCR, Cohere embeddings, audio, transcription
+and TTS have no eligible model route. Saved choices are refused, not aliased.
+Canonical records and previously stored artifacts remain; model disablement
+does not authorize deleting resources or user data. Non-model CU/Search/Blob/
+Cosmos services and toolbox MCP through APIM are not inference routing.
+
 `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` is the unchanged default.
 `thin` additionally requires `AI4IA_SHARED_GATEWAY_ENABLED=true`, non-local
 Entra authentication, and issued consumer JSON in the existing private

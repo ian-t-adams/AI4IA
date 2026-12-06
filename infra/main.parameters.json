@@ -246,6 +246,9 @@
     "sharedGatewayStrict": {
       "value": "${AI4IA_SHARED_GATEWAY_STRICT=false}"
     },
+    "appsGatewayEnabled": {
+      "value": "${AI4IA_APPS_GATEWAY_ENABLED=false}"
+    },
     "sharedGatewayActivationManifestBase64": {
       "value": "${AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST_B64=}"
     },

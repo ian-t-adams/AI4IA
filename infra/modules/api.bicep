@@ -110,6 +110,9 @@ param sharedGatewayConsumerMode string = 'legacy'
 @description('Refuse every legacy model route in thin consumer mode. Default OFF; emitted only when true.')
 param sharedGatewayStrict bool = false
 
+@description('Select the strict canonical apps gateway using the packaged gateway-issued allowlist. Default OFF.')
+param appsGatewayEnabled bool = false
+
 @description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no variable; unlisted deployments stay on the legacy proxy.')
 param sharedGatewayDeployments string = ''
 
@@ -477,6 +480,11 @@ var sharedGatewayEnv = concat([
   {
     name: 'AI4IA_SHARED_GATEWAY_CONSUMER_MODE'
     value: sharedGatewayConsumerMode
+  }
+] : [], appsGatewayEnabled ? [
+  {
+    name: 'AI4IA_APPS_GATEWAY_ENABLED'
+    value: 'true'
   }
 ] : [], sharedGatewayStrict ? [
   {
