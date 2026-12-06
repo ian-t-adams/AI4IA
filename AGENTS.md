@@ -71,7 +71,8 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    `https://cognitiveservices.azure.com/.default`, no api-key, no cross-account
    fallback, and admission/accounting unchanged. MAI, FLUX, edits and video stay
    on their current paths; `AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED` is reserved and
-   refuses startup. AI4IA never declares or re-capacities those deployments.
+   refuses startup (its staged endpoint/deployment are shape-checked, never
+   called). AI4IA never declares or re-capacities those deployments.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
    requires a resolved v2 manifest validated before provisioning and at API
    startup, including exact operation/deployment/alias/SKU allowlists and a
