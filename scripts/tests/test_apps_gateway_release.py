@@ -185,9 +185,16 @@ class AppsReleaseTests(unittest.TestCase):
 
     def test_existing_stage_refuses_replay(self):
         cloud = Cloud()
-        self.run_release(cloud)
+        stage = self.run_release(cloud)
+        cloud.app["properties"]["template"] = deepcopy(
+            cloud.revisions[MODULE.BASELINE]["properties"]["template"],
+        )
+        cloud.app["properties"]["configuration"]["ingress"]["traffic"] = [
+            {"revisionName": MODULE.BASELINE, "weight": 100},
+        ]
+        cloud.revisions[stage["revision"]]["properties"]["active"] = False
         before = len(cloud.writes)
-        with self.assertRaises(MODULE.Refused):
+        with self.assertRaisesRegex(MODULE.Refused, "revision-already-exists-no-replay"):
             self.run_release(cloud)
         self.assertEqual(len(cloud.writes), before)
 
