@@ -114,9 +114,10 @@ Microsoft/AIServices v1 eastus2 offering (`decision=true`, `chatCompletion=false
 US DataZoneStandard), quota `0/60 Count` labeled Requests Per Minute, and
 `availableCapacity=60` with terminal pagination on API `2024-10-01`.
 The separate Azure MCP quota reader returned 403. No authentication change was
-needed for the existing CLI reader. Minimum/step metadata was absent: the
-five-unit desired allocation remains subject to normal preflight and provider
-validation, and these observations reserve nothing or prove inference access.
+needed for the existing CLI reader. Minimum/step metadata was absent. These historical
+observations reserved nothing and proved no inference access; the former
+five-unit Decision-1 allocation is no longer desired inventory after the
+December 6, 2026 removal.
 
 Native calls use the existing API -> SimpleL7Proxy -> APIM path. The proxy-facing
 deployment-scoped `systemone` operation is an exact POST allowlist; APIM rewrites
