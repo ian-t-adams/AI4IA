@@ -824,7 +824,9 @@ Deploy signed API code with `AI4IA_APPS_GATEWAY_ENABLED=false`, retaining the
 exact healthy serving revision and its 100% traffic assignment. Only after the
 gateway owner's **ai4ia policy live** signal, create an app revision with the
 single flag `true`, check live/ready health, and perform one minimal app-origin
-call per supported operation, with no retry. Record only HTTP status, UTC time,
+call per core operation (chat, Responses, embeddings and OpenAI images), with
+no retry. MAI images are an optional additional qualification, not a blocker
+for the core cutover. Record only HTTP status, UTC time,
 latency, `x-gw-request-id`, `apim-request-id`, `x-gw-partition` and
 `x-gw-model`; never record prompts, output or credentials. Classify errors only
 by HTTP status and the presence of `apim-request-id`: S7P admission denials
@@ -835,6 +837,22 @@ the verified ON revision. Before legacy retirement, setting the flag to
 `false` on a fresh process also restores the untouched original selector,
 manifest, URL and credential references. Do not delete either rollback
 revision or the app-local proxy until this acceptance is complete.
+
+For completed nonstreaming HTTP requests, the API forwards only the four
+bounded native gateway headers above. `x-ai4ia-gateway-status` is the actual
+upstream HTTP status, distinct from the application status (a library upload
+may return 201 after a gateway 200). Require
+`x-ai4ia-gateway-call-count: 1` and
+`x-ai4ia-gateway-evidence: complete` for a single-call evidence row.
+Missing/unsafe headers remain unavailable; multiple dispatches never select an
+earlier call's IDs, including when a later dispatch times out. These headers
+are transport evidence, not provider model identity, pricing or authorization,
+and do not enter telemetry. A streaming HTTP response cannot expose evidence
+that arrives after its headers were sent. Use `stream: false`,
+`allowTools: false` and `allowAutomaticMemory: false` for fresh-session chat
+probes; do not reindex existing owner documents for an embeddings probe.
+Normal owner-scoped persistence remains unchanged; the qualification report
+contains metadata only.
 
 All app model clients share strict dispatch: chat, Responses, agents/tool
 loops, workflow/summarization/memory planning, embeddings/library retrieval and

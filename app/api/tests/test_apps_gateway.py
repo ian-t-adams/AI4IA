@@ -7,11 +7,22 @@ import httpx
 import pytest
 
 from ai4ia_api.catalog import load_catalog
+from ai4ia_api.gateway.response_metadata import (
+    capture_gateway_response_metadata, gateway_dispatch_started, gateway_response_received,
+)
 from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.gateway.client import GatewayRequest
 from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 from ai4ia_api.config import Settings
 from tests.test_thin_gateway_consumer import _settings, _token, _manifest
+
+
+_RESPONSE_HEADERS = {
+    "x-gw-request-id": "synthetic-gateway-request",
+    "apim-request-id": "synthetic-apim-request",
+    "x-gw-partition": "ai4ia",
+    "x-gw-model": "synthetic-model",
+}
 
 
 def _apps_settings(tmp_path, **changes):
@@ -33,6 +44,107 @@ def _apps_settings(tmp_path, **changes):
         "apps_gateway_enabled": True, "apps_gateway_config_path": str(path),
         "realtime_enabled": True, "image_editing_enabled": True, **changes,
     })
+
+
+@pytest.mark.parametrize("operation", ["chat", "responses", "embedding", "image", "mai"])
+async def test_native_response_metadata_is_request_local_for_every_operation(tmp_path, operation):
+    def handler(request):
+        if operation == "embedding":
+            body = {"data": [{"embedding": [0.1]}]}
+        elif operation in {"image", "mai"}:
+            body = {"data": [{"b64_json": "synthetic"}]}
+        elif operation == "responses":
+            body = {"status": "completed", "output": []}
+        else:
+            body = {"choices": []}
+        return httpx.Response(200, json=body, headers=_RESPONSE_HEADERS)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            _apps_settings(tmp_path), http, shared_gateway_token_provider=_token,
+        )
+        with capture_gateway_response_metadata() as metadata:
+            if operation == "embedding":
+                await gateway.embed(deployment="text-embedding-3-large", inputs=["synthetic"])
+            elif operation in {"image", "mai"}:
+                await gateway.generate_image(
+                    deployment="gpt-image-2" if operation == "image" else "mai-image-2-6",
+                    api="chat" if operation == "image" else "mai", prompt="synthetic",
+                )
+            else:
+                await gateway.complete(
+                    deployment="gpt-5-4" if operation == "chat" else "gpt-6-astra",
+                    api="chat" if operation == "chat" else "responses", messages=[],
+                )
+    assert metadata.response_headers() == {
+        **_RESPONSE_HEADERS, "x-ai4ia-gateway-status": "200",
+        "x-ai4ia-gateway-call-count": "1", "x-ai4ia-gateway-evidence": "complete",
+    }
+    with capture_gateway_response_metadata() as unrelated:
+        assert unrelated.response_headers() == {}
+
+
+@pytest.mark.parametrize("second_dispatch", [False, True])
+def test_metadata_never_selects_an_earlier_call_when_later_dispatch_is_unknown(second_dispatch):
+    with capture_gateway_response_metadata() as metadata:
+        gateway_dispatch_started()
+        gateway_response_received(200, _RESPONSE_HEADERS)
+        if second_dispatch:
+            gateway_dispatch_started()
+    result = metadata.response_headers()
+    if second_dispatch:
+        assert result == {
+            "x-ai4ia-gateway-call-count": "multiple", "x-ai4ia-gateway-evidence": "multiple",
+        }
+    else:
+        assert result["x-gw-request-id"] == _RESPONSE_HEADERS["x-gw-request-id"]
+        assert result["x-ai4ia-gateway-evidence"] == "complete"
+
+
+@pytest.mark.parametrize("value", [None, "x" * 129, "bad\r\nheader", "non ascii \u00e9"])
+def test_missing_or_unsafe_native_headers_remain_explicitly_unavailable(value):
+    headers = dict(_RESPONSE_HEADERS)
+    if value is None:
+        headers.pop("x-gw-request-id")
+    else:
+        headers["x-gw-request-id"] = value
+    with capture_gateway_response_metadata() as metadata:
+        gateway_dispatch_started()
+        gateway_response_received(403, headers)
+    result = metadata.response_headers()
+    assert "x-gw-request-id" not in result
+    assert result["x-ai4ia-gateway-status"] == "403"
+    assert result["apim-request-id"] == _RESPONSE_HEADERS["apim-request-id"]
+    assert result["x-ai4ia-gateway-evidence"] == "unavailable"
+
+
+async def test_actual_app_middleware_exports_only_completed_native_evidence(tmp_path):
+    from ai4ia_api.main import create_app
+
+    settings = _apps_settings(tmp_path)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"choices": []}, headers=_RESPONSE_HEADERS),
+    )) as native:
+        gateway = ModelGatewayClient(settings, native, shared_gateway_token_provider=_token)
+        app = create_app(settings)
+
+        async def probe():
+            await gateway.complete(deployment="gpt-5-4", messages=[])
+            return {"ok": True}
+
+        app.add_api_route("/metadata-probe", probe)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test",
+        ) as browser:
+            response = await browser.get("/metadata-probe", headers={
+                "x-gw-request-id": "caller-must-not-supply-evidence",
+            })
+            unrelated = await browser.get("/health/live")
+    assert response.status_code == 200
+    assert response.headers["x-gw-request-id"] == _RESPONSE_HEADERS["x-gw-request-id"]
+    assert response.headers["x-ai4ia-gateway-status"] == "200"
+    assert response.headers["x-ai4ia-gateway-evidence"] == "complete"
+    assert "x-gw-request-id" not in unrelated.headers
 
 
 @pytest.mark.parametrize("api,model", [("chat", "gpt-5-4"), ("responses", "gpt-6-astra")])

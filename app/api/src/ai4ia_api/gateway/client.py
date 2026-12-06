@@ -22,6 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .response_metadata import gateway_dispatch_started, gateway_response_received
 from ..config import (
     GATEWAY_DIRECT_MEDIA_SCOPE,
     SHARED_GATEWAY_SCOPES,
@@ -1328,6 +1329,8 @@ class ModelGatewayClient:
                     kwargs["content"] = attempt.body
                     kwargs["follow_redirects"] = False
                 with telemetry.http_scope() if telemetry is not None else nullcontext():
+                    if self._apps_gateway:
+                        gateway_dispatch_started()
                     if gateway_url is not None:
                         kwargs["follow_redirects"] = False
                         if self._chat_pilot_isolation and surface == "chat" and api == "chat":
@@ -1338,6 +1341,8 @@ class ModelGatewayClient:
                         response = await stack.enter_async_context(
                             client.stream("POST", url, **kwargs)
                         )
+                        if self._apps_gateway:
+                            gateway_response_received(response.status_code, response.headers)
                         if 300 <= response.status_code < 400:
                             raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
                         await response.aread()
