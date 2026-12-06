@@ -826,7 +826,10 @@ gateway owner's **ai4ia policy live** signal, create an app revision with the
 single flag `true`, check live/ready health, and perform one minimal app-origin
 call per supported operation, with no retry. Record only HTTP status, UTC time,
 latency, `x-gw-request-id`, `apim-request-id`, `x-gw-partition` and
-`x-gw-backend`; never record prompts, output or credentials. Before committing
+`x-gw-model`; never record prompts, output or credentials. Classify errors only
+by HTTP status and the presence of `apim-request-id`: S7P admission denials
+are plain-text 401/403 without APIM/gateway headers; APIM policy JSON codes are
+informational, never classification authority. Before committing
 the cutover, exercise rollback to the captured OFF revision and then restore
 the verified ON revision. Before legacy retirement, setting the flag to
 `false` on a fresh process also restores the untouched original selector,

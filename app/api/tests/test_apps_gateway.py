@@ -169,6 +169,43 @@ async def test_images_never_retry_fallback_or_follow_redirect(tmp_path, failure)
     assert len(requests) == 1
 
 
+@pytest.mark.parametrize("apim_response", [False, True])
+@pytest.mark.parametrize("operation", ["chat", "responses", "embedding", "image", "mai"])
+async def test_plain_text_denials_use_status_and_apim_header_only(tmp_path, apim_response, operation):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(
+            403, text="Synthetic admission denial, not JSON.",
+            headers={"apim-request-id": "synthetic-apim-id"} if apim_response else {},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            _apps_settings(tmp_path), http, shared_gateway_token_provider=_token,
+        )
+        with pytest.raises(ModelGatewayError) as error:
+            if operation == "embedding":
+                await gateway.embed(deployment="text-embedding-3-large", inputs=["synthetic"])
+            elif operation in {"image", "mai"}:
+                await gateway.generate_image(
+                    deployment="gpt-image-2" if operation == "image" else "mai-image-2-6",
+                    api="chat" if operation == "image" else "mai", prompt="synthetic",
+                )
+            else:
+                await gateway.complete(
+                    deployment="gpt-5-4" if operation == "chat" else "gpt-6-astra",
+                    api="chat" if operation == "chat" else "responses",
+                    messages=[{"role": "user", "content": "synthetic"}],
+                )
+        assert error.value.status_code == 403
+        assert error.value.gateway_error_source == ("apim" if apim_response else "s7p")
+        assert error.value.detail == "Model gateway request failed."
+        assert error.value.shared_gateway
+    assert len(requests) == 1
+
+
 async def test_final_apps_dispatch_refuses_streaming_before_auth(tmp_path):
     gateway = ModelGatewayClient(
         _apps_settings(tmp_path),

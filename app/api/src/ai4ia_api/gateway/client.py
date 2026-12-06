@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import Any, TYPE_CHECKING
+from typing import Any, Literal, TYPE_CHECKING
 from urllib.parse import quote
 
 import httpx
@@ -525,12 +525,14 @@ class ModelGatewayError(Exception):
     def __init__(
         self, status_code: int, detail: str, *, retry_after_seconds: int | None = None,
         shared_gateway: bool = False, provider_responded: bool = False,
+        gateway_error_source: Literal["s7p", "apim"] | None = None,
     ) -> None:
         super().__init__(f"gateway error {status_code}: {detail}")
         self.status_code = status_code
         self.detail = detail
         self.retry_after_seconds = retry_after_seconds
         self.shared_gateway = shared_gateway
+        self.gateway_error_source = gateway_error_source
         # True only when an actual provider HTTP response was received; a
         # pre-dispatch or transport (unknown-outcome) failure leaves it False.
         self.provider_responded = provider_responded
@@ -1346,6 +1348,15 @@ class ModelGatewayClient:
                                 deployment,
                             )
                         response = await client.post(url, **kwargs)
+                if self._apps_gateway and response.is_error:
+                    raise ModelGatewayError(
+                        response.status_code, _REQUEST_FAILED,
+                        retry_after_seconds=_retry_after_seconds(response, shared=True),
+                        shared_gateway=True,
+                        gateway_error_source=(
+                            "apim" if "apim-request-id" in response.headers else "s7p"
+                        ),
+                    )
                 if attempt is not None:
                     attempt.check_response(response)
             if (admission.reservation is not None or admission.workflow_observed) and response.is_success:
