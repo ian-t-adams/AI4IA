@@ -16,6 +16,7 @@ from ai4ia_api.gateway.client import GatewayRequest, ModelGatewayClient, ModelGa
 from ai4ia_api.main import create_app
 from ai4ia_api.photo_avatars.provider import PhotoAvatarGateway
 from ai4ia_api.routers.realtime import LiveVoiceProviderError, _resolve_live_voice_provider
+from tests.decision_fixture import write_decision_catalog
 from tests.test_thin_gateway_consumer import BASE, MODELS, _no_resolution, _settings, _token
 
 
@@ -68,8 +69,12 @@ def test_strict_startup_needs_no_proxy_url_or_key_and_only_exposes_issued_models
 
 
 @pytest.mark.parametrize("strict", [False, True])
-def test_actual_model_and_feature_options_use_strict_catalog(strict):
-    app = create_app(_settings(shared_gateway_strict=strict))
+def test_actual_model_and_feature_options_use_strict_catalog(strict, tmp_path):
+    # The shipped catalog has no Decision row; a synthetic one keeps the
+    # nonstrict control able to expose a Decision option.
+    settings = _settings(shared_gateway_strict=strict)
+    settings.model_catalog_path = str(write_decision_catalog(tmp_path))
+    app = create_app(settings)
     app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
         internal_user_id="synthetic-owner", subject="synthetic-subject",
         issuer="synthetic-issuer", provider="entra",
@@ -89,8 +94,9 @@ def test_actual_model_and_feature_options_use_strict_catalog(strict):
     "chat", "stream", "responses", "responses_stream", "embeddings", "images", "image_edits",
     "speech", "transcription", "ocr", "mai", "mai_stream", "anthropic", "anthropic_stream", "decision",
 ])
-async def test_unissued_and_provider_operations_never_send_in_strict_mode(strict, operation):
-    original = load_catalog()
+async def test_unissued_and_provider_operations_never_send_in_strict_mode(strict, operation, tmp_path):
+    catalog_path = str(write_decision_catalog(tmp_path))
+    original = load_catalog(catalog_path)
     target = original.resolve_deployment("gpt-5-mini")
     assert target is not None
     deployment = target.deploymentName
@@ -143,9 +149,9 @@ async def test_unissued_and_provider_operations_never_send_in_strict_mode(strict
         return _legacy_send(request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        gateway = ModelGatewayClient(
-            _settings(shared_gateway_strict=strict), http, shared_gateway_token_provider=_no_resolution,
-        )
+        settings = _settings(shared_gateway_strict=strict)
+        settings.model_catalog_path = catalog_path
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_no_resolution)
         with pytest.raises(ModelGatewayError if strict else LegacySend) as error:
             await invoke(gateway)
         if strict:
@@ -241,3 +247,16 @@ async def test_separate_legacy_clients_cannot_be_constructed_in_strict_mode(stri
         else:
             assert CodeInterpreterClient(settings, http_client=http).responses_url()
             assert PhotoAvatarGateway(settings, http_client=http).root
+
+
+def test_shipped_catalog_has_no_decision_options():
+    app = create_app(_settings(shared_gateway_strict=False))
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    assert not any(entry.category == "decision" for entry in load_catalog().models)
+    with TestClient(app) as client:
+        response = client.get("/api/decisions/options")
+        assert response.status_code == 200
+        assert response.json()["models"] == []

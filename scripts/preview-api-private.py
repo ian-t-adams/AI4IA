@@ -1386,6 +1386,12 @@ def activation_ready(env: dict, bound: dict, body: dict, token: str, read: Calla
     raise PreviewError("Deterministic activation revision did not become ready within its bound.")
 
 
+def expected_decision_models() -> set[str]:
+    catalog = json.loads((ROOT / "infra/models.json").read_text(encoding="utf-8"))
+    return {row["name"] for row in catalog["catalog"]
+            if row["category"] == "decision" and row.get("runtimeEnabled", True) is True}
+
+
 def verify_activation_owner(
     env: dict, execution: dict, read: Callable = cloud_read, *, admission_read: Callable | None = None,
 ) -> dict:
@@ -1436,11 +1442,10 @@ def verify_activation_owner(
                                    headers={"Authorization": "Bearer " + token}, timeout=20,
                                    deadline=ROLLOUT.Deadline(20), body_limit=8192)
     result = response.json()
-    catalog = json.loads((ROOT / "infra/models.json").read_text(encoding="utf-8"))
-    expected_models = {row["name"] for row in catalog["catalog"]
-                       if row["category"] == "decision" and row.get("runtimeEnabled", True) is True}
+    expected_models = expected_decision_models()
+    # An empty catalog Decision set accepts only an authenticated empty list.
     require(response.status == 200 and isinstance(result, dict) and isinstance(result.get("models"), list)
-            and 0 < len(result["models"]) <= 32
+            and (1 if expected_models else 0) <= len(result["models"]) <= 32
             and all(isinstance(row, dict) and isinstance(row.get("id"), str)
                     and isinstance(row.get("residencies"), list) and bool(row["residencies"])
                     and all(isinstance(value, str) and bool(value) for value in row["residencies"])

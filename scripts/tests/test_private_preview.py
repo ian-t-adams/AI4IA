@@ -1833,6 +1833,24 @@ class ActivationPatchTests(unittest.TestCase):
                     ]):
                         with self.assertRaises(PREVIEW.PreviewError):
                             PREVIEW.verify_activation_owner(env, receipt, cloud.read)
+                    synthetic = {"models": [{"id": "Synthetic-Decision", "residencies": ["us"]}]}
+                    with patch.object(PREVIEW, "expected_decision_models", return_value={"Synthetic-Decision"}):
+                        for document, accepted in ((synthetic, True), ({"models": []}, False)):
+                            with patch.object(PREVIEW.ROLLOUT, "http_request", side_effect=[
+                                health, PREVIEW.ROLLOUT.HttpOutcome(status=200, body=json.dumps(document).encode()),
+                            ]):
+                                if accepted:
+                                    self.assertEqual(PREVIEW.verify_activation_owner(env, receipt, cloud.read)
+                                                     ["ownerOptions"], "passed")
+                                else:
+                                    with self.assertRaises(PREVIEW.PreviewError):
+                                        PREVIEW.verify_activation_owner(env, receipt, cloud.read)
+                    if not options["models"]:
+                        with patch.object(PREVIEW.ROLLOUT, "http_request", side_effect=[
+                            health, PREVIEW.ROLLOUT.HttpOutcome(status=200, body=json.dumps(synthetic).encode()),
+                        ]):
+                            with self.assertRaises(PREVIEW.PreviewError):
+                                PREVIEW.verify_activation_owner(env, receipt, cloud.read)
                     env.pop(PREVIEW.ROLLOUT.DEFAULT_TOKEN_ENV)
                     with patch.object(PREVIEW.ROLLOUT, "http_request") as no_http:
                         with self.assertRaisesRegex(PREVIEW.PreviewError, "token is unavailable"):
