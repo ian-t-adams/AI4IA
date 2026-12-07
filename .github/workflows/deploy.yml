@@ -74,7 +74,7 @@ on:
       operation:
         description: "auto preserves completed releases; pending migration is preview-only"
         type: choice
-        options: [auto, preview, deploy, image, private-image, private-pair, apps-stage, apps-rollback, apps-preview, apps-activate, apps-promote]
+        options: [auto, preview, deploy, image, private-image, private-pair, apps-preview, apps-rollout, apps-rollback, apps-retire]
         default: auto
       preview_binding:
         description: "Exact fresh binding from the reviewed private-phase preview; required for deploy"
@@ -109,11 +109,11 @@ concurrency:
 
 jobs:
   apps-gateway-release:
-    name: apps gateway API staging
+    name: apps gateway API rollout
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      (inputs.operation == 'apps-stage' || inputs.operation == 'apps-rollback' || inputs.operation == 'apps-preview' ||
-      inputs.operation == 'apps-activate' || inputs.operation == 'apps-promote') &&
+      (inputs.operation == 'apps-preview' || inputs.operation == 'apps-rollout' ||
+      inputs.operation == 'apps-rollback' || inputs.operation == 'apps-retire') &&
       vars.AI4IA_APPS_GATEWAY_STAGE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -131,8 +131,7 @@ jobs:
       AI4IA_APPS_GATEWAY_ENABLED: ${{ vars.AI4IA_APPS_GATEWAY_ENABLED }}
       AI4IA_APPS_RELEASE_ACTION: >-
         ${{ inputs.operation == 'apps-rollback' && 'rollback' ||
-        inputs.operation == 'apps-activate' && 'activate' ||
-        inputs.operation == 'apps-promote' && 'promote' || 'stage' }}
+        inputs.operation == 'apps-retire' && 'retire' || 'rollout' }}
       AI4IA_RELEASE_KIND: deploy
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -166,7 +165,7 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-      - name: Verify signed producer and run the exact API release action
+      - name: Verify signed producer (rollout only) and run the exact API release action
         env:
           API_IMAGE_RECEIPT: ${{ inputs.api_image_receipt }}
           APPS_DRY_RUN: ${{ inputs.operation == 'apps-preview' && 'true' || 'false' }}
@@ -174,11 +173,13 @@ jobs:
           set -euo pipefail
           directory="$RUNNER_TEMP/apps-gateway-release"
           mkdir -p "$directory"
-          printf '%s' "$API_IMAGE_RECEIPT" > "$directory/producer.json"
           args=()
+          if [ "$AI4IA_APPS_RELEASE_ACTION" = "rollout" ]; then
+            printf '%s' "$API_IMAGE_RECEIPT" > "$directory/producer.json"
+            args+=(--receipt "$directory/producer.json")
+          fi
           if [ "$APPS_DRY_RUN" = "true" ]; then args+=(--dry-run); fi
-          python scripts/apps_gateway_release.py \
-            --receipt "$directory/producer.json" --output "$directory/execution.json" "${args[@]}"
+          python scripts/apps_gateway_release.py --output "$directory/execution.json" "${args[@]}"
       - name: Retain content-free release receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

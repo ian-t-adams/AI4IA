@@ -169,8 +169,8 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | --- | --- | --- | --- |
 | Model retirement reader setup | `scripts/setup-retirement-reader.py:173` | Create reporting UAMI, model-read custom role, assignments and federated trust via approved operator apply. | Transfer/gate model-reporting identity and role setup after gateway reporting adoption. |
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
-| Release custom-domain binding | `.github/workflows/deploy.yml:912` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
-| Root reconciliation | `.github/workflows/deploy.yml:952` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
+| Release custom-domain binding | `.github/workflows/deploy.yml:913` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
+| Root reconciliation | `.github/workflows/deploy.yml:953` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
 | Content Understanding defaults | `scripts/postprovision.ps1:918` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
 | Proxy App Configuration sentinel | `scripts/postprovision.ps1:761` | PUT the legacy proxy hot-reload sentinel in App Configuration (shared app configuration store); inert since the hosted proxy is retired. | Retire the sentinel write with the App Configuration store after the retained proxy resources are deleted. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
@@ -184,9 +184,9 @@ These remain AI4IA-owned. They are not pending transfer to the gateway.
 
 | Writer | File:line | App operation |
 | --- | --- | --- |
-| AI4IA signed OFF API revision and traffic | `scripts/apps_gateway_release.py:404` | Create the signed OFF revision, its flag-on apps-on copy, promote/demote traffic between apps-on and C3, or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes. |
-| AI4IA OFF revision rollback deactivation | `scripts/apps_gateway_release.py:498` | Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration. |
-| AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:180` | Invoke the independently gated app-only signed staging/rollback/activate/promote/demote lane, preserving its exact target and one-use dispatch checks. |
+| AI4IA steady apps-lane API revision and traffic | `scripts/apps_gateway_release.py:393` | Create a signed flag-on gwon revision from the serving gwon template without legacy env rows, then move 100% unlabeled traffic to it, or swap 100% traffic to the single other active healthy gwon revision, only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes. |
+| AI4IA retired API revision deactivation | `scripts/apps_gateway_release.py:470` | Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%; never the serving revision. |
+| AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:182` | Invoke the independently gated app-only steady gwon rollout/rollback/retire lane, preserving its exact target and one-use dispatch checks. |
 | AI4IA skill reconciliation | `scripts/provision-foundry-toolbox.py:677` | Create AI4IA skill versions and activate their defaults on the existing Foundry project. |
 | AI4IA toolbox reconciliation | `scripts/provision-foundry-toolbox.py:840` | Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project. |
 | AI4IA Foundry asset workflow | `.github/workflows/foundry-assets.yml:167` | Invoke AI4IA toolbox and skill reconciliation; preserve its independent admission controls. |

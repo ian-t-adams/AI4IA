@@ -363,7 +363,7 @@ the profile default.
 
 **As built:** production serves every model call through the gateway-owned
 `s7p-apps` `/ai4ia/v1` route. The revision
-`ca-api-private-slurmfactory--gwon-a0034ff-47739120631` (label `apps-on`, main
+`ca-api-private-slurmfactory--gwon-a0034ff-47739120631` (unlabeled, main
 `a0034ff`, producer/activate run `47739120631`) serves 100%.
 `AI4IA_APPS_GATEWAY_ENABLED` is true in both the repository variable and the IaC
 default. The C3 and `apps-off` revisions are deactivated, and the app-local
@@ -372,13 +372,10 @@ wiring are removed from source.
 
 **Flag-off is not a rollback.** With `AI4IA_APPS_GATEWAY_ENABLED=false` and no
 legacy model gateway URL configured, the API refuses startup; there is no
-silent revival of the deleted path. `apps-demote` is removed. Roll back by
-re-running `deploy.yml` with `operation=apps-stage`, then `apps-activate`, then
-`apps-promote`, each with `api_image_receipt=<prior known-good producer run>`
-(currently `47739120631`) and `provision=false`. The lane script still anchors
-its baseline on the retired C3 revision name, so those actions refuse until the
-baseline is retargeted in a separately reviewed change; see the
-[release lane](deployment.md#shared-apps-gateway-off-staging).
+silent revival of the deleted path. Roll back with `operation=apps-rollback`
+while the prior `gwon-` revision is still active; after `apps-retire`, revert on
+main, produce a new image and run `apps-rollout`. See the
+[release lane](deployment.md#steady-apps-gateway-release-lane).
 
 The packaged secretless `apps_gateway.json` is the gateway-issued allowlist
 projected onto existing AI4IA catalog IDs and protocols. The API caller is the

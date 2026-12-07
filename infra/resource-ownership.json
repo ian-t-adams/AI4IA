@@ -119,28 +119,28 @@
   ],
   "appOperationalWriters": [
     {
-      "name": "AI4IA signed OFF API revision and traffic",
+      "name": "AI4IA steady apps-lane API revision and traffic",
       "file": "scripts/apps_gateway_release.py",
       "marker": "azure.patch(plan, fresh_etag)",
-      "operation": "Create the signed OFF revision, its flag-on apps-on copy, promote/demote traffic between apps-on and C3, or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes.",
+      "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows, then move 100% unlabeled traffic to it, or swap 100% traffic to the single other active healthy gwon revision, only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 404
+      "line": 393
     },
     {
-      "name": "AI4IA OFF revision rollback deactivation",
+      "name": "AI4IA retired API revision deactivation",
       "file": "scripts/apps_gateway_release.py",
-      "marker": "azure.deactivate(name)",
-      "operation": "Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration.",
+      "marker": "azure.deactivate(name, current)",
+      "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%; never the serving revision.",
       "status": "app-owned",
-      "line": 498
+      "line": 470
     },
     {
       "name": "AI4IA apps gateway release workflow",
       "file": ".github/workflows/deploy.yml",
       "marker": "python scripts/apps_gateway_release.py",
-      "operation": "Invoke the independently gated app-only signed staging/rollback/activate/promote/demote lane, preserving its exact target and one-use dispatch checks.",
+      "operation": "Invoke the independently gated app-only steady gwon rollout/rollback/retire lane, preserving its exact target and one-use dispatch checks.",
       "status": "app-owned",
-      "line": 180
+      "line": 182
     },
     {
       "name": "AI4IA skill reconciliation",
@@ -1030,7 +1030,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "08ef24b9e83118d78f2f66bc00374f2b58e2f09a11d7fef046bda8bc707cee57"
+      "sha256": "d5310608fffbd2f8d5600cf7b71b1510606d003c4cbf35d1b560c7d385546c14"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1162,7 +1162,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "665902f0455b11ea42b1b98eb01889b8db5aad565783d470b8a5f73319fe64fa"
+      "sha256": "c628388103d85a832d5b48e1589b8cd68e3666c393d7f509a105c501b9527c95"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",
@@ -1411,7 +1411,7 @@
       "operation": "Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member.",
       "followUp": "Keep app-only membership; never re-add a gateway-owned app.",
       "status": "pending gateway adoption",
-      "line": 912
+      "line": 913
     },
     {
       "name": "Root reconciliation",
@@ -1420,7 +1420,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
       "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
       "status": "pending gateway adoption",
-      "line": 952
+      "line": 953
     },
     {
       "name": "Content Understanding defaults",

@@ -1,0 +1,188 @@
+"""The steady apps-lane rollout drops dead legacy env rows; the API must still start.
+
+The fixture mirrors the live serving revision's env *names* with synthetic values,
+then removes the release script's ``LEGACY_ENV`` set exactly as ``apps-rollout`` does.
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+RELEASE_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "apps_gateway_release.py"
+VAULT = "https://synthetic.vault.azure.net/"
+BLOB = "https://synthetic.blob.core.windows.net/"
+APIM = "https://synthetic-apim.azure-api.net"
+ARM = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/x/y"
+
+LIVE_ENV = {
+    "PORT": "8080",
+    "AI4IA_ENV": "prod",
+    "AI4IA_AUTH_PROVIDER": "entra",
+    "AI4IA_ALLOW_DEV_AUTH": "False",
+    "AI4IA_MODEL_GATEWAY_URL": "https://ca-proxy-synthetic.example.azurecontainerapps.io",
+    "AI4IA_MODEL_GATEWAY_ALLOWED_HOSTS": "ca-proxy-synthetic.example.azurecontainerapps.io",
+    "AI4IA_MODEL_GATEWAY_AUTH_MODE": "api_key",
+    "AI4IA_GATEWAY_ATTEMPTS_V1_STAGED": "False",
+    "AI4IA_SESSION_STORE": "cosmos",
+    "AI4IA_COSMOS_ENDPOINT": "https://synthetic.documents.azure.com:443/",
+    "AI4IA_COSMOS_DATABASE": "ai4ia",
+    "AZURE_CLIENT_ID": "39f0bdd7-4df0-4862-858c-fd96208d87cc",
+    "APPLICATIONINSIGHTS_CONNECTION_STRING": "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+    "AI4IA_OPENAPI_ENABLED": "False",
+    "AI4IA_CLAUDE_ENABLED": "true",
+    "AI4IA_CLAUDE_EXTERNAL_ENABLED": "False",
+    "AI4IA_CLAUDE_GATEWAY_ENABLED": "True",
+    "AI4IA_TOOL_AUTO_APPROVE_ENABLED": "True",
+    "AI4IA_GROUP_POLICY_ENABLED": "True",
+    "AI4IA_GROUP_POLICY_JSON": '{"version": 1}',
+    "AI4IA_ASSET_PUBLISHING_ENABLED": "False",
+    "AI4IA_HARD_QUOTA_ENABLED": "False",
+    "AI4IA_HARD_QUOTA_ROLLOUT_ID": "",
+    "AI4IA_SESSION_DELETION_ENABLED": "True",
+    "AI4IA_SESSION_DELETION_ROLLOUT_ID": "deletion-v1-synthetic",
+    "AI4IA_MODEL_GATEWAY_API_KEY": "synthetic-proxy-key",
+    "AI4IA_MODEL_GATEWAY_API_KEY_HEADER": "S7P-KEY",
+    "AI4IA_REALTIME_GATEWAY_API_KEY": "synthetic-realtime-key",
+    "AI4IA_REALTIME_GA_ENABLED": "true",
+    "AI4IA_REALTIME_PROTOCOL": "ga",
+    "AI4IA_REALTIME_GA_BASE_URL": APIM + "/openai/v1",
+    "AI4IA_REALTIME_GA_GATEWAY_API_KEY": "synthetic-realtime-ga-key",
+    "AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY": "synthetic-voice-key",
+    "AI4IA_ENTRA_TENANT_ID": "00000000-0000-0000-0000-000000000001",
+    "AI4IA_ENTRA_AUDIENCE": "00000000-0000-0000-0000-000000000002",
+    "AI4IA_MEMORY_STORE": "cosmos",
+    "AI4IA_AUTO_SUMMARIZATION_ENABLED": "true",
+    "AI4IA_ADMIN_SUBJECTS": "00000000-0000-0000-0000-000000000003",
+    "AI4IA_PROXY_PRIORITIES_ENABLED": "true",
+    "AI4IA_REALTIME_ENABLED": "true",
+    "AI4IA_REALTIME_API_VERSION": "2025-04-01-preview",
+    "AI4IA_REALTIME_BASE_URL": APIM + "/openai",
+    "AI4IA_REALTIME_ALLOWED_ORIGINS": "https://ca-web-synthetic.example.azurecontainerapps.io",
+    "AI4IA_REALTIME_TOOLS_ENABLED": "true",
+    "AI4IA_VOICE_PROVIDER_ALLOWLIST": "azure_openai,speech_voice_live",
+    "AI4IA_VOICE_DEFAULT_PROVIDER": "azure_openai",
+    "AI4IA_SPEECH_VOICE_LIVE_ENABLED": "true",
+    "AI4IA_SPEECH_VOICE_LIVE_BASE_URL": APIM + "/speech",
+    "AI4IA_DOCUMENT_UNDERSTANDING_ENABLED": "true",
+    "AI4IA_DOCUMENT_BLOB_CONTAINER": "documents",
+    "AI4IA_CU_BASE_URL": "https://synthetic.cognitiveservices.azure.com",
+    "AI4IA_CU_API_VERSION": "2025-11-01",
+    "AI4IA_CU_COMPLETION_MODEL": "gpt-5.2",
+    "AI4IA_CU_COMPLETION_DEPLOYMENT": "gpt-5.2-synthetic-eastus2-glbl",
+    "AI4IA_CU_EMBEDDING_MODEL": "text-embedding-3-large",
+    "AI4IA_CU_EMBEDDING_DEPLOYMENT": "text-embedding-3-large-synthetic-eastus2-glbl",
+    "AI4IA_CU_PREVIEW_ENABLED": "true",
+    "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL": BLOB,
+    "AI4IA_DOCUMENT_COMPUTE_ENABLED": "true",
+    "AI4IA_CODE_INTERPRETER_BASE_URL": APIM + "/code-interpreter",
+    "AI4IA_CODE_INTERPRETER_MODEL": "gpt-5.4-mini-synthetic-eastus2-glbl",
+    "AI4IA_CODE_INTERPRETER_AUTH_MODE": "api_key",
+    "AI4IA_CODE_INTERPRETER_API_KEY": "synthetic-ci-key",
+    "AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED": "true",
+    "AI4IA_DURABLE_WORKFLOWS_ENABLED": "true",
+    "AI4IA_DURABLE_TASK_ENDPOINT": "https://synthetic.eastus2.durabletask.io",
+    "AI4IA_DURABLE_TASK_HUB_NAME": "ai4ia",
+    "AI4IA_DURABLE_WORKFLOW_TIMEOUT_SECONDS": "1800",
+    "AI4IA_WORKFLOW_APPROVALS_ENABLED": "False",
+    "AI4IA_WORKFLOW_SCHEDULING_ENABLED": "False",
+    "AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED": "true",
+    "AI4IA_INLINE_ATTACHMENT_BLOB_CONTAINER": "ephemeral-attachments",
+    "AI4IA_IMAGE_GENERATION_ENABLED": "True",
+    "AI4IA_IMAGE_EDITING_ENABLED": "True",
+    "AI4IA_VIDEO_GENERATION_ENABLED": "True",
+    "AI4IA_IMAGE_BLOB_ACCOUNT_URL": BLOB,
+    "AI4IA_IMAGE_BLOB_CONTAINER": "images",
+    "AI4IA_VIDEO_BLOB_ACCOUNT_URL": BLOB,
+    "AI4IA_VIDEO_BLOB_CONTAINER": "videos",
+    "AI4IA_PHOTO_AVATARS_ENABLED": "True",
+    "AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL": BLOB,
+    "AI4IA_PHOTO_AVATAR_BLOB_CONTAINER": "avatars",
+    "AI4IA_PHOTO_AVATAR_MAX_PER_USER": "5",
+    "AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY": "5",
+    "AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION": "10",
+    "AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS": "120",
+    "AI4IA_SEARCH_ENDPOINT": "https://synthetic.search.windows.net",
+    "AI4IA_SEARCH_INDEX_PER_USER": "True",
+    "AI4IA_CUSTOM_TOOLS_ENABLED": "true",
+    "AI4IA_CUSTOM_TOOLS_SECRET_VAULT_URI": VAULT,
+    "AI4IA_OFFICIAL_MCP_ENABLED": "true",
+    "AI4IA_OFFICIAL_MCP_GATEWAY_URL": APIM,
+    "AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY": "synthetic-mcp-key",
+    "AI4IA_WEB_SEARCH_ENABLED": "true",
+    "AI4IA_WEB_SEARCH_MAX_RESULTS": "5",
+    "AI4IA_WEB_SEARCH_MAX_CONTENT_CHARS": "6000",
+    "AI4IA_WEBIQ_API_KEY": "synthetic-webiq-key",
+    "AI4IA_METRICS_ENDPOINT": "https://eastus2.metrics.monitor.azure.com",
+    "AI4IA_METRICS_CONTAINER_APP_RESOURCE_ID": ARM,
+    "AI4IA_METRICS_COSMOS_RESOURCE_ID": ARM,
+    "AI4IA_METRICS_SEARCH_RESOURCE_ID": ARM,
+    "AI4IA_METRICS_SEARCH_ENDPOINT": "https://eastus.metrics.monitor.azure.com",
+    "AI4IA_LOG_ANALYTICS_WORKSPACE_ID": "00000000-0000-0000-0000-000000000004",
+    "AI4IA_LOG_ANALYTICS_WORKSPACE_RESOURCE_ID": ARM,
+    "AI4IA_PRIVATE_RECOVERY_CANDIDATE": "false",
+    "AI4IA_PRIVATE_COSMOS_REQUIRED": "true",
+    "AI4IA_SHARED_GATEWAY_ENABLED": "true",
+    "AI4IA_SHARED_GATEWAY_DEPLOYMENTS": "gpt-5.4-mini-synthetic-eastus2-dz",
+    "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": '{"contractVersion": "2.2.0"}',
+    "AI4IA_APPS_GATEWAY_ENABLED": "true",
+}
+
+
+def _legacy_env() -> frozenset[str]:
+    tree = ast.parse(RELEASE_SCRIPT.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["LEGACY_ENV"]:
+            call = node.value
+            assert isinstance(call, ast.Call) and getattr(call.func, "id", None) == "frozenset"
+            return frozenset(ast.literal_eval(call.args[0]))
+    raise AssertionError("LEGACY_ENV not found in the release script")
+
+
+def _settings(monkeypatch, env):
+    import os
+
+    from ai4ia_api.config import Settings
+
+    for name in list(os.environ):
+        if name.startswith("AI4IA_") or name in LIVE_ENV:
+            monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    return Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_legacy_env_names_are_all_present_in_the_live_fixture():
+    legacy = _legacy_env()
+    assert legacy <= set(LIVE_ENV)
+    assert "AI4IA_APPS_GATEWAY_ENABLED" not in legacy
+    assert not {"AI4IA_OFFICIAL_MCP_GATEWAY_URL", "AI4IA_CU_BASE_URL", "AI4IA_WEBIQ_API_KEY"} & legacy
+
+
+def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch):
+    legacy = _legacy_env()
+    settings = _settings(monkeypatch, {k: v for k, v in LIVE_ENV.items() if k not in legacy})
+
+    settings.validate_runtime()
+
+    assert settings.apps_gateway_enabled and settings.shared_gateway_strict
+    assert "model_gateway_url" not in settings.model_fields_set
+    assert not (settings.realtime_enabled or settings.speech_voice_live_enabled
+                or settings.photo_avatars_enabled)
+    assert settings.voice_provider_allowlist_list == ["azure_openai"]
+
+
+def test_same_fixture_without_the_flag_row_refuses_startup(monkeypatch):
+    legacy = _legacy_env()
+    env = {k: v for k, v in LIVE_ENV.items() if k not in legacy and k != "AI4IA_APPS_GATEWAY_ENABLED"}
+    # The kept Claude row alone already refuses once the apps lane stops neutralising it.
+    with pytest.raises(RuntimeError, match="AI4IA_CLAUDE_ENABLED"):
+        _settings(monkeypatch, env).validate_runtime()
+
+    # Without the rows the apps lane neutralises, the refusal is the retired proxy itself.
+    neutralised = {"AI4IA_CLAUDE_ENABLED", "AI4IA_CLAUDE_EXTERNAL_ENABLED", "AI4IA_DOCUMENT_COMPUTE_ENABLED",
+                   "AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED"}
+    bare = {k: v for k, v in env.items() if k not in neutralised}
+    with pytest.raises(RuntimeError, match="app-local model proxy is retired"):
+        _settings(monkeypatch, bare).validate_runtime()
