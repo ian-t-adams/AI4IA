@@ -85,8 +85,9 @@ def protected_state(app: dict) -> dict:
 
 
 def stage_template(template: dict, image: str, suffix: str) -> dict:
-    require(re.fullmatch(r"apps-off-[a-f0-9]{7}-[1-9][0-9]{0,19}", suffix) is not None, "revision-suffix")
-    require(len(APP + "--" + suffix) <= 64, "revision-name-too-long")
+    require(re.fullmatch(r"gw-[a-f0-9]{7}-[1-9][0-9]{0,13}", suffix) is not None, "revision-suffix")
+    # ACA caps the combined app/revision name at 54 characters.
+    require(len(APP + "--" + suffix) <= 54, "revision-name-too-long")
     require(re.fullmatch(r"[a-z0-9-]+\.azurecr\.io/ai4ia/api-slurmfactory@sha256:[a-f0-9]{64}", image) is not None,
             "immutable-api-image")
     rows = env_rows(template)
@@ -196,7 +197,7 @@ class Azure:
         return self.call("PATCH", APP_ID, body, etag)
 
     def deactivate(self, revision: str):
-        require(re.fullmatch(re.escape(APP) + r"--apps-off-[a-f0-9]{7}-[1-9][0-9]{0,19}", revision) is not None,
+        require(re.fullmatch(re.escape(APP) + r"--gw-[a-f0-9]{7}-[1-9][0-9]{0,13}", revision) is not None,
                 "deactivate-out-of-scope")
         return self.call("POST", APP_ID + "/revisions/" + revision + "/deactivate")
 
@@ -204,7 +205,7 @@ class Azure:
 def health(revision: dict) -> dict:
     host = revision["properties"].get("fqdn")
     require(isinstance(host, str) and re.fullmatch(
-        re.escape(APP) + r"--apps-off-[a-f0-9]{7}-[1-9][0-9]{0,19}\.[a-z0-9.-]+\.azurecontainerapps\.io",
+        re.escape(APP) + r"--gw-[a-f0-9]{7}-[1-9][0-9]{0,13}\.[a-z0-9.-]+\.azurecontainerapps\.io",
         host,
     ) is not None, "revision-health-origin")
     results = {}
@@ -274,7 +275,7 @@ def execute(env: dict, azure, receipt: dict, output: Path, *, dry_run=False,
     peer["id"] = raw_peer.get("id")
     require(NETWORK.valid_apps_gateway_peering(peer, NETWORK.APPS_GATEWAY_VNET),
             "gateway-peering")
-    suffix = f"apps-off-{receipt['sourceCommit'][:7]}-{receipt['runId']}"
+    suffix = f"gw-{receipt['sourceCommit'][:7]}-{receipt['runId']}"
     name = APP + "--" + suffix
     app, etag = azure.get(APP_ID)
     baseline, _ = azure.get(APP_ID + "/revisions/" + BASELINE)

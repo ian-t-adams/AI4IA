@@ -2604,8 +2604,9 @@ the source-pinned C3/candidate promotion. It is independently default-off under
    content-free plan. Unknown/extra gateway peerings, non-Multiple mode,
    changed C3, unknown inventory, mutable images and rerun attempts refuse.
 3. Dispatch `operation=apps-stage` with the same receipt. A template-only PATCH
-   changes only the API image, deterministic `apps-off-<source>-<producer-run>`
-   suffix and explicit OFF flag, omitting only documented read-only ephemeral
+   changes only the API image, deterministic `gw-<source>-<producer-run>`
+   suffix (Container Apps caps the combined app/revision name at 54 characters)
+   and explicit OFF flag, omitting only documented read-only ephemeral
    storage. C3 stays 100%. After exact template/health readback, one separate
    ingress-traffic PATCH labels the healthy new revision `apps-off` at 0%.
    Secret references, identity, ingress, probes, scale and all other template
