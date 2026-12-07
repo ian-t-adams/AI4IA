@@ -112,19 +112,25 @@ def stage_template(template: dict, image: str, suffix: str) -> dict:
 
 
 def rolled_back_desired(template: dict, baseline: dict, prior: dict | None) -> bool:
-    # After a tested rollback, the desired template remains the deactivated gw revision.
+    # After a tested rollback (or a refused activation), the desired template remains the
+    # deactivated gw/gwon revision, derived exactly from this baseline.
     if not isinstance(prior, dict) or not isinstance(prior.get("properties"), dict):
         return False
     name = prior.get("name")
     props = prior["properties"]
-    if not isinstance(name, str) or not name.startswith(APP + "--gw-") or props.get("active") is not False:
+    if not isinstance(name, str) or not name.startswith((APP + "--gw-", APP + "--gwon-")) \
+            or props.get("active") is not False:
         return False
     staged = props.get("template")
     if not isinstance(staged, dict) or not same_template(template, staged):
         return False
+    suffix = name[len(APP) + 2:]
     try:
         image = staged["containers"][0]["image"]
-        expected = stage_template(baseline, image, name[len(APP) + 2:])
+        if suffix.startswith("gwon-"):
+            expected = on_template(stage_template(baseline, image, "gw-" + suffix[len("gwon-"):]), suffix)
+        else:
+            expected = stage_template(baseline, image, suffix)
     except (Refused, KeyError, IndexError, TypeError):
         return False
     return same_template(staged, expected)
@@ -445,7 +451,7 @@ def execute(env: dict, azure, receipt: dict, output: Path, *, dry_run=False,
     baseline, _ = azure.get(APP_ID + "/revisions/" + BASELINE)
     prior = None
     latest = app["properties"].get("latestRevisionName")
-    if action == "stage" and isinstance(latest, str) and latest.startswith(APP + "--gw-"):
+    if action == "stage" and isinstance(latest, str) and latest.startswith((APP + "--gw-", APP + "--gwon-")):
         prior, _ = azure.get(APP_ID + "/revisions/" + latest)
     original = baseline_snapshot(app, baseline, staged_name=name if action == "rollback" else None,
                                  prior=prior)

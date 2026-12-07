@@ -423,3 +423,39 @@ class AppsSwitchOnTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.Refused, "on-template"):
             self.release(cloud, "promote", **self.ON)
         self.assertEqual(len(cloud.writes), writes)
+
+    def test_restage_after_refused_activation_accepts_only_the_derived_gwon_template(self):
+        def refused_activation():
+            cloud, off = self.staged()
+            on = self.release(cloud, "activate", **self.ON)["revision"]
+            # Operator recovery after a readiness refusal: C3 only, both lane revisions inactive.
+            self.traffic(cloud)[:] = [{"revisionName": MODULE.BASELINE, "weight": 100}]
+            cloud.revisions[off]["properties"]["active"] = False
+            cloud.revisions[on]["properties"]["active"] = False
+            return cloud, on
+
+        def restage(cloud):
+            with tempfile.TemporaryDirectory() as directory:
+                return MODULE.execute(
+                    {**ENV, "AI4IA_APPS_RELEASE_ACTION": "stage"}, cloud, {**RECEIPT, "runId": "789"},
+                    Path(directory) / "execution.json",
+                    verifier=lambda receipt, _: {"receipt": receipt},
+                    health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
+                )
+
+        cloud, on = refused_activation()
+        self.assertEqual(cloud.app["properties"]["latestRevisionName"], on)
+        self.assertEqual(restage(cloud)["revision"], MODULE.APP + "--gw-aaaaaaa-789")
+        for drift in ("active", "template"):
+            with self.subTest(drift=drift):
+                cloud, on = refused_activation()
+                if drift == "active":
+                    cloud.revisions[on]["properties"]["active"] = True
+                else:
+                    for template in (cloud.app["properties"]["template"],
+                                     cloud.revisions[on]["properties"]["template"]):
+                        template["containers"][0]["probes"] = []
+                before = len(cloud.writes)
+                with self.assertRaisesRegex(MODULE.Refused, "baseline-template-mismatch"):
+                    restage(cloud)
+                self.assertEqual(len(cloud.writes), before)

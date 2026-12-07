@@ -188,8 +188,8 @@ These remain AI4IA-owned. They are not pending transfer to the gateway.
 
 | Writer | File:line | App operation |
 | --- | --- | --- |
-| AI4IA signed OFF API revision and traffic | `scripts/apps_gateway_release.py:398` | Create the signed OFF revision, its flag-on apps-on copy, promote/demote traffic between apps-on and C3, or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes. |
-| AI4IA OFF revision rollback deactivation | `scripts/apps_gateway_release.py:492` | Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration. |
+| AI4IA signed OFF API revision and traffic | `scripts/apps_gateway_release.py:404` | Create the signed OFF revision, its flag-on apps-on copy, promote/demote traffic between apps-on and C3, or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes. |
+| AI4IA OFF revision rollback deactivation | `scripts/apps_gateway_release.py:498` | Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration. |
 | AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:188` | Invoke the independently gated app-only signed staging/rollback/activate/promote/demote lane, preserving its exact target and one-use dispatch checks. |
 | AI4IA skill reconciliation | `scripts/provision-foundry-toolbox.py:677` | Create AI4IA skill versions and activate their defaults on the existing Foundry project. |
 | AI4IA toolbox reconciliation | `scripts/provision-foundry-toolbox.py:840` | Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project. |

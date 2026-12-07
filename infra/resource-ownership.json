@@ -124,7 +124,7 @@
       "marker": "azure.patch(plan, fresh_etag)",
       "operation": "Create the signed OFF revision, its flag-on apps-on copy, promote/demote traffic between apps-on and C3, or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 398
+      "line": 404
     },
     {
       "name": "AI4IA OFF revision rollback deactivation",
@@ -132,7 +132,7 @@
       "marker": "azure.deactivate(name)",
       "operation": "Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration.",
       "status": "app-owned",
-      "line": 492
+      "line": 498
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -1754,7 +1754,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "a662e3d99e069dce81ede5fbfc1d212dd1f3c34007d6e09a89392dbe2dc72e81"
+      "sha256": "b6002940e622faf0a6bfc379f8669a1f7d1e35d43878b87e9250365488a23697"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",

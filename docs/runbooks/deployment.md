@@ -2628,6 +2628,12 @@ action takes the same receipt and re-verifies C3 and the exact OFF revision:
 7. `operation=apps-demote` returns 100% to the still-active C3. Roll forward by
    dispatching `apps-promote` again. None of these actions deactivates C3.
 
+A fresh `apps-stage` (C3 100% only) also admits a desired template left by an
+earlier lane revision, but only when that latest revision is inactive and its
+template exactly equals the derivation from C3: the OFF template for `gw-`, or
+the flag-on OFF template for `gwon-` (for example after an activation refused
+readiness and both lane revisions were deactivated).
+
 The current raw ACA API does not return an ETag. Fresh identical raw snapshots,
 exact resource/operation scope, a deterministic unique revision and an exclusive
 dispatch receipt therefore bind the single writes, without pretending to offer
