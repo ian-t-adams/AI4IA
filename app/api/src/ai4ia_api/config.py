@@ -1272,6 +1272,10 @@ class Settings(BaseSettings):
             "gateway_direct_image_enabled", "gateway_direct_video_enabled", "image_editing_enabled",
         ):
             setattr(self, name, False)
+        # Realtime/voice are off in this lane; retained legacy selectors must not refuse startup.
+        self.realtime_protocol = RealtimeProtocol.preview
+        self.voice_provider_allowlist = "azure_openai"
+        self.voice_default_provider = "azure_openai"
         self.validate_shared_gateway()
         return self
 
