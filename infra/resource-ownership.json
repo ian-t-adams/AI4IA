@@ -1754,7 +1754,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "c8720c176cf7a4fc4c89822d98246760abc3028a799446f64a3a7cb10c9a7b95"
+      "sha256": "b0186f74088e6a074b0fb5fc6e0beb24794931748383da240ee6fedf3012f17a"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",

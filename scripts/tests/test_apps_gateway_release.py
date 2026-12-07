@@ -120,6 +120,7 @@ class Cloud:
             self.app["properties"]["template"] = deepcopy(props["template"])
             name = MODULE.APP + "--" + props["template"]["revisionSuffix"]
             self.revisions[name] = self.revision(name, props["template"])
+            self.app["properties"]["latestRevisionName"] = name
         elif self.traffic_delay:
             # ARM accepts ingress traffic asynchronously; reads lag the 202.
             self.pending_traffic = deepcopy(props["configuration"]["ingress"]["traffic"])
@@ -186,6 +187,41 @@ class AppsReleaseTests(unittest.TestCase):
                 self.assertTrue(self.run_release(cloud, action="rollback")["rolledBack"])
             self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"],
                              [{"revisionName": MODULE.BASELINE, "weight": 100}])
+
+    def test_restage_after_tested_rollback_accepts_only_the_deactivated_gw_desired_template(self):
+        def rolled_back():
+            cloud = Cloud()
+            staged = self.run_release(cloud)["revision"]
+            self.run_release(cloud, action="rollback")
+            return cloud, staged
+
+        second = {**RECEIPT, "runId": "124"}
+
+        def restage(cloud):
+            with tempfile.TemporaryDirectory() as directory:
+                return MODULE.execute(
+                    ENV, cloud, second, Path(directory) / "execution.json",
+                    verifier=lambda receipt, _: {"receipt": receipt},
+                    health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
+                )
+
+        cloud, _ = rolled_back()
+        result = restage(cloud)
+        self.assertEqual(result["revision"], MODULE.APP + "--gw-aaaaaaa-124")
+        self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"][1]["label"], "apps-off")
+        for drift in ("active", "template"):
+            with self.subTest(drift=drift):
+                cloud, staged = rolled_back()
+                if drift == "active":
+                    cloud.revisions[staged]["properties"]["active"] = True
+                else:
+                    for template in (cloud.app["properties"]["template"],
+                                     cloud.revisions[staged]["properties"]["template"]):
+                        template["containers"][0]["probes"] = []
+                before = len(cloud.writes)
+                with self.assertRaisesRegex(MODULE.Refused, "baseline-template-mismatch"):
+                    restage(cloud)
+                self.assertEqual(len(cloud.writes), before)
 
     def test_gate_off_wrong_scope_and_reruns_never_dispatch(self):
         for env in (
