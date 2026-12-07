@@ -229,20 +229,10 @@ Other operational properties:
 - Rollback restores Container App revisions, not infrastructure. APIM policies,
   fragments, named values, model deployments, and RBAC changed by provision must
   be fixed forward or explicitly reverted and reprovisioned.
-- Code Interpreter's APIM migration has a one-time RBAC gate. Incremental ARM
-  cannot delete the API identity's legacy `Cognitive Services OpenAI User` or
-  broader `Cognitive Services User` assignments. Before image promotion, the
-  workflow lists assignments at each AIServices account scope and fails if either
-  remains. Review the literal IDs it prints, revoke only those IDs with
-  `az role assignment delete --ids ...`, then rerun the deployment. The workflow
-  deliberately never performs that deletion itself.
 
-That last limit is real, not theoretical. A runtime-only APIM policy failure is not
-covered by rollback, which restores container revisions only. `scripts/tests/test_policy_json_shape.py`
-fails CI on a duplicate `JObject` property — the specific defect class that has caused a
-complete model-plane outage here; any other runtime-only policy failure can still ship.
-Treat a policy change as higher risk than a code change: a broken policy requires a fix
-commit and a fresh provision, not a rollback.
+A runtime-only APIM policy failure is not covered by rollback, which restores
+container revisions only: a broken policy requires a fix commit and a fresh
+provision.
 
 ### Production image attestations
 
@@ -388,14 +378,13 @@ signs release artifacts nor authorizes deployment.
 
 ### 2.1 Confirm configuration and generated artifacts
 
-The deploy workflow runs the catalog, gateway-policy, and prerequisite checks
+The deploy workflow runs the catalog and prerequisite checks
 before provisioning. Run the same checks before merging changes to those inputs:
 
 ```powershell
 python scripts/gen-model-catalog.py --check
 python scripts/gen-mcp-catalog.py --check
 python scripts/gen-voice-provider-catalog.py --check
-python scripts/gen-gateway-policy.py --check
 python scripts/validate-feature-prereqs.py
 ```
 
@@ -459,8 +448,6 @@ values:
 |---|---|
 | `AI4IA_WEB_CUSTOM_DOMAIN` | Web hostname |
 | `AI4IA_WEB_MANAGED_CERT_NAME` | Existing web managed certificate |
-| `AI4IA_PROXY_CUSTOM_DOMAIN` | Proxy hostname |
-| `AI4IA_PROXY_MANAGED_CERT_NAME` | Existing proxy managed certificate |
 
 An empty custom-domain value tells Bicep to set `customDomains: []`; it does not
 mean "leave the current binding unchanged." The workflow's custom-domain
@@ -471,7 +458,6 @@ Read the current custom-domain bindings for your environment with:
 
 ```powershell
 az containerapp hostname list -g rg-ai4ia-<env> -n ca-web-<env>
-az containerapp hostname list -g rg-ai4ia-<env> -n ca-proxy-<env>
 ```
 
 First-time bindings belong in the
@@ -481,20 +467,12 @@ the documented `az containerapp hostname add` step.
 
 ### 2.3 Validate gateway direction
 
-After gateway changes and before application smoke tests, confirm:
-
-1. `AZURE_MODEL_GATEWAY_URL` is the proxy `/openai` URL.
-2. `AZURE_APIM_GATEWAY_URL` is different and is not an application model URL.
-3. APIM's `openai` API terminates at Foundry, never at `ca-proxy`.
-4. The proxy `Host1` terminates at APIM and holds its subscription key as an ACA
-   secret.
-5. Voice Live uses the FastAPI relay to its provider-specific APIM WebSocket
-   route, never SimpleL7Proxy.
-6. `AZURE_PROXY_APP_NAME` names the Container App used for revision inspection
-   and rollback.
-
-Do not add a second model-write retry loop. APIM owns bounded same-dispatch
-regional failover; SimpleL7Proxy owns delayed requeue through `S7PREQUEUE`.
+Model traffic goes only to the shared apps gateway named by the packaged
+`apps_gateway.json`; the hosted SimpleL7Proxy and its APIM `openai` API are
+removed from source. After a release, confirm the API revision runs with
+`AI4IA_APPS_GATEWAY_ENABLED=true` and that `AZURE_APIM_GATEWAY_URL` is used only
+for the toolbox MCP API. Do not add an application model-write retry loop: the
+gateway owns retries.
 
 ## 3. Trigger or perform a deployment
 
@@ -538,70 +516,13 @@ profile and claims in the [teardown runbook](./teardown.md#1-validate-iac-withou
 
 ## 4. APIM policy changes and gateway canaries
 
-ARM what-if validates resources, not APIM's policy-expression compiler. A policy
-fragment `PUT` can also return `201 InProgress` before its async operation fails.
-Before merging a policy-fragment change, run the disposable compiler harness
-against the target APIM under separate explicit approval:
+The app APIM carries only the toolbox MCP API (`ai4ia-toolbox-mcp`), not
+inference. Model-gateway policies, fragments and their generator are retired with
+the hosted proxy; model routing policy belongs to the shared gateway owner.
 
-```powershell
-.\scripts\test-apim-policy-compiler.ps1 `
-  -SubscriptionId <subscription-id> `
-  -ResourceGroup <resource-group> `
-  -ServiceName <apim-service-name>
-```
-
-The harness creates uniquely named temporary fragments and an API, compiles the
-full production include chain, deletes only those temporary names in `finally`,
-and verifies cleanup. It never changes a production API, policy, or fragment.
-This runbook does not claim the live harness has been run.
-
-`ca-proxy` uses single-revision mode, so validate gateway changes in an isolated
-azd environment rather than attempting weighted traffic inside the production
-app. Follow the same separate-subscription/reduced-profile quota boundary above:
-
-1. Deploy the branch with a separate proxy hostname.
-2. Verify proxy `/startup`, `/liveness`, and `/readiness`.
-3. Send one non-streaming and one streaming model request through the proxy.
-4. Run the authenticated Voice Live canary for each enabled provider/model, then
-   perform a signed-in browser microphone retest.
-5. Confirm APIM diagnostics show the proxy subscription for HTTP/SSE and the
-   correct distinct subscription for each realtime route.
-6. Move production DNS/custom-domain bindings only after those checks pass.
-
-Use an operator-obtained Entra API token in an environment variable, never a CLI
-argument. Derive the socket from `AZURE_API_URL`, which is the direct FastAPI
-Container App origin:
-
-```powershell
-$apiUrl = azd env get-value AZURE_API_URL
-$voiceUrl = ($apiUrl -replace '^https://', 'wss://').TrimEnd('/') + '/api/voice/live'
-
-python scripts/voice-live-canary.py `
-  --url $voiceUrl `
-  --origin https://<web-origin> `
-  --provider azure_openai `
-  --model gpt-realtime `
-  --region eastus2 `
-  --token-env AI4IA_VOICE_CANARY_TOKEN
-```
-
-Repeat without `--region` for each enabled Speech managed model. A successful
-protocol canary receives `session.created` and `session.updated`; it sends no
-audio or conversation content. Direct APIM handshakes are infrastructure
-diagnostics, not proof of the authenticated app path. Never use the web/Next.js
-hostname for `--url`: it cannot proxy WebSockets. The HTTPS web origin remains
-the correct `--origin` value.
-
-For a policy regression, restore the known-good source and run `azd provision`
-as well as `azd deploy`. Restoring a Container App revision does not change APIM.
-The preserved emergency policy
-`infra/policies/simplel7proxy-rollback-policy.xml` requires a separately
-authorized operator change and is never deployed automatically by Bicep.
-
-Generated policy fragments use content-addressed names. Incremental deployment
-retains older generations intentionally. Keep the active generation and one
-known-good rollback generation; deleting older fragments is a separate
-destructive operation requiring approval.
+ARM what-if validates resources, not APIM's policy-expression compiler; review
+an MCP policy change against an isolated environment first. Restoring a Container App revision does not change APIM: a policy regression
+needs a fix commit and a fresh `azd provision`.
 
 ## 5. Data recovery posture
 
@@ -792,7 +713,6 @@ Configure these **workflow-only repository variables**, not azd settings:
 | Variable | Meaning |
 | --- | --- |
 | `AI4IA_WEB_CUSTOM_DOMAIN` | Existing public web hostname, without a scheme or path. |
-| `AI4IA_PROXY_CUSTOM_DOMAIN` | Existing public proxy hostname, without a scheme or path. |
 | `AI4IA_UPTIME_API_URL` | Exact public direct API HTTPS origin, without a path or credentials. Independent of the retired canary configuration. |
 
 The observer has only repository read access. It reuses the existing
@@ -1009,33 +929,9 @@ date cannot be more than the current period in the past).
 
 ### 7.3 Speech Voice Live fails startup or handshake
 
-Symptom — the API refuses to start with an `AI4IA_SPEECH_VOICE_LIVE_*`/`AI4IA_VOICE_PROVIDER_ALLOWLIST`
-error, or a Speech Voice Live connection gets a bounded handshake failure instead
-of audio.
-
-Cause and fix, by message:
-
-| Error | Cause | Fix |
-|---|---|---|
-| `speech_voice_live requires AI4IA_SPEECH_VOICE_LIVE_ENABLED=true` | Provider listed in the allowlist without the feature flag | Set `AI4IA_SPEECH_VOICE_LIVE_ENABLED=true` or drop it from the allowlist |
-| `Speech Voice Live requires AI4IA_REALTIME_ENABLED=true` | Speech enabled while the master Voice Live gate is off | Enable `AI4IA_REALTIME_ENABLED` first, or leave Speech off |
-| `Speech Voice Live requires AI4IA_VOICE_PROVIDER_ALLOWLIST to include speech_voice_live` | Flag on but allowlist missing the provider | Add `speech_voice_live` to `AI4IA_VOICE_PROVIDER_ALLOWLIST` |
-| `Speech Voice Live requires AI4IA_SPEECH_VOICE_LIVE_BASE_URL and AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY` | One or both are empty | Confirm the gateway module outputs are wired through; do not hand-enter these |
-| `Speech Voice Live requires an APIM-style HTTPS/WSS base URL at /speech/voice-live` | URL is not HTTPS/WSS, missing a host, wrong path, or points at `*.services.ai.azure.com` / `*.cognitiveservices.azure.com` directly | The URL must be the shared APIM gateway's `/speech/voice-live` path, never a Foundry/AIServices hostname |
-| `Speech Voice Live requires a distinct gateway key; do not reuse ...` | The Speech key equals the Azure OpenAI realtime key or FastAPI's proxy-ingress (`AI4IA_MODEL_GATEWAY_API_KEY`) key | Regenerate/rotate the FastAPI-held keys; the separate proxy-to-model-APIM key remains held only by SimpleL7Proxy |
-| Handshake fails with a bounded, provider-neutral error and no audio | The Speech Voice Live APIM API, its subscription, or the selected AIServices account's RBAC/audience is unhealthy | Check APIM diagnostics for the `speech-voice-live-realtime` API; confirm the managed identity still holds Cognitive Services User + Foundry User on the selected account and that the audience matches (see [`configuration-reference.md`](../configuration-reference.md#speech-voice-live-second-voice-provider)) |
-
-Speech Voice Live never falls back to Azure OpenAI, the proxy, or another host on
-failure — a failed Speech connection surfaces a bounded error to the browser rather
-than silently degrading to a different provider or deployment.
-
-The safe protocol-error/close capture, correlation/outcome/frame-count completion
-record, deterministic cleanup, retry messaging, and isolated inline selectors are
-confirmed code-level diagnostics/UX fixes. Run the authenticated canary for both
-`azure_openai/gpt-realtime` and `speech_voice_live/gpt-realtime` providers after any
-change and correlate the canary output with API and APIM diagnostics before assigning
-an upstream service or model root cause; the signed-in microphone retest is the
-end-to-end audio/UX check.
+**Not served (refused under apps-lane strict mode).** This troubleshooting entry described the retired hosted SimpleL7Proxy or
+realtime path. Model errors now come from the shared apps gateway; see
+[strict gateway-only thin consumer](#strict-gateway-only-thin-consumer).
 
 ### 7.4 `Provision infrastructure` fails: Cosmos "Container Vector Policy ... capability has not been enabled"
 
@@ -1196,7 +1092,6 @@ load-bearing for exactly this reason.
 python scripts/check-model-availability.py        # find every affected model at once
 # edit infra/models.json, then:
 python scripts/gen-model-catalog.py
-python scripts/gen-gateway-policy.py
 python scripts/validate-catalog.py
 ```
 
@@ -1751,114 +1646,15 @@ python scripts/check-model-availability.py
 
 ### 7.10 Gateway returns `429 No Backends Available` for every request
 
-The body is exactly:
-
-```json
-{"statusCode":429,"statusReason":"No Backends Available"}
-```
-
-**Do not start by looking at capacity.** This status is emitted by the SimpleL7Proxy
-`on-error` fragment, and until the fix described below it was also emitted for failures
-that never reached backend selection at all. The classic case is an APIM
-**subscription-key rejection**: the key is missing, wrong, or sent under the wrong header
-name, APIM aborts in its `authorization` stage, `on-error` runs before any inbound
-fragment has built `listBackends`, and the empty list counts as "zero un-throttled
-backends". A 401 is then reported as a retryable 429 that blames the model backends.
-
-Tell the two apart by whether *any* request works, including the un-routed health path:
-
-```powershell
-# Correct header name. APIM uses Ocp-Apim-Subscription-Key -- api-key is Azure OpenAI's
-# header and APIM ignores it, which reproduces this exact 429.
-curl -s -D- -o- https://<apim>.azure-api.net/openai/status -H "Ocp-Apim-Subscription-Key: <key>"
-```
-
-`/openai/status` returns `{"status":"ok"}` from a `return-response` at the top of the first
-inbound fragment. It touches no model backend, so:
-
-| `/openai/status` | Meaning |
-| --- | --- |
-| `200 {"status":"ok"}` | Inbound policy is healthy. A 429 on a *model* call is a genuine capacity/throttle result. |
-| `429 No Backends Available` | The request is failing **before** routing. Check the subscription key and header name first. |
-
-Read `X-Policy-LastError` on the response — it now carries the real
-`context.LastError` reason/message (for example `SubscriptionKeyNotFound`) even when the
-inbound fragments never ran. A pre-routing failure also no longer sets `S7PREQUEUE` or
-`retry-after-ms`, because retrying cannot fix a rejected credential.
-
-If you need the underlying APIM error directly, take a gateway trace:
-
-```powershell
-# apiId must be a bare ARM resource id, not a management.azure.com URL.
-az rest --method post --url "<apim-arm-id>/gateways/managed/listDebugCredentials?api-version=2023-05-01-preview" `
-  --body '{\"credentialsExpireAfter\":\"PT1H\",\"apiId\":\"<apim-arm-id>/apis/openai\",\"purposes\":[\"tracing\"]}'
-# send Apim-Debug-Authorization: <token>, read Apim-Trace-Id from the response, then:
-az rest --method post --url "<apim-arm-id>/gateways/managed/listTrace?api-version=2023-05-01-preview" `
-  --body '{\"traceId\":\"<id>\"}'
-```
-
-In the trace, inbound jumping straight to `on-error` with **no `include-fragment` entries**
-is the signature of a pre-routing failure.
-
-The proxy's own poller is a good second opinion — it calls `/openai/status` continuously
-with the correct header:
-
-```powershell
-az containerapp logs show -g <rg> -n ca-proxy-<env> --tail 40 --format text
-# [Poller]: ... Path: /openai/status Success: True ... Code: OK   <- proxy -> APIM is healthy
-```
+**Not served (refused under apps-lane strict mode).** This troubleshooting entry described the retired hosted SimpleL7Proxy or
+realtime path. Model errors now come from the shared apps gateway; see
+[strict gateway-only thin consumer](#strict-gateway-only-thin-consumer).
 
 ### 7.11 Model call returns `400 model_path_mismatch`
 
-```json
-{"error":{"code":"model_path_mismatch","message":"The deployment path must match the detected catalog model."}}
-```
-
-This is a **client-contract error, not a deploy failure**, and it is the single most
-common way a hand-rolled verification call fails against a healthy gateway. A model call
-through APIM must satisfy three things at once, and only the first is intuitive:
-
-| # | Requirement | Wrong value produces |
-| --- | --- | --- |
-| 1 | `Ocp-Apim-Subscription-Key` header | `401 SubscriptionKeyInvalid` (see §7.10) |
-| 2 | Path deployment is the **full** name — `gpt-5.6-luna-<subscriptionToken>-eastus2-glbl`, not the catalog id `gpt-5.6-luna` | `400 model_path_mismatch` |
-| 3 | `x-LLMModel` header, **equal to the path deployment** | `400 model_path_mismatch` |
-
-Requirement 3 is the one that surprises people: the gateway resolves the backend from the
-`x-LLMModel` **request header** (`modelHeaderName` in
-`infra/policies/simplel7proxy-endpoints.xml`), *not* from the URL path and *not* from the
-request body's `model` field. With no header the detected model is empty, it cannot equal
-the path, and the guard rejects the call — so adding `"model": "..."` to the JSON body
-looks like the obvious fix and changes nothing.
-
-The guard itself is deliberate: it stops a caller from being billed against one deployment
-while the body names another. Canonical call:
-
-```powershell
-$dep = "gpt-5.6-luna-<subscriptionToken>-eastus2-glbl"   # az cognitiveservices account deployment list
-$h = @{
-  'Ocp-Apim-Subscription-Key' = $key
-  'Content-Type'              = 'application/json'
-  'x-LLMModel'                = $dep              # MUST match $dep in the path
-}
-$body = '{"messages":[{"role":"user","content":"Reply with exactly: pong"}],"max_completion_tokens":16}'
-Invoke-WebRequest -SkipHttpErrorCheck -Method POST -Headers $h -Body $body `
-  -Uri "https://<apim>.azure-api.net/openai/deployments/$dep/chat/completions?api-version=2025-04-01-preview"
-```
-
-A healthy response is `200` with `choices[0].message.content` = `pong`, `model` =
-`gpt-5.6-luna-2026-07-09`, and `content_filter_results` **present with
-`"filtered": false`** — that last part is the live proof that the annotate-only RAI policy
-is attached (filtering disabled, annotation still returned). Missing
-`content_filter_results` entirely means the policy is not applied; see
-`scripts/tests/test_rai_policy.py`.
-
-Deployment names are catalog-derived (`<model>-<subscriptionToken>-<region>-<sku>`), so
-list them rather than reconstructing them by hand:
-
-```powershell
-az cognitiveservices account deployment list -g <rg> -n <foundry-account> --query "[].name" -o tsv
-```
+**Not served (refused under apps-lane strict mode).** This troubleshooting entry described the retired hosted SimpleL7Proxy or
+realtime path. Model errors now come from the shared apps gateway; see
+[strict gateway-only thin consumer](#strict-gateway-only-thin-consumer).
 
 ### 7.12 `RequireCustomHostnameInEnvironment` on a managed certificate
 
@@ -1956,115 +1752,15 @@ file downloads) fails the same way, so fix the header rather than special-casing
 
 ### 7.14 A malformed request returns `429 Requeue Message` with an empty body
 
-The caller sends something Foundry genuinely rejects — an unsupported
-`reasoning_effort` value, a bad parameter for the model — and instead of the `400`
-explaining what is wrong, the client gets `429`, an empty body, `retry-after-ms:
-9999`, and (through the proxy) eventually `No active hosts were able to handle the
-request`. The request is not a capacity problem and no amount of retrying will make
-it succeed, so the status code sends every layer above it down the wrong path.
-
-**Cause.** APIM's outbound classifier treated *every* `400` as a temporary error.
-The intent was narrow: an Azure OpenAI `context_length_exceeded` 400 really does
-depend on which backend was chosen (a PTU deployment with a smaller window), and
-the retry loop deliberately skips PTU backends once `contextWindowExceeded` is set.
-That single legitimate case was implemented by widening the classifier to all 400s.
-
-Three harms compound from the one misclassification:
-
-1. The request is retried twice upstream even though it is deterministic.
-2. `isTempError` also gates the throttle block, so a malformed request **parks a
-   healthy backend for 10 seconds for every other caller in that region** (marks
-   were regional then; see *Throttle scope* below). One client looping on a bad
-   parameter degrades the whole deployment.
-3. `Return429` replaces the response with `429 Requeue Message` and an empty body,
-   destroying the provider's own diagnostic. The proxy then correctly honours the
-   requeue headers and retries across backends, multiplying the cost.
-
-This is the same bug class as §7.10 (a `401` laundered into a retryable `429` in
-the *authorization* stage); this one is in the *backend-response* stage.
-
-**Fix (already in the policy).** `isRetryableBadRequest` parses the 400 body once
-for `error.code == "context_length_exceeded"`; `isTempError` gates its 400 disjunct
-on that variable; `contextWindowExceeded` reuses the same decision instead of
-re-parsing; and the throttle gate no longer lists a bare `400`. `isPermError`'s
-lower bound moved from `> 400` to `>= 400` at the same time — **this coupling is
-load-bearing.** A 400 excluded from `isTempError` but not admitted to `isPermError`
-would be *neither*, which leaves `RetryRemaining` true and reinstates the exact
-retry loop the change removes.
-
-**Confirm the fix is live** by sending a value the model rejects and checking that
-the real error survives, then that the backend was not parked:
-
-```powershell
-$dep  = "gpt-5.6-sol-<env>-<region>-glbl"
-$h    = @{ 'S7P-KEY' = $proxyKey; 'Content-Type' = 'application/json' }
-# NOTE: do not send x-LLMModel through the proxy - it derives and adds it itself
-# from the path, and a second copy returns 400 model_path_mismatch (see 7.11).
-$body = @{ messages=@(@{ role='user'; content='hi' }); reasoning_effort='minimal' } | ConvertTo-Json -Depth 5
-try {
-  Invoke-WebRequest -Method POST -Headers $h -Body $body `
-    -Uri "https://<proxy-host>/openai/deployments/$dep/chat/completions?api-version=2025-04-01-preview"
-} catch {
-  $_.Exception.Response.StatusCode.value__       # expect 400, NOT 429
-  (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd()
-}
-```
-
-Expect `400` with a body naming the unsupported value. A `429` with an empty body
-means the classification has regressed — see
-`test_a_malformed_400_is_a_permanent_error`. Immediately re-send a *valid* request
-to the same deployment: it must return `200`. If it returns `429` for ~10s, the
-throttle gate is still admitting plain 400s.
-
-**Side effect worth knowing:** while this bug was live, the system could not be
-probed for which parameter values a model accepts, because each rejection threw the
-backend into a throttle that made the *next* probe report a false `429`. Any such
-probe needed 11+ seconds of spacing between attempts.
-
-**Throttle scope.** A throttle mark parks one deployment in one region, not every
-caller of that regional endpoint. Foundry quotas and rate limits are per
-deployment, so marks are keyed by `throttleId` (a hash of endpoint, region label
-and deployment) rather than by the regional `affinity` id. `affinity` still serves
-request affinity (`x-backend-affinity`). A 429, 5xx, timeout or context-length 400
-parks only the deployment that returned it: the request fails over to another of
-that model's regions when one exists, and other models in the same region stay
-routable. Marks are best effort. All marks for the API share one APIM cache entry:
-across concurrent requests the last writer wins, and the entry expires 60 seconds
-after its last write, so a longer `Retry-After` is not remembered past that.
+**Not served (refused under apps-lane strict mode).** This troubleshooting entry described the retired hosted SimpleL7Proxy or
+realtime path. Model errors now come from the shared apps gateway; see
+[strict gateway-only thin consumer](#strict-gateway-only-thin-consumer).
 
 ### 7.15 A terminal 4xx returns the right status with `Content-Length: 0`
 
-Fixing §7.14's classification exposed the second half of the same problem. Verified
-live immediately after that deploy: the malformed request returned
-
-```
-HTTP/1.1 400 Bad Request
-backendlog: ... 0.080s StatusCode: 400 - Perm Error
-content-length: 0
-```
-
-Correct status, correct classification, `THROTTLED: (none)`, one attempt, no
-`S7PREQUEUE` — and still no way to tell *what* was wrong.
-
-**Cause.** APIM's `<return-response>` **replaces the response wholesale**. The
-permanent-error branch set a status and three diagnostic headers but had no
-`<set-body>`, so the provider's body was silently discarded. This applied to every
-terminal 4xx from Foundry, not just the malformed-parameter case: an unsupported
-value, an unknown deployment, a content-filter block, an expired data-plane
-credential — all arrived as a bare status. The reason only ever lives in the body,
-so the effect was that no client-side error was actionable without reproducing the
-call outside the gateway.
-
-**Fix (already in the policy).** The permanent-error `<return-response>` now
-re-emits the upstream body and its `Content-Type`, falling back to the previous
-synthetic `{statusCode, statusReason}` JSON only when the upstream body is empty or
-unreadable. The body is read with `preserveContent: true` — the same read
-`isRetryableBadRequest` already performs — so no extra buffering is introduced.
-Pinned by `test_a_permanent_error_returns_the_upstream_body`.
-
-**Confirm.** Re-run §7.14's request and check `Content-Length` is non-zero and the
-body names the offending value. If the status is right but the body is empty, a
-`<set-body>` has been dropped from the permanent-error branch.
+**Not served (refused under apps-lane strict mode).** This troubleshooting entry described the retired hosted SimpleL7Proxy or
+realtime path. Model errors now come from the shared apps gateway; see
+[strict gateway-only thin consumer](#strict-gateway-only-thin-consumer).
 
 ### 7.16 Responses-API turns leave a 30-day copy of user content at the provider
 
@@ -2588,10 +2284,20 @@ is still required before either artifact can be promoted.
 
 ### Shared apps gateway OFF staging
 
-**As built:** the ON revision `gwon-a0034ff-47739120631` serves 100%. C3 and
-the `apps-off` row are retained solely for `apps-demote` rollback. While both
-labelled rows exist, the private preflight's single-unlabelled-row check refuses
-new image builds until those rows are retired after C3 is released.
+**As built:** the ON revision `gwon-a0034ff-47739120631` (main `a0034ff`,
+producer/activate run `47739120631`) serves 100%. The C3 and `apps-off`
+revisions are deactivated, the hosted SimpleL7Proxy and its APIM `openai` API
+are removed from source, and `apps-demote` is removed. **Flag-off
+(`AI4IA_APPS_GATEWAY_ENABLED=false`) is not a valid rollback:** the API refuses
+startup with the switch off and no legacy model gateway URL configured.
+
+**Rollback** is a roll-forward to a prior known-good image: re-run `deploy.yml`
+with `operation=apps-stage`, then `apps-activate`, then `apps-promote`, each with
+`api_image_receipt=<prior known-good producer run>` (currently `47739120631`)
+and `provision=false`. The lane script still anchors its baseline on the C3
+revision name, so these actions refuse until that baseline is retargeted to the
+serving ON revision in a separately reviewed change; until then, rollback is a
+separately approved template change, never flag-off.
 
 This replacement lane uses the existing `deploy.yml` production identity and
 serialization, but never runs root provisioning, azd packaging, model calls or
@@ -2629,9 +2335,6 @@ action takes the same receipt and re-verifies C3 and the exact OFF revision:
    deterministic `gwon-<source>-<run>` suffix; after health readback a traffic
    PATCH adds the ON revision at 0% labelled `apps-on`. C3 keeps 100%.
 6. `operation=apps-promote` moves 100% to `apps-on` (OFF stays labelled at 0%).
-   C3 stays active as the rollback target.
-7. `operation=apps-demote` returns 100% to the still-active C3. Roll forward by
-   dispatching `apps-promote` again. None of these actions deactivates C3.
 
 A fresh `apps-stage` (C3 100% only) also admits a desired template left by an
 earlier lane revision, but only when that latest revision is inactive and its
@@ -2675,8 +2378,8 @@ True exposes only the manifest's issued chat, stateless Responses and embedding
 models; unselected models are absent, and saved physical/unissued targets fail
 with a non-retryable error before token acquisition or network IO.
 
-Strict mode is required to claim **no model bypass** and before deleting
-`ca-proxy-slurmfactory`. It ignores retained `AI4IA_MODEL_GATEWAY_URL`, proxy
+Strict mode is what makes **no model bypass** true; the apps gateway selects it.
+It ignores retained `AI4IA_MODEL_GATEWAY_URL`, proxy
 keys/auth settings and separate realtime/Voice Live/Claude gateway URLs/keys;
 none can carry model traffic. The legacy model gateway URL/key are not required.
 It refuses startup if realtime (including GA staging), Speech Voice Live,
@@ -2688,10 +2391,12 @@ retired. Tools, summarization, memory and document retrieval can use only issued
 compatible chat/embedding models; features missing their required models are
 unavailable, never redirected to legacy targets.
 
-This source flag does not authorize activation, proxy deletion, resource cleanup
-or a workflow dispatch. Require separately reviewed live shared-gateway traffic
-evidence and dependency/retained-resource approval before deletion. Rollback requires a separately approved configuration change;
-the app never retries or falls back to the legacy proxy.
+Realtime, Voice Live, photo avatars and Code Interpreter are **not served
+(refused under apps-lane strict mode)**. The only accepted non-gateway
+exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
+inference) and Content Understanding (a non-model control plane). The app never
+retries or falls back to a legacy proxy; deleting retained Azure resources still
+needs separate approval.
 
 ### Release freeze sequence
 
@@ -3136,20 +2841,12 @@ and handle it through a separate explicitly approved cleanup.
 
 ### Speech Voice Live posture
 
-The template remains default-off (`speechVoiceLiveEnabled=false`). When enabled,
-set `AI4IA_SPEECH_VOICE_LIVE_ENABLED=true` and
-`AI4IA_VOICE_PROVIDER_ALLOWLIST=azure_openai,speech_voice_live`. After any
-change, run the authenticated canary for both providers and verify
-`outcome=success`. Current enablement details live in
-[`feature-enablement.md`](./feature-enablement.md#speech-voice-live-second-voice-provider);
-do not infer enablement from retained APIM objects.
-
-The canary target must be the `wss://` form of `AZURE_API_URL` with
-`/api/voice/live`, never the web/Next.js hostname. Follow
-[`feature-enablement.md`](./feature-enablement.md#speech-voice-live-second-voice-provider)
-for the standing APIM review rules and the signed-in microphone regression check.
-If the provider is disabled later, ARM incremental mode can retain its Speech
-objects; inventory alone is not evidence of enablement.
+**Not served (refused under apps-lane strict mode).** Voice Live (both
+providers) has no apps-gateway route, and its APIM WebSocket APIs and base
+URL/key wiring are removed from source. `select_apps_gateway` forces the relay
+off, so there is no enablement procedure or canary to run. Retained Azure
+objects are not evidence of enablement; see
+[`feature-enablement.md`](./feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Deleted APIM name reuse
 

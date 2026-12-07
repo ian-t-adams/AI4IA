@@ -13,7 +13,7 @@
   the environment. Resource Graph's `resources` table returns all of them, and its
   `healthresources` table returns Azure Resource Health availability states in one call.
 
-  The script also probes public web + proxy ingress and direct API liveness/readiness, then
+  The script also probes public web ingress and direct API liveness/readiness, then
   writes two browser-loadable data files (assigning `window.*` globals, so the static
   site needs no fetch/CORS and works from file:// as well as GitHub Pages):
     site/data/inventory.js  -> window.AI4IA_INVENTORY
@@ -30,9 +30,9 @@
 .PARAMETER ResourceGroup
   Target resource group. Defaults to the azd environment's AZURE_RESOURCE_GROUP.
 
-.PARAMETER WebUrl / ProxyUrl / ApiUrl
+.PARAMETER WebUrl / ApiUrl
   Public ingress URLs probed for reachability. Default to the azd environment's
-  AZURE_WEB_URL / AZURE_PROXY_URL / AZURE_API_URL outputs (written by `azd provision`).
+  AZURE_WEB_URL / AZURE_API_URL outputs (written by `azd provision`).
   Without an API output, the inventory must identify exactly one public Container App
   tagged azd-service-name=api. Unresolved targets remain explicitly unknown.
 
@@ -56,7 +56,6 @@ param(
     [string] $Subscription  = '',
     [string] $ResourceGroup = '',
     [string] $WebUrl        = '',
-    [string] $ProxyUrl      = '',
     [string] $ApiUrl        = '',
     [switch] $Public,
     [string] $OutDir        = ([System.IO.Path]::Combine(
@@ -95,7 +94,7 @@ $nowIso = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 # --- Resolve the target environment ---------------------------------------
 # Every value below is discovered, never hardcoded. `azd provision` writes the
 # stack's own outputs (AZURE_SUBSCRIPTION_ID / AZURE_RESOURCE_GROUP /
-# AZURE_WEB_URL / AZURE_PROXY_URL / AZURE_API_URL) into the selected azd environment, so the
+# AZURE_WEB_URL / AZURE_API_URL) into the selected azd environment, so the
 # azd env is the authoritative description of "the deployment this checkout
 # points at". That is what makes this script correct in a new tenant or
 # subscription with no edits -- and what stops it from quietly snapshotting a
@@ -132,7 +131,6 @@ if (-not $ResourceGroup) {
 }
 
 if (-not $WebUrl)   { $WebUrl   = Get-AzdEnvValue 'AZURE_WEB_URL' }
-if (-not $ProxyUrl) { $ProxyUrl = Get-AzdEnvValue 'AZURE_PROXY_URL' }
 if (-not $ApiUrl)   { $ApiUrl   = Get-AzdEnvValue 'AZURE_API_URL' }
 
 Write-Host 'Resolving deployment observations' -ForegroundColor Cyan
@@ -362,7 +360,6 @@ function Get-UnresolvedEndpoint([string]$name) {
 $apiTarget = Resolve-ApiStatusTarget -Url $ApiUrl -Resources $invRaw.data
 $endpoints = @(
     $(if ($WebUrl)   { Test-Endpoint 'Web app'     $WebUrl }   else { Get-UnresolvedEndpoint 'Web app' }),
-    $(if ($ProxyUrl) { Test-Endpoint 'Model proxy' $ProxyUrl } else { Get-UnresolvedEndpoint 'Model proxy' }),
     (Test-ApiHealthEndpoint -Kind liveness -Target $apiTarget),
     (Test-ApiHealthEndpoint -Kind readiness -Target $apiTarget)
 )

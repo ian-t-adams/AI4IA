@@ -30,7 +30,6 @@ ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 10, 14, 20, tzinfo=timezone.utc)
 ENVIRONMENT = {
     "AI4IA_WEB_CUSTOM_DOMAIN": "web.example.test",
-    "AI4IA_PROXY_CUSTOM_DOMAIN": "proxy.example.test",
     "AI4IA_UPTIME_API_URL": "https://api.example.test",
 }
 
@@ -82,7 +81,6 @@ class FakeTransport:
 def replies() -> dict[str, Response | HttpError]:
     return {
         "/": response(b"<!doctype html><html>App</html>", content_type="text/html"),
-        "/liveness": response(b"OK\n", content_type="text/plain"),
         "/health/live": response({"status": "ok"}),
         "/health/ready": response({"status": "ok", "stage": "session_store"}),
         "/AI4IA/data/inventory.js": response(
@@ -97,11 +95,11 @@ def replies() -> dict[str, Response | HttpError]:
             ("window.AI4IA_STATUS = " + json.dumps({
                 "generatedAt": stamp(NOW - timedelta(hours=2)),
                 "summary": {"total": 1, "healthy": 0, "provisioned": 1, "degraded": 0,
-                            "unavailable": 0, "endpointsUp": 0, "endpointsTot": 4},
+                            "unavailable": 0, "endpointsUp": 0, "endpointsTot": 3},
                 "healthSource": {"status": "available"},
                 "endpoints": [
                     {"state": "unknown", "outcome": "target_unresolved"}
-                    for _ in range(4)
+                    for _ in range(3)
                 ],
             }) + ";\n").encode(), content_type="text/javascript",
         ),
@@ -194,14 +192,14 @@ class UptimeProbeTests(unittest.IsolatedAsyncioTestCase):
         FakeTransport.replies = replies()
         self.client = FakeTransport(set())
 
-    async def test_all_four_real_probe_contracts_have_positive_controls(self):
+    async def test_all_three_real_probe_contracts_have_positive_controls(self):
         for identifier, _, path in uptime.ENDPOINTS:
             with self.subTest(identifier=identifier), patch.object(uptime, "now", return_value=NOW):
                 row = await uptime.probe(self.client, identifier, "https://api.example.test" + path)
                 self.assertEqual((row["state"], row["reason"]), ("up", "healthy"))
                 self.assertEqual(row["observedAt"], stamp(NOW))
                 self.assertIsNotNone(row["latencyMs"])
-        self.assertEqual(len(FakeTransport.sent), 4)
+        self.assertEqual(len(FakeTransport.sent), 3)
         for method, _, arguments in FakeTransport.sent:
             self.assertEqual(method, "GET")
             self.assertEqual(set(arguments), {"timeout", "limit"})
@@ -226,12 +224,15 @@ class UptimeProbeTests(unittest.IsolatedAsyncioTestCase):
         FakeTransport.replies["/health/ready"] = replies()["/health/ready"]
         self.assertEqual((await uptime.probe(self.client, "api_ready", "https://api.example.test/health/ready"))["state"], "up")
 
-    async def test_proxy_requires_its_liveness_payload_not_a_login_page(self):
-        FakeTransport.replies["/liveness"] = response(b"<html>Sign in</html>", content_type="text/html")
-        row = await uptime.probe(self.client, "proxy", "https://proxy.example.test/liveness")
-        self.assertEqual(row["state"], "unknown")
-        FakeTransport.replies["/liveness"] = replies()["/liveness"]
-        self.assertEqual((await uptime.probe(self.client, "proxy", "https://proxy.example.test/liveness"))["state"], "up")
+    async def test_retired_proxy_probe_is_absent_and_its_history_is_not_carried(self):
+        self.assertNotIn("proxy", {identifier for identifier, _, _ in uptime.ENDPOINTS})
+        self.assertNotIn("proxy", uptime.origins(ENVIRONMENT))
+        valid = report()
+        self.assertEqual(uptime.parse_report(json.dumps(valid).encode()), valid)
+        legacy = copy.deepcopy(valid)
+        legacy["endpoints"].insert(1, {**legacy["endpoints"][0], "id": "proxy"})
+        with self.assertRaises(HttpError):
+            uptime.parse_report(json.dumps(legacy).encode())
 
     async def test_unconfigured_target_never_sends_a_request_or_invents_timing(self):
         row = await uptime.probe(self.client, "api_ready", None)
@@ -240,7 +241,7 @@ class UptimeProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row["latencyMs"])
         self.assertEqual(FakeTransport.sent, [])
 
-    async def test_unavailable_or_corrupt_history_does_not_prevent_four_checks(self):
+    async def test_unavailable_or_corrupt_history_does_not_prevent_three_checks(self):
         for history in (
             response({}, status=404), HttpError("network_unavailable"),
             response(b"{not-json"), response({"version": 1}),
@@ -255,11 +256,11 @@ class UptimeProbeTests(unittest.IsolatedAsyncioTestCase):
                 current = uptime.parse_report((Path(temporary) / "uptime.json").read_bytes())
                 self.assertEqual(current["overall"], "up")
                 self.assertNotEqual(current["history"], "available")
-                self.assertEqual(len(FakeTransport.sent), 7)
+                self.assertEqual(len(FakeTransport.sent), 6)
                 self.assertTrue(all(item[0] == "GET" for item in FakeTransport.sent))
                 self.assertEqual({urlsplit(item[1]).path for item in FakeTransport.sent}, {
                     "/AI4IA/data/uptime.json", "/AI4IA/data/inventory.js", "/AI4IA/data/status.js",
-                    "/", "/liveness", "/health/live", "/health/ready",
+                    "/", "/health/live", "/health/ready",
                 })
                 inventory = (Path(temporary) / "inventory.js").read_text()
                 self.assertIn(stamp(NOW - timedelta(hours=2)), inventory)
@@ -278,7 +279,7 @@ class UptimeProbeTests(unittest.IsolatedAsyncioTestCase):
             # Without a matching inventory, resource counts are unknown, never zero or stale.
             self.assertIn('"total": null', carried)
             self.assertIn('"healthy": null', carried)
-            self.assertIn('"endpointsTot": 4', carried)
+            self.assertIn('"endpointsTot": 3', carried)
 
     async def test_azure_publisher_carries_history_without_running_health_probes(self):
         current = report()
@@ -531,7 +532,7 @@ class UptimePortalTests(unittest.TestCase):
 
     def test_fresh_expected_health_is_green_and_shows_latency(self):
         rendered = self.render(report())
-        self.assertEqual(rendered["cards"].count('class="badge ok"'), 4)
+        self.assertEqual(rendered["cards"].count('class="badge ok"'), 3)
         self.assertIn("10 ms", rendered["cards"])
         self.assertIn("observations current", rendered["freshness"])
         self.assertEqual(rendered["options"], {"cache": "no-store", "credentials": "omit", "redirect": "error"})
@@ -543,7 +544,7 @@ class UptimePortalTests(unittest.TestCase):
             self.assertEqual(carried, valid)
             rendered = self.render(carried)
             badge = "ok" if state == "up" else "bad"
-            self.assertEqual(rendered["cards"].count(f'class="badge {badge}"'), 4)
+            self.assertEqual(rendered["cards"].count(f'class="badge {badge}"'), 3)
         for state, reason, status in (
             ("down", "healthy", 200), ("down", "http_error", 200),
             ("down", "http_error", 0), ("up", "http_error", 503),
@@ -581,14 +582,14 @@ class UptimePortalTests(unittest.TestCase):
         recovered = report("up", firing)
         past = "An incident was open at the last recorded observation; its current status is unknown."
         # Fresh controls: active and recovered claims remain.
-        self.assertEqual(self.render(firing)["cards"].count("Incident active."), 4)
+        self.assertEqual(self.render(firing)["cards"].count("Incident active."), 3)
         self.assertNotIn(past, self.render(firing)["cards"])
-        self.assertEqual(self.render(recovered)["cards"].count("Incident recovered automatically."), 4)
+        self.assertEqual(self.render(recovered)["cards"].count("Incident recovered automatically."), 3)
         # Stale: a valid alerting report 46 minutes later keeps past context only.
         stale = self.render(firing, advance=46)["cards"]
         self.assertNotIn("Incident active.", stale)
-        self.assertEqual(stale.count(past), 4)
-        self.assertEqual(stale.count("No current observation."), 4)
+        self.assertEqual(stale.count(past), 3)
+        self.assertEqual(stale.count("No current observation."), 3)
         self.assertNotIn('class="badge bad"', stale)
         # Inconsistent fresh row: the first card cannot claim an active incident.
         inconsistent = json.loads(json.dumps(firing))
@@ -607,7 +608,7 @@ class UptimePortalTests(unittest.TestCase):
             with self.subTest(text=text):
                 carried = uptime.parse_report(json.dumps(current).encode())
                 self.assertEqual(carried, current)
-                self.assertEqual(self.render(carried)["cards"].count(text), 4)
+                self.assertEqual(self.render(carried)["cards"].count(text), 3)
         self.assertEqual({row["transition"] for row in firing["endpoints"]}, {"firing"})
         self.assertEqual(firing["overall"], "down")
         mixed = report("up")
@@ -658,17 +659,22 @@ class UptimePortalTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 rendered = self.render(current, **arguments)
                 self.assertNotIn('class="badge ok"', rendered["cards"])
-                self.assertEqual(rendered["cards"].count('class="badge unknown"'), 4)
+                self.assertEqual(rendered["cards"].count('class="badge unknown"'), 3)
                 if arguments.get("oversized"):
                     self.assertEqual(rendered["cancelled"], 1)
-        self.assertEqual(self.render(report(), advance=45)["cards"].count('class="badge ok"'), 4)
+        self.assertEqual(self.render(report(), advance=45)["cards"].count('class="badge ok"'), 3)
 
     def test_down_unknown_and_invalid_positive_metadata_never_render_healthy(self):
         current = report("down")
         current["endpoints"][0]["state"] = "unknown"
         current["endpoints"][1]["state"] = "up"
-        current["endpoints"][2]["observedAt"] = stamp(NOW + timedelta(seconds=1))
         rendered = self.render(current)
+        self.assertEqual(rendered["cards"].count('class="badge bad"'), 1)
+        self.assertNotIn('class="badge ok"', rendered["cards"])
+        future = report("down")
+        future["endpoints"][0]["state"] = "up"
+        future["endpoints"][1]["observedAt"] = stamp(NOW + timedelta(seconds=1))
+        rendered = self.render(future)
         self.assertEqual(rendered["cards"].count('class="badge bad"'), 1)
         self.assertNotIn('class="badge ok"', rendered["cards"])
 

@@ -189,79 +189,56 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             "[parameters('deployments')[copyIndex()].deploymentName]",
         )
 
-    def test_claude_entitlement_defaults_off(self) -> None:
-        self.assertFalse(self.template["parameters"]["claudeEnabled"]["defaultValue"])
-        self.assertFalse(self.template["parameters"]["claudeExternalEnabled"]["defaultValue"])
-        self.assertEqual(self.template["parameters"]["claudeBindingJsonBase64"]["defaultValue"], "")
-        self.assertIn("deployableCatalog", self.template["variables"])
+    def test_claude_is_never_source_provisioned_or_routed(self) -> None:
+        for retired in (
+            "claudeEnabled", "claudeExternalEnabled", "claudeGatewayEnabled",
+            "claudeGatewayApiKey", "claudeGatewayUrl", "claudeBindingJsonBase64",
+        ):
+            self.assertNotIn(retired, self.template["parameters"])
+        self.assertNotIn("claudeBinding", self.template["variables"])
+        self.assertNotIn("claudeEnabled", self.template["resources"]["api"]["properties"]["parameters"])
         self.assertIn(
             "__bicep.deploymentTarget",
             json.dumps(self.template["variables"]["deployableCatalog"]),
         )
         self.assertIn("not(equals(lambdaVariables('model').format, 'Anthropic'))", self.template["variables"]["deployableCatalog"])
 
-    def test_model_provisioning_opt_out_filters_both_deployment_entrypoints(self) -> None:
+    def test_model_provisioning_opt_out_filters_the_deployment_entrypoint(self) -> None:
         main_filter = json.dumps(self.template["variables"]["deployableCatalog"])
         self.assertIn("__bicep.deploymentProvisioningEnabled", main_filter)
-
-        result = _compile(ROOT / "infra" / "claude-target.bicep")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        target = json.loads(result.stdout)
-        external_filter = json.dumps(target["variables"]["external"])
-        self.assertIn("__bicep.deploymentProvisioningEnabled", external_filter)
-        deployment_rows = json.dumps(target["variables"]["deploymentRows"])
-        self.assertIn("variables('external')", deployment_rows)
-
-        resources = target["resources"]
-        rows = list(resources.values()) if isinstance(resources, dict) else resources
-        account = next(row for row in rows if row["type"] == "Microsoft.CognitiveServices/accounts")
-        deployment_module = next(row for row in rows if row["type"] == "Microsoft.Resources/deployments")
-        self.assertIn("not(empty(variables('deploymentRows')))", account["condition"])
-        self.assertIn("not(empty(variables('deploymentRows')))", deployment_module["condition"])
-
         expected = (
             "[if(contains(parameters('model'), 'provisioningEnabled'), "
             "tryGet(parameters('model'), 'provisioningEnabled'), true())]"
         )
-        for template, variable, deployment_target in (
-            (self.template, "deployableCatalog", "source"),
-            (target, "external", "external-claude"),
-        ):
-            functions = next(row["members"] for row in template["functions"] if row["namespace"] == "__bicep")
-            self.assertEqual(functions["deploymentProvisioningEnabled"]["output"]["value"], expected)
-            cases = [
-                ("omitted", {}),
-                ("true", {"provisioningEnabled": True}),
-                ("false", {"provisioningEnabled": False}),
-            ]
-            catalog = [
-                {
-                    "name": label,
-                    "format": "Anthropic" if deployment_target == "external-claude" else "OpenAI",
-                    "deploymentTarget": deployment_target,
-                    **fields,
-                }
-                for label, fields in cases
-            ]
-            with self.subTest(entrypoint=variable):
-                admitted = _provisioning_projection(template, template["variables"][variable], catalog)
-                self.assertEqual([row["name"] for row in admitted], ["omitted", "true"])
-                for value in (None, "true", "false", 0, 1, 1.0, [], {}):
-                    with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Boolean"):
-                        _provisioning_projection(
-                            template, template["variables"][variable],
-                            [{**catalog[0], "provisioningEnabled": value}],
-                        )
-                legacy = json.loads(MODELS.read_text(encoding="utf-8"))["catalog"]
-                expected_legacy = [
-                    row for row in legacy
-                    if row.get("deploymentTarget", "source") == deployment_target
-                    and (deployment_target != "source" or row["format"] != "Anthropic")
-                ]
-                self.assertEqual(
-                    _provisioning_projection(template, template["variables"][variable], legacy),
-                    expected_legacy,
+        template, variable = self.template, "deployableCatalog"
+        functions = next(row["members"] for row in template["functions"] if row["namespace"] == "__bicep")
+        self.assertEqual(functions["deploymentProvisioningEnabled"]["output"]["value"], expected)
+        cases = [
+            ("omitted", {}),
+            ("true", {"provisioningEnabled": True}),
+            ("false", {"provisioningEnabled": False}),
+        ]
+        catalog = [
+            {"name": label, "format": "OpenAI", "deploymentTarget": "source", **fields}
+            for label, fields in cases
+        ]
+        admitted = _provisioning_projection(template, template["variables"][variable], catalog)
+        self.assertEqual([row["name"] for row in admitted], ["omitted", "true"])
+        for value in (None, "true", "false", 0, 1, 1.0, [], {}):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Boolean"):
+                _provisioning_projection(
+                    template, template["variables"][variable],
+                    [{**catalog[0], "provisioningEnabled": value}],
                 )
+        legacy = json.loads(MODELS.read_text(encoding="utf-8"))["catalog"]
+        expected_legacy = [
+            row for row in legacy
+            if row.get("deploymentTarget", "source") == "source" and row["format"] != "Anthropic"
+        ]
+        self.assertEqual(
+            _provisioning_projection(template, template["variables"][variable], legacy),
+            expected_legacy,
+        )
 
     def test_provisioning_helper_in_offline_bicep_evaluator(self) -> None:
         bicep = shutil.which("bicep")
@@ -323,30 +300,11 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         router = next(model for model in actual["catalog"] if model["name"] == "model-router")
         self.assertEqual(len(router["routing"]["models"]), 3)
 
-    def test_upstream_claude_key_stays_only_in_the_gateway_and_defaults_off(self) -> None:
-        params = self.template["parameters"]
-        self.assertFalse(params["claudeGatewayEnabled"]["defaultValue"])
-        self.assertEqual(params["claudeGatewayApiKey"]["type"], "securestring")
-        gateway = self.template["resources"]["gateway"]["properties"]
-        api = self.template["resources"]["api"]["properties"]
-        self.assertNotIn("claudeGatewayApiKey", api["parameters"])
-        self.assertNotIn("claudeGatewayUrl", api["parameters"])
-        self.assertEqual(gateway["parameters"]["claudeGatewayApiKey"]["value"], "[parameters('claudeGatewayApiKey')]")
-        resources = gateway["template"]["resources"]
-        rows = resources.values() if isinstance(resources, dict) else resources
-        key = next(row for row in rows if row["type"] == "Microsoft.ApiManagement/service/namedValues"
-                   and "claude-gateway-key" in row["name"])
-        self.assertNotIn("condition", key)
-        self.assertIs(key["existing"], True)
-        self.assertNotIn("properties", key)
-        self.assertNotIn("claudeGatewayApiKey", json.dumps(self.template["outputs"]))
-
     def test_json_transports_decode_into_the_values_consumers_received_before(self) -> None:
         """azd substitutes parameter values unescaped, so JSON arrives as base64.
 
-        main.bicep decodes each transport once. The API environment value and
-        the parsed Claude binding keep the expressions
-        they had when these were raw string parameters, and empty stays empty.
+        main.bicep decodes each transport once. The API environment value keeps
+        the expression it had as a raw string parameter, and empty stays empty.
         """
         parameters, variables = self.template["parameters"], self.template["variables"]
         for transport in TRANSPORTS:
@@ -366,12 +324,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             {"name": "AI4IA_GROUP_POLICY_JSON", "value": "[parameters('groupPolicyJson')]"},
             api["template"]["variables"]["groupPolicyEnv"],
         )
-
-        self.assertEqual(variables["claudeBindingJson"], decoded.format("claudeBindingJsonBase64"))
-        self.assertEqual(
-            variables["claudeBinding"],
-            "[if(parameters('claudeExternalEnabled'), json(variables('claudeBindingJson')), createObject())]",
-        )
+        self.assertNotIn("claudeBindingJson", variables)
 
     def test_retired_planes_have_no_parameters_modules_or_runtime_activation(self) -> None:
         for name in (
@@ -382,19 +335,29 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             self.assertNotIn(name, self.template["parameters"])
         for name in ("network", "privateEndpoints", "proxyasync", "eventhubs", "companion"):
             self.assertNotIn(name, self.template["resources"])
-        gateway = self.template["resources"]["gateway"]["properties"]["template"]
-        env = {row["name"]: row for row in gateway["variables"]["staticEnv"]}
-        for name, value in (
-            ("UseProfiles", "false"), ("AsyncModeEnabled", "false"), ("EVENT_LOGGERS", "none"),
-            ("ValidateAuthConfig", "enabled=true;mode=key;header=S7P-KEY"),
+
+    def test_legacy_model_proxy_lane_is_not_declared(self) -> None:
+        # The apps gateway is the only model route. No proxy app, app-local model
+        # API, or realtime/voice/avatar/code-interpreter transport is declared,
+        # so a flag-off revision cannot silently revive a deleted path.
+        self.assertNotIn("gateway", self.template["resources"])
+        for name in (
+            "proxyImage", "privateProxyImage", "proxyCustomDomain", "gatewayAttemptsV1Staged",
+            "photoAvatarsEnabled", "voiceLiveEnabled", "speechVoiceLiveEnabled",
+            "realtimeGaEnabled", "realtimeProtocol", "codeInterpreterEnabled",
         ):
-            self.assertEqual(env[name]["value"], value)
-        self.assertEqual(env["ValidateAuthKey1"]["secretRef"], "api-proxy-inbound-key")
-        proxy = gateway["resources"]["proxyApp"]
-        self.assertIs(proxy["existing"], True)
-        self.assertNotIn("properties", proxy)
-        for retired in ("profile-projection", "AsyncBlobStorageConfig", "AsyncSBConfig", "EVENTHUB_NAMESPACE"):
-            self.assertNotIn(retired, json.dumps(gateway))
+            self.assertNotIn(name, self.template["parameters"])
+        self.assertTrue(self.template["parameters"]["appsGatewayEnabled"]["defaultValue"])
+        api = json.dumps(self.template["resources"]["api"])
+        for retired in (
+            "AI4IA_MODEL_GATEWAY_URL", "AI4IA_REALTIME_BASE_URL", "AI4IA_REALTIME_GA_BASE_URL",
+            "AI4IA_PHOTO_AVATARS_ENABLED", "AI4IA_SPEECH_VOICE_LIVE_ENABLED",
+            "model-gateway-api-key", "proxy-apim",
+        ):
+            self.assertNotIn(retired, api)
+        identities = json.dumps(self.template["resources"]["identity"])
+        self.assertNotIn("'proxy'", identities)
+        self.assertNotIn("AZURE_PROXY_URL", self.template["outputs"])
 
     def test_public_identity_gated_resources_keep_their_names_and_auth_posture(self) -> None:
         def resources(module: str) -> list[dict]:
@@ -478,297 +441,19 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             "reference('platform').outputs.containerEnvDefaultDomain.value)))]"
         )
         self.assertEqual(web["apiBaseUrl"], serving)
-        self.assertEqual(web["apiPublicUrl"], serving)
         self.assertIn("privateWebImage", web["webImage"])
         self.assertIn("platform", web["containerEnvId"]["value"])
-        gateway = root["resources"]["gateway"]["properties"]["parameters"]
-        self.assertIn("privateProxyImage", gateway["proxyImage"])
-        self.assertIn("platform", gateway["containerEnvId"]["value"])
         self.assertIn("parameters('apiNetworkPhase'), 'private'", root["outputs"]["AZURE_API_URL"]["value"])
 
-    def test_claude_operator_units_compile_default_off_without_application_or_key_resources(self) -> None:
-        for filename, gate, allowed in (
-            ("claude-target.bicep", "provisionClaude", {
-                "Microsoft.CognitiveServices/accounts", "Microsoft.Resources/deployments",
-            }),
-            ("claude-identity.bicep", "createIdentity", set()),
-            ("claude-access.bicep", "grantInferenceAccess", set()),
-        ):
-            with self.subTest(filename=filename):
-                result = _compile(ROOT / "infra" / filename)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotRegex(result.stderr, r"\(\d+,\d+\)\s*:\s*(?:Warning|Error)")
-                template = json.loads(result.stdout)
-                self.assertIs(template["parameters"][gate]["defaultValue"], False)
-                resources = template["resources"]
-                rows = list(resources.values()) if isinstance(resources, dict) else resources
-                self.assertEqual({row["type"] for row in rows}, allowed)
-                expected_condition = f"[parameters('{gate}')]"
-                if filename == "claude-target.bicep":
-                    expected_condition = (
-                        f"[and(parameters('{gate}'), not(empty(variables('deploymentRows'))))]"
-                    )
-                self.assertTrue(all(
-                    row.get("condition") == expected_condition
-                    for row in rows if row["type"] != "Microsoft.CognitiveServices/accounts"
-                    or filename == "claude-target.bicep"
-                ))
-                self.assertTrue(all(
-                    row.get("existing") or row["type"] == "Microsoft.Resources/deployments"
-                    for row in rows
-                ))
-                if filename == "claude-target.bicep":
-                    network = template["parameters"]["networkMode"]
-                    self.assertNotIn("defaultValue", network)
-                    self.assertEqual(network["allowedValues"], ["public-keyless"])
-                    account = next(row for row in rows if row["type"] == "Microsoft.CognitiveServices/accounts")
-                    self.assertIs(account["existing"], True)
-                    self.assertNotIn("properties", account)
-                if filename == "claude-access.bicep":
-                    self.assertIn(
-                        "if(parameters('grantInferenceAccess')",
-                        template["outputs"]["roleDefinitionId"]["value"],
-                    )
-                if filename == "claude-identity.bicep":
-                    for output in template["outputs"].values():
-                        self.assertIn("if(parameters('createIdentity')", output["value"])
-
-    def test_versioned_gateway_has_only_conditional_exact_operations_and_api_only_key(self) -> None:
-        flag = "gatewayAttemptsV1Staged"
-        self.assertIs(self.template["parameters"][flag]["defaultValue"], False)
-        gateway_module = self.template["resources"]["gateway"]["properties"]
-        api_module = self.template["resources"]["api"]["properties"]
-        for module in (gateway_module, api_module):
-            self.assertEqual(module["parameters"][flag]["value"], f"[parameters('{flag}')]")
-            self.assertIs(module["template"]["parameters"][flag]["defaultValue"], False)
-        gateway = gateway_module["template"]
-        resources = gateway["resources"]
-        expected = {
-            "sharedAttemptsApi": "Microsoft.ApiManagement/service/apis",
-            "sharedAttemptsOperations": "Microsoft.ApiManagement/service/apis/operations",
-            "sharedAttemptsApiPolicy": "Microsoft.ApiManagement/service/apis/policies",
-            "sharedProxyAttemptsSubscription": "Microsoft.ApiManagement/service/subscriptions",
-        }
-        staged = {name: value for name, value in resources.items() if flag in value.get("condition", "")}
-        self.assertEqual(set(staged), set(expected))
-        for name, kind in expected.items():
-            self.assertEqual(resources[name]["type"], kind)
-            self.assertEqual(resources[name]["condition"], f"[parameters('{flag}')]")
-        self.assertTrue(resources["sharedApim"]["existing"])
-        self.assertIs(resources["sharedAttemptsApi"]["existing"], True)
-        self.assertNotIn("properties", resources["sharedAttemptsApi"])
-        self.assertIn("ai4ia-attempts-v1", resources["sharedAttemptsApi"]["name"])
-        operations = gateway["variables"]["attemptsOperations"]
-        self.assertEqual(operations, [
-            {"name": "responses", "path": "/openai/responses", "deployment": False},
-            {"name": "chat-completions", "path": "/openai/deployments/{deployment}/chat/completions", "deployment": True},
-            {"name": "embeddings", "path": "/openai/deployments/{deployment}/embeddings", "deployment": True},
-        ])
-        operation = resources["sharedAttemptsOperations"]
-        self.assertEqual(operation["copy"]["count"], "[length(variables('attemptsOperations'))]")
-        self.assertIs(operation["existing"], True)
-        self.assertNotIn("properties", operation)
-        self.assertIn("ai4ia-attempts-v1", operation["name"])
-        subscription = resources["sharedProxyAttemptsSubscription"]
-        self.assertIs(subscription["existing"], True)
-        self.assertNotIn("properties", subscription)
-        self.assertNotEqual(subscription["name"], resources["sharedProxyModelSubscription"]["name"])
-        self.assertIs(resources["sharedAttemptsApiPolicy"]["existing"], True)
-        self.assertIn("proxyAttemptsSubscriptionName", gateway["variables"]["attemptsApiPolicyValue"])
-        self.assertIn("normalizedModelPolicyFragmentDefinitions", gateway["variables"]["attemptsApiPolicyValue"])
-        policy_input = re.search(r"replace\(variables\('([^']+)'\), '__AI4IA_ATTEMPTS_SUBSCRIPTION_ID__'", gateway["variables"]["attemptsApiPolicyValue"])
-        self.assertIsNotNone(policy_input)
-        deployed_policy = gateway["variables"][policy_input[1]]
-        self.assertIn("ai4ia-attempts-v1", deployed_policy)
-        self.assertIn("__AI4IA_ATTEMPTS_SUBSCRIPTION_ID__", deployed_policy)
-        self.assertNotIn("<base", deployed_policy)
-        for enabled in (False, True):
-            # All four emitted conditions are the exact parameter, not a second
-            # independently interpreted flag or an always-created child.
-            count = sum((3 if name == "sharedAttemptsOperations" else 1) for name in staged if enabled)
-            self.assertEqual(count, 6 if enabled else 0)
-        host_env = gateway["variables"]["hostEnv"]
-        self.assertIn(f"if(parameters('{flag}')", host_env)
-        self.assertIn("path=/ai4ia-attempts-v1;stripprefix=false", host_env)
-        self.assertIn("mode=apim;probe=/;processor=OpenAI", host_env)
-        self.assertRegex(host_env, r"'Host2', 'value', format\('[^']*;retryafter=false'")
-        self.assertIn("Host2-api-key", host_env)
-        self.assertNotIn("proxySecrets", gateway["variables"])
-        self.assertIs(resources["proxyApp"]["existing"], True)
-        self.assertNotIn("properties", resources["proxyApp"])
-        self.assertNotIn("proxy-apim-attempts-v1-key", json.dumps(api_module))
-
-    def test_photo_avatar_gateway_is_default_off_exact_and_proxy_scoped(self) -> None:
-        flag = "photoAvatarsEnabled"
-        self.assertIs(self.template["parameters"][flag]["defaultValue"], False)
-        for limit in ("photoAvatarMaxPerUser", "photoAvatarMaxCreationsPerDay"):
-            parameter = self.template["parameters"][limit]
-            self.assertEqual(
-                (parameter["defaultValue"], parameter["minValue"], parameter["maxValue"]), (5, 1, 50),
-            )
-        for limit, bounds in (
-            ("photoAvatarLiveMaxMinutesPerSession", (10, 1, 60)),
-            ("photoAvatarLiveIdleTimeoutSeconds", (120, 30, 900)),
-        ):
-            parameter = self.template["parameters"][limit]
-            self.assertEqual(
-                (parameter["defaultValue"], parameter["minValue"], parameter["maxValue"]), bounds,
-            )
-        gateway_module = self.template["resources"]["gateway"]["properties"]
-        self.assertEqual(gateway_module["parameters"][flag]["value"], f"[parameters('{flag}')]")
-        gateway = gateway_module["template"]
-        self.assertIs(gateway["parameters"][flag]["defaultValue"], False)
-        resources = gateway["resources"]
-        expected = {
-            "photoAvatarProjectValue": "Microsoft.ApiManagement/service/namedValues",
-            "sharedPhotoAvatarApi": "Microsoft.ApiManagement/service/apis",
-            "sharedPhotoAvatarOperations": "Microsoft.ApiManagement/service/apis/operations",
-            "sharedPhotoAvatarApiPolicy": "Microsoft.ApiManagement/service/apis/policies",
-            "sharedProxyPhotoAvatarSubscription": "Microsoft.ApiManagement/service/subscriptions",
-        }
-        gated = {name for name, value in resources.items() if flag in value.get("condition", "")}
-        self.assertEqual(gated, set(expected))
-        for name, kind in expected.items():
-            self.assertEqual(resources[name]["type"], kind)
-            self.assertEqual(resources[name]["condition"], f"[parameters('{flag}')]")
-        api = resources["sharedPhotoAvatarApi"]
-        self.assertIs(api["existing"], True)
-        self.assertNotIn("properties", api)
-        self.assertIn("ai4ia-photo-avatars-v1", api["name"])
-        self.assertEqual(gateway["variables"]["photoAvatarOperations"], [
-            {"name": "photo-avatar-features", "method": "GET", "path": "/features", "avatar": False},
-            {"name": "photo-avatar-project-read", "method": "GET", "path": "/project", "avatar": False},
-            {"name": "photo-avatar-project-create", "method": "PUT", "path": "/project", "avatar": False},
-            {"name": "photo-avatar-create", "method": "PUT", "path": "/photoavatars/{avatarId}", "avatar": True},
-            {"name": "photo-avatar-read", "method": "GET", "path": "/photoavatars/{avatarId}", "avatar": True},
-            {"name": "photo-avatar-delete", "method": "DELETE", "path": "/photoavatars/{avatarId}", "avatar": True},
-        ])
-        operation = resources["sharedPhotoAvatarOperations"]
-        self.assertEqual(operation["copy"]["count"], "[length(variables('photoAvatarOperations'))]")
-        self.assertNotIn("*", json.dumps(gateway["variables"]["photoAvatarOperations"]))
-        policy = json.dumps(gateway["variables"]["retainedRoutingPolicies"])
-        self.assertIn("'__AI4IA_PHOTO_AVATAR_SUBSCRIPTION_ID__', variables('proxyPhotoAvatarSubscriptionName')", policy)
-        subscription = resources["sharedProxyPhotoAvatarSubscription"]
-        self.assertIs(subscription["existing"], True)
-        self.assertNotIn("properties", subscription)
-        self.assertNotEqual(subscription["name"], resources["sharedProxyModelSubscription"]["name"])
-        # The proxy holds the only key, under a named host that survives an absent Host2.
-        host_env = gateway["variables"]["hostEnv"]
-        self.assertIn(f"if(parameters('{flag}')", host_env)
-        self.assertIn("'Host-photoavatars'", host_env)
-        self.assertIn("path=/ai4ia-photo-avatars-v1;stripprefix=false", host_env)
-        self.assertRegex(host_env, r"'Host-photoavatars', 'value', format\('[^']*probe=/;[^']*retryafter=false'")
-        self.assertNotIn("'Host3'", host_env)
-        self.assertNotIn("proxySecrets", gateway["variables"])
-        self.assertIs(resources["proxyApp"]["existing"], True)
-        self.assertNotIn("properties", resources["proxyApp"])
-        api_module = json.dumps(self.template["resources"]["api"])
-        self.assertNotIn("proxy-apim-photo-avatars-key", api_module)
-        self.assertNotIn("photoAvatarSubscription", api_module)
-        # The home account and project come from the catalog, never a literal.
-        self.assertIn(".photoAvatars.homeRegion", self.template["variables"]["photoAvatarHomeRegion"])
-        self.assertIn("variables('photoAvatarHomeRegion')", self.template["variables"]["photoAvatarIndex"])
-        self.assertIn(
-            "variables('photoAvatarIndex')", gateway_module["parameters"]["photoAvatarProjectName"]["value"],
-        )
-
-    def test_photo_avatar_storage_and_api_settings_follow_the_flag(self) -> None:
+    def test_photo_avatar_storage_and_api_settings_are_not_activated(self) -> None:
+        # Photo avatars are not served on the apps lane. Retained storage is never
+        # deleted by an incremental deployment, but nothing new is declared.
         data_module = self.template["resources"]["data"]["properties"]
-        self.assertEqual(
-            data_module["parameters"]["deployPhotoAvatarStorage"]["value"], "[parameters('photoAvatarsEnabled')]",
-        )
-        data = data_module["template"]
-
-        def one(kind: str, marker: str) -> dict:
-            (match,) = [r for r in data["resources"] if r["type"] == kind and marker in r["name"]]
-            return match
-
-        container = one("Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers", "'photoAvatars'")
-        self.assertEqual(container["condition"], "[parameters('deployPhotoAvatarStorage')]")
-        resource = container["properties"]["resource"]
-        self.assertEqual(resource["partitionKey"]["paths"], ["/userId"])
-        self.assertEqual(resource["defaultTtl"], -1)
-        blob = one(
-            "Microsoft.Storage/storageAccounts/blobServices/containers", "parameters('photoAvatarBlobContainer')",
-        )
-        self.assertEqual(blob["condition"], "[parameters('deployPhotoAvatarStorage')]")
-        self.assertEqual(blob["properties"]["publicAccess"], "None")
-        self.assertIn("parameters('deployPhotoAvatarStorage')", data["variables"]["deployMediaStorage"])
+        self.assertNotIn("deployPhotoAvatarStorage", data_module["parameters"])
+        self.assertFalse(data_module["template"]["parameters"]["deployPhotoAvatarStorage"]["defaultValue"])
         api = self.template["resources"]["api"]["properties"]["template"]
-        env = api["variables"]["photoAvatarEnv"]
-        self.assertIn(
-            "createObject('name', 'AI4IA_PHOTO_AVATARS_ENABLED', 'value', string(parameters('photoAvatarsEnabled')))",
-            env,
-        )
-        self.assertIn("if(parameters('photoAvatarsEnabled')", env)
-        for name in (
-            "AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL", "AI4IA_PHOTO_AVATAR_BLOB_CONTAINER",
-            "AI4IA_PHOTO_AVATAR_MAX_PER_USER", "AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY",
-            "AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION",
-            "AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS",
-        ):
-            self.assertIn(name, env)
-        self.assertIn("variables('photoAvatarEnv')", api["variables"]["apiEnv"])
-
-    def test_photo_avatar_live_browser_and_relay_share_the_root_voice_gate(self) -> None:
-        api = self.template["resources"]["api"]["properties"]
-        web = self.template["resources"]["web"]["properties"]
-        self.assertEqual(
-            api["parameters"]["realtimeEnabled"]["value"], "[parameters('voiceLiveEnabled')]",
-        )
-        self.assertEqual(
-            web["parameters"]["voiceLiveEnabled"]["value"], "[parameters('voiceLiveEnabled')]",
-        )
-        self.assertEqual(
-            api["parameters"]["speechVoiceLiveEnabled"]["value"],
-            "[parameters('speechVoiceLiveEnabled')]",
-        )
-        self.assertEqual(
-            web["parameters"]["apiPublicUrl"], web["parameters"]["apiBaseUrl"],
-        )
-        frontend = web["template"]
-        ready = frontend["variables"]["voiceLiveReady"]
-        self.assertIn("parameters('voiceLiveEnabled')", ready)
-        self.assertIn("parameters('apiPublicUrl')", ready)
-        self.assertIn("VOICE_LIVE_ENABLED", frontend["variables"]["voiceLiveEnv"])
-        self.assertNotIn("photoAvatarsEnabled", frontend["parameters"])
-        self.assertNotIn("AI4IA_PHOTO_AVATARS_ENABLED", json.dumps(frontend["variables"]))
-        self.assertIn(
-            "AI4IA_PHOTO_AVATARS_ENABLED", api["template"]["variables"]["photoAvatarEnv"],
-        )
-
-    def test_proxy_hosts_and_header_policy_keep_upstream_caller_controls_off(self) -> None:
-        gateway = self.template["resources"]["gateway"]["properties"]["template"]
-        host_env = gateway["variables"]["hostEnv"]
-        # Since the b0066b0e refresh, retryafter=true lets one tracked 5xx carrying
-        # APIM's retry-after-ms block the only catch-all host, and every model with it.
-        self.assertRegex(host_env, r"'Host1', 'value', format\('[^']*;retryafter=false'")
-        self.assertNotIn("retryafter=true", host_env)
-        static_env = json.dumps(gateway["variables"]["staticEnv"])
-        self.assertIn(
-            '"name": "DisallowedHeaders", "value": '
-            "\"[string(createArray('S7P-Model-Override', 'S7PDEBUGBODY', 'S7PDEBUGSTREAM'))]\"",
-            static_env,
-        )
-
-    def test_versioned_prefix_cannot_resolve_to_any_legacy_gateway_api(self) -> None:
-        resources = self.template["resources"]["gateway"]["properties"]["template"]["resources"]
-        apis = {
-            name: value for name, value in resources.items()
-            if value["type"] == "Microsoft.ApiManagement/service/apis"
-        }
-        self.assertEqual(set(apis), {
-            "sharedModelsApi", "sharedRealtimeApi", "sharedRealtimeGaApi",
-            "sharedCodeInterpreterApi", "sharedSpeechVoiceLiveApi", "sharedAttemptsApi",
-            "sharedPhotoAvatarApi",
-        })
-        for api in apis.values():
-            self.assertIs(api["existing"], True)
-            self.assertNotIn("properties", api)
-        wildcard = resources["sharedModelOperations"]
-        self.assertIs(wildcard["existing"], True)
-        self.assertNotIn("properties", wildcard)
-        self.assertNotIn("ai4ia-attempts-v1", wildcard["name"])
+        self.assertNotIn("photoAvatarEnv", api["variables"])
+        self.assertNotIn("AI4IA_PHOTO_AVATAR", json.dumps(api))
 
     def test_tool_auto_approval_is_an_explicit_default_off_api_gate(self) -> None:
         self.assertFalse(
@@ -1041,26 +726,6 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             "reference('durabletask').outputs.taskHubName.value), createObject('value', ''))]",
         )
 
-    def test_endpoint_normalization_has_contracts_and_nonnegative_bounds(self) -> None:
-        gateway = self.template["resources"]["gateway"]["properties"]["template"]
-        for parameter in (
-            "primaryFoundryEndpoint",
-            "speechVoiceLiveAccountEndpoint",
-        ):
-            self.assertEqual(gateway["parameters"][parameter]["minLength"], 1)
-
-        realtime = gateway["variables"]["primaryFoundryRealtimeWssUrl"]
-        speech = gateway["variables"]["speechVoiceLiveAccountBase"]
-        self.assertIn(
-            "max(sub(length(parameters('primaryFoundryEndpoint')), 1), 0)",
-            realtime,
-        )
-        self.assertIn(
-            "max(sub(length(parameters('speechVoiceLiveAccountEndpoint')), 1), 0)",
-            speech,
-        )
-        self.assertIn("'https://', 'wss://'", realtime)
-
     def test_primary_cu_outputs_use_the_same_records_sent_to_model_modules(self) -> None:
         module_parameters = self.template["resources"]["modelDeployments"]["properties"][
             "parameters"
@@ -1081,11 +746,6 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         self.assertEqual(
             module_parameters["claudeIndustry"]["value"],
             "[parameters('claudeIndustry')]",
-        )
-        api_parameters = self.template["resources"]["api"]["properties"]["parameters"]
-        self.assertEqual(
-            api_parameters["claudeEnabled"]["value"],
-            "[parameters('claudeEnabled')]",
         )
         variables = self.template["variables"]
         self.assertEqual(
@@ -1205,62 +865,6 @@ param selections = {
         self.assertIn(document, template["variables"].values())
         self.assertIn("production", template["parameters"]["modelCapacityProfile"]["allowedValues"])
         self.assertIn("__bicep.selectedCapacity", json.dumps(template["variables"]["copy"]))
-
-
-class ExternalClaudeFlagsCompiledTests(unittest.TestCase):
-    """Evaluate the operator target's actual filter, without provisioning."""
-
-    def evaluate(self, flags: dict) -> subprocess.CompletedProcess[str]:
-        document = production_document()
-        document["catalog"][0].update(deploymentTarget="external-claude", format="Anthropic", **flags)
-        source = (ROOT / "infra" / "claude-target.bicep").read_text(encoding="utf-8")
-        declaration = re.search(r"^var external = .+$", source, re.MULTILINE)
-        imports = re.search(r"^import \{.+\} from './model-targets\.bicep'$", source, re.MULTILINE)
-        self.assertIsNotNone(declaration)
-        self.assertIsNotNone(imports)
-        assert declaration is not None and imports is not None
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            shutil.copy2(ROOT / "infra" / "model-targets.bicep", root)
-            (root / "models.json").write_text(json.dumps(document), encoding="utf-8")
-            parameters = root / "fixture.bicepparam"
-            parameters.write_text("\n".join((
-                "using none", imports[0], "var models = loadJsonContent('models.json')",
-                declaration[0], "param projection = external", "",
-            )), encoding="utf-8")
-            bicep = shutil.which("bicep")
-            self.assertIsNotNone(bicep, "The infra-validate Bicep compiler is required.")
-            return subprocess.run(
-                [str(bicep), "build-params", str(parameters), "--stdout"],
-                capture_output=True, text=True, timeout=180, check=False,
-            )
-
-    def test_valid_flags_preserve_provisioning_only_selection(self):
-        for runtime in ("omitted", True, False):
-            for provisioning in ("omitted", True, False):
-                flags = {key: value for key, value in (
-                    ("runtimeEnabled", runtime), ("provisioningEnabled", provisioning),
-                ) if value != "omitted"}
-                with self.subTest(flags=flags):
-                    result = self.evaluate(flags)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    envelope = json.loads(result.stdout)
-                    payload = json.loads(envelope["parametersJson"]) if "parametersJson" in envelope else envelope
-                    rows = payload["parameters"]["projection"]["value"]
-                    self.assertEqual(len(rows), 0 if provisioning is False else 1)
-
-    def test_both_malformed_flags_fail_with_peer_omitted_true_or_false(self):
-        for field in ("runtimeEnabled", "provisioningEnabled"):
-            peer = "provisioningEnabled" if field == "runtimeEnabled" else "runtimeEnabled"
-            for peer_value in ("omitted", True, False):
-                for value in (None, "false", 0):
-                    flags = {field: value}
-                    if peer_value != "omitted":
-                        flags[peer] = peer_value
-                    with self.subTest(flags=flags):
-                        result = self.evaluate(flags)
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("Error BCP338", result.stderr)
 
 
 class SourceInventoryCompiledTests(unittest.TestCase):

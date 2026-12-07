@@ -68,7 +68,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 import _capacity_evidence as capacity_evidence
 import _model_retirement as retirement
-from _claude_binding import verify_configured
 from _model_naming import deployment_name
 from _model_routing import (
     offered_routing_models,
@@ -1348,14 +1347,6 @@ def main() -> int:
         )
     except ValueError as exc:
         print(f"ERROR: catalog deployment configuration: {exc}", file=sys.stderr)
-        return 1
-    try:
-        external_count = verify_configured(models)
-        if external_count:
-            print(f"Verified {external_count} external Claude deployments in their exact target scope.", flush=True)
-    except (capacity_evidence.EvidenceError, ValueError, KeyError, TypeError) as exc:
-        code = exc.code if isinstance(exc, capacity_evidence.EvidenceError) else "claude_readback_invalid"
-        print(f"ERROR: cross-tenant Claude preflight unavailable ({code}).", file=sys.stderr)
         return 1
     public = retirement.load_public_observations(args.public_evidence, datetime.now(UTC))
     account = active_subscription(os.environ.get("AZURE_SUBSCRIPTION_ID"))

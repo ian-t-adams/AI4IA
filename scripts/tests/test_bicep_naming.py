@@ -232,13 +232,9 @@ class GloballyUniqueNamingTests(unittest.TestCase):
         self.assertIn("apim-mcp-${workload}-${environmentName}", apim_default)
         self.assertIn("uniqueString(subscription().id, environmentName)", apim_default)
 
-        # gateway.bicep used to be a fourth entry here, for the Consumption APIM it
-        # created as a migration rollback plane. That service has been deleted and
-        # the module now creates no APIM service at all, so the expectation is not
-        # dropped silently -- it is asserted gone.
-        gateway = (INFRA / "modules" / "gateway.bicep").read_text(encoding="utf-8")
-        self.assertNotIn("Microsoft.ApiManagement/service@2024-05-01' = {", gateway)
-        self.assertNotIn("uniqueSuffix", gateway)
+        # gateway.bicep (the retired app-local model proxy and its APIM APIs) is
+        # deleted, not merely emptied, so the expectation is asserted gone.
+        self.assertFalse((INFRA / "modules" / "gateway.bicep").exists())
 
     def test_foundry_project_is_not_suffixed(self) -> None:
         """A project is a child of the account, so it needs no global uniqueness.
@@ -327,8 +323,10 @@ class ApimChildNamingTests(unittest.TestCase):
                         "workload on the shared APIM plane would adopt and overwrite "
                         "this credential, rotating the key its proxy is using."
                     )
+        # Only the toolbox MCP product/subscription remain since the retired
+        # model-proxy credentials were removed with gateway.bicep.
         self.assertGreaterEqual(
-            checked, 6, "APIM child discovery regressed; the test is not looking"
+            checked, 2, "APIM child discovery regressed; the test is not looking"
         )
         self.assertEqual(failures, [], "\n" + "\n".join(failures))
 

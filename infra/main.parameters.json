@@ -20,25 +20,6 @@
     "cosmosPrivateEndpointSubnetPrefix": { "value": "${AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX=}" },
     "apiPrivateInitialImage": { "value": "${AI4IA_API_PRIVATE_INITIAL_IMAGE=mcr.microsoft.com/k8se/quickstart:latest}" },
     "privateWebImage": { "value": "${AI4IA_PRIVATE_WEB_IMAGE=mcr.microsoft.com/k8se/quickstart:latest}" },
-    "privateProxyImage": { "value": "${AI4IA_PRIVATE_PROXY_IMAGE=mcr.microsoft.com/k8se/quickstart:latest}" },
-    "claudeEnabled": {
-      "value": "${AI4IA_CLAUDE_ENABLED=false}"
-    },
-    "claudeExternalEnabled": {
-      "value": "${AI4IA_CLAUDE_EXTERNAL_ENABLED=false}"
-    },
-    "claudeGatewayEnabled": {
-      "value": "${AI4IA_CLAUDE_GATEWAY_ENABLED=false}"
-    },
-    "claudeGatewayUrl": {
-      "value": "${AI4IA_CLAUDE_GATEWAY_URL=}"
-    },
-    "claudeGatewayApiKey": {
-      "value": "${AI4IA_CLAUDE_GATEWAY_API_KEY=}"
-    },
-    "claudeBindingJsonBase64": {
-      "value": "${AI4IA_CLAUDE_BINDING_JSON_B64=}"
-    },
     "claudeOrganizationName": {
       "value": "${AI4IA_CLAUDE_ORGANIZATION_NAME=}"
     },
@@ -135,50 +116,11 @@
     "webManagedCertName": {
       "value": "${AI4IA_WEB_MANAGED_CERT_NAME=}"
     },
-    "proxyCustomDomain": {
-      "value": "${AI4IA_PROXY_CUSTOM_DOMAIN=}"
-    },
-    "proxyManagedCertName": {
-      "value": "${AI4IA_PROXY_MANAGED_CERT_NAME=}"
-    },
-    "proxyPrioritiesEnabled": {
-      "value": "${AI4IA_PROXY_PRIORITIES_ENABLED=false}"
-    },
-    "proxyPriorityWorkers": {
-      "value": "${AI4IA_PROXY_PRIORITY_WORKERS=}"
-    },
-    "proxyWorkers": {
-      "value": "${AI4IA_PROXY_WORKERS=10}"
-    },
-    "proxyMinReplicas": {
-      "value": "${AI4IA_PROXY_MIN_REPLICAS=1}"
-    },
-    "proxyMaxReplicas": {
-      "value": "${AI4IA_PROXY_MAX_REPLICAS=3}"
-    },
-    "proxyAppConfigLabel": {
-      "value": "${AI4IA_PROXY_APPCONFIG_LABEL=}"
-    },
     "imageGenerationEnabled": {
       "value": "${AI4IA_IMAGE_GENERATION_ENABLED=true}"
     },
     "imageEditingEnabled": {
       "value": "${AI4IA_IMAGE_EDITING_ENABLED=false}"
-    },
-    "photoAvatarsEnabled": {
-      "value": "${AI4IA_PHOTO_AVATARS_ENABLED=false}"
-    },
-    "photoAvatarMaxPerUser": {
-      "value": "${AI4IA_PHOTO_AVATAR_MAX_PER_USER=5}"
-    },
-    "photoAvatarMaxCreationsPerDay": {
-      "value": "${AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY=5}"
-    },
-    "photoAvatarLiveMaxMinutesPerSession": {
-      "value": "${AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION=10}"
-    },
-    "photoAvatarLiveIdleTimeoutSeconds": {
-      "value": "${AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS=120}"
     },
     "documentUnderstandingEnabled": {
       "value": "${AI4IA_DOCUMENT_UNDERSTANDING_ENABLED=true}"
@@ -188,15 +130,6 @@
     },
     "cuAgenticAnalyzerId": {
       "value": "${AI4IA_CU_AGENTIC_ANALYZER_ID=}"
-    },
-    "documentComputeEnabled": {
-      "value": "${AI4IA_DOCUMENT_COMPUTE_ENABLED=true}"
-    },
-    "inlineDocumentComputeEnabled": {
-      "value": "${AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED=true}"
-    },
-    "codeInterpreterRawFilesEnabled": {
-      "value": "${AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED=true}"
     },
     "enableDurableWorkflows": {
       "value": "${AI4IA_ENABLE_DURABLE_WORKFLOWS=true}"
@@ -228,15 +161,6 @@
     "searchIndexPerUser": {
       "value": "${AI4IA_SEARCH_INDEX_PER_USER=true}"
     },
-    "voiceLiveEnabled": {
-      "value": "${AI4IA_VOICE_LIVE_ENABLED=true}"
-    },
-    "realtimeGaEnabled": {
-      "value": "${AI4IA_REALTIME_GA_ENABLED=false}"
-    },
-    "gatewayAttemptsV1Staged": {
-      "value": "${AI4IA_GATEWAY_ATTEMPTS_V1_STAGED=false}"
-    },
     "sharedGatewayEnabled": {
       "value": "${AI4IA_SHARED_GATEWAY_ENABLED=false}"
     },
@@ -260,27 +184,6 @@
     },
     "apiTrafficRevisionName": {
       "value": "${AI4IA_API_TRAFFIC_REVISION_NAME=}"
-    },
-    "realtimeProtocol": {
-      "value": "${AI4IA_REALTIME_PROTOCOL=preview}"
-    },
-    "realtimeAllowedOrigins": {
-      "value": "${AI4IA_REALTIME_ALLOWED_ORIGINS=}"
-    },
-    "voiceLiveToolsEnabled": {
-      "value": "${AI4IA_VOICE_LIVE_TOOLS_ENABLED=true}"
-    },
-    "speechVoiceLiveEnabled": {
-      "value": "${AI4IA_SPEECH_VOICE_LIVE_ENABLED=false}"
-    },
-    "voiceProviderAllowlist": {
-      "value": "${AI4IA_VOICE_PROVIDER_ALLOWLIST=azure_openai}"
-    },
-    "voiceDefaultProvider": {
-      "value": "${AI4IA_VOICE_DEFAULT_PROVIDER=azure_openai}"
-    },
-    "speechVoiceLiveManagedIdentityAudience": {
-      "value": "${AI4IA_SPEECH_VOICE_LIVE_MI_AUDIENCE=https://ai.azure.com}"
     },
     "autoSummarizationEnabled": {
       "value": "${AI4IA_AUTO_SUMMARIZATION_ENABLED=true}"

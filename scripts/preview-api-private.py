@@ -548,8 +548,7 @@ def scope_preview(
     }
     creates = {vnet, private_api, private_env, zone, zone + f"/virtualnetworklinks/{suffix}",
                endpoint, endpoint + "/privatednszonegroups/default", *nsgs.values()}
-    app_ids = {private_api: "api", prefix + f"microsoft.app/containerapps/ca-web-{binding['environment']}": "web",
-               prefix + f"microsoft.app/containerapps/ca-proxy-{binding['environment']}": "proxy"}
+    app_ids = {private_api: "api", prefix + f"microsoft.app/containerapps/ca-web-{binding['environment']}": "web"}
     packet = binding.get("packet")
     required = creates
     permitted = None

@@ -5,11 +5,6 @@ workflow run before any resource is touched, so a hole in it is a hole in every
 deployment. The cases below pin the invariants that are easiest to regress
 silently:
 
-* The realtime Origin allowlist must stay **derived**, never a literal hostname
-  in `main.parameters.json`. A hardcoded origin is non-empty, so it passes every
-  other check while naming whatever tenant it was written for -- the stack comes
-  up green and then rejects every browser on the Voice Live handshake. That was
-  a real defect; this test is its regression guard.
 * The committed `infra/main.parameters.json` must validate both as it ships
   (dev) and in the configuration a production/new-tenant standup uses
   (`appEnvironment=prod` + `apiAuthProvider=entra`). The prod path is not
@@ -155,9 +150,9 @@ def _lane_manifest(status: str) -> dict[str, Any]:
             "credential": "managed-identity",
         }
     value["gateway"] = {
-        "baseUrl": f"https://{host}/ai4ia-prod/v1",
+        "baseUrl": f"https://{host}/ai4ia/v1",
         "allowedHosts": [host],
-        "pathPrefix": "/ai4ia-prod/v1",
+        "pathPrefix": "/ai4ia/v1",
     }
     for capability in value["capabilities"].values():
         capability["enabled"] = False
@@ -261,102 +256,6 @@ class WorkflowAutomationPrerequisites(unittest.TestCase):
                 self.assertEqual(code, 1, err)
                 self.assertIn(message, err)
                 code, _, err = _run(_write_parameters(tmp, enabled))
-                self.assertEqual(code, 0, err)
-
-
-class PhotoAvatarPrerequisiteTests(unittest.TestCase):
-    def test_committed_feature_is_default_off_with_conservative_limits(self) -> None:
-        parameters = json.loads(REAL_PARAMETERS.read_text(encoding="utf-8"))["parameters"]
-        self.assertEqual(parameters["photoAvatarsEnabled"]["value"], "${AI4IA_PHOTO_AVATARS_ENABLED=false}")
-        self.assertEqual(parameters["photoAvatarMaxPerUser"]["value"], "${AI4IA_PHOTO_AVATAR_MAX_PER_USER=5}")
-        self.assertEqual(
-            parameters["photoAvatarMaxCreationsPerDay"]["value"],
-            "${AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY=5}",
-        )
-        self.assertEqual(
-            parameters["photoAvatarLiveMaxMinutesPerSession"]["value"],
-            "${AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION=10}",
-        )
-        self.assertEqual(
-            parameters["photoAvatarLiveIdleTimeoutSeconds"]["value"],
-            "${AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS=120}",
-        )
-
-    def test_enabled_feature_requires_entra_and_warns_about_live_prerequisites(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, _environment(**PROD_ENV):
-            code, out, err = _run(_write_parameters(tmp, {"photoAvatarsEnabled": True}))
-            self.assertEqual(code, 0, err)
-            self.assertIn("CustomAvatar Limited Access capability", out + err)
-            code, _, err = _run(_write_parameters(tmp, {"photoAvatarsEnabled": False}))
-            self.assertEqual(code, 0, err)
-        with tempfile.TemporaryDirectory() as tmp, _environment():
-            code, _, err = _run(_write_parameters(tmp, {"photoAvatarsEnabled": True}))
-            self.assertEqual(code, 1)
-            self.assertIn("photoAvatarsEnabled=true requires apiAuthProvider=entra", err)
-            # Control: the same dev configuration with the feature off passes.
-            code, _, err = _run(_write_parameters(tmp, {"photoAvatarsEnabled": False}))
-            self.assertEqual(code, 0, err)
-
-    def test_limits_are_bounded(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, _environment():
-            for name in ("photoAvatarMaxPerUser", "photoAvatarMaxCreationsPerDay"):
-                for bad in (0, 51, "five"):
-                    with self.subTest(name=name, value=bad):
-                        code, _, err = _run(_write_parameters(tmp, {name: bad}))
-                        self.assertEqual(code, 1)
-                        self.assertIn(f"{name} must be an integer from 1 to 50", err)
-                code, _, err = _run(_write_parameters(tmp, {name: 50}))
-                self.assertEqual(code, 0, err)
-
-    def test_live_session_limits_are_bounded(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, _environment():
-            for name, low, high in (
-                ("photoAvatarLiveMaxMinutesPerSession", 1, 60),
-                ("photoAvatarLiveIdleTimeoutSeconds", 30, 900),
-            ):
-                for bad in (low - 1, high + 1, "ten"):
-                    with self.subTest(name=name, value=bad):
-                        code, _, err = _run(_write_parameters(tmp, {name: bad}))
-                        self.assertEqual(code, 1)
-                        self.assertIn(f"{name} must be an integer from {low} to {high}", err)
-                for good in (low, high):
-                    code, _, err = _run(_write_parameters(tmp, {name: good}))
-                    self.assertEqual(code, 0, err)
-
-
-class StagedRealtimeTests(unittest.TestCase):
-    def test_ga_staging_and_selection_require_their_parent_gate(self) -> None:
-        cases = (
-            (
-                {"voiceLiveEnabled": False, "voiceLiveToolsEnabled": False, "realtimeGaEnabled": True},
-                {"voiceLiveEnabled": True}, "realtimeGaEnabled=true requires voiceLiveEnabled=true",
-            ),
-            (
-                {"realtimeGaEnabled": False, "realtimeProtocol": "ga"},
-                {"realtimeGaEnabled": True}, "realtimeProtocol=ga requires realtimeGaEnabled=true",
-            ),
-            (
-                {"realtimeProtocol": "automatic"},
-                {"realtimeProtocol": "preview"}, "realtimeProtocol must be preview or ga",
-            ),
-        )
-        for denied, allowed, message in cases:
-            with self.subTest(denied=denied), tempfile.TemporaryDirectory() as tmp, _environment():
-                code, _, err = _run(_write_parameters(tmp, denied))
-                self.assertEqual(code, 1)
-                self.assertIn(message, err)
-                code, _, err = _run(_write_parameters(tmp, {**denied, **allowed}))
-                self.assertEqual(code, 0, err)
-
-    def test_committed_ga_surface_is_off_and_preview_remains_selected(self) -> None:
-        parameters = json.loads(REAL_PARAMETERS.read_text(encoding="utf-8"))["parameters"]
-        self.assertEqual(parameters["realtimeGaEnabled"]["value"], "${AI4IA_REALTIME_GA_ENABLED=false}")
-        self.assertEqual(parameters["realtimeProtocol"]["value"], "${AI4IA_REALTIME_PROTOCOL=preview}")
-        with tempfile.TemporaryDirectory() as tmp, _environment():
-            for protocol in ("preview", "ga"):
-                code, _, err = _run(_write_parameters(tmp, {
-                    "realtimeGaEnabled": True, "realtimeProtocol": protocol,
-                }))
                 self.assertEqual(code, 0, err)
 
 
@@ -525,19 +424,6 @@ class CommittedParametersTests(unittest.TestCase):
         api = (ROOT / "infra" / "modules" / "api.bicep").read_text(encoding="utf-8")
         self.assertNotIn("latestRevision", api)
         self.assertIn("revisionName: trafficRevisionName", api)
-
-    def test_versioned_gateway_staging_is_default_off_and_never_activates_hard_quota(self) -> None:
-        parameters = json.loads(REAL_PARAMETERS.read_text(encoding="utf-8"))["parameters"]
-        self.assertEqual(parameters["gatewayAttemptsV1Staged"]["value"], "${AI4IA_GATEWAY_ATTEMPTS_V1_STAGED=false}")
-        for staged in ("false", "true"):
-            with _environment(AI4IA_GATEWAY_ATTEMPTS_V1_STAGED=staged):
-                code, out, err = _run(REAL_PARAMETERS)
-                self.assertEqual(code, 0, err)
-                self.assertEqual("Runtime capability is still unavailable" in out + err, staged == "true")
-            with _environment(AI4IA_GATEWAY_ATTEMPTS_V1_STAGED=staged, AI4IA_HARD_QUOTA_ENABLED="true"):
-                code, _, err = _run(REAL_PARAMETERS)
-                self.assertEqual(code, 1)
-                self.assertIn("hardQuotaEnabled=true requires hardQuotaRolloutId", err)
 
     def test_shared_gateway_requires_private_api_phase(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, _environment():
@@ -846,14 +732,12 @@ class ClaudeMarketplaceAttestationTests(unittest.TestCase):
             )
         self.assertEqual(code, 0, err)
 
-    def test_real_provision_requires_attestation_even_when_all_values_are_absent(
-        self,
-    ) -> None:
+    def test_partial_attestation_still_requires_every_value(self) -> None:
         with _environment(
-            AI4IA_CLAUDE_ENABLED="true",
+            **PROD_ENV,
             AI4IA_CLAUDE_ORGANIZATION_NAME="",
             AI4IA_CLAUDE_COUNTRY_CODE="",
-            AI4IA_CLAUDE_INDUSTRY="",
+            AI4IA_CLAUDE_INDUSTRY="Technology",
         ):
             code, _, err = _run(
                 REAL_PARAMETERS, require_deployment_attestation=True
@@ -897,13 +781,32 @@ class ClaudeMarketplaceAttestationTests(unittest.TestCase):
         self.assertIn("lowercase claudeIndustry", err)
 
     def test_explicit_attestation_values_pass(self) -> None:
-        from scripts.tests._claude_fixture import binding, environment
-
-        with _environment(**_transported({**PROD_ENV, **environment(binding()), **CLAUDE_ENV})):
+        with _environment(**PROD_ENV, **CLAUDE_ENV):
             code, _, err = _run(
                 REAL_PARAMETERS, require_deployment_attestation=True
             )
         self.assertEqual(code, 0, err)
+
+    def test_claude_enable_variable_is_inert_and_stale_parameter_is_retired(self) -> None:
+        # The routed Claude binding is retired: the operator variable no longer
+        # reaches a parameter, while a stale claudeEnabled parameter is refused.
+        for enabled in ("false", "true"):
+            with self.subTest(enabled=enabled), _environment(
+                **PROD_ENV, **CLAUDE_ENV, AI4IA_CLAUDE_ENABLED=enabled
+            ):
+                code, _, err = _run(
+                    REAL_PARAMETERS, require_deployment_attestation=True
+                )
+            self.assertEqual(code, 0, err)
+        with tempfile.TemporaryDirectory() as tmpdir, _environment(
+            **PROD_ENV, **CLAUDE_ENV
+        ):
+            code, _, err = _run(
+                _write_parameters(tmpdir, {"claudeEnabled": "false"}),
+                require_deployment_attestation=True,
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("claudeEnabled has been removed", err)
 
 
 class DeploymentAttestationTests(unittest.TestCase):
@@ -1033,7 +936,6 @@ class PrimaryLocationCatalogTests(unittest.TestCase):
                             path.write_text(json.dumps(models), encoding="utf-8")
                             parameters = _write_parameters(tmp, {
                                 "documentUnderstandingEnabled": cu_enabled,
-                                "documentComputeEnabled": False,
                                 "cuPreviewEnabled": False,
                             })
                             with patch.object(VALIDATOR, "MODELS_FILE", path):
@@ -1162,43 +1064,6 @@ class OwnerPlaceholderTests(unittest.TestCase):
         self.assertNotIn("owner is still the shipped placeholder", out)
 
 
-class RealtimeOriginTests(unittest.TestCase):
-    def test_literal_realtime_origin_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = _write_parameters(
-                tmp, {"realtimeAllowedOrigins": "https://ai4ia.example-tenant.com"}
-            )
-            with _environment():
-                code, _, err = _run(path)
-        self.assertEqual(code, 1, "a hardcoded realtime Origin must fail validation")
-        self.assertIn("realtimeAllowedOrigins", err)
-
-    def test_placeholder_realtime_origin_is_accepted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = _write_parameters(
-                tmp, {"realtimeAllowedOrigins": "${AI4IA_REALTIME_ALLOWED_ORIGINS=}"}
-            )
-            with _environment():
-                code, _, err = _run(path)
-        self.assertEqual(code, 0, f"the azd placeholder form must validate:\n{err}")
-
-    def test_empty_realtime_origin_is_accepted_in_production(self) -> None:
-        """Empty is correct now: main.bicep derives the deployed web origins."""
-        with tempfile.TemporaryDirectory() as tmp:
-            path = _write_parameters(tmp, {"realtimeAllowedOrigins": ""})
-            with _environment(**PROD_ENV):
-                code, _, err = _run(path)
-        self.assertEqual(code, 0, f"a derived (empty) allowlist must validate in prod:\n{err}")
-
-    def test_extra_origins_supplied_by_variable_are_accepted(self) -> None:
-        """The variable adds origins; Bicep unions them with the derived set."""
-        with _environment(
-            **PROD_ENV, AI4IA_REALTIME_ALLOWED_ORIGINS="https://extra.contoso.com"
-        ):
-            code, _, err = _run(REAL_PARAMETERS)
-        self.assertEqual(code, 0, f"supplying extra origins must validate:\n{err}")
-
-
 class PrivateToolCatalogPrerequisiteTests(unittest.TestCase):
     def test_catalog_without_official_mcp_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1321,18 +1186,6 @@ class FeaturePrerequisiteTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("does not prove worker drain", output)
 
-    def test_priorities_require_worker_reservations(self) -> None:
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "proxyPrioritiesEnabled": True,
-                "proxyPriorityWorkers": "invalid",
-            }
-        )
-        self.assertEqual(result, 1)
-        self.assertIn("priority:count format", output)
-
     def test_image_editing_requires_image_generation(self) -> None:
         parameters: dict[str, object] = {
             "owner": "operator",
@@ -1369,99 +1222,6 @@ class FeaturePrerequisiteTests(unittest.TestCase):
         self.assertEqual(result, 1, output)
         self.assertIn("imageEditingEnabled=true requires imageGenerationEnabled=true", output)
 
-    def test_speech_voice_live_requires_master_voice_live_gate(self) -> None:
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "voiceLiveEnabled": False,
-                "speechVoiceLiveEnabled": True,
-                "voiceProviderAllowlist": "azure_openai,speech_voice_live",
-            }
-        )
-        self.assertEqual(result, 1)
-        self.assertIn("speechVoiceLiveEnabled=true is inert unless voiceLiveEnabled=true", output)
-
-    def test_speech_voice_live_requires_allowlist_membership(self) -> None:
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "voiceLiveEnabled": True,
-                "speechVoiceLiveEnabled": True,
-                "voiceProviderAllowlist": "azure_openai",
-            }
-        )
-        self.assertEqual(result, 1)
-        self.assertIn(
-            "requires voiceProviderAllowlist to include speech_voice_live", output
-        )
-
-    def test_allowlist_without_enablement_is_rejected(self) -> None:
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "voiceLiveEnabled": True,
-                "speechVoiceLiveEnabled": False,
-                "voiceProviderAllowlist": "azure_openai,speech_voice_live",
-            }
-        )
-        self.assertEqual(result, 1)
-        self.assertIn("but speechVoiceLiveEnabled is not true", output)
-
-    def test_allowlist_always_requires_azure_openai(self) -> None:
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "voiceProviderAllowlist": "speech_voice_live",
-            }
-        )
-        self.assertEqual(result, 1)
-        self.assertIn("must always include azure_openai", output)
-
-    def test_default_provider_must_be_allowlisted(self) -> None:
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "voiceProviderAllowlist": "azure_openai",
-                "voiceDefaultProvider": "speech_voice_live",
-            }
-        )
-        self.assertEqual(result, 1)
-        self.assertIn("voiceDefaultProvider must be a member of voiceProviderAllowlist", output)
-
-    def test_speech_voice_live_complete_configuration_passes(self) -> None:
-        # No realtimeAllowedOrigins here on purpose: main.bicep now derives the
-        # allowlist from the web app this deployment creates, and the validator
-        # rejects a literal hostname pinned in parameters as tenant-coupled.
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "voiceLiveEnabled": True,
-                "speechVoiceLiveEnabled": True,
-                "voiceProviderAllowlist": "azure_openai,speech_voice_live",
-                "voiceDefaultProvider": "azure_openai",
-            }
-        )
-        self.assertEqual(result, 0)
-        self.assertIn("look sane", output)
-
-    def test_speech_voice_live_audience_must_not_be_blanked(self) -> None:
-        result, output = self.run_validator(
-            {
-                "owner": "operator",
-                "apimPublisherEmail": "ops@contoso.test",
-                "speechVoiceLiveManagedIdentityAudience": "",
-            }
-        )
-        self.assertEqual(result, 1)
-        self.assertIn("speechVoiceLiveManagedIdentityAudience must not be blanked out", output)
-
-
 # The incident value's shape (deploy run 36259812510): strict version-1 JSON with
 # quotes, spaces and nesting. Synthetic identifiers only.
 INCIDENT_POLICY = json.dumps({
@@ -1487,7 +1247,6 @@ AWKWARD_JSON = json.dumps(
 SECRET_JSON = '{"label": "synthetic \\"secret\\" configuration"}'
 RAW_JSON = {
     "AI4IA_GROUP_POLICY_JSON": INCIDENT_POLICY,
-    "AI4IA_CLAUDE_BINDING_JSON": AWKWARD_JSON,
     "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": SECRET_JSON,
 }
 AZD_TOKEN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(=([^}]*))?\}")

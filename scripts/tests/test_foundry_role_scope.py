@@ -69,16 +69,12 @@ class WildcardCognitiveRoleStaysUnassigned(unittest.TestCase):
         )
 
     def test_only_apim_may_hold_the_wildcard_role(self) -> None:
-        """APIM is the gateway, so breadth there is not a bypass -- but it is the
-        only defensible holder, and a third grant must not appear unnoticed.
+        """No AI4IA module may assign the wildcard role.
 
-        `gateway.bicep` grants it to the APIM system identity because APIM proxies
-        more than one data plane (OpenAI inference, realtime, and Speech Voice
-        Live). An app identity holding it is a gateway bypass; APIM holding it is
-        the gateway doing its job. Narrowing APIM to
-        `Cognitive Services Speech User` + `Cognitive Services OpenAI User` is a
-        real follow-up, but it is a change to the live Voice Live path and is
-        recorded as residual rather than done blind.
+        The retired `gateway.bicep` granted it to the app APIM system identity for
+        the app-local model, realtime and Voice Live APIs. Model traffic now uses
+        the shared apps gateway, whose identity and roles are gateway-owned, so
+        no AI4IA template holds it. An app identity holding it is a gateway bypass.
         """
         holders = sorted(
             p.name
@@ -87,12 +83,11 @@ class WildcardCognitiveRoleStaysUnassigned(unittest.TestCase):
         )
         self.assertEqual(
             holders,
-            ["gateway.bicep"],
+            [],
             "the wildcard `Cognitive Services User` role is assigned by "
-            f"{holders}. Only gateway.bicep (APIM, the gateway itself) may hold "
-            "it. Any other module granting it hands an app identity full "
-            "Cognitive Services data-plane access, which is exactly the "
-            "gateway bypass P1-4 exists to close.",
+            f"{holders}. No AI4IA module may hold it: granting it hands an "
+            "identity full Cognitive Services data-plane access, which is "
+            "exactly the gateway bypass P1-4 exists to close.",
         )
 
     def test_content_understanding_is_granted_narrowly(self) -> None:

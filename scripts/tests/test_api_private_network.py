@@ -58,7 +58,7 @@ class Cloud:
         self.apps = {}
         self.details = {}
         for name, service in (("ca-api-private-test", "api"), ("ca-api-test", "api"),
-                              ("ca-web-test", "web"), ("ca-proxy-test", "proxy")):
+                              ("ca-web-test", "web")):
             self.apps[name] = {
                 "identity": {"type": "UserAssigned", "userAssignedIdentities": {IDENTITY: {"clientId": "same"}}},
                 "properties": {
@@ -139,7 +139,6 @@ class PrivateAdmissionTests(unittest.TestCase):
                     "AZURE_API_APP_NAME": "ca-api-private-test",
                     "AI4IA_API_PRIVATE_INITIAL_IMAGE": image("api"),
                     "AI4IA_PRIVATE_WEB_IMAGE": image("web"),
-                    "AI4IA_PRIVATE_PROXY_IMAGE": image("proxy"),
                     "AI4IA_PRIVATE_MIGRATION_PENDING": "true",
                     "AI4IA_PRIVATE_EXECUTION_BLOCKERS": "[]",
                     "AI4IA_PRIVATE_COSMOS_ENDPOINT": "https://cosmos-test.documents.azure.com:443/",
@@ -173,14 +172,12 @@ class PrivateAdmissionTests(unittest.TestCase):
             **ENV, "AZURE_API_APP_NAME": "wrong-app",
             "AI4IA_API_PRIVATE_INITIAL_IMAGE": "attacker.test/api:latest",
             "AI4IA_PRIVATE_WEB_IMAGE": "attacker.test/web:latest",
-            "AI4IA_PRIVATE_PROXY_IMAGE": "attacker.test/proxy:latest",
         }
         result = MODULE.admission(env, Cloud().read, lambda _: True)
         self.assertEqual(result, {
             "AZURE_API_APP_NAME": "ca-api-private-test",
             "AI4IA_API_PRIVATE_INITIAL_IMAGE": image("api"),
             "AI4IA_PRIVATE_WEB_IMAGE": image("web"),
-            "AI4IA_PRIVATE_PROXY_IMAGE": image("proxy"),
             "AI4IA_PRIVATE_MIGRATION_PENDING": "true",
             "AI4IA_PRIVATE_EXECUTION_BLOCKERS": "[]",
             "AI4IA_PRIVATE_COSMOS_ENDPOINT": "https://cosmos-test.documents.azure.com:443/",
@@ -321,7 +318,7 @@ class PrivateAdmissionTests(unittest.TestCase):
         self.assertEqual(workflow.count(
             'if [ "${AI4IA_DEPLOY_VERIFY_CANARY:-}" = "false" ] && [ "${AI4IA_API_NETWORK_PHASE:-legacy}" = "legacy" ]; then'
         ), 2)
-        for name in ("AI4IA_API_PRIVATE_INITIAL_IMAGE", "AI4IA_PRIVATE_WEB_IMAGE", "AI4IA_PRIVATE_PROXY_IMAGE"):
+        for name in ("AI4IA_API_PRIVATE_INITIAL_IMAGE", "AI4IA_PRIVATE_WEB_IMAGE"):
             self.assertIn(f"      {name}: ''", workflow)
             self.assertNotIn(f"vars.{name}", workflow)
 
@@ -407,20 +404,18 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
         return cloud
 
     def test_registry_only_producers_accept_pinned_multiple_mode_without_recovery_evidence(self):
-        names = ("ca-web-test", "ca-proxy-test", "ca-api-private-test")
+        names = ("ca-web-test", "ca-api-private-test")
         for operation in ("private-image", "private-pair"):
             with self.subTest(operation=operation):
                 result = self.admit(self.multiple(self.cloud(), *names), self.env(operation))
                 self.assertEqual(result["AI4IA_PRIVATE_EXECUTION_BLOCKERS"], "[]")
                 self.assertNotIn("AI4IA_PRIVATE_WEB_IMAGE", result)
-                self.assertNotIn("AI4IA_PRIVATE_PROXY_IMAGE", result)
         # Control: Single-mode recovery evidence is still captured for non-producer admission.
         result = self.admit(self.cloud(), self.env(AI4IA_RELEASE_OPERATION="deploy"), preview=False)
         self.assertIn("AI4IA_PRIVATE_WEB_IMAGE", result)
 
     def test_deploy_and_recovery_admission_still_refuse_multiple_mode(self):
-        for name, message in (("ca-web-test", "Single-mode web/proxy"),
-                              ("ca-proxy-test", "Single-mode web/proxy"),
+        for name, message in (("ca-web-test", "Single-mode web image"),
                               ("ca-api-private-test", "Single revision mode")):
             for operation, preview in (("deploy", False), ("deploy", True), ("auto", True),
                                        ("image", True), ("private-image", False)):

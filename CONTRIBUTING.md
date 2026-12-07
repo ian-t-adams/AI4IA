@@ -137,7 +137,6 @@ From the repo root, also run catalog checks when catalogs, MCP manifests, Foundr
 ```powershell
 python scripts\gen-model-catalog.py --check
 python scripts\gen-mcp-catalog.py --check
-python scripts\gen-gateway-policy.py --check
 python -m unittest scripts.tests.test_gateway_policy
 python scripts\gen-voice-provider-catalog.py --check
 python -m unittest scripts.tests.test_voice_provider_catalog

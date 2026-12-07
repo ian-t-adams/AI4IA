@@ -796,7 +796,6 @@ class DeclaredPoolMembershipTests(unittest.TestCase):
                     "check-model-availability.py", "--resource-group", "rg-demo-example", "--environment-name", "example",
                 ] + (["--region", region] if region else [])),
                 patch.object(preflight, "_az", side_effect=azure) as read,
-                patch.object(preflight, "verify_configured", return_value=0),
                 patch.object(preflight, "offered_models", return_value=[{
                     "model": {"name": models["catalog"][0]["name"], "format": "OpenAI", "version": "1",
                               "skus": [{"name": "DataZoneStandard"}]},
@@ -1633,7 +1632,6 @@ class RetainedProductionPreflightTests(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True), patch.object(preflight, "MODELS_FILE", path), \
                  patch.object(sys, "argv", ["check-model-availability.py"]), \
                  patch.object(preflight, "_az", side_effect=azure), \
-                 patch.object(preflight, "verify_configured", return_value=0), \
                  patch.object(preflight, "offered_models", return_value=offered) as offers, \
                  patch.object(preflight, "quota_usage", return_value=quota) as quotas, \
                  contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:

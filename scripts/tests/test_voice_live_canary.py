@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import re
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -477,85 +476,28 @@ class VoiceLiveCanaryTests(unittest.TestCase):
 
 
 class VoiceLiveDocumentationContractTests(unittest.TestCase):
+    """Voice Live has no apps-gateway route, so operator docs must not enable it."""
+
+    NOT_SERVED = "not served (refused under apps-lane strict mode)"
+
     @staticmethod
     def _read(path: Path) -> str:
         return path.read_text(encoding="utf-8")
 
-    def test_operator_guidance_targets_direct_api_not_web_hostname(self) -> None:
-        deployment = self._read(DEPLOYMENT_DOC)
-        config = self._read(CONFIG_DOC)
-        feature = self._read(FEATURE_DOC)
-        greenfield = self._read(GREENFIELD_DOC)
-
-        for name, text in {
-            "deployment": deployment,
-            "configuration reference": config,
-            "feature enablement": feature,
-            "greenfield standup": greenfield,
-        }.items():
+    def test_operator_docs_mark_voice_live_not_served_without_enablement_steps(self) -> None:
+        documents = {
+            "deployment": self._read(DEPLOYMENT_DOC),
+            "configuration reference": self._read(CONFIG_DOC),
+            "feature enablement": self._read(FEATURE_DOC),
+            "greenfield standup": self._read(GREENFIELD_DOC),
+            "architecture": self._read(ARCHITECTURE_DOC),
+        }
+        for name, text in documents.items():
             with self.subTest(document=name):
-                self.assertIn("AZURE_API_URL", text)
-                self.assertIn("web/Next.js hostname", text)
-                self.assertRegex(
-                    text,
-                    re.compile(
-                        r"web/Next\.js\s+hostname.{0,120}"
-                        r"(?:cannot proxy|does not support)\s+WebSockets",
-                        re.DOTALL,
-                    ),
-                )
-
-        for name, text in {
-            "deployment": deployment,
-            "configuration reference": config,
-        }.items():
-            with self.subTest(command=name):
-                self.assertIn(
-                    "$voiceUrl = ($apiUrl -replace '^https://', 'wss://')",
-                    text,
-                )
-                self.assertIn("--url $voiceUrl", text)
-
-        self.assertIn(
-            "Derive the socket from `AZURE_API_URL`",
-            deployment,
-        )
-        self.assertIn(
-            "`AZURE_API_URL`\n"
-            "must resolve to the direct FastAPI Container App origin",
-            config,
-        )
-
-    def test_enabling_both_providers_does_not_replace_the_template_default(self) -> None:
-        """Both providers can be served, and the template still defaults to one.
-
-        The two-provider configuration is the thing an operator most easily
-        mistakes for the shipped default, so each document must carry the exact
-        settings *and* restate that the template ships Speech Voice Live off.
-        """
-        deployment = self._read(DEPLOYMENT_DOC)
-        config = self._read(CONFIG_DOC)
-        architecture = self._read(ARCHITECTURE_DOC)
-
-        for name, text in {
-            "deployment": deployment,
-            "configuration reference": config,
-        }.items():
-            with self.subTest(document=name):
-                self.assertIn("AI4IA_SPEECH_VOICE_LIVE_ENABLED=true", text)
-                self.assertIn(
-                    "AI4IA_VOICE_PROVIDER_ALLOWLIST=azure_openai,speech_voice_live",
-                    text,
-                )
-                # The canary must be described as covering both providers, so a
-                # reader cannot enable Speech and verify only Azure OpenAI.
-                self.assertIn("speech_voice_live/gpt-realtime", text)
-                self.assertIn("azure_openai/gpt-realtime", text)
-                self.assertIn("outcome=success", text)
-
-        self.assertIn("speechVoiceLiveEnabled=false", deployment)
-        self.assertIn("Template default OFF", config)
-        self.assertIn("server-authoritative default", architecture)
+                self.assertIn(self.NOT_SERVED, " ".join(text.lower().split()))
+                self.assertNotIn("AI4IA_SPEECH_VOICE_LIVE_ENABLED=true", text)
+                self.assertNotIn("AI4IA_VOICE_PROVIDER_ALLOWLIST=azure_openai,speech_voice_live", text)
+                self.assertNotIn("--url $voiceUrl", text)
 
 
 if __name__ == "__main__":

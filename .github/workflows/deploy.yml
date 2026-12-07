@@ -15,20 +15,18 @@ name: deploy
 # the subscription roles azd needs, then add these **repository variables**
 # (Settings -> Secrets and variables -> Actions -> Variables):
 #   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
-#   AZURE_ENV_NAME, AZURE_LOCATION,
-#   AI4IA_CLAUDE_ENABLED, and (only when true)
-#   AI4IA_CLAUDE_ORGANIZATION_NAME, AI4IA_CLAUDE_COUNTRY_CODE,
-#   AI4IA_CLAUDE_INDUSTRY
+#   AZURE_ENV_NAME, AZURE_LOCATION, and optionally the
+#   AI4IA_CLAUDE_ORGANIZATION_NAME, AI4IA_CLAUDE_COUNTRY_CODE and
+#   AI4IA_CLAUDE_INDUSTRY Marketplace attestation values
 # Set AI4IA_DEPLOYMENT_ENABLED=false to disable deployment explicitly. Otherwise
 # the validation job below fails closed when any required identity/environment
 # variable is absent; a missing credential must not look like a successful skip.
 #
-# Custom domains: the bicep binds the web/proxy custom domains + their
+# Custom domains: the bicep binds the web custom domain + its
 # Azure-managed certs only when these repo variables are set. They MUST be
 # present in CI or `azd provision` resets the ingress to no custom domain and
 # the live site drops to ERR_CONNECTION_CLOSED on the vanity hostname:
-#   AI4IA_WEB_CUSTOM_DOMAIN, AI4IA_WEB_MANAGED_CERT_NAME,
-#   AI4IA_PROXY_CUSTOM_DOMAIN, AI4IA_PROXY_MANAGED_CERT_NAME
+#   AI4IA_WEB_CUSTOM_DOMAIN, AI4IA_WEB_MANAGED_CERT_NAME
 # The *_MANAGED_CERT_NAME values adopt the existing managed cert (no re-issue).
 
 on:
@@ -37,7 +35,6 @@ on:
     paths:
       - "app/**"
       - "infra/**"
-      - "proxy/**"
       - "foundry/**"
       - "azure.yaml"
       - ".github/workflows/deploy.yml"
@@ -59,9 +56,6 @@ on:
       - "scripts/preview-api-private.py"
       - "scripts/check-resource-providers.py"
       - "scripts/check-model-availability.py"
-      - "scripts/check-claude-binding.py"
-      - "scripts/_claude_binding.py"
-      - "scripts/_claude_gateway.py"
       - "scripts/_model_routing.py"
       - "scripts/_model_targets.py"
       - "scripts/_production_capacity.py"
@@ -75,13 +69,12 @@ on:
       - "scripts/gen-model-catalog.py"
       - "scripts/gen-mcp-catalog.py"
       - "scripts/gen-voice-provider-catalog.py"
-      - "scripts/gen-gateway-policy.py"
   workflow_dispatch:
     inputs:
       operation:
         description: "auto preserves completed releases; pending migration is preview-only"
         type: choice
-        options: [auto, preview, deploy, image, private-image, private-pair, apps-stage, apps-rollback, apps-preview, apps-activate, apps-promote, apps-demote]
+        options: [auto, preview, deploy, image, private-image, private-pair, apps-stage, apps-rollback, apps-preview, apps-activate, apps-promote]
         default: auto
       preview_binding:
         description: "Exact fresh binding from the reviewed private-phase preview; required for deploy"
@@ -120,7 +113,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       (inputs.operation == 'apps-stage' || inputs.operation == 'apps-rollback' || inputs.operation == 'apps-preview' ||
-      inputs.operation == 'apps-activate' || inputs.operation == 'apps-promote' || inputs.operation == 'apps-demote') &&
+      inputs.operation == 'apps-activate' || inputs.operation == 'apps-promote') &&
       vars.AI4IA_APPS_GATEWAY_STAGE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -139,8 +132,7 @@ jobs:
       AI4IA_APPS_RELEASE_ACTION: >-
         ${{ inputs.operation == 'apps-rollback' && 'rollback' ||
         inputs.operation == 'apps-activate' && 'activate' ||
-        inputs.operation == 'apps-promote' && 'promote' ||
-        inputs.operation == 'apps-demote' && 'demote' || 'stage' }}
+        inputs.operation == 'apps-promote' && 'promote' || 'stage' }}
       AI4IA_RELEASE_KIND: deploy
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -230,14 +222,6 @@ jobs:
       AI4IA_BUDGET_AMOUNT: ${{ vars.AI4IA_BUDGET_AMOUNT }}
       AI4IA_BUDGET_START_DATE: ${{ vars.AI4IA_BUDGET_START_DATE }}
       AI4IA_ALERT_EMAIL: ${{ vars.AI4IA_ALERT_EMAIL }}
-      AI4IA_CLAUDE_ENABLED: ${{ vars.AI4IA_CLAUDE_ENABLED }}
-      AI4IA_CLAUDE_EXTERNAL_ENABLED: ${{ vars.AI4IA_CLAUDE_EXTERNAL_ENABLED }}
-      AI4IA_CLAUDE_GATEWAY_ENABLED: ${{ vars.AI4IA_CLAUDE_GATEWAY_ENABLED }}
-      AI4IA_CLAUDE_GATEWAY_URL: ${{ vars.AI4IA_CLAUDE_GATEWAY_URL }}
-      AI4IA_CLAUDE_BINDING_JSON: ${{ vars.AI4IA_CLAUDE_BINDING_JSON }}
-      AI4IA_CLAUDE_ORGANIZATION_NAME: ${{ vars.AI4IA_CLAUDE_ORGANIZATION_NAME }}
-      AI4IA_CLAUDE_COUNTRY_CODE: ${{ vars.AI4IA_CLAUDE_COUNTRY_CODE }}
-      AI4IA_CLAUDE_INDUSTRY: ${{ vars.AI4IA_CLAUDE_INDUSTRY }}
     steps:
       - name: Validate required deployment variables
         id: validate
@@ -356,65 +340,6 @@ jobs:
             done
           fi
 
-          claude_gateway="${AI4IA_CLAUDE_GATEWAY_ENABLED:-}"
-          case "${AI4IA_CLAUDE_ENABLED,,}" in
-            true)
-              if [ "${claude_gateway,,}" != "true" ]; then
-                for name in \
-                  AI4IA_CLAUDE_ORGANIZATION_NAME \
-                  AI4IA_CLAUDE_COUNTRY_CODE \
-                  AI4IA_CLAUDE_INDUSTRY
-                do
-                  if [ -z "${!name:-}" ]; then
-                    missing+=("$name")
-                  fi
-                done
-              fi
-              ;;
-            ""|false)
-              ;;
-            *)
-              echo "::error::AI4IA_CLAUDE_ENABLED must be true, false, or unset; got '${AI4IA_CLAUDE_ENABLED}'."
-              exit 1
-              ;;
-          esac
-
-          claude_external="${AI4IA_CLAUDE_EXTERNAL_ENABLED:-}"
-          case "${claude_external,,}" in
-            true)
-              if [ -z "${AI4IA_CLAUDE_BINDING_JSON:-}" ]; then
-                missing+=("AI4IA_CLAUDE_BINDING_JSON")
-              fi
-              ;;
-            ""|false)
-              if [ "${AI4IA_CLAUDE_ENABLED,,}" = "true" ] && [ "${claude_gateway,,}" != "true" ]; then
-                echo "::error::Claude requires the separately approved external binding."
-                exit 1
-              fi
-              ;;
-            *)
-              echo "::error::AI4IA_CLAUDE_EXTERNAL_ENABLED must be true, false, or unset."
-              exit 1
-              ;;
-          esac
-
-          case "${claude_gateway,,}" in
-            true)
-              if [ "${claude_external,,}" = "true" ]; then
-                echo "::error::Claude gateway and federation modes are mutually exclusive."
-                exit 1
-              fi
-              if [ -z "${AI4IA_CLAUDE_GATEWAY_URL:-}" ]; then
-                missing+=("AI4IA_CLAUDE_GATEWAY_URL")
-              fi
-              ;;
-            ""|false) ;;
-            *)
-              echo "::error::AI4IA_CLAUDE_GATEWAY_ENABLED must be true, false, or unset."
-              exit 1
-              ;;
-          esac
-
           if [ "${#missing[@]}" -ne 0 ]; then
             printf -v missing_names '%s, ' "${missing[@]}"
             echo "::error::Deployment is enabled but required repository variables are missing: ${missing_names%, }. Configure them under Settings > Secrets and variables > Actions > Variables, or set AI4IA_DEPLOYMENT_ENABLED=false to declare an intentional disabled posture."
@@ -458,17 +383,6 @@ jobs:
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
       AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
-      AI4IA_CLAUDE_ENABLED: ${{ vars.AI4IA_CLAUDE_ENABLED }}
-      AI4IA_CLAUDE_EXTERNAL_ENABLED: ${{ vars.AI4IA_CLAUDE_EXTERNAL_ENABLED }}
-      AI4IA_CLAUDE_GATEWAY_ENABLED: ${{ vars.AI4IA_CLAUDE_GATEWAY_ENABLED }}
-      AI4IA_CLAUDE_GATEWAY_URL: ${{ vars.AI4IA_CLAUDE_GATEWAY_URL }}
-      AI4IA_CLAUDE_GATEWAY_API_KEY: ${{ secrets.AI4IA_CLAUDE_GATEWAY_API_KEY }}
-      # Raw JSON, like AI4IA_GROUP_POLICY_JSON and the secret
-      # AI4IA_PROXY_PROFILE_PROJECTION_JSON below. azd cannot substitute JSON into
-      # main.parameters.json, so it reads the <NAME>_B64 transports that
-      # "Derive azd transports for JSON-valued variables" writes before provisioning.
-      # The fromJSON() inputs and check-claude-binding.py keep reading this raw value.
-      AI4IA_CLAUDE_BINDING_JSON: ${{ vars.AI4IA_CLAUDE_BINDING_JSON }}
       # Anthropic Marketplace attestation. These values auto-accept the offer
       # through modelProviderData and must describe the real legal entity.
       AI4IA_CLAUDE_ORGANIZATION_NAME: ${{ vars.AI4IA_CLAUDE_ORGANIZATION_NAME }}
@@ -483,25 +397,9 @@ jobs:
       AI4IA_ENABLE_PRIVATE_TOOL_CATALOG: ${{ vars.AI4IA_ENABLE_PRIVATE_TOOL_CATALOG }}
       AI4IA_IMAGE_GENERATION_ENABLED: ${{ vars.AI4IA_IMAGE_GENERATION_ENABLED }}
       AI4IA_IMAGE_EDITING_ENABLED: ${{ vars.AI4IA_IMAGE_EDITING_ENABLED }}
-      # Default OFF. Custom photo avatars also require the Limited Access
-      # capability at runtime and the enablement prerequisites in
-      # docs/runbooks/feature-enablement.md#custom-photo-avatars.
-      AI4IA_PHOTO_AVATARS_ENABLED: ${{ vars.AI4IA_PHOTO_AVATARS_ENABLED }}
-      AI4IA_PHOTO_AVATAR_MAX_PER_USER: ${{ vars.AI4IA_PHOTO_AVATAR_MAX_PER_USER }}
-      AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY: ${{ vars.AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY }}
-      AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION: ${{ vars.AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION }}
-      AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS: ${{ vars.AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS }}
       AI4IA_DOCUMENT_UNDERSTANDING_ENABLED: ${{ vars.AI4IA_DOCUMENT_UNDERSTANDING_ENABLED }}
       AI4IA_CU_PREVIEW_ENABLED: ${{ vars.AI4IA_CU_PREVIEW_ENABLED }}
-      AI4IA_DOCUMENT_COMPUTE_ENABLED: ${{ vars.AI4IA_DOCUMENT_COMPUTE_ENABLED }}
-      AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED: ${{ vars.AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED }}
-      AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED: ${{ vars.AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED }}
       AI4IA_SEARCH_ENABLED: ${{ vars.AI4IA_SEARCH_ENABLED }}
-      AI4IA_VOICE_LIVE_ENABLED: ${{ vars.AI4IA_VOICE_LIVE_ENABLED }}
-      AI4IA_REALTIME_GA_ENABLED: ${{ vars.AI4IA_REALTIME_GA_ENABLED }}
-      AI4IA_GATEWAY_ATTEMPTS_V1_STAGED: ${{ vars.AI4IA_GATEWAY_ATTEMPTS_V1_STAGED }}
-      AI4IA_REALTIME_PROTOCOL: ${{ vars.AI4IA_REALTIME_PROTOCOL }}
-      AI4IA_VOICE_LIVE_TOOLS_ENABLED: ${{ vars.AI4IA_VOICE_LIVE_TOOLS_ENABLED }}
       AI4IA_AUTO_SUMMARIZATION_ENABLED: ${{ vars.AI4IA_AUTO_SUMMARIZATION_ENABLED }}
       AI4IA_CUSTOM_TOOLS_ENABLED: ${{ vars.AI4IA_CUSTOM_TOOLS_ENABLED }}
       # Allows explicit per-session/run consent; does not auto-approve by itself.
@@ -536,14 +434,6 @@ jobs:
       # hostname on every deploy). Set as repo variables; see header.
       AI4IA_WEB_CUSTOM_DOMAIN: ${{ vars.AI4IA_WEB_CUSTOM_DOMAIN }}
       AI4IA_WEB_MANAGED_CERT_NAME: ${{ vars.AI4IA_WEB_MANAGED_CERT_NAME }}
-      AI4IA_PROXY_CUSTOM_DOMAIN: ${{ vars.AI4IA_PROXY_CUSTOM_DOMAIN }}
-      AI4IA_PROXY_MANAGED_CERT_NAME: ${{ vars.AI4IA_PROXY_MANAGED_CERT_NAME }}
-      AI4IA_PROXY_PRIORITIES_ENABLED: ${{ vars.AI4IA_PROXY_PRIORITIES_ENABLED }}
-      AI4IA_PROXY_PRIORITY_WORKERS: ${{ vars.AI4IA_PROXY_PRIORITY_WORKERS }}
-      AI4IA_PROXY_WORKERS: ${{ vars.AI4IA_PROXY_WORKERS }}
-      AI4IA_PROXY_MIN_REPLICAS: ${{ vars.AI4IA_PROXY_MIN_REPLICAS }}
-      AI4IA_PROXY_MAX_REPLICAS: ${{ vars.AI4IA_PROXY_MAX_REPLICAS }}
-      AI4IA_PROXY_APPCONFIG_LABEL: ${{ vars.AI4IA_PROXY_APPCONFIG_LABEL }}
       AI4IA_APP_ENVIRONMENT: ${{ vars.AI4IA_APP_ENVIRONMENT }}
       # Production defaults OpenAPI/schema/docs off; this explicit override is
       # server-enforced and reaches Bicep through main.parameters.json.
@@ -589,18 +479,14 @@ jobs:
       AI4IA_SEARCH_SEMANTIC_PLAN: ${{ vars.AI4IA_SEARCH_SEMANTIC_PLAN }}
       AI4IA_SEARCH_INDEX_PER_USER: ${{ vars.AI4IA_SEARCH_INDEX_PER_USER }}
       AI4IA_API_CENTER_LOCATION: ${{ vars.AI4IA_API_CENTER_LOCATION }}
-      # Extra browser origins for Voice Live. Bicep already derives the deployed web
-      # origin, so this stays empty for a normal standup; it is the documented knob for
-      # additional origins and must not be silently unreachable.
-      AI4IA_REALTIME_ALLOWED_ORIGINS: ${{ vars.AI4IA_REALTIME_ALLOWED_ORIGINS }}
       # Secret, not a variable (cf. AI4IA_WEBIQ_API_KEY). Empty keeps the admin API on
       # Entra managed identity rather than a shared key.
       AI4IA_ADMIN_API_SECRET: ${{ secrets.AI4IA_ADMIN_API_SECRET }}
       # Post-deploy verification (audit finding P1-6). NOT an azd parameter -- it is
       # read only by the steps at the bottom of this job, so it deliberately has no
       # ${...} token in main.parameters.json. Set it to `false` to drop the
-      # authenticated FastAPI -> SimpleL7Proxy -> APIM -> Foundry canary; the
-      # rollout, health, web, proxy, and custom-domain assertions still run and are
+      # authenticated FastAPI -> shared apps gateway canary; the
+      # rollout, health, web, and custom-domain assertions still run and are
       # not optional. Turning the canary off means a deploy is proven only as far as
       # the ingress: an APIM key, gateway policy, or model-deployment regression will
       # ship green. See docs/runbooks/deployment.md section 6.
@@ -621,7 +507,6 @@ jobs:
       # The private preflight fills these before any nonlegacy provisioning.
       AI4IA_API_PRIVATE_INITIAL_IMAGE: ''
       AI4IA_PRIVATE_WEB_IMAGE: ''
-      AI4IA_PRIVATE_PROXY_IMAGE: ''
       # Canonical memory backend selection for the staged mem0 -> Cosmos cutover.
       # main.parameters.json resolves memoryStore from ${AI4IA_MEMORY_STORE=cosmos};
       # CI can't run `azd env set`, so plumb it here or the parameter never sees the
@@ -641,21 +526,6 @@ jobs:
       # with local auth enabled, anything holding a Cognitive Services account
       # key can reach a Foundry deployment directly and skip APIM.
       AI4IA_FOUNDRY_DISABLE_LOCAL_AUTH: ${{ vars.AI4IA_FOUNDRY_DISABLE_LOCAL_AUTH }}
-      # Speech Voice Live is a second, additive realtime provider fronted by the
-      # SAME shared active APIM (a dedicated /speech/voice-live/realtime
-      # WebSocket API + distinct subscription key; see infra/modules/gateway.bicep).
-      # Default OFF: without AI4IA_SPEECH_VOICE_LIVE_ENABLED=true the provider
-      # never enters the allowlist and the relay never selects it, so the
-      # default Azure OpenAI Realtime path is unchanged. Enabling this in
-      # production enablement and validation evidence lives in the tracked
-      # feature-enablement runbook; do not rely on local .azure state. The
-      # base URL/gateway key are NOT set here; they come from gateway.bicep's
-      # dedicated APIM subscription output, matching the realtime provider
-      # pattern (never a repo variable/secret).
-      AI4IA_SPEECH_VOICE_LIVE_ENABLED: ${{ vars.AI4IA_SPEECH_VOICE_LIVE_ENABLED }}
-      AI4IA_VOICE_PROVIDER_ALLOWLIST: ${{ vars.AI4IA_VOICE_PROVIDER_ALLOWLIST }}
-      AI4IA_VOICE_DEFAULT_PROVIDER: ${{ vars.AI4IA_VOICE_DEFAULT_PROVIDER }}
-      AI4IA_SPEECH_VOICE_LIVE_MI_AUDIENCE: ${{ vars.AI4IA_SPEECH_VOICE_LIVE_MI_AUDIENCE }}
       # Budget amount and immutable start-date pin. The validation job requires
       # an explicit yyyy-MM-01 before a real provision.
       AI4IA_BUDGET_AMOUNT: ${{ vars.AI4IA_BUDGET_AMOUNT }}
@@ -808,15 +678,6 @@ jobs:
           echo "$tools/gh_${GH_VERSION}_linux_amd64/bin" >> "$GITHUB_PATH"
           echo "$tools" >> "$GITHUB_PATH"
 
-      - name: Validate cross-tenant Claude binding configuration
-        run: |
-          set -euo pipefail
-          python scripts/check-claude-binding.py --check
-          claude_external="${AI4IA_CLAUDE_EXTERNAL_ENABLED:-}"
-          if [ "${claude_external,,}" = "true" ]; then
-            echo "AI4IA_CLAUDE_TARGET_AZURE_CONFIG_DIR=${RUNNER_TEMP}/claude-target-reader" >> "$GITHUB_ENV"
-          fi
-
       - name: Log in to Azure (OIDC federated credentials)
         run: |
           azd auth login \
@@ -840,22 +701,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-
-      # A distinct, approved reader identity/trust. Never reuse the runtime app
-      # or change the source CLI profile; absent Graph/ARM reads fail explicitly.
-      - name: Log in isolated Claude target reader (OIDC)
-        if: ${{ env.AI4IA_CLAUDE_EXTERNAL_ENABLED == 'true' }}
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        env:
-          AZURE_CONFIG_DIR: ${{ runner.temp }}/claude-target-reader
-        with:
-          client-id: ${{ fromJSON(env.AI4IA_CLAUDE_BINDING_JSON || '{}').targetReaderClientId }}
-          tenant-id: ${{ fromJSON(env.AI4IA_CLAUDE_BINDING_JSON || '{}').targetTenantId }}
-          subscription-id: ${{ fromJSON(env.AI4IA_CLAUDE_BINDING_JSON || '{}').targetSubscriptionId }}
-
-      - name: Verify cross-tenant Claude target and identity
-        if: ${{ env.AI4IA_CLAUDE_EXTERNAL_ENABLED == 'true' }}
-        run: python scripts/check-claude-binding.py
 
       - name: Select observed private release operation
         id: release_mode
@@ -1074,7 +919,6 @@ jobs:
             return 0
           }
           guard "ca-web-${AZURE_ENV_NAME}"   "AI4IA_WEB_CUSTOM_DOMAIN"   "${AI4IA_WEB_CUSTOM_DOMAIN:-}"
-          guard "ca-proxy-${AZURE_ENV_NAME}" "AI4IA_PROXY_CUSTOM_DOMAIN" "${AI4IA_PROXY_CUSTOM_DOMAIN:-}"
           exit $rc
 
       # Capture BEFORE ARM can touch the Container Apps. The app modules need an
@@ -1167,7 +1011,7 @@ jobs:
           lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
           for name in AZURE_RESOURCE_GROUP AZURE_LOCATION AZURE_CONTAINER_REGISTRY_ENDPOINT \
-                      AZURE_API_APP_NAME AZURE_WEB_APP_NAME AZURE_PROXY_APP_NAME; do
+                      AZURE_API_APP_NAME AZURE_WEB_APP_NAME; do
             if [ -z "$(output_value "$name")" ]; then
               refuse "The existing deployment for ${AZURE_ENV_NAME} has no ${name} output."
             fi
@@ -1211,13 +1055,6 @@ jobs:
               refuse "Could not retarget the api service to the validated private app."
             fi
             echo "The existing deployment predates the private recovery; retargeted only AZURE_API_APP_NAME in the local .env to ${RELEASE_API_APP_NAME}."
-          fi
-          if [ "${AI4IA_CLAUDE_GATEWAY_ENABLED:-}" = "true" ]; then
-            apim_id="$(output_value AZURE_APIM_RESOURCE_ID)"
-            apim_pattern="$(lower "^/subscriptions/${AZURE_SUBSCRIPTION_ID}/resourcegroups/${rg}/providers/microsoft\.apimanagement/service/[a-z0-9-]+$")"
-            if ! [[ "$(lower "$apim_id")" =~ $apim_pattern ]]; then
-              refuse "The existing deployment has no valid AZURE_APIM_RESOURCE_ID for the Claude gateway check."
-            fi
           fi
           echo "Loaded the existing ${AZURE_ENV_NAME} infrastructure outputs read-only; no provisioning ran."
 
@@ -1378,13 +1215,10 @@ jobs:
 
           # service:build-context. Contexts match azure.yaml's service projects
           # and docker-build.yml's PR-time builds.
-          for entry in "web:app/web" "api:app/api" "proxy:proxy"; do
+          for entry in "web:app/web" "api:app/api"; do
             service="${entry%%:*}"
             if { [ "$AI4IA_RELEASE_KIND" = image ] || [ "$AI4IA_RELEASE_KIND" = private-image ]; } \
               && [ "$service" != api ]; then
-              continue
-            fi
-            if [ "$AI4IA_RELEASE_KIND" = private-pair ] && [ "$service" = proxy ]; then
               continue
             fi
             context="${entry#*:}"
@@ -1431,7 +1265,6 @@ jobs:
         env:
           WEB_IMAGE: ${{ steps.images.outputs.web_image }}
           API_IMAGE: ${{ steps.images.outputs.api_image }}
-          PROXY_IMAGE: ${{ steps.images.outputs.proxy_image }}
         run: |
           set -euo pipefail
           if [ "$AI4IA_RELEASE_KIND" = image ] || [ "$AI4IA_RELEASE_KIND" = private-image ]; then
@@ -1448,8 +1281,7 @@ jobs:
           python scripts/verify-image-provenance.py prepare \
             --evidence-dir "${RUNNER_TEMP}/ai4ia-image-evidence" \
             --expect-image "web=${WEB_IMAGE}" \
-            --expect-image "api=${API_IMAGE}" \
-            --expect-image "proxy=${PROXY_IMAGE}"
+            --expect-image "api=${API_IMAGE}"
 
       - name: Scan production private API image for HIGH/CRITICAL vulnerabilities
         if: ${{ steps.image_execution.outputs.allowed == 'true' && steps.release_mode.outputs.operation == 'private-image' }}
@@ -1501,17 +1333,13 @@ jobs:
         env:
           WEB_IMAGE: ${{ steps.images.outputs.web_image }}
           API_IMAGE: ${{ steps.images.outputs.api_image }}
-          PROXY_IMAGE: ${{ steps.images.outputs.proxy_image }}
         run: |
           set -euo pipefail
           # Scan registry bytes, not a tag, workspace, PR artifact or local image ID.
-          for pair in "web:$WEB_IMAGE" "api:$API_IMAGE" "proxy:$PROXY_IMAGE"; do
+          for pair in "web:$WEB_IMAGE" "api:$API_IMAGE"; do
             service="${pair%%:*}"
             if { [ "$AI4IA_RELEASE_KIND" = image ] || [ "$AI4IA_RELEASE_KIND" = private-image ]; } \
               && [ "$service" != api ]; then
-              continue
-            fi
-            if [ "$AI4IA_RELEASE_KIND" = private-pair ] && [ "$service" = proxy ]; then
               continue
             fi
             image="${pair#*:}"
@@ -1533,8 +1361,7 @@ jobs:
           python scripts/verify-image-provenance.py sboms \
             --evidence-dir "${RUNNER_TEMP}/ai4ia-image-evidence" \
             --expect-image "web=${WEB_IMAGE}" \
-            --expect-image "api=${API_IMAGE}" \
-            --expect-image "proxy=${PROXY_IMAGE}"
+            --expect-image "api=${API_IMAGE}"
 
       # Both predicates are signed by this admitted main workflow and uploaded to
       # GitHub and the existing ACR. Explicit subjects prevent artifact discovery.
@@ -1586,29 +1413,6 @@ jobs:
           sbom-path: ${{ runner.temp }}/ai4ia-image-evidence/api.spdx.json
           push-to-registry: true
           create-storage-record: false
-      - name: Attest proxy build provenance
-        if: ${{ steps.execution.outputs.allowed == 'true' }}
-        id: proxy_provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        env:
-          NODE_OPTIONS: --max-http-header-size=32768
-        with:
-          subject-name: ${{ steps.subjects.outputs.proxy_name }}
-          subject-digest: ${{ steps.subjects.outputs.proxy_digest }}
-          push-to-registry: true
-          create-storage-record: false
-      - name: Attest proxy SPDX SBOM
-        if: ${{ steps.execution.outputs.allowed == 'true' }}
-        id: proxy_sbom
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        env:
-          NODE_OPTIONS: --max-http-header-size=32768
-        with:
-          subject-name: ${{ steps.subjects.outputs.proxy_name }}
-          subject-digest: ${{ steps.subjects.outputs.proxy_digest }}
-          sbom-path: ${{ runner.temp }}/ai4ia-image-evidence/proxy.spdx.json
-          push-to-registry: true
-          create-storage-record: false
 
       - name: Verify production image attestations
         if: ${{ steps.execution.outputs.allowed == 'true' || steps.image_execution.outputs.allowed == 'true' }}
@@ -1618,13 +1422,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WEB_IMAGE: ${{ steps.images.outputs.web_image }}
           API_IMAGE: ${{ steps.images.outputs.api_image }}
-          PROXY_IMAGE: ${{ steps.images.outputs.proxy_image }}
           WEB_PROVENANCE_BUNDLE: ${{ steps.web_provenance.outputs.bundle-path }}
           WEB_SBOM_BUNDLE: ${{ steps.web_sbom.outputs.bundle-path }}
           API_PROVENANCE_BUNDLE: ${{ steps.api_provenance.outputs.bundle-path }}
           API_SBOM_BUNDLE: ${{ steps.api_sbom.outputs.bundle-path }}
-          PROXY_PROVENANCE_BUNDLE: ${{ steps.proxy_provenance.outputs.bundle-path }}
-          PROXY_SBOM_BUNDLE: ${{ steps.proxy_sbom.outputs.bundle-path }}
         run: |
           set -euo pipefail
           if [ "$AI4IA_RELEASE_KIND" = image ] || [ "$AI4IA_RELEASE_KIND" = private-image ]; then
@@ -1641,8 +1442,7 @@ jobs:
           python scripts/verify-image-provenance.py verify \
             --evidence-dir "${RUNNER_TEMP}/ai4ia-image-evidence" \
             --expect-image "web=${WEB_IMAGE}" \
-            --expect-image "api=${API_IMAGE}" \
-            --expect-image "proxy=${PROXY_IMAGE}"
+            --expect-image "api=${API_IMAGE}"
 
       - name: Retain production image evidence
         if: ${{ (steps.execution.outputs.allowed == 'true' || steps.image_execution.outputs.allowed == 'true') && (always() && steps.subjects.outcome == 'success') }}
@@ -1685,7 +1485,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${AI4IA_DEPLOY_VERIFY_CANARY:-}" = "false" ] && [ "${AI4IA_API_NETWORK_PHASE:-legacy}" = "legacy" ]; then
-            echo "::warning::AI4IA_DEPLOY_VERIFY_CANARY=false, so this deploy will not be proven end to end. The rollout, health, web, proxy and custom-domain assertions still run, but nothing will exercise SimpleL7Proxy -> APIM -> Foundry."
+            echo "::warning::AI4IA_DEPLOY_VERIFY_CANARY=false, so this deploy will not be proven end to end. The rollout, health, web and custom-domain assertions still run, but nothing will exercise the shared apps gateway model path."
             exit 0
           fi
           if [ -z "${AI4IA_ENTRA_AUDIENCE:-}" ]; then
@@ -1729,32 +1529,16 @@ jobs:
       # scripts/tests/test_immutable_image_promotion.py: a service added there
       # but not here would silently stop being deployed, which the old
       # deploy-everything form could not do.
-      - name: Verify current Claude routes before image rollout
-        if: ${{ steps.execution.outputs.allowed == 'true' && (env.AI4IA_CLAUDE_EXTERNAL_ENABLED == 'true') }}
-        run: python scripts/check-claude-binding.py --routed
-
-      - name: Verify upstream Claude gateway routes before image rollout
-        if: ${{ steps.execution.outputs.allowed == 'true' && (env.AI4IA_CLAUDE_GATEWAY_ENABLED == 'true') }}
-        run: |
-          set -euo pipefail
-          apim_id="$(azd env get-value AZURE_APIM_RESOURCE_ID)"
-          if [ -z "$apim_id" ]; then
-            echo "::error::The azd environment has no AZURE_APIM_RESOURCE_ID; refusing to skip the Claude gateway route check."
-            exit 1
-          fi
-          python scripts/check-claude-binding.py --routed --source-apim-resource-id "${apim_id}"
-
       - name: Deploy application
         if: ${{ steps.execution.outputs.allowed == 'true' }}
         id: deploy
         env:
           WEB_IMAGE: ${{ steps.images.outputs.web_image }}
           API_IMAGE: ${{ steps.images.outputs.api_image }}
-          PROXY_IMAGE: ${{ steps.images.outputs.proxy_image }}
           IMAGE_PROOF_SHA256: ${{ steps.image_proofs.outputs.proof_sha256 }}
         run: |
           set -euo pipefail
-          for pair in "web:$WEB_IMAGE" "api:$API_IMAGE" "proxy:$PROXY_IMAGE"; do
+          for pair in "web:$WEB_IMAGE" "api:$API_IMAGE"; do
             if [ -z "${pair#*:}" ]; then
               echo "::error::No image digest was recorded for ${pair%%:*}. azd would treat an empty --from-package as 'build it yourself', reintroducing the deploy-time rebuild, so this run stops instead."
               exit 1
@@ -1766,11 +1550,9 @@ jobs:
             --evidence-dir "${RUNNER_TEMP}/ai4ia-image-evidence" \
             --proof-sha256 "$IMAGE_PROOF_SHA256" \
             --expect-image "web=${WEB_IMAGE}" \
-            --expect-image "api=${API_IMAGE}" \
-            --expect-image "proxy=${PROXY_IMAGE}"
+            --expect-image "api=${API_IMAGE}"
           azd deploy web --from-package "$WEB_IMAGE" --no-prompt
           azd deploy api --from-package "$API_IMAGE" --no-prompt
-          azd deploy proxy --from-package "$PROXY_IMAGE" --no-prompt
 
       # Separate from the verification step on purpose. A token problem here is
       # not evidence the release is bad, and the rollback below is gated on this
@@ -1833,7 +1615,6 @@ jobs:
         env:
           WEB_IMAGE: ${{ steps.images.outputs.web_image }}
           API_IMAGE: ${{ steps.images.outputs.api_image }}
-          PROXY_IMAGE: ${{ steps.images.outputs.proxy_image }}
         run: |
           set -euo pipefail
           # --expect-image asserts each app runs EXACTLY the digest this run
@@ -1852,7 +1633,6 @@ jobs:
               --state "${RUNNER_TEMP}/ai4ia-deploy-state.json" \
               --expect-image "web=${WEB_IMAGE}" \
               --expect-image "api=${API_IMAGE}" \
-              --expect-image "proxy=${PROXY_IMAGE}" \
               --skip-canary "${recovery[@]}"
             if [ "${AI4IA_API_NETWORK_PHASE:-legacy}" != "legacy" ]; then
               python scripts/check-api-private-network.py
@@ -1862,8 +1642,7 @@ jobs:
           python scripts/post-deploy-verify.py verify \
             --state "${RUNNER_TEMP}/ai4ia-deploy-state.json" \
             --expect-image "web=${WEB_IMAGE}" \
-            --expect-image "api=${API_IMAGE}" \
-            --expect-image "proxy=${PROXY_IMAGE}"
+            --expect-image "api=${API_IMAGE}"
 
       # `failure()` rather than a check on `steps.verify` alone: a deploy that dies
       # partway through has already replaced some services and is exactly as much

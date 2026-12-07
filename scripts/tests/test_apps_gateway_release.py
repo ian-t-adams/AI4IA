@@ -344,7 +344,7 @@ class AppsSwitchOnTests(unittest.TestCase):
         for action, switch, admitted in (
             ("stage", "false", True), ("stage", "true", False),
             ("activate", "true", True), ("activate", "false", False), ("activate", "", False),
-            ("promote", "true", True), ("demote", "false", False), ("rollback", "true", False),
+            ("promote", "true", True), ("demote", "true", False), ("rollback", "true", False),
         ):
             env = {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, "AI4IA_APPS_GATEWAY_ENABLED": switch}
             if admitted:
@@ -353,7 +353,7 @@ class AppsSwitchOnTests(unittest.TestCase):
                 with self.assertRaisesRegex(MODULE.Refused, "release-admission"):
                     MODULE.admit_release(env)
 
-    def test_activate_promote_demote_and_roll_forward(self):
+    def test_activate_and_promote_without_a_demote_route(self):
         cloud, off = self.staged()
         self.assertFalse(self.release(cloud, "activate", dry_run=True, **self.ON)["dispatched"])
         self.assertEqual(cloud.writes, [])
@@ -384,11 +384,10 @@ class AppsSwitchOnTests(unittest.TestCase):
         self.assertTrue(cloud.revisions[MODULE.BASELINE]["properties"]["active"])
         with self.assertRaisesRegex(MODULE.Refused, "promote-traffic-not-exact"):
             self.release(cloud, "promote", **self.ON)
-        self.release(cloud, "demote", **self.ON)
-        self.assertEqual(self.traffic(cloud), activated)
-        with self.assertRaisesRegex(MODULE.Refused, "demote-traffic-not-exact"):
+        before = len(cloud.writes)
+        with self.assertRaisesRegex(MODULE.Refused, "release-action|release-admission"):
             self.release(cloud, "demote", **self.ON)
-        self.release(cloud, "promote", **self.ON)
+        self.assertEqual(len(cloud.writes), before)
         self.assertEqual(self.traffic(cloud), promoted)
         self.assertNotIn("deactivate", str(cloud.writes))
         self.assertTrue(all(set(write["properties"]) <= {"template", "configuration"} for write in cloud.writes))

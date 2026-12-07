@@ -65,8 +65,8 @@ class ActiveConfigurationTests(unittest.TestCase):
             "appConfigDataOwnerPrincipalIds: empty(deploymentPrincipalId) "
             "? [] : [deploymentPrincipalId]"
         ) in main
-        assert "appConfigReaderPrincipalIds: [proxyIdentity.principalId]" in main
-        assert "output AZURE_APP_CONFIG_LABEL string = proxyAppConfigLabel" in main
+        assert "appConfigReaderPrincipalIds: []" in main
+        assert "proxyAppConfigLabel" not in main
         assert "function Register-AppConfigurationSentinel" in postprovision
         assert "Get-EnvValue 'AZURE_PRINCIPAL_ID'" in postprovision
         assert "workflow-owned sentinel left unchanged" in postprovision

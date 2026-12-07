@@ -231,7 +231,7 @@ def serving_revision(app: dict, *, registry_only: bool) -> str:
                 "Serving revision is unsettled; cannot read its exact configuration.")
         return serving
     require(registry_only and mode == "Multiple",
-            "Private recovery requires stable Single-mode web/proxy image evidence.")
+            "Private recovery requires stable Single-mode web image evidence.")
     traffic = (props["configuration"].get("ingress") or {}).get("traffic")
     row = traffic[0] if isinstance(traffic, list) and len(traffic) == 1 else None
     name = row.get("revisionName") if isinstance(row, dict) else None
@@ -331,7 +331,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     require(read(legacy_query) == legacy, "Legacy API configuration changed during admission.")
     preserved = {}
     web_values = {}
-    for service in ("web", "proxy"):
+    for service in ("web",):
         name = f"ca-{service}-{environment}"
         query = ["containerapp", "show", *scope, "-n", name, "--query", APP_QUERY]
         app = read(query)
@@ -340,13 +340,13 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
                        "--revision", serving, "--query", REVISION_QUERY])["properties"]
         require(detail.get("active") is True and detail.get("healthState") == "Healthy"
                 and detail.get("provisioningState") == "Provisioned"
-                and len(detail["template"]["containers"]) == 1, "Web/proxy is not healthy.")
+                and len(detail["template"]["containers"]) == 1, "Web is not healthy.")
         image = detail["template"]["containers"][0]["image"]
         if service == "web":
             web_values = {row["name"]: row.get("value") for row in detail["template"]["containers"][0]["env"]}
         require(re.fullmatch(rf"[a-z0-9]+\.azurecr\.io/ai4ia/{service}-{re.escape(environment)}@sha256:[0-9a-f]{{64}}", image) is not None,
-                "Web/proxy must have an exact serving release digest.")
-        require(read(query) == app, "Web/proxy changed during image capture.")
+                "Web must have an exact serving release digest.")
+        require(read(query) == app, "Web changed during image capture.")
         if not registry_only:
             preserved[f"AI4IA_PRIVATE_{service.upper()}_IMAGE"] = image
     legacy_origin = "https://" + legacy["properties"]["configuration"]["ingress"]["fqdn"]

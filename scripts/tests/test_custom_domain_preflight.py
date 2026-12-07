@@ -118,7 +118,6 @@ class CustomDomainPreflightTests(unittest.TestCase):
         *,
         apps: dict[str, list[str]],
         web_var: str = "",
-        proxy_var: str = "",
         dns_ok: bool = True,
         failures: tuple[str, ...] = (),
         group_exists: bool = True,
@@ -161,7 +160,6 @@ class CustomDomainPreflightTests(unittest.TestCase):
             env = dict(os.environ)
             env["AZURE_ENV_NAME"] = "slurmfactory"
             env["AI4IA_WEB_CUSTOM_DOMAIN"] = web_var
-            env["AI4IA_PROXY_CUSTOM_DOMAIN"] = proxy_var
             env["AZ_STATE_DIR"] = posix(statedir)
             env["AZ_CALLS_FILE"] = posix(calls)
             env["PATH"] = posix(bindir) + ":" + env.get("PATH", "")
@@ -186,7 +184,6 @@ class CustomDomainPreflightTests(unittest.TestCase):
         code, out, calls = self.run_preflight(
             apps={
                 "ca-web-slurmfactory": ["ai4ia.nomad-analytics.com"],
-                "ca-proxy-slurmfactory": [],
             },
         )
         self.assertEqual(code, 1, out)
@@ -194,7 +191,7 @@ class CustomDomainPreflightTests(unittest.TestCase):
         self.assertFalse([c for c in calls if "hostname add" in c])
 
     def test_failed_inventory_stops_before_domain_changes(self) -> None:
-        apps = {"ca-web-slurmfactory": [], "ca-proxy-slurmfactory": []}
+        apps = {"ca-web-slurmfactory": []}
         for failure in ("group_lookup", "app_inventory"):
             with self.subTest(failure=failure):
                 code, out, calls = self.run_preflight(
@@ -230,7 +227,7 @@ class CustomDomainPreflightTests(unittest.TestCase):
 
     def test_first_bind_registers_the_hostname(self) -> None:
         code, out, calls = self.run_preflight(
-            apps={"ca-web-slurmfactory": [], "ca-proxy-slurmfactory": []},
+            apps={"ca-web-slurmfactory": []},
             web_var="ai4ia.nomad-analytics.com",
         )
         self.assertEqual(code, 0, out)
@@ -244,7 +241,6 @@ class CustomDomainPreflightTests(unittest.TestCase):
         code, out, calls = self.run_preflight(
             apps={
                 "ca-web-slurmfactory": ["ai4ia.nomad-analytics.com"],
-                "ca-proxy-slurmfactory": [],
             },
             web_var="ai4ia.nomad-analytics.com",
         )
@@ -257,7 +253,6 @@ class CustomDomainPreflightTests(unittest.TestCase):
         code, out, calls = self.run_preflight(
             apps={
                 "ca-web-slurmfactory": ["old.nomad-analytics.com"],
-                "ca-proxy-slurmfactory": [],
             },
             web_var="ai4ia.nomad-analytics.com",
         )
@@ -269,7 +264,7 @@ class CustomDomainPreflightTests(unittest.TestCase):
     def test_bad_dns_fails_fast_with_an_actionable_message(self) -> None:
         """This is the whole point: seconds, not 20 minutes into provisioning."""
         code, out, _ = self.run_preflight(
-            apps={"ca-web-slurmfactory": [], "ca-proxy-slurmfactory": []},
+            apps={"ca-web-slurmfactory": []},
             web_var="ai4ia.nomad-analytics.com",
             dns_ok=False,
         )
@@ -309,20 +304,22 @@ class CustomDomainPreflightTests(unittest.TestCase):
 
     def test_steady_state_no_domains_configured_passes(self) -> None:
         code, out, calls = self.run_preflight(
-            apps={"ca-web-slurmfactory": [], "ca-proxy-slurmfactory": []},
+            apps={"ca-web-slurmfactory": []},
         )
         self.assertEqual(code, 0, out)
         self.assertFalse([c for c in calls if "hostname add" in c])
 
-    def test_both_apps_bind_independently(self) -> None:
-        code, out, calls = self.run_preflight(
-            apps={"ca-web-slurmfactory": [], "ca-proxy-slurmfactory": []},
-            web_var="ai4ia.nomad-analytics.com",
-            proxy_var="genaiproxy.nomad-analytics.com",
-        )
+    def test_retired_proxy_app_is_not_guarded(self) -> None:
+        apps = {"ca-web-slurmfactory": [], "ca-proxy-slurmfactory": ["genaiproxy.nomad-analytics.com"]}
+        code, out, calls = self.run_preflight(apps=apps)
         self.assertEqual(code, 0, out)
-        added = [c for c in calls if "hostname add" in c]
-        self.assertEqual(len(added), 2, f"expected two registrations, got {added}")
+        self.assertNotIn("ca-proxy-slurmfactory", out)
+        self.assertFalse([c for c in calls if "ca-proxy" in c])
+        code, out, _ = self.run_preflight(
+            apps={"ca-web-slurmfactory": ["ai4ia.nomad-analytics.com"]},
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("would WIPE the binding", out)
 
 
 class CustomDomainPreflightDocsTests(unittest.TestCase):

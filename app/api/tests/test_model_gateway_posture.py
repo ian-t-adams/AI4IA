@@ -1,7 +1,6 @@
 """Production model traffic must enter through server-owned SimpleL7Proxy."""
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
@@ -140,25 +139,27 @@ def test_deployed_dev_rejects_direct_foundry_even_with_dev_auth_enabled():
         settings.validate_runtime()
 
 
-def test_iac_derives_and_injects_default_and_custom_proxy_hosts():
-    repo = Path(__file__).resolve().parents[3]
-    gateway = (repo / "infra" / "modules" / "gateway.bicep").read_text(
-        encoding="utf-8"
-    )
-    main = (repo / "infra" / "main.bicep").read_text(encoding="utf-8")
-    api = (repo / "infra" / "modules" / "api.bicep").read_text(
-        encoding="utf-8"
-    )
+_RETIRED_PROXY_BASE = dict(
+    _env_file=None, env="dev", auth_provider="entra",
+    entra_tenant_id="00000000-0000-0000-0000-000000000001",
+    entra_audience="api://00000000-0000-0000-0000-000000000002",
+    AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+)
 
-    assert "[ proxyFqdn ]" in gateway
-    assert "[ toLower(trim(customDomain)) ]" in gateway
-    assert (
-        "output proxyIngressHosts string = join(effectiveProxyIngressHosts, ',')"
-        in gateway
-    )
-    assert (
-        "modelGatewayAllowedHosts: gateway.outputs.proxyIngressHosts"
-        in main
-    )
-    assert "name: 'AI4IA_MODEL_GATEWAY_ALLOWED_HOSTS'" in api
-    assert "value: modelGatewayAllowedHosts" in api
+
+def test_apps_gateway_off_without_legacy_url_refuses_startup():
+    from ai4ia_api.config import Settings
+
+    settings = Settings(**_RETIRED_PROXY_BASE, apps_gateway_enabled=False)
+
+    with pytest.raises(RuntimeError, match="app-local model proxy is retired"):
+        settings.validate_runtime()
+
+
+def test_apps_gateway_on_without_legacy_url_validates():
+    from ai4ia_api.config import Settings
+
+    settings = Settings(**_RETIRED_PROXY_BASE, apps_gateway_enabled=True)
+
+    settings.validate_runtime()
+    assert "model_gateway_url" not in settings.model_fields_set

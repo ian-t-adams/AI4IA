@@ -159,11 +159,11 @@ def status(value: Any) -> dict | None:
         # Untrusted here; `pair` re-derives them from the matching projected inventory.
         numbers[key] = None if summary.get(key) is None else count(summary.get(key))
     raw_endpoints = data.get("endpoints")
-    if not isinstance(raw_endpoints, list) or len(raw_endpoints) != 4:
+    if not isinstance(raw_endpoints, list) or len(raw_endpoints) != 3:
         raise HttpError("invalid_response")
     endpoints = []
     for raw, (name, kind) in zip(raw_endpoints, (
-        ("Web app", "ingress"), ("Model gateway", "ingress"),
+        ("Web app", "ingress"),
         ("API liveness", "liveness"), ("API readiness", "readiness"),
     ), strict=True):
         row = object_value(raw)

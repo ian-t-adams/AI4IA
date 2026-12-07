@@ -52,14 +52,11 @@ def snapshots() -> tuple[dict, dict]:
         "healthSource": {"status": "available", "note": secret, "providerState": secret},
         "summary": {
             "total": 1, "healthy": 1, "provisioned": 0, "degraded": 0,
-            "unavailable": 0, "endpointsUp": 4, "endpointsTot": 4, "extra": secret,
+            "unavailable": 0, "endpointsUp": 3, "endpointsTot": 3, "extra": secret,
         },
         "endpoints": [
             {"name": secret, "url": PRIVATE[4], "state": "up", "ok": True,
              "outcome": "reachable", "httpStatus": 200,
-             "observedAt": stamp(NOW), "latencyMs": 12, "note": secret},
-            {"name": secret, "url": PRIVATE[4], "state": "up", "ok": True,
-             "outcome": "reachable", "httpStatus": 401,
              "observedAt": stamp(NOW), "latencyMs": 12, "note": secret},
             *[
                 {"name": secret, "url": PRIVATE[4], "state": "up", "ok": True,
@@ -84,7 +81,7 @@ class PublicStatusTests(unittest.TestCase):
         self.assertEqual(projected[0]["resources"][0]["label"], "Storage Account")
         self.assertEqual(projected[0]["resources"][0]["state"], "healthy")
         self.assertEqual(projected[1]["summary"]["healthy"], 1)
-        self.assertEqual(projected[1]["endpoints"][3]["state"], "up")
+        self.assertEqual(projected[1]["endpoints"][2]["state"], "up")
         self.assertEqual(projected[1]["endpoints"][1]["state"], "up")
         self.assertEqual(public_status.inventory(projected[0]), projected[0])
         self.assertEqual(public_status.status(projected[1]), projected[1])
@@ -102,7 +99,7 @@ class PublicStatusTests(unittest.TestCase):
         health["endpoints"][1].update(state="unknown", outcome="network_unavailable")
         result = public_status.status(health)
         self.assertEqual(result["healthSource"]["status"], "unavailable")
-        self.assertEqual([row["state"] for row in result["endpoints"]], ["down", "unknown", "up", "up"])
+        self.assertEqual([row["state"] for row in result["endpoints"]], ["down", "unknown", "up"])
 
     def test_unknown_types_and_free_text_are_never_passed_through(self):
         inv, health = snapshots()
@@ -341,8 +338,8 @@ class PublicStatusTests(unittest.TestCase):
         result = public_status.status(health)
         self.assertEqual(result["endpoints"][0]["state"], "unknown")
         self.assertFalse(result["endpoints"][0]["ok"])
-        self.assertEqual(result["summary"]["endpointsUp"], 3)
-        self.assertEqual(result["summary"]["endpointsTot"], 4)
+        self.assertEqual(result["summary"]["endpointsUp"], 2)
+        self.assertEqual(result["summary"]["endpointsTot"], 3)
         serialized = json.dumps(result)
         self.assertNotIn("private-resource-unique-suffix", serialized)
         self.assertEqual(public_status.status(result), result)
@@ -363,13 +360,13 @@ class PublicStatusTests(unittest.TestCase):
         for outcome, http_status in zip(outcomes, http_statuses, strict=True):
             with self.subTest(outcome=outcome):
                 _, health = snapshots()
-                health["endpoints"][2].update(
+                health["endpoints"][1].update(
                     state="unknown", ok=False, outcome=outcome, httpStatus=http_status,
                     note=PRIVATE[2],
                 )
                 result = public_status.status(health)
-                self.assertEqual(result["endpoints"][2]["outcome"], outcome)
-                self.assertEqual(result["endpoints"][2]["state"], "unknown")
+                self.assertEqual(result["endpoints"][1]["outcome"], outcome)
+                self.assertEqual(result["endpoints"][1]["state"], "unknown")
                 self.assert_private_absent(json.dumps(result))
 
     def test_endpoint_matrix_survives_artifact_projection_and_rendering(self):
@@ -380,23 +377,23 @@ class PublicStatusTests(unittest.TestCase):
             (0, "up", True, "reachable", code, stamp(NOW), "up")
             for code in (200, 204, 302, 401, 403)
         ] + [
-            (index, "up", True, "healthy", 200, stamp(NOW), "up") for index in (2, 3)
+            (index, "up", True, "healthy", 200, stamp(NOW), "up") for index in (1, 2)
         ] + [
             (0, "down", False, "http_error", 503, stamp(NOW), "down"),
-            (2, "down", False, "http_error", 503, stamp(NOW), "down"),
-            (3, "down", False, "persistence_unavailable", 503, stamp(NOW), "down"),
+            (1, "down", False, "http_error", 503, stamp(NOW), "down"),
+            (2, "down", False, "persistence_unavailable", 503, stamp(NOW), "down"),
             (0, "up", True, "reachable", 503, stamp(NOW), "unknown"),
-            (2, "up", True, "healthy", 302, stamp(NOW), "unknown"),
+            (1, "up", True, "healthy", 302, stamp(NOW), "unknown"),
             (0, "down", False, "http_error", 0, stamp(NOW), "unknown"),
             (0, "up", True, "reachable", 200, None, "unknown"),
-            (2, "up", True, "healthy", 200, None, "unknown"),
+            (1, "up", True, "healthy", 200, None, "unknown"),
             (0, "down", False, "http_error", 503, None, "unknown"),
-            (3, "down", False, "persistence_unavailable", 503, None, "unknown"),
+            (2, "down", False, "persistence_unavailable", 503, None, "unknown"),
         ] + [
-            (2, "down", False, "http_error", code, stamp(NOW), "unknown")
+            (1, "down", False, "http_error", code, stamp(NOW), "unknown")
             for code in (302, 401, 403)
         ] + [
-            (2, "unknown", False, outcome, code, stamp(NOW), "unknown")
+            (1, "unknown", False, outcome, code, stamp(NOW), "unknown")
             for outcome, code in (
                 ("auth_required", 401), ("auth_required", 403), ("unexpected_redirect", 302),
             )
@@ -418,10 +415,10 @@ class PublicStatusTests(unittest.TestCase):
                     self.assertEqual(public_status.status(projected), projected)
                     row = projected["endpoints"][index]
                     self.assertEqual(row["state"], expected)
-                    expected_up = 4 if expected == "up" else 3
+                    expected_up = 3 if expected == "up" else 2
                     self.assertEqual(projected["summary"]["endpointsUp"], expected_up)
                     rendered = renderer._render_status(endpoints=projected["endpoints"])
-                    self.assertIn(f"{expected_up}/4", rendered["stats"])
+                    self.assertIn(f"{expected_up}/3", rendered["stats"])
                     card = rendered["endpoints"].split('<div class="card">')[index + 1]
                     raw = renderer._render_status(endpoints=[{
                         **health["endpoints"][index], "kind": row["kind"], "name": row["name"],

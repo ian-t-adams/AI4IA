@@ -1,5 +1,10 @@
 # Custom photo avatars: design and phased plan
 
+> **Not served (refused under apps-lane strict mode).** The photo-avatar and
+> Speech Voice Live APIM APIs this design depends on are removed from AI4IA
+> source. Existing records and previews are retained, not deleted. The design
+> below is historical.
+
 > **Status (2026-09-26): enabled in production.** Phase 1 (create from a description,
 > then status, preview, list, delete and report) and Phase 2 (real-time conversation on
 > the existing Voice Live WebSocket) are live. Phase 2 adds no gate of its own: it
@@ -335,12 +340,12 @@ automatically a supported Speech Voice Live managed model.
   `blob:` MediaSource URL needs no policy change. There is no `RTCPeerConnection`.
 - **APIM's permissions.** APIM's identity holds Azure OpenAI User and Cognitive
   Services User on every regional account, plus Foundry User on the Speech Voice
-  Live account (`infra/modules/gateway.bicep`). Cognitive Services User grants all
+  Live account (granted by the since-removed app gateway Bicep module). Cognitive Services User grants all
   Cognitive Services data actions, so it may already authorize the avatar surfaces.
   Phase 0 checks that before any new grant.
 - **APIM routing.** No APIM operation exposes the custom avatar or batch synthesis
-  paths today. `scripts/gen-gateway-policy.py` routes catalog deployments, not
-  operations without a deployment.
+  paths today. The since-removed gateway policy generator routed catalog
+  deployments, not operations without a deployment.
 - **Foundry projects.** Each regional account is created with a Foundry project
   (`infra/modules/foundry.bicep`), which can own the `{project}_PhotoAvatar` avatar
   project.
@@ -480,9 +485,8 @@ later status read re-verifies the avatar.
 - **Gateway.** A separate, flag-gated APIM API, `ai4ia-photo-avatars-v1`, has six
   exact operations: the features read, the avatar project read and create, and the
   avatar create, read and delete. It has no list operation and no wildcard.
-  `scripts/gen-voice-provider-catalog.py` renders its policy,
-  `infra/policies/photo-avatars.xml`, from the catalog, and
-  `scripts/gen-gateway-policy.py` validates it. The policy:
+  `scripts/gen-voice-provider-catalog.py` rendered its policy from the catalog
+  and the since-removed gateway policy generator validated it. The policy:
   - binds the API-scoped proxy subscription;
   - compares `context.Api.Path` exactly after trimming its slashes. APIM supplies
     it with a leading slash (`/ai4ia-photo-avatars-v1`), although the API's ARM
@@ -949,7 +953,7 @@ avatar byte stays on the existing governed path: browser → FastAPI
   - `app/web/src/lib/captureWorklet.test.ts`, which runs the shipped worklet
     module and checks sample order, alignment, whole pairs, downmix and
     silence;
-  - `proxy/AI4IA.Proxy.Tests/SpeechVoiceLiveApimTests.cs`, which compiles the
+  - a since-removed APIM harness test, which compiled the
     generated Speech policy's C# expressions offline and checks the pinned
     version, the exact pair and every other `features` value against
     projected handshakes.

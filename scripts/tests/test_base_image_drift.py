@@ -59,10 +59,13 @@ def pin_for(response, name="node:22-alpine"):
 
 class BaseImageDriftTests(unittest.TestCase):
     def test_owned_sources_match_existing_gate_and_repeated_stages_are_deduplicated(self):
-        from scripts.tests.test_base_image_pins import _dockerfiles_built_by_ci
+        from scripts.tests.test_base_image_pins import (
+            UNPINNED_DOCKERFILES,
+            _dockerfiles_built_by_ci,
+        )
 
         paths = drift.tracked_dockerfiles(ROOT)
-        self.assertEqual(set(paths), _dockerfiles_built_by_ci())
+        self.assertEqual(set(paths), _dockerfiles_built_by_ci() | set(UNPINNED_DOCKERFILES))
         before = {path: (ROOT / path).read_bytes() for path in paths}
         pins = drift.collect_pins(ROOT)
         self.assertEqual(len(pins), 4)

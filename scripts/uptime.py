@@ -34,7 +34,6 @@ REASONS = frozenset({
 })
 ENDPOINTS = (
     ("web", "Web", "/"),
-    ("proxy", "Proxy liveness", "/liveness"),
     ("api_live", "API liveness", "/health/live"),
     ("api_ready", "API readiness", "/health/ready"),
 )
@@ -75,7 +74,6 @@ def target_key(url: str | None) -> str | None:
 def origins(environment: dict[str, str]) -> dict[str, str | None]:
     values = {
         "web": "https://" + environment.get("AI4IA_WEB_CUSTOM_DOMAIN", ""),
-        "proxy": "https://" + environment.get("AI4IA_PROXY_CUSTOM_DOMAIN", ""),
         "api": environment.get("AI4IA_UPTIME_API_URL", ""),
     }
     result: dict[str, str | None] = {}
@@ -92,8 +90,6 @@ def accepted(identifier: str, response: Response) -> bool:
         return False
     if identifier == "web":
         return response.content_type == "text/html" and bool(response.body.strip())
-    if identifier == "proxy":
-        return response.content_type == "text/plain" and response.body.strip() == b"OK"
     data = response.object()
     return data.get("status") == "ok" and (
         identifier != "api_ready" or data.get("stage") == "session_store"

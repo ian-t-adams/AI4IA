@@ -20,7 +20,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app" / "api" / "src"))
 from _capacity_evidence import EvidenceError
-from _claude_binding import configured_binding
 from _json_transport import TRANSPORTS, TransportError, decode
 from _production_capacity import PROFILES, bind_scope, effective_capacity, parse_policy
 from _api_private import validate_prefixes
@@ -144,6 +143,21 @@ RETIRED_PARAMETERS = frozenset({
     "companionAppEnabled", "companionAppImage", "companionAppEntraClientId",
     "companionAppAdminGroupIds", "companionAppAdminPrincipalIds",
     "companionAppAllowedIpRanges", "companionAppMinReplicas",
+    # The app-local SimpleL7Proxy/APIM model path, its realtime/voice/avatar/
+    # code-interpreter surfaces and the Claude gateway binding are removed; the
+    # shared apps gateway is the only model route.
+    "privateProxyImage", "proxyCustomDomain", "proxyManagedCertName",
+    "proxyPrioritiesEnabled", "proxyPriorityWorkers", "proxyWorkers",
+    "proxyMinReplicas", "proxyMaxReplicas", "proxyAppConfigLabel",
+    "claudeGatewayUrl", "claudeGatewayApiKey", "claudeBindingJsonBase64",
+    "claudeEnabled", "claudeExternalEnabled", "claudeGatewayEnabled",
+    "photoAvatarsEnabled", "photoAvatarMaxPerUser", "photoAvatarMaxCreationsPerDay",
+    "photoAvatarLiveMaxMinutesPerSession", "photoAvatarLiveIdleTimeoutSeconds",
+    "documentComputeEnabled", "inlineDocumentComputeEnabled",
+    "codeInterpreterRawFilesEnabled", "voiceLiveEnabled", "realtimeGaEnabled",
+    "gatewayAttemptsV1Staged", "realtimeProtocol", "realtimeAllowedOrigins",
+    "voiceLiveToolsEnabled", "speechVoiceLiveEnabled", "voiceProviderAllowlist",
+    "voiceDefaultProvider", "speechVoiceLiveManagedIdentityAudience",
 })
 RETIRED_FLAG_VARIABLES = (
     "AI4IA_PROXY_PROFILES_ENABLED", "AI4IA_PROXY_EVENTHUB_TELEMETRY_ENABLED",
@@ -294,7 +308,7 @@ def main(*, require_deployment_attestation: bool = False) -> int:
     try:
         policy = parse_policy(
             models, required=model_capacity_profile == "production",
-            include_anthropic=truthy(parameter_value(parameters, "claudeEnabled", False)),
+            include_anthropic=False,
         )
         if policy is not None and model_capacity_profile == "production" and require_deployment_attestation:
             environment = text(parameter_value(parameters, "environmentName"))
@@ -354,28 +368,7 @@ def main(*, require_deployment_attestation: bool = False) -> int:
     organization = text(parameter_value(parameters, "claudeOrganizationName"))
     country = text(parameter_value(parameters, "claudeCountryCode"))
     industry = text(parameter_value(parameters, "claudeIndustry"))
-    claude_enabled = truthy(parameter_value(parameters, "claudeEnabled", False))
-    claude_external = truthy(parameter_value(parameters, "claudeExternalEnabled", False))
-    claude_gateway = truthy(parameter_value(parameters, "claudeGatewayEnabled", False))
-    try:
-        configured_binding({
-            **os.environ,
-            "AI4IA_CLAUDE_ENABLED": str(claude_enabled).lower(),
-            "AI4IA_CLAUDE_EXTERNAL_ENABLED": str(claude_external).lower(),
-            "AI4IA_CLAUDE_GATEWAY_ENABLED": str(claude_gateway).lower(),
-            "AI4IA_CLAUDE_GATEWAY_URL": text(parameter_value(parameters, "claudeGatewayUrl")),
-            "AI4IA_CLAUDE_GATEWAY_API_KEY": text(parameter_value(parameters, "claudeGatewayApiKey")),
-            "AI4IA_CLAUDE_BINDING_JSON": json_values["claudeBindingJson"],
-        })
-    except EvidenceError as exc:
-        errors.append(f"Cross-tenant Claude configuration: {exc.code}.")
-    if claude_enabled and not has_anthropic:
-        errors.append(
-            "claudeEnabled=true but infra/models.json contains no Anthropic deployment."
-        )
-    if has_anthropic and (
-        (claude_enabled and not claude_gateway) or claude_external or any((organization, country, industry))
-    ):
+    if has_anthropic and any((organization, country, industry)):
         if not organization or organization.casefold() in {
             "your organization",
             "example",
@@ -547,120 +540,6 @@ def main(*, require_deployment_attestation: bool = False) -> int:
             "deployment resolves to an active APIM-fronted MCP route."
         )
 
-    # main.bicep derives the realtime Origin allowlist from the web app this
-    # deployment actually creates (Container Apps default FQDN + webCustomDomain
-    # when bound), so it is never empty and needs no per-environment value. What
-    # does need guarding is the reverse mistake, which is what this file used to
-    # mandate: pinning a literal hostname here. A stale hardcoded origin is still
-    # "non-empty", so it satisfies both this validator and the API's startup
-    # check while naming whatever tenant it was written for -- the stack then
-    # comes up green and rejects every browser on the Voice Live handshake.
-    # Additional origins belong in the AI4IA_REALTIME_ALLOWED_ORIGINS variable,
-    # which Bicep unions into the derived set.
-    raw_realtime_origins = parameter_value(parameters, "realtimeAllowedOrigins", "")
-    if (
-        isinstance(raw_realtime_origins, str)
-        and raw_realtime_origins.strip()
-        and PLACEHOLDER_RE.match(raw_realtime_origins.strip()) is None
-    ):
-        errors.append(
-            "realtimeAllowedOrigins must not hardcode a hostname in main.parameters.json "
-            "(found a literal value): the deployed web origins are derived in main.bicep, "
-            "and a literal is tenant-coupled. Use the AI4IA_REALTIME_ALLOWED_ORIGINS "
-            "variable to add extra origins."
-        )
-
-    if truthy(parameter_value(parameters, "voiceLiveToolsEnabled", False)) and not truthy(
-        parameter_value(parameters, "voiceLiveEnabled", False)
-    ):
-        errors.append("voiceLiveToolsEnabled=true is inert unless voiceLiveEnabled=true.")
-
-    if truthy(parameter_value(parameters, "gatewayAttemptsV1Staged", False)):
-        warnings.append(
-            "gatewayAttemptsV1Staged provisions only an isolated API, three POST operations, "
-            "policy and API-scoped proxy key on the existing APIM. Runtime capability is "
-            "still unavailable: exact serving/topology/key-scope readback and "
-            "transition-fenced proof are required. Hard quota activation remains refused."
-        )
-
-    realtime_ga_enabled = truthy(parameter_value(parameters, "realtimeGaEnabled", False))
-    realtime_protocol = text(parameter_value(parameters, "realtimeProtocol", "preview"))
-    if realtime_protocol not in {"preview", "ga"}:
-        errors.append("realtimeProtocol must be preview or ga.")
-    if realtime_ga_enabled and not truthy(parameter_value(parameters, "voiceLiveEnabled", False)):
-        errors.append("realtimeGaEnabled=true requires voiceLiveEnabled=true.")
-    if realtime_protocol == "ga" and not realtime_ga_enabled:
-        errors.append("realtimeProtocol=ga requires realtimeGaEnabled=true.")
-
-    # Speech Voice Live is a second, additive realtime provider. It must never be
-    # reachable unless the master Voice Live gate is also on, its allowlist entry
-    # is present, and its default (if pointed at Speech) is actually allowlisted.
-    # These mirror the fail-closed checks app/api/src/ai4ia_api/config.py enforces
-    # at runtime, so a contradictory deployment fails here (at plan time) too.
-    speech_voice_live_enabled = truthy(parameter_value(parameters, "speechVoiceLiveEnabled", False))
-    voice_provider_allowlist = [
-        entry.strip().lower()
-        for entry in text(parameter_value(parameters, "voiceProviderAllowlist", "azure_openai")).split(",")
-        if entry.strip()
-    ]
-    voice_default_provider = text(parameter_value(parameters, "voiceDefaultProvider", "azure_openai")).lower()
-
-    if speech_voice_live_enabled and not truthy(parameter_value(parameters, "voiceLiveEnabled", False)):
-        errors.append("speechVoiceLiveEnabled=true is inert unless voiceLiveEnabled=true.")
-
-    if "azure_openai" not in voice_provider_allowlist:
-        errors.append("voiceProviderAllowlist must always include azure_openai.")
-
-    if voice_default_provider and voice_provider_allowlist and voice_default_provider not in voice_provider_allowlist:
-        errors.append("voiceDefaultProvider must be a member of voiceProviderAllowlist.")
-
-    if speech_voice_live_enabled and "speech_voice_live" not in voice_provider_allowlist:
-        errors.append(
-            "speechVoiceLiveEnabled=true requires voiceProviderAllowlist to include speech_voice_live."
-        )
-
-    if not speech_voice_live_enabled and "speech_voice_live" in voice_provider_allowlist:
-        errors.append(
-            "voiceProviderAllowlist includes speech_voice_live but speechVoiceLiveEnabled is not true; "
-            "the provider would be allowlisted but never reachable (or the enablement flag was forgotten)."
-        )
-
-    if not text(parameter_value(parameters, "speechVoiceLiveManagedIdentityAudience", "https://ai.azure.com")):
-        errors.append(
-            "speechVoiceLiveManagedIdentityAudience must not be blanked out; "
-            "leave it at its documented default unless a live-validated override is available."
-        )
-
-    # Custom photo avatars: default-off, and creation still refuses at runtime
-    # until the account reports the Limited Access capability. These checks catch
-    # a contradictory deployment at plan time; the API enforces the same posture.
-    photo_avatars_enabled = truthy(parameter_value(parameters, "photoAvatarsEnabled", False))
-    for name in ("photoAvatarMaxPerUser", "photoAvatarMaxCreationsPerDay"):
-        raw_limit = text(parameter_value(parameters, name, 5))
-        if not raw_limit.isdigit() or not 1 <= int(raw_limit) <= 50:
-            errors.append(f"{name} must be an integer from 1 to 50.")
-    for name, default, low, high in (
-        ("photoAvatarLiveMaxMinutesPerSession", 10, 1, 60),
-        ("photoAvatarLiveIdleTimeoutSeconds", 120, 30, 900),
-    ):
-        raw_limit = text(parameter_value(parameters, name, default))
-        if not raw_limit.isdigit() or not low <= int(raw_limit) <= high:
-            errors.append(f"{name} must be an integer from {low} to {high}.")
-    if photo_avatars_enabled:
-        if text(parameter_value(parameters, "apiAuthProvider", "dev")).lower() != "entra":
-            errors.append("photoAvatarsEnabled=true requires apiAuthProvider=entra.")
-        warnings.append(
-            "photoAvatarsEnabled provisions a Cosmos container, a Blob container and the "
-            "exact-operation photo avatar APIM API. Creation stays refused until the home "
-            "account reports the CustomAvatar Limited Access capability; the RAI trigger-3 "
-            "re-approval and the enablement checks in docs/runbooks/feature-enablement.md "
-            "remain prerequisites."
-        )
-
-    if truthy(parameter_value(parameters, "documentComputeEnabled", False)) and not truthy(
-        parameter_value(parameters, "documentUnderstandingEnabled", False)
-    ):
-        errors.append("documentComputeEnabled=true requires documentUnderstandingEnabled=true.")
     if truthy(parameter_value(parameters, "imageEditingEnabled", False)) and not truthy(
         parameter_value(parameters, "imageGenerationEnabled", False)
     ):
@@ -711,7 +590,6 @@ def main(*, require_deployment_attestation: bool = False) -> int:
 
     for domain_name, cert_name in (
         ("webCustomDomain", "webManagedCertName"),
-        ("proxyCustomDomain", "proxyManagedCertName"),
     ):
         domain = text(parameter_value(parameters, domain_name))
         cert = text(parameter_value(parameters, cert_name))
@@ -754,23 +632,6 @@ def main(*, require_deployment_attestation: bool = False) -> int:
                 "policy restrictions under hard request-count admission; they are not "
                 "hard-enforced caps."
             )
-
-    priorities_enabled = truthy(
-        parameter_value(parameters, "proxyPrioritiesEnabled", False)
-    )
-    priority_workers = text(parameter_value(parameters, "proxyPriorityWorkers"))
-    if priorities_enabled and not re.fullmatch(r"\d+:\d+(?:\s*,\s*\d+:\d+)*", priority_workers):
-        errors.append(
-            "proxyPrioritiesEnabled=true requires proxyPriorityWorkers in "
-            "priority:count format (for example 1:2,3:1)."
-        )
-
-    min_replicas = int(text(parameter_value(parameters, "proxyMinReplicas", 1)) or "1")
-    max_replicas = int(text(parameter_value(parameters, "proxyMaxReplicas", 3)) or "3")
-    if min_replicas < 1:
-        errors.append("proxyMinReplicas must be at least 1 for the active gateway path.")
-    if min_replicas > max_replicas:
-        errors.append("proxyMinReplicas must not exceed proxyMaxReplicas.")
 
     owner = text(parameter_value(parameters, "owner"))
     cost_center = text(parameter_value(parameters, "costCenter"))

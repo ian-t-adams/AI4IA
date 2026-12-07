@@ -1,5 +1,12 @@
 # Gateway source contracts
 
+> **Superseded in part.** The app-local SimpleL7Proxy, its identity, the APIM
+> `openai` model API, the realtime/Voice Live/Code Interpreter/photo-avatar
+> APIs, the Claude target units and the former gateway module are no longer
+> in source; their rows were removed. Model traffic uses only the gateway-owned
+> shared apps lane. Remaining file/line citations predate that removal and are
+> historical; re-derive them before relying on a line number.
+
 This is a **source-only contract inventory**, not an Azure inventory, adoption
 receipt, deployment instruction, role readback, or runtime acceptance result.
 It records names and expressions, never credential values. The legacy writer
@@ -25,9 +32,6 @@ defaults. Scope/name overrides require separately verified prior adoption.
 | Legacy APIM name | `take('apim-mcp-${workload}-${environmentName}-${uniqueString(subscription().id, environmentName)}', 50)` | `infra/main.bicep:22` |
 | APIM reference and scope | `apim.name = empty(existingApimName) ? take('apim-mcp-${workload}-${environmentName}-${uniqueSuffix}', 50) : existingApimName`; module scope `resourceGroup(gatewayResourceGroupName)` | `infra/modules/apimcore.bicep:46`; `infra/main.bicep:759` |
 | APIM resource ID | `apim.id`, exported as `apimId`; resolved in the module's selected resource-group scope | `infra/modules/apimcore.bicep:81` |
-| Legacy proxy app | `gatewayProxyAppName = 'ca-proxy-${environmentName}'`; `proxyApp.name = proxyAppName` | `infra/main.bicep:25`; `infra/modules/gateway.bicep:192`; `infra/modules/gateway.bicep:888` |
-| Proxy identity | `gatewayProxyIdentityName = 'id-proxy-${environmentName}'`; `proxyIdentity` is existing in `resourceGroup(proxyIdentityResourceGroupName)` | `infra/main.bicep:28`; `infra/modules/identity.bicep:30` |
-| Identity delivery | Proxy `resourceId`, `clientId`, `principalId` are projected from the existing identity, not created grants | `infra/modules/identity.bicep:36`; `infra/main.bicep:799` |
 | Foundry resource group | `foundryResourceGroupName = 'rg-${workload}-${environmentName}'` | `infra/main.bicep:31` |
 | Foundry account names | `foundryAccountNameOverrides[?r.name] ?? take('mf-${foundryToken}-${environmentName}-${r.name}-${uniqueSuffix}', 60)` | `infra/main.bicep:862` |
 | Naming inputs | `foundryToken = models.naming.foundryToken`; `subscriptionToken = models.naming.subscriptionToken`; `uniqueSuffix = uniqueString(subscription().id, environmentName)` | `infra/main.bicep:488`; `infra/main.bicep:489`; `infra/main.bicep:521` |
@@ -37,11 +41,6 @@ defaults. Scope/name overrides require separately verified prior adoption.
 | Project endpoint | `https://${toLower(accountName)}.services.ai.azure.com/api/projects/${project.name}` | `infra/modules/foundry.bicep:74` |
 | Toolbox upstream | `${primaryFoundryProjectEndpoint}/toolboxes/${s.name}/mcp`, derived from the same account/project name arrays | `infra/main.bicep:864`–`870` |
 | Model deployment name | `${deploymentNameBase(m)}-${subscriptionToken}-${r.name}-${skuShort[d.sku]}`; catalog-selected rows, not a new fixed model list | `infra/main.bicep:499`; `infra/main.bicep:513`; `infra/modules/models.bicep:30` |
-| Claude target account | `mf-claude-${environmentName}-${uniqueString(subscription().id, resourceGroup().id, environmentName)}`; existing only when `provisionClaude && !empty(deploymentRows)` | `infra/claude-target.bicep:38`–`41` |
-| Claude target outputs | `plannedAccountName`, `expectedDeployments`, `targetEndpoint`; empty-name/endpoint behavior remains tied to `empty(deploymentRows)` | `infra/claude-target.bicep:55`–`57` |
-| Claude source identity | `id-claude-${environmentName}`; conditional existing identity; outputs `resourceId`, `clientId`, `principalId` | `infra/claude-identity.bicep:13`–`19` |
-| Claude target role reference | Account `name: accountName`; role name `guid(resourceGroup().id, account.id, 'ai4ia-claude-maas')`; conditional `roleDefinitionId` output | `infra/claude-access.bicep:15`–`29` |
-| Claude routing names | `claude-target-endpoint`, `claude-gateway-url`, `claude-target-tenant`, `claude-app-client`, `claude-uami-client`, `claude-proxy-subscription`, `claude-gateway-key` | `infra/modules/gateway.bicep:406`–`424` |
 
 `AZURE_EXPECTED_MODEL_DEPLOYMENTS.accountId` derives from the selected existing
 account's `foundry[i].outputs.accountId` (`infra/main.bicep:1295`), not the app
@@ -54,11 +53,7 @@ The compiled-output control checks the actual module reference.
 | Binding | Declaration and consumer | Delivery / boundary |
 | --- | --- | --- |
 | Speech managed-model home | Managed-model `initialRegion` is catalog-owned (`eastus2` for the current first model); the Bicep selection uses `speechVoiceLiveRegionName`, `speechVoiceLiveIndex`, then `foundry[index].outputs.accountName/endpoint` | `infra/voice-providers.json:93`; `infra/main.bicep:722`–`725` |
-| Speech home account reference | `speechVoiceLiveAccount`, `scope: resourceGroup(foundryResourceGroupName)`, `name: speechVoiceLiveAccountName`, conditional on `speechVoiceLiveEnabled` | `infra/modules/gateway.bicep:709`–`712`; selected inputs `infra/main.bicep:827`–`829` |
-| Speech APIM home metadata | Existing `speech-voice-live-wss-endpoint` and `speech-voice-live-mi-audience`; account endpoint is the input of `speechVoiceLiveAccountBase` / `speechVoiceLiveWssBase` | `infra/modules/gateway.bicep:189`–`191`; `infra/modules/gateway.bicep:652`–`662` |
-| Speech runtime transport | `gateway.outputs.speechVoiceLiveGatewayUrl/Key` → API parameters → `AI4IA_SPEECH_VOICE_LIVE_BASE_URL` / `AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY` | `infra/main.bicep:1040`–`1041`; plain env `infra/modules/api.bicep:698`; secret and `secretRef` `infra/modules/api.bicep:672`–`680`; relay consumer `app/api/src/ai4ia_api/routers/realtime.py:366`–`392` |
 | Photo-avatar home account/project | Catalog `photoAvatars.homeRegion` selects `photoAvatarIndex`; gateway gets `foundry[index].outputs.endpoint/projectName` | `infra/voice-providers.json:458`; `infra/main.bicep:729`–`730`; `infra/main.bicep:833`–`834` |
-| Photo-avatar APIM home metadata | Existing region endpoint named value `foundry-${backend.region}-endpoint` and `photo-avatar-project`; generated policy selects the home-region endpoint; no account/project endpoint env is emitted directly to the API | `infra/modules/gateway.bicep:390`–`393`, `618`–`621`; `infra/policies/photo-avatars.xml:104` |
 | CU primary account | `primaryFoundryIndex` matches primary `location`; `primaryFoundryEndpoint = foundry[index].outputs.endpoint`; the existing account/project module receives `foundryAccountNames[i]` in the selected Foundry resource group | `infra/main.bicep:699`–`707`; `infra/main.bicep:1212`–`1217`; `infra/modules/foundry.bicep:49`–`56` |
 | CU runtime endpoint | `effectiveCuBaseUrl = !empty(cuBaseUrl) ? cuBaseUrl : primaryFoundryEndpoint`; passed to `cuBaseUrl`; emitted as `AI4IA_CU_BASE_URL` only in the enabled document configuration | `infra/main.bicep:731`; `infra/main.bicep:1053`; `infra/modules/api.bicep:745`; client consumer `app/api/src/ai4ia_api/content_understanding/client.py:134` |
 | CU completion/embedding bindings | Primary catalog records determine `primaryCuCompletionDeployment` / `primaryCuEmbeddingDeployment`; API receives their exact `deploymentName` fields | `infra/main.bicep:710`–`712`; `infra/main.bicep:1057`–`1060`; plain env `AI4IA_CU_COMPLETION_DEPLOYMENT` / `AI4IA_CU_EMBEDDING_DEPLOYMENT` at `infra/modules/api.bicep:757` and `765` |
@@ -89,14 +84,6 @@ inventory. It reads an APIM subscription credential, not a Foundry account key.
 | App MCP backend/API | `${s.name}-backend`; `${s.name}-mcp`; route `${s.name}/mcp` | Writable `infra/modules/mcpgateway.bicep:22`–`56` |
 | App MCP policy/link | Policy `policy`, parent `mcpApis[i]`; product/API link `mcpApis[i].name`, parent existing `mcpProduct` | Writable `infra/modules/mcpgateway.bicep:105`–`129` |
 | MCP credential header/query | `Ocp-Apim-Subscription-Key` / `subscription-key`; both scrubbed before provider policies | `infra/modules/mcpgateway.bicep:59`–`62`; `infra/modules/mcpgateway.bicep:111` |
-| Proxy model credential | `${workload}-proxy-models`; API `openai`; proxy secret name `proxy-apim-subscription-key` | Existing `infra/modules/gateway.bicep:167`, `441`, `459`; retained secret input `infra/modules/gateway.bicep:849` |
-| Attempts credential | `${workload}-proxy-attempts-v1`; API `ai4ia-attempts-v1`; proxy secret `proxy-apim-attempts-v1-key` | Conditional existing `infra/modules/gateway.bicep:168`, `466`, `483`; retained secret input `infra/modules/gateway.bicep:858` |
-| Proxy ingress product/credential | `${workload}-proxy-ingress`; `${workload}-api-proxy-ingress`; proxy secret `api-proxy-inbound-key` | Existing `infra/modules/gateway.bicep:169`–`170`, `491`, `496`; retained secret input `infra/modules/gateway.bicep:853` |
-| Preview realtime credential | `${workload}-api-realtime`; API `openai-realtime` | Existing `infra/modules/gateway.bicep:171`, `503`, `521` |
-| GA realtime credential | `${workload}-api-realtime-ga`; API `openai-realtime-ga` | Conditional existing `infra/modules/gateway.bicep:172`, `529`, `545` |
-| Code Interpreter credential | `${workload}-api-code-interpreter`; API `code-interpreter` | Conditional existing `infra/modules/gateway.bicep:174`, `566`, `595` |
-| Photo-avatar credential | `${workload}-proxy-photo-avatars`; API `ai4ia-photo-avatars-v1`; proxy secret `proxy-apim-photo-avatars-key` | Conditional existing `infra/modules/gateway.bicep:175`, `623`, `640`; retained secret input `infra/modules/gateway.bicep:863` |
-| Speech credential | `${workload}-api-speech-voice-live`; API `speech-voice-live-realtime` | Conditional existing `infra/modules/gateway.bicep:173`, `665`, `686` |
 
 The default `workload` remains unchanged (`infra/main.bicep:11`).
 `mcpgateway.mcpProduct` is an existing reference, not a second product writer
@@ -125,20 +112,6 @@ There are three distinct mechanisms:
 
 | Output and source | Binding/export consumer | Runtime env or destination; mode |
 | --- | --- | --- |
-| `proxyAppName` — `infra/modules/gateway.bicep:906` | `infra/main.bicep:1260` | `AZURE_PROXY_APP_NAME`; azd setting, deploy lookup `.github/workflows/deploy.yml:1087`; no API env |
-| `proxyUrl` — `infra/modules/gateway.bicep:907` | `infra/main.bicep:1259` | `AZURE_PROXY_URL`; azd setting, health consumer `scripts/postprovision.ps1:696`; no direct API env |
-| `apimGatewayUrl` — `infra/modules/gateway.bicep:908` | `infra/main.bicep:1254` | `AZURE_APIM_GATEWAY_URL`; azd setting, `scripts/postprovision.ps1:698` |
-| `proxyIngressUrl` — `infra/modules/gateway.bicep:909` | `infra/main.bicep:983`, `1253` | `AI4IA_MODEL_GATEWAY_URL`, plain env `infra/modules/api.bicep:1138`; also `AZURE_MODEL_GATEWAY_URL` azd setting |
-| `proxyIngressHosts` — `infra/modules/gateway.bicep:910` | `infra/main.bicep:984` | `AI4IA_MODEL_GATEWAY_ALLOWED_HOSTS`, plain env `infra/modules/api.bicep:1142`; no root export |
-| Secure `proxyIngressKey` — `infra/modules/gateway.bicep:912` | `infra/main.bicep:986` | Secret `model-gateway-api-key` → `AI4IA_MODEL_GATEWAY_API_KEY` via `secretRef`, `infra/modules/api.bicep:459`, `498`; no root export |
-| `realtimeGatewayUrl` — `infra/modules/gateway.bicep:913` | `infra/main.bicep:999`, `1257` | `AI4IA_REALTIME_BASE_URL`, plain env `infra/modules/api.bicep:622`; also `AZURE_REALTIME_GATEWAY_URL` azd setting |
-| Secure `realtimeGatewayKey` — `infra/modules/gateway.bicep:915` | `infra/main.bicep:1000` | Secret `realtime-gateway-api-key` → `AI4IA_REALTIME_GATEWAY_API_KEY` via `secretRef`, `infra/modules/api.bicep:601`, `607`; no root export |
-| Conditional `realtimeGaGatewayUrl` — `infra/modules/gateway.bicep:916` | `infra/main.bicep:1001`, `1258` | `AI4IA_REALTIME_GA_BASE_URL`, plain env `infra/modules/api.bicep:653`; also `AZURE_REALTIME_GA_GATEWAY_URL` azd setting |
-| Conditional secure `realtimeGaGatewayKey` — `infra/modules/gateway.bicep:919` | `infra/main.bicep:1002` | Secret `realtime-ga-gateway-api-key` → `AI4IA_REALTIME_GA_GATEWAY_API_KEY` via `secretRef`, `infra/modules/api.bicep:638`, `658`; no root export |
-| Conditional `codeInterpreterGatewayUrl` — `infra/modules/gateway.bicep:920` | `infra/main.bicep:1063` | `AI4IA_CODE_INTERPRETER_BASE_URL`, plain env `infra/modules/api.bicep:800`; no root export |
-| Conditional secure `codeInterpreterGatewayKey` — `infra/modules/gateway.bicep:923` | `infra/main.bicep:1066` | Secret `code-interpreter-api-key` → `AI4IA_CODE_INTERPRETER_API_KEY` via `secretRef`, `infra/modules/api.bicep:794`, `813`; no root export |
-| Conditional `speechVoiceLiveGatewayUrl` — `infra/modules/gateway.bicep:926` | `infra/main.bicep:1040` | `AI4IA_SPEECH_VOICE_LIVE_BASE_URL`, plain env `infra/modules/api.bicep:698`; no root export |
-| Conditional secure `speechVoiceLiveGatewayKey` — `infra/modules/gateway.bicep:929` | `infra/main.bicep:1041` | Secret `speech-voice-live-gateway-api-key` → `AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY` via `secretRef`, `infra/modules/api.bicep:672`, `678`; no root export |
 
 `apimcore.gatewayUrl` additionally supplies `AI4IA_OFFICIAL_MCP_GATEWAY_URL`
 (plain env), and its secure `mcpSubscriptionKey` supplies secret
@@ -172,8 +145,6 @@ cannot consume the public output contract.
 | `AZURE_TAGS` — `infra/main.bicep:1242` | Export only; module resource tags, not runtime env |
 | `AZURE_KEY_VAULT_NAME` — `infra/main.bicep:1243` | Export only; no API credential env |
 | `AZURE_KEY_VAULT_URI` — `infra/main.bicep:1244` | Equivalent sibling output → `AI4IA_CUSTOM_TOOLS_SECRET_VAULT_URI`, plain URI env when custom tools enabled, `infra/main.bicep:1115`; `infra/modules/api.bicep:1015`; runtime secrets remain in Key Vault |
-| `AZURE_APP_CONFIG_ENDPOINT` — `infra/main.bicep:1245` | Operator setting `scripts/postprovision.ps1:784`; retained proxy `AZURE_APPCONFIG_ENDPOINT` plain env input `infra/modules/gateway.bicep:835`; no proxy template write |
-| `AZURE_APP_CONFIG_LABEL` — `infra/main.bicep:1246` | Operator setting `scripts/postprovision.ps1:812`; retained proxy `AZURE_APPCONFIG_LABEL` plain env input `infra/modules/gateway.bicep:838` |
 | `AZURE_COSMOS_ENDPOINT` — `infra/main.bicep:1247` | Equivalent sibling output → `AI4IA_COSMOS_ENDPOINT`, plain env `infra/modules/api.bicep:1158` |
 | `AZURE_COSMOS_DATABASE` — `infra/main.bicep:1248` | Equivalent sibling output → `AI4IA_COSMOS_DATABASE`, plain env `infra/modules/api.bicep:1162` |
 | `AZURE_CONTAINER_REGISTRY_ENDPOINT` — `infra/main.bicep:1249` | Workflow setting `.github/workflows/deploy.yml:1086`; image/registry template input, not API env |
@@ -184,10 +155,6 @@ cannot consume the public output contract.
 | `AZURE_APIM_GATEWAY_URL` — `infra/main.bicep:1254` | Operator setting `scripts/postprovision.ps1:698`; shared APIM/MCP parameter |
 | `AZURE_APIM_NAME` — `infra/main.bicep:1255` | Export only; underlying name also binds the gateway and app MCP modules |
 | `AZURE_APIM_RESOURCE_ID` — `infra/main.bicep:1256` | Operator setting `scripts/postprovision.ps1:730`; workflow readback `.github/workflows/deploy.yml:1133`; no API env |
-| `AZURE_REALTIME_GATEWAY_URL` — `infra/main.bicep:1257` | Operator setting `scripts/postprovision.ps1:699`; runtime `AI4IA_REALTIME_BASE_URL`, plain env |
-| `AZURE_REALTIME_GA_GATEWAY_URL` — `infra/main.bicep:1258` | Runtime equivalent `AI4IA_REALTIME_GA_BASE_URL`, conditional plain env |
-| `AZURE_PROXY_URL` — `infra/main.bicep:1259` | Operator/observer setting `scripts/postprovision.ps1:696`; `scripts/status-snapshot.ps1:135` |
-| `AZURE_PROXY_APP_NAME` — `infra/main.bicep:1260` | Workflow setting `.github/workflows/deploy.yml:1087`; not API env |
 | `AZURE_OFFICIAL_MCP_GATEWAY_URL` — `infra/main.bicep:1263` | Runtime equivalent `AI4IA_OFFICIAL_MCP_GATEWAY_URL`, conditional plain env `infra/modules/api.bicep:1044` |
 | `AZURE_FOUNDRY_PROJECT_ENDPOINT` — `infra/main.bicep:1268` | Operator setting `scripts/provision-foundry-toolbox.py:583`; workflow `AZURE_FOUNDRY_PROJECT_ENDPOINT` env `.github/workflows/foundry-assets.yml:166`; not a new API endpoint env |
 | `AZURE_API_CENTER_NAME` — `infra/main.bicep:1272` | Export only; app catalog resource identity |
@@ -198,7 +165,6 @@ cannot consume the public output contract.
 | `AZURE_SERVING_API_URL` — `infra/main.bicep:1277` | Export only; same sibling web mapping as `AZURE_API_URL` |
 | `AZURE_WEB_URL` — `infra/main.bicep:1278` | Observer setting `scripts/status-snapshot.ps1:134`; derived allowed origins use the environment default domain separately, `infra/main.bicep:747` |
 | `AZURE_WEB_APP_NAME` — `infra/main.bicep:1279` | Workflow setting `.github/workflows/deploy.yml:1087` |
-| `APPLICATIONINSIGHTS_CONNECTION_STRING` — `infra/main.bicep:1280` | Equivalent monitoring output → API env with the same name, plain env `infra/modules/api.bicep:1171`; retained proxy `AppInsightsConnectionString`, `infra/modules/gateway.bicep:827` |
 | `AZURE_FOUNDRY_ENDPOINTS` — `infra/main.bicep:1281` | Structured azd setting consumed by `scripts/check-model-availability.py:251`; not an API env model list |
 | `AZURE_EXPECTED_MODEL_DEPLOYMENTS` — `infra/main.bicep:1290` | Structured azd setting consumed by `scripts/postprovision.ps1:325`; includes exact inventory/capacity evidence, not runtime admission |
 | `AZURE_CONTENT_UNDERSTANDING_ENABLED` — `infra/main.bicep:1301` | Operator setting `scripts/postprovision.ps1:882`; same root flag → `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED`, conditional plain env `infra/modules/api.bicep:782` |
@@ -253,14 +219,9 @@ declarations contain no assignment properties.
 
 | Contract / status | Principal expression | Role and assignment-name expression | Scope / source |
 | --- | --- | --- | --- |
-| Existing normal OpenAI grant reference | Historical `sharedApimPrincipalId`; no current principal write | OpenAI User `5e0bd9bd-7b93-4f28-af87-19fc36ad61bd`; `guid(foundryAccounts[i].id, sharedApimResourceId, openAiUserRoleId)` | `foundryAccounts[i]`; `infra/modules/gateway.bicep:378`, `694`–`697` |
-| Existing Cognitive Services grant reference | Historical `sharedApimPrincipalId`; no current principal write | Cognitive Services User `a97b65f3-24c7-4388-baec-2e87135dc908`; `guid(foundryAccounts[i].id, sharedApimResourceId, cognitiveUserRoleId)` | `foundryAccounts[i]`; `infra/modules/gateway.bicep:379`, `700`–`703` |
-| Existing Speech Foundry User reference | Historical `sharedApimPrincipalId`; no current principal write | Foundry User `53ca6127-db72-4b80-b1b0-d745d6d5456d`; `guid(speechVoiceLiveAccount.id, sharedApimResourceId, foundryUserRoleId, 'speech-voice-live')` | Selected `speechVoiceLiveAccount` only; `infra/modules/gateway.bicep:380`, `719`–`722` |
 | Removed direct OpenAI account grant loop | `pid in dataPlanePrincipalIds`; current `nativeFoundryPrincipalIds = []` | Historical `guid(account.id, pid, openAiUserRoleId)`; OpenAI User role | Historical account scope `68aabaca:infra/modules/foundry.bicep:126`–`132`; current input `infra/main.bicep:565`, `1218` |
 | Removed CU grant loop; primary-only compatibility intent retained | `pid in contentUnderstandingPrincipalIds`, API principal plus nonempty deployment principal | CU Contributor `59a2dba3-6303-4fd8-9a2e-8cbb4bdda972`; historical `guid(account.id, pid, contentUnderstandingRoleId)` | Historical account scope `68aabaca:infra/modules/foundry.bicep:123`, `136`–`142`; current primary-only input `infra/main.bicep:570`, `1219` |
 | Removed project asset/toolbox grant loop | APIM principal when official MCP + toolbox enabled; deployment principal when toolbox enabled and nonempty | Foundry User; historical `guid(project.id, pid, foundryUserRoleId)` | Historical project scope `68aabaca:infra/modules/foundry.bicep:151`–`157`; current principal union `infra/main.bicep:887`–`889`, `1221` |
-| Existing Claude role definition, no assignment | Retained `targetPrincipalId`: target-tenant service-principal object ID; not source UAMI/client ID | `guid(resourceGroup().id, account.id, 'ai4ia-claude-maas')`; historical inference namespace `Microsoft.CognitiveServices/accounts/AIServices/*` | Selected target account / role-definition reference; `infra/claude-access.bicep:9`–`29`; permission provenance is legacy source, not current role readback |
-| Removed Claude inference assignment | `targetPrincipalId` | Historical role display name `AI4IA Claude inference ${accountName}`; assignment `guid(account.id, targetPrincipalId, 'ai4ia-claude-maas')`; role assignable scope `[resourceGroup().id]` | Assignment scope `account`; `68aabaca:infra/claude-access.bicep:27`, `30`, `42`–`47` |
 | Removed proxy App Configuration reader grant | Retained `[proxyIdentity.principalId]` | Data Reader `516239f1-63e1-4d78-a4de-a74fb236a071`; historical `guid(appConfig.id, pid, appConfigDataReaderRoleId)` | `appConfig`; `68aabaca:infra/modules/keyvault.bicep:75`, `98`–`104`; current input `infra/main.bicep:605`, `infra/modules/keyvault.bicep:22` |
 | Removed App Configuration deployment-owner grant | Retained nonempty `[deploymentPrincipalId]` | Data Owner `5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b`; historical `guid(appConfig.id, pid, appConfigDataOwnerRoleId)` | `appConfig`; `68aabaca:infra/modules/keyvault.bicep:76`, `108`–`114`; current input `infra/main.bicep:608`, `infra/modules/keyvault.bicep:26` |
 

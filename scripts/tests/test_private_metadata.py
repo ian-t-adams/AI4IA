@@ -22,10 +22,10 @@ def inputs(template):
     params.update({name: {"value": value} for name, value in {
         "environmentName": "test", "recoverySource": "legacy", "recoveryCandidate": True,
         "privateCosmosRequired": True, "webSearchEnabled": True,
-        "recoverySecretDescriptors": [{"name": "model-gateway-api-key"}, {"name": "webiq-api-key"}],
+        "recoverySecretDescriptors": [{"name": "admin-api-secret"}, {"name": "webiq-api-key"}],
     }.items()})
     baseline = {"id": OLD, "properties": {
-        "configuration": {"secrets": [{"name": "model-gateway-api-key"}, {"name": "webiq-api-key"}]},
+        "configuration": {"secrets": [{"name": "admin-api-secret"}, {"name": "webiq-api-key"}]},
         "template": {"containers": [{"name": "api", "env": []}]},
     }}
     evaluator = metadata.MetadataEvaluator(template, params, SUB, GROUP, baseline)
@@ -83,13 +83,13 @@ class PrivateMetadataTests(unittest.TestCase):
     def test_actual_compiled_source_derives_names_origins_and_refs(self):
         _, _, _, descriptor = self.descriptor()
         self.assertEqual(descriptor["envSecretRefs"], {
-            "AI4IA_MODEL_GATEWAY_API_KEY": "model-gateway-api-key", "AI4IA_WEBIQ_API_KEY": "webiq-api-key",
+            "AI4IA_ADMIN_API_SECRET": "admin-api-secret", "AI4IA_WEBIQ_API_KEY": "webiq-api-key",
         })
         self.assertNotIn("AI4IA_WEBIQ_USE_ENTRA", descriptor["envValueNames"])
         self.assertIn("AI4IA_PRIVATE_RECOVERY_CANDIDATE", descriptor["envValueNames"])
         self.assertEqual(descriptor["valueOrigins"], [
             {"name": name, "appId": OLD.casefold(), "secretName": name}
-            for name in ("model-gateway-api-key", "webiq-api-key")
+            for name in ("admin-api-secret", "webiq-api-key")
         ])
 
     def test_flags_are_lowercase_and_webiq_modes_remain_exclusive(self):
@@ -104,7 +104,7 @@ class PrivateMetadataTests(unittest.TestCase):
                 self.assertEqual(values[name]["value"], "true" if enabled else "false")
             self.assertIn("AI4IA_WEBIQ_API_KEY", values)
             self.assertNotIn("AI4IA_WEBIQ_USE_ENTRA", values)
-        params["recoverySecretDescriptors"]["value"] = [{"name": "model-gateway-api-key"}]
+        params["recoverySecretDescriptors"]["value"] = [{"name": "admin-api-secret"}]
         rows = metadata.MetadataEvaluator(self.template, params, SUB, GROUP, baseline).value(expression)
         values = {row["name"]: row for row in rows}
         self.assertNotIn("AI4IA_WEBIQ_API_KEY", values)
@@ -129,8 +129,8 @@ class PrivateMetadataTests(unittest.TestCase):
         for fault in ("reference", "source", "source-key", "secret_parameter", "cycle", "unsupported"):
             template, supplied = deepcopy(self.template), deepcopy(params)
             if fault == "reference":
-                template["variables"]["gatewayKeyEnv"] = template["variables"]["gatewayKeyEnv"].replace(
-                    "'model-gateway-api-key'", "'webiq-api-key'",
+                template["variables"]["adminEnv"] = template["variables"]["adminEnv"].replace(
+                    "'secretRef', 'admin-api-secret'", "'secretRef', 'webiq-api-key'",
                 )
             elif fault == "source":
                 template["resources"]["secretSource"]["name"] = "foreign-app"
@@ -141,7 +141,7 @@ class PrivateMetadataTests(unittest.TestCase):
                     "equals(lambdaVariables('current').name, 'webiq-api-key')",
                 )
             elif fault == "secret_parameter":
-                supplied["modelGatewayApiKey"] = {"value": "never-log-this-secret"}
+                supplied["adminApiSecret"] = {"value": "never-log-this-secret"}
             elif fault == "cycle":
                 template["variables"]["apiEnv"] = "[variables('apiEnv')]"
             else:

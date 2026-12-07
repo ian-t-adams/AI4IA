@@ -17,10 +17,9 @@ class RuntimeRbacTests(unittest.TestCase):
         self.assertIn("keyVaultReaderPrincipalIds array", module)
         self.assertIn("appConfigReaderPrincipalIds array", module)
         self.assertRegex(main, r"keyVaultReaderPrincipalIds:\s*\[\]")
-        self.assertRegex(
-            main,
-            r"appConfigReaderPrincipalIds:\s*\[\s*proxyIdentity\.principalId\s*\]",
-        )
+        # The retired model proxy was the only App Configuration reader.
+        self.assertRegex(main, r"appConfigReaderPrincipalIds:\s*\[\]")
+        self.assertNotIn("proxyIdentity", main)
         # The public web identity must not be threaded into either data plane.
         keyvault_call = re.search(
             r"module keyvault .*?\n\}", main, re.S

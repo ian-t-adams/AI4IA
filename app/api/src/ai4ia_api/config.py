@@ -1758,6 +1758,20 @@ class Settings(BaseSettings):
         pilot_shared_only = self.chat_pilot_isolation_enabled
         if (
             self.env != Environment.local
+            and not self.apps_gateway_enabled
+            and not pilot_shared_only
+            and not self.shared_gateway_strict
+            and "model_gateway_url" not in self.model_fields_set
+        ):
+            # The app-local SimpleL7Proxy/APIM /openai path is retired; flag-off is
+            # not a rollback and must never fall back to a default gateway URL.
+            raise RuntimeError(
+                "AI4IA_APPS_GATEWAY_ENABLED=false requires an explicitly configured legacy "
+                "AI4IA_MODEL_GATEWAY_URL; the app-local model proxy is retired, so keep "
+                "the apps gateway enabled."
+            )
+        if (
+            self.env != Environment.local
             and self.model_gateway_auth_mode == GatewayAuthMode.none
             and not pilot_shared_only
             and not self.shared_gateway_strict

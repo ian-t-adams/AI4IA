@@ -27,16 +27,6 @@ services:
     host: containerapp
     docker:
       path: Dockerfile
-  # proxy (SimpleL7Proxy) is provisioned by Bicep (ca-proxy-*). The upstream
-  # https://github.com/microsoft/SimpleL7Proxy source is vendored into ./proxy
-  # (Shared, Shared-parser, SimpleL7Proxy + Dockerfile); azd builds and pushes
-  # the real image here, replacing the placeholder set by Bicep.
-  proxy:
-    project: ./proxy
-    language: docker
-    host: containerapp
-    docker:
-      path: Dockerfile
 
 # Lifecycle hooks (optional). postprovision runs real smoke tests
 # (scripts/postprovision.ps1) and FAILS the run (non-zero exit) when a resource
@@ -80,7 +70,6 @@ hooks:
           python scripts/gen-model-catalog.py --check
           python scripts/gen-mcp-catalog.py --check
           python scripts/gen-voice-provider-catalog.py --check
-          python scripts/gen-gateway-policy.py --check
           python scripts/validate-feature-prereqs.py --require-deployment-attestation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Requires Azure CLI credentials and verifies availability, lifecycle, and
@@ -96,7 +85,6 @@ hooks:
           python3 scripts/gen-model-catalog.py --check
           python3 scripts/gen-mcp-catalog.py --check
           python3 scripts/gen-voice-provider-catalog.py --check
-          python3 scripts/gen-gateway-policy.py --check
           python3 scripts/validate-feature-prereqs.py --require-deployment-attestation || exit $?
           # Same pre-resource hard gate as Windows; quota cannot be bypassed.
           python3 scripts/check-model-availability.py || exit $?

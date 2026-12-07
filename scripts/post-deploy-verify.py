@@ -19,9 +19,9 @@ This script is the enforced gate that runs *after* `azd deploy`:
               Run this BEFORE `azd provision`; it is the rollback target.
 
 ``verify``    Assert the deploy actually landed and the app actually serves:
-              rollout, API live/ready, web root, model-proxy ingress, custom
-              domain bindings, and one authenticated canary that traverses the
-              real governed path FastAPI -> SimpleL7Proxy -> APIM -> Foundry.
+              rollout, API live/ready, web root, custom domain bindings, and one
+              authenticated canary that traverses the real governed path
+              FastAPI -> shared apps gateway -> Foundry.
 
 ``rollback``  Restore the captured revision when serving or pending state moved.
               The workflow selects which post-capture failures require this.
@@ -80,10 +80,9 @@ from _canary_contract import (
 from http_contract import HttpError, obj, strict_json
 
 STATE_VERSION = 1
-APP_NAME_PREFIX = {"api": "ca-api-", "web": "ca-web-", "proxy": "ca-proxy-"}
+APP_NAME_PREFIX = {"api": "ca-api-", "web": "ca-web-"}
 DEFAULT_WORKLOAD = "ai4ia"
 DEFAULT_TOKEN_ENV = "AI4IA_DEPLOY_CANARY_TOKEN"
-PROXY_PROBE_PATHS = ("/startup", "/liveness", "/readiness")
 
 # Container Apps' own edge returns these when nothing behind the ingress is
 # serving yet -- which is precisely the scale-to-zero cold start we must retry
@@ -1347,7 +1346,7 @@ def _cleanup_http_request(
 def is_retryable(outcome: HttpOutcome) -> bool:
     """Cold start and edge churn are retryable; a real 4xx is an answer.
 
-    The model proxy can be configured with ``minReplicas=0``, so the first
+    A Container App can be configured with ``minReplicas=0``, so the first
     request after a deploy may spend 10-30s waking a replica and surface as a
     transport timeout or a Container Apps 503. Treating that as a failure would
     make the gate flaky, which is the fastest way to get a gate switched off.
@@ -1393,23 +1392,6 @@ def probe(
             return outcome, attempt
         do_sleep(delay)
     return outcome, attempt
-
-
-def ingress_responds(outcome: HttpOutcome) -> bool:
-    """Proof that *something in the container* answered, and answered sanely.
-
-    Deliberately not ``status == 200``. The model proxy is an authenticating
-    gateway: an unauthenticated probe legitimately gets 401/404, and both prove
-    the revision booted and is serving.
-
-    But every 5xx is rejected, not just Container Apps' own 502/503/504. The
-    proxy's probe routes are defined to answer 200 or 503, so a 500 from one is a
-    fault inside the container, and accepting it would pass a proxy that boots
-    and then fails every request. 503 in particular must stay in the retryable
-    set: it is what ``/startup`` returns while a cold replica is still coming up.
-    """
-
-    return outcome.status is not None and outcome.status < 500
 
 
 def ingress_or_redirect(outcome: HttpOutcome) -> bool:
@@ -1580,10 +1562,9 @@ def run_canary(
     """One authenticated turn down the whole governed path.
 
     FastAPI authenticates the bearer, resolves the deployment from the catalog,
-    and calls the model gateway -- which is the SimpleL7Proxy ingress, which
-    fronts APIM, which fronts Foundry. A non-empty completed reply is therefore
-    proof of every hop, including the APIM subscription keys and the gateway
-    policy, none of which any other assertion here touches.
+    and calls the shared apps gateway, which fronts Foundry. A non-empty
+    completed reply is therefore proof of every hop, including the gateway
+    credential and routing, none of which any other assertion here touches.
 
     The reply text is never printed. Only its length is, which is all that is
     needed to distinguish "the model answered" from "the model returned empty".
@@ -1886,7 +1867,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     api_base = _base_url(live, state.app("api"), "api", args.api_url, "API URL")
     web_base = _base_url(live, state.app("web"), "web", args.web_url, "web URL")
-    proxy_base = _base_url(live, state.app("proxy"), "proxy", args.proxy_url, "proxy URL")
 
     if api_base is None:
         failures.append("api: no ingress FQDN to probe")
@@ -1930,32 +1910,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 f"({outcome.status if outcome.status is not None else outcome.error})"
             )
 
-    if proxy_base is None:
-        failures.append("proxy: no ingress FQDN to probe")
-    else:
-        for path in PROXY_PROBE_PATHS:
-            outcome, tries = probe(
-                f"{proxy_base}{path}",
-                accept=ingress_responds,
-                attempts=args.proxy_attempts,
-                delay=args.delay,
-                timeout=args.http_timeout,
-                deadline=deadline,
-            )
-            emit(
-                "probe",
-                target=f"proxy{path}",
-                status=outcome.status,
-                attempts=tries,
-                error=outcome.error,
-            )
-            if not ingress_responds(outcome):
-                failures.append(
-                    f"proxy: {path} never answered "
-                    f"({outcome.status if outcome.status is not None else outcome.error}); "
-                    "the ingress has no serving replica"
-                )
-
     failures.extend(_custom_domain_failures(live))
     failures.extend(_canary_failures(args, api_base, deadline))
 
@@ -1976,7 +1930,6 @@ def _custom_domain_failures(live: dict[str, Any]) -> list[str]:
 
     checks = (
         ("web", os.environ.get("AI4IA_WEB_CUSTOM_DOMAIN", "")),
-        ("proxy", os.environ.get("AI4IA_PROXY_CUSTOM_DOMAIN", "")),
     )
     failures: list[str] = []
     for service, expected in checks:
@@ -2046,7 +1999,7 @@ def _canary_failures(
         emit("canary", outcome="skipped", detail="--skip-canary was passed")
         annotate(
             "warning",
-            "The proxy -> APIM -> Foundry canary was skipped; this deploy has no "
+            "The API -> shared gateway -> Foundry canary was skipped; this deploy has no "
             "end-to-end model proof.",
         )
         return []
@@ -2060,7 +2013,7 @@ def _canary_failures(
         emit("canary", outcome="skipped", detail=f"{args.token_env} is empty")
         annotate(
             "warning",
-            f"{args.token_env} is empty, so the proxy -> APIM -> Foundry canary did not run. "
+            f"{args.token_env} is empty, so the API -> shared gateway -> Foundry canary did not run. "
             "This deploy is verified as far as the ingress and no further.",
         )
         return []
@@ -2089,7 +2042,7 @@ def _canary_failures(
     if result.ok:
         return []
     return [
-        "canary: the governed FastAPI -> SimpleL7Proxy -> APIM -> Foundry path failed "
+        "canary: the governed FastAPI -> shared gateway -> Foundry path failed "
         f"({result.detail or 'no detail'})"
     ]
 
@@ -2324,7 +2277,6 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--state", required=True, help="Path to the capture JSON.")
     verify.add_argument("--api-url", default="", help="Override the API base URL.")
     verify.add_argument("--web-url", default="", help="Override the web base URL.")
-    verify.add_argument("--proxy-url", default="", help="Override the proxy base URL.")
     verify.add_argument("--attempts", type=int, default=10, help="Attempts per HTTP probe.")
     verify.add_argument(
         "--expect-image",
@@ -2337,12 +2289,6 @@ def build_parser() -> argparse.ArgumentParser:
             "Supersedes the weaker 'the image must have changed' heuristic, "
             "which a content-addressed digest can no longer guarantee."
         ),
-    )
-    verify.add_argument(
-        "--proxy-attempts",
-        type=int,
-        default=15,
-        help="Attempts for the proxy probe, which may be a scale-to-zero cold start.",
     )
     verify.add_argument(
         "--rollout-attempts",
@@ -2432,7 +2378,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    for name in ("api_url", "web_url", "proxy_url", "canary_model", "resource_group"):
+    for name in ("api_url", "web_url", "canary_model", "resource_group"):
         if getattr(args, name, None) == "":
             setattr(args, name, None)
     try:

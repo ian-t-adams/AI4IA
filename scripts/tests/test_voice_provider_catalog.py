@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 import unittest
 from pathlib import Path
-from xml.etree import ElementTree
 
 import jsonschema
 
@@ -15,8 +13,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GEN = REPO_ROOT / "scripts" / "gen-voice-provider-catalog.py"
 SOURCE = REPO_ROOT / "infra" / "voice-providers.json"
 SCHEMA = REPO_ROOT / "infra" / "voice-providers.schema.json"
-POLICY = REPO_ROOT / "infra" / "policies" / "speech-voice-live.xml"
-PHOTO_AVATAR_POLICY = REPO_ROOT / "infra" / "policies" / "photo-avatars.xml"
 
 EXPECTED_MODELS = (
     ("gpt-realtime", "native_audio", "openai", "gpt-4o-transcribe"),
@@ -718,96 +714,12 @@ class VoiceProviderCatalogTests(unittest.TestCase):
         unlisted = without(lambda changed, row: changed["catalog"].remove(row))
         self.gen.build_catalog(self.raw, unlisted)
 
-    def test_generated_policy_is_current_and_catalog_driven(self) -> None:
-        catalog = self.gen.build_catalog(self.raw)
-        expected = self.gen.render_speech_voice_live_policy(catalog)
-        actual = POLICY.read_text(encoding="utf-8")
-        self.assertEqual(actual, expected)
-
-        root = ElementTree.fromstring(actual)
-        inbound = root.find("./inbound")
-        assert inbound is not None
-        when = inbound.find("./choose/when")
-        assert when is not None
-        condition = when.attrib["condition"]
-        quoted_models = tuple(
-            re.findall(r'"([^"]+)"\.Equals\(model, StringComparison\.Ordinal\)', condition)
-        )
-        self.assertEqual(quoted_models, tuple(model[0] for model in EXPECTED_MODELS))
-        self.assertIn("String.IsNullOrWhiteSpace", condition)
-        self.assertEqual(
-            when.find("./return-response/set-status").attrib["code"],
-            "400",
-        )
-        self.assertIsNone(when.find("./return-response/set-body"))
-
-        query = {
-            element.attrib["name"]: element
-            for element in inbound.findall("./set-query-parameter")
-        }
-        model_override = (query["model"].findtext("value") or "").strip()
-        self.assertIn("String.IsNullOrWhiteSpace", model_override)
-        self.assertIn('? "gpt-realtime" :', model_override)
-        echo_pair = (
-            'context.Request.Url.Query.GetValueOrDefault("features", "") == '
-            '"client_ec_reference:true" && '
-            'context.Request.Url.Query.GetValueOrDefault("api-version", "") == "2026-07-15"'
-        )
-        self.assertEqual(
-            query["api-version"].findtext("value"),
-            f'@(({echo_pair}) ? "2026-07-15" : "2026-04-10")',
-        )
-        self.assertNotIn("features", query)
-        feature_branch = inbound.findall("./choose/when")[1]
-        self.assertEqual(
-            feature_branch.attrib["condition"],
-            f'@(context.Request.Url.Query.ContainsKey("features") && !({echo_pair}))',
-        )
-        self.assertEqual(feature_branch.find("./return-response/set-status").attrib["code"], "400")
-        self.assertIsNone(feature_branch.find("./return-response/set-body"))
-        # Catalog-driven: the echo-reference pair comes from the catalog block.
-        moved = copy.deepcopy(catalog)
-        moved["providers"][1]["capabilities"]["echoCancellation"]["clientReference"].update(
-            apiVersion="2099-01-01", features="other_flag:true",
-        )
-        rendered = self.gen.render_speech_voice_live_policy(moved)
-        self.assertIn('== &quot;2099-01-01&quot;', rendered)
-        self.assertIn('? "2099-01-01" : "2026-04-10"', rendered)
-        self.assertIn("other_flag:true", rendered)
-        self.assertNotIn("client_ec_reference", rendered)
-        for name in (
-            "deployment",
-            "subscription-key",
-            "api-key",
-            "agent_id",
-            "project_id",
-        ):
-            self.assertEqual(query[name].attrib["exists-action"], "delete")
-
-        stripped_headers = {
-            header.attrib["name"]
-            for header in inbound.findall("./set-header")
-            if header.attrib.get("exists-action") == "delete"
-        }
-        self.assertEqual(
-            stripped_headers,
-            {
-                "Ocp-Apim-Subscription-Key",
-                "api-key",
-                "Authorization",
-                "X-AI4IA-App-Id",
-                "X-AI4IA-User-Id",
-                "X-UserProfile",
-            },
-        )
-        self.assertEqual(
-            inbound.find("./set-backend-service").attrib["base-url"],
-            "{{speech-voice-live-wss-endpoint}}/voice-live/realtime",
-        )
-        self.assertEqual(
-            inbound.find("./authentication-managed-identity").attrib["resource"],
-            "{{speech-voice-live-mi-audience}}",
-        )
+    def test_retired_gateway_policies_are_not_generated(self) -> None:
+        # Speech Voice Live and photo avatars are not served on the apps lane; the
+        # generator no longer renders their app APIM policies.
+        self.assertFalse((REPO_ROOT / "infra" / "policies").exists())
+        self.assertFalse(hasattr(self.gen, "render_speech_voice_live_policy"))
+        self.assertFalse(hasattr(self.gen, "render_photo_avatar_policy"))
 
     # --- photoAvatars -----------------------------------------------------
 
@@ -906,38 +818,6 @@ class VoiceProviderCatalogTests(unittest.TestCase):
             lambda b: b.update({"liveBillingModelId": "photo-avatar-realtime-other"})
         )
         self.gen.build_catalog(distinct)
-
-    def test_generated_photo_avatar_policy_is_current_and_catalog_driven(self) -> None:
-        catalog = self.gen.build_catalog(self.raw)
-        rendered = self.gen.render_photo_avatar_policy(catalog)
-        actual = PHOTO_AVATAR_POLICY.read_text(encoding="utf-8")
-        self.assertEqual(actual, rendered)
-        root = ElementTree.fromstring(actual)
-        validation = root.find("./inbound/set-variable").attrib["value"]
-        for name, values in self.avatars["attributes"].items():
-            listed = ", ".join(f'"{value}"' for value in values)
-            self.assertIn(f'item.Name == "{name}" ? new string[] {{ {listed} }}', validation)
-        self.assertIn(f"text.Length > {self.avatars['promptMaxChars']}", validation)
-        templates = {element.attrib["template"] for element in root.iter("rewrite-uri")}
-        self.assertTrue(all(template.endswith("?api-version=2023-12-01-preview") for template in templates))
-        self.assertEqual(
-            root.find("./inbound/set-backend-service").attrib["base-url"],
-            "{{foundry-eastus2-endpoint}}",
-        )
-        # Catalog-driven, not a static file: each catalog value moves the policy.
-        changed = self._mutated_avatars(
-            lambda b: (
-                b["attributes"]["style"].append("Watercolor"),
-                b.update({"promptMaxChars": 900, "apiVersion": "2027-01-01-preview"}),
-                b.update({"homeRegion": "swedencentral", "homeDataZone": "EU"}),
-            )
-        )
-        moved = self.gen.render_photo_avatar_policy(self.gen.build_catalog(changed))
-        self.assertIn("&quot;Watercolor&quot;", moved)
-        self.assertIn("text.Length &gt; 900", moved)
-        self.assertIn("api-version=2027-01-01-preview", moved)
-        self.assertIn("{{foundry-swedencentral-endpoint}}", moved)
-        self.assertNotIn("Watercolor", actual)
 
 
 if __name__ == "__main__":

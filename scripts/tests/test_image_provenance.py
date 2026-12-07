@@ -47,7 +47,7 @@ WORKFLOW_ID = f"https://github.com/{REPOSITORY}/.github/workflows/deploy.yml@ref
 INVOCATION = f"https://github.com/{REPOSITORY}/actions/runs/123456789/attempts/1"
 IMAGES = {
     service: f"crai4ia1234.azurecr.io/ai4ia/{service}-prod@sha256:{character * 64}"
-    for service, character in (("web", "a"), ("api", "b"), ("proxy", "c"))
+    for service, character in (("web", "a"), ("api", "b"))
 }
 ENVIRONMENT = {
     "AI4IA_RELEASE_KIND": "ordinary",
@@ -564,7 +564,7 @@ class PrivateApiProofTests(unittest.TestCase):
         ):
             with self.subTest(update=update), self.assertRaises(provenance.ProvenanceError):
                 provenance.subjects(args, {**private_env, **update})
-        args.expect_image.extend([f"web={IMAGES['web']}", f"proxy={IMAGES['proxy']}"])
+        args.expect_image.append(f"web={IMAGES['web']}")
         with self.assertRaises(provenance.ProvenanceError):
             provenance.subjects(args, env)
 
@@ -597,7 +597,7 @@ class PrivateApiProofTests(unittest.TestCase):
                 provenance.subjects(args, {**env, **update})
         for images in (
             [f"api={IMAGES['api']}"],
-            [f"web={IMAGES['web']}", f"api={IMAGES['api']}", f"proxy={IMAGES['proxy']}"],
+            [f"web={IMAGES['web']}"],
         ):
             with self.subTest(images=images), self.assertRaises(provenance.ProvenanceError):
                 provenance.subjects(argparse.Namespace(
@@ -725,7 +725,7 @@ class ReleaseGateBehaviorTests(unittest.TestCase):
         deploys = [call for call in calls if call["tool"] == "azd"]
         self.assertEqual(len(scans), len(_services()))
         self.assertEqual(len(verifications), 2 * len(_services()))
-        self.assertEqual([call["args"][1] for call in deploys], ["web", "api", "proxy"])
+        self.assertEqual([call["args"][1] for call in deploys], ["web", "api"])
         self.assertLess(max(calls.index(call) for call in verifications), calls.index(deploys[0]))
         self.assertEqual(proof["images"], IMAGES)
         self.assertEqual(set(proof["files"]), set(provenance.evidence_names()))
@@ -829,11 +829,11 @@ class ReleaseGateBehaviorTests(unittest.TestCase):
         for kind in ("provenance", "sbom"):
             for field in ("digest", "image-name", "predicate-type", "missing-subject", "extra-subject", "predicate"):
                 def change(fixture, _documents):
-                    statement = fixture["proxy"][kind][0]["verificationResult"]["statement"]
+                    statement = fixture["api"][kind][0]["verificationResult"]["statement"]
                     if field == "digest":
                         statement["subject"][0]["digest"]["sha256"] = "f" * 64
                     elif field == "image-name":
-                        statement["subject"][0]["name"] = "foreign.azurecr.io/ai4ia/proxy-prod"
+                        statement["subject"][0]["name"] = "foreign.azurecr.io/ai4ia/api-prod"
                     elif field == "predicate-type":
                         statement["predicateType"] = "https://example.org/not-provenance"
                     elif field == "missing-subject":
@@ -862,7 +862,7 @@ class ReleaseGateBehaviorTests(unittest.TestCase):
         for field, wrong in changes.items():
             for value in (wrong, None):
                 def change(fixture, _documents):
-                    certificate = fixture["proxy"]["sbom"][0]["verificationResult"]["signature"]["certificate"]
+                    certificate = fixture["api"]["sbom"][0]["verificationResult"]["signature"]["certificate"]
                     if value is None:
                         del certificate[field]
                     else:
@@ -924,7 +924,7 @@ class ReleaseGateBehaviorTests(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_cli_failure_is_not_unsigned_success_and_diagnostics_are_not_retained(self):
-        for failure in ("web:provenance", "api:sbom", "proxy:sbom"):
+        for failure in ("web:provenance", "api:sbom", "web:sbom"):
             with self.subTest(failure=failure):
                 result, _ = self.assert_denied(overrides={"FAKE_FAILURE": failure})
                 self.assertNotIn("sensitive-stub-diagnostic", result.stdout + result.stderr)
@@ -935,7 +935,7 @@ class ReleaseGateBehaviorTests(unittest.TestCase):
         self.assert_denied(overrides={"FAKE_FAILURE": "trivy:api"})
         for field in ("empty", "version", "name", "disconnected", "wrong-tool", "duplicate-id"):
             def change(_fixture, documents):
-                document = documents["proxy"]
+                document = documents["web"]
                 if field == "empty":
                     document["packages"] = []
                 elif field == "version":
@@ -968,7 +968,7 @@ class ReleaseGateBehaviorTests(unittest.TestCase):
             "IMAGE_PROOF_SHA256=''",
             'printf " " >> "$RUNNER_TEMP/ai4ia-image-evidence/verified-images.json"',
             'printf " " >> "$RUNNER_TEMP/ai4ia-image-evidence/api.spdx.json"',
-            'printf " " >> "$RUNNER_TEMP/ai4ia-image-evidence/proxy.sbom.sigstore.json"',
+            'printf " " >> "$RUNNER_TEMP/ai4ia-image-evidence/web.sbom.sigstore.json"',
             'printf " " >> "$RUNNER_TEMP/ai4ia-image-evidence/web.provenance.verification.json"',
         ):
             with self.subTest(alteration=alteration):

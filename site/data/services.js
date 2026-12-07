@@ -20,35 +20,35 @@ window.AI4IA_SERVICES = [
     docs: [["FastAPI", "https://fastapi.tiangolo.com/"], ["Azure Container Apps", "https://learn.microsoft.com/azure/container-apps/overview"]],
   },
   {
-    key: "proxy", name: "Model proxy (Container App)", azureType: "Microsoft.App/containerApps",
-    group: "Compute", icon: "🛡️", module: "gateway.bicep", resourcePattern: "ca-proxy-*",
-    summary: "Public HTTP/SSE gateway edge. Applications call SimpleL7Proxy first for queueing, priority and delayed " +
-      "requeue; its only model backend is APIM. Realtime WebSockets bypass it through the FastAPI relay.",
-    identity: "id-proxy (user-assigned) · ACR Pull + App Configuration reader; optional telemetry/async roles",
+    key: "proxy", name: "Retired model proxy (Container App)", azureType: "Microsoft.App/containerApps",
+    group: "Compute", icon: "🛡️", module: "Retired (not in IaC)", resourcePattern: "ca-proxy-*",
+    summary: "The app-local SimpleL7Proxy model edge is retired: model calls use the shared apps gateway. Any observed " +
+      "proxy app or id-proxy identity is retained inventory awaiting separately approved exact-ID cleanup.",
+    identity: "No grant declared by current IaC; earlier id-proxy assignments are not automatically revoked",
     docs: [["SimpleL7Proxy (upstream)", "https://github.com/microsoft/SimpleL7Proxy"]],
   },
   {
     key: "cae", name: "Container Apps Environment", azureType: "Microsoft.App/managedEnvironments",
     group: "Compute", icon: "🏗️", module: "containerapps.bicep", resourcePattern: "cae-ai4ia-*",
-    summary: "The managed hosting environment for the web/api/proxy container apps, wired to Log Analytics. " +
-      "Also holds the managed TLS certificates for the web and proxy custom domains.",
+    summary: "The managed hosting environment for the web and api container apps, wired to Log Analytics. " +
+      "Also holds the managed TLS certificate for the web custom domain.",
     identity: "n/a",
     docs: [["Container Apps environment", "https://learn.microsoft.com/azure/container-apps/environment"]],
   },
   {
     key: "acr", name: "Container Registry", azureType: "Microsoft.ContainerRegistry/registries",
     group: "Compute", icon: "📦", module: "containerapps.bicep", resourcePattern: "acrai4ia*",
-    summary: "Stores the web/api/proxy container images that azd builds and pushes. The three workload " +
+    summary: "Stores the web and api container images that the deploy workflow builds and pushes. The workload " +
       "identities are granted ACR Pull to deploy from it.",
-    identity: "grants ACR Pull to id-web / id-api / id-proxy",
+    identity: "grants ACR Pull to id-web / id-api",
     docs: [["Azure Container Registry", "https://learn.microsoft.com/azure/container-registry/container-registry-intro"]],
   },
   {
-    key: "apim-mcp", name: "API Management — AI gateway", azureType: "Microsoft.ApiManagement/service",
+    key: "apim-mcp", name: "API Management — MCP gateway", azureType: "Microsoft.ApiManagement/service",
     group: "Gateway", icon: "🔌", module: "apimcore.bicep", resourcePattern: "apim-mcp-ai4ia-*",
-    summary: "The single APIM service (Basic v2) that exposes and governs the curated 'official' " +
-      "MCP servers using APIM's native MCP feature, gated on one subscription key, while also hosting the " +
-      "model and realtime APIs. MCP, HTTP/SSE, and both voice providers share it.",
+    summary: "The APIM service (Basic v2) that exposes and governs the curated 'official' MCP servers using " +
+      "APIM's native MCP feature, gated on one subscription key. It carries no model inference: model calls use the " +
+      "gateway-owned shared apps gateway.",
     identity: "system-assigned; may be granted Foundry User to mint the toolbox bearer",
     docs: [["Expose MCP servers in APIM", "https://learn.microsoft.com/azure/api-management/export-rest-mcp-server"]],
   },
@@ -56,9 +56,9 @@ window.AI4IA_SERVICES = [
     key: "foundry", name: "Azure AI Foundry accounts", azureType: "Microsoft.CognitiveServices/accounts",
     group: "AI", icon: "🧠", module: "foundry.bicep + models.bicep", resourcePattern: "mf-{workload}-{environment}-{region}",
     summary: "Regional Azure AI Services (Foundry) accounts, each with a default " +
-      "project. They serve chat/embedding/realtime/speech/image models (deployed from infra/models.json) and " +
-      "Content Understanding. APIM reaches normal model deployments with MI; Content Understanding is a native data plane, while Responses Code Interpreter is the explicit direct model-inference exception.",
-    identity: "APIM system MI reaches normal deployments; the API identity directly reaches CU and the exceptional Responses sandbox; the proxy has no Foundry RBAC",
+      "project. They host model deployments declared in infra/models.json and Content Understanding. Model calls " +
+      "arrive through the gateway-owned shared apps gateway; Content Understanding is a native data plane.",
+    identity: "the API identity directly reaches Content Understanding only; it holds no inference role",
     docs: [["Azure AI Foundry", "https://learn.microsoft.com/azure/ai-foundry/"], ["Content Understanding", "https://learn.microsoft.com/azure/ai-services/content-understanding/"]],
   },
   {
@@ -78,29 +78,29 @@ window.AI4IA_SERVICES = [
     docs: [["Azure AI Search", "https://learn.microsoft.com/azure/search/search-what-is-azure-search"]],
   },
   {
-    key: "storage", name: "Storage accounts (×2 + optional async)", azureType: "Microsoft.Storage/storageAccounts",
-    group: "Data", icon: "💾", module: "data.bicep + proxyasync.bicep", resourcePattern: "st*",
+    key: "storage", name: "Storage accounts (×2)", azureType: "Microsoft.Storage/storageAccounts",
+    group: "Data", icon: "💾", module: "data.bicep", resourcePattern: "st*",
     summary: "Blob storage for raw + parsed documents (library) and for generated images and photo-avatar media. " +
       "The repository source removes video generation and historical clip serving while preserving stored clips; " +
       "live capability depends on the deployed application version, not this portal publication. Identity-based " +
-      "access only. Durable proxy async adds a dedicated default-off account; Defender for Storage V2 protects both application accounts.",
-    identity: "id-api owns application blobs; id-proxy gets Blob Data Contributor only on the optional async account",
+      "access only. Defender for Storage V2 protects both application accounts.",
+    identity: "id-api owns application blobs",
     docs: [["Azure Blob Storage", "https://learn.microsoft.com/azure/storage/blobs/storage-blobs-introduction"]],
   },
   {
     key: "keyvault", name: "Key Vault", azureType: "Microsoft.KeyVault/vaults",
     group: "Security", icon: "🔐", module: "keyvault.bicep", resourcePattern: "kvai4ia*",
     summary: "RBAC-mode Key Vault holding per-user (BYO) MCP connection credentials. Only opaque references land in " +
-      "Cosmos; APIM hop keys are separate Container App secrets and are not stored here.",
-    identity: "id-api gets Secrets Officer only when custom tools are enabled; web and proxy have no vault data-plane role",
+      "Cosmos; the toolbox MCP key is a separate Container App secret and is not stored here.",
+    identity: "id-api gets Secrets Officer only when custom tools are enabled; web has no vault data-plane role",
     docs: [["Azure Key Vault", "https://learn.microsoft.com/azure/key-vault/general/overview"]],
   },
   {
     key: "appconfig", name: "App Configuration", azureType: "Microsoft.AppConfiguration/configurationStores",
     group: "Config", icon: "🎛️", module: "keyvault.bicep", resourcePattern: "appcs-ai4ia-*",
     summary: "Postprovision reconciles a label-aware Warm:Sentinel through the OIDC deployment identity with Entra auth, making " +
-      "the proxy bootstrap/refresh path active without behavior-changing settings or an ARM pass-through race.",
-    identity: "deployment identity has narrow Data Owner for reconciliation; id-proxy is read-only; web/API have no data role",
+      "with no behavior-changing settings. No current workload reads it after the proxy retirement.",
+    identity: "deployment identity has narrow Data Owner for reconciliation; web/API have no data role",
     docs: [["Azure App Configuration", "https://learn.microsoft.com/azure/azure-app-configuration/overview"]],
   },
   {
@@ -161,10 +161,10 @@ window.AI4IA_SERVICES = [
     docs: [["Log Analytics", "https://learn.microsoft.com/azure/azure-monitor/logs/log-analytics-overview"]],
   },
   {
-    key: "identities", name: "User-Assigned Managed Identities (×3)", azureType: "Microsoft.ManagedIdentity/userAssignedIdentities",
-    group: "Security", icon: "🪪", module: "identity.bicep", resourcePattern: "id-{web,api,proxy}-*",
-    summary: "The workload identities for the web, api and proxy container apps. Azure service data planes " +
-      "(Cosmos, Storage, Search, Key Vault, Foundry, Monitor) use these identities + RBAC; scoped APIM hop keys remain Container App secrets.",
+    key: "identities", name: "User-Assigned Managed Identities", azureType: "Microsoft.ManagedIdentity/userAssignedIdentities",
+    group: "Security", icon: "🪪", module: "identity.bicep", resourcePattern: "id-{web,api}-*",
+    summary: "The workload identities for the web and api container apps. Azure service data planes " +
+      "(Cosmos, Storage, Search, Key Vault, Foundry, Monitor) use these identities + RBAC; the toolbox MCP key remains a Container App secret.",
     identity: "see Requirements → Permissions for the full role map",
     docs: [["Managed identities", "https://learn.microsoft.com/azure/active-directory/managed-identities-azure-resources/overview"]],
   },

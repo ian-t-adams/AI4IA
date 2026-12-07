@@ -5,8 +5,6 @@ on:
     secrets:
       AI4IA_WEB_CUSTOM_DOMAIN:
         required: false
-      AI4IA_PROXY_CUSTOM_DOMAIN:
-        required: false
       AI4IA_UPTIME_API_URL:
         required: false
 
@@ -38,7 +36,6 @@ jobs:
         id: check
         env:
           AI4IA_WEB_CUSTOM_DOMAIN: ${{ secrets.AI4IA_WEB_CUSTOM_DOMAIN }}
-          AI4IA_PROXY_CUSTOM_DOMAIN: ${{ secrets.AI4IA_PROXY_CUSTOM_DOMAIN }}
           AI4IA_UPTIME_API_URL: ${{ secrets.AI4IA_UPTIME_API_URL }}
         run: python -m scripts.uptime observe --directory site/data
       - name: Regenerate portal docs index

@@ -48,33 +48,22 @@ before-transition inventory as a way to claim physical cleanup.
 
 ## Endpoint surfaces and future owner
 
-**As built (December 7):** with `AI4IA_APPS_GATEWAY_ENABLED=true`, HTTP model
-inference uses the gateway-owned apps SimpleL7Proxy route `/ai4ia/v1`. Only
-the operations in `apps_gateway.json` are served; every other model surface
-fails closed and is tracked in
-[`apps-gateway-requirements.json`](../apps-gateway-requirements.json).
-In apps mode, realtime/Voice Live, photo avatars, Code Interpreter, Claude and
-image edits are disabled. The routes below describe source paths that are still
-used by the retained C3 rollback revision and by non-inference exceptions such
-as Official MCP and Content Understanding.
+**As built:** with `AI4IA_APPS_GATEWAY_ENABLED=true`, HTTP model inference uses
+the gateway-owned apps SimpleL7Proxy route `/ai4ia/v1`. Only the operations in
+`apps_gateway.json` are served; every other model surface fails closed and is
+tracked in [`apps-gateway-requirements.json`](../apps-gateway-requirements.json).
+Realtime, Voice Live, photo avatars and Code Interpreter are **not served
+(refused under apps-lane strict mode)**, as are Claude and image edits. The
+app-local SimpleL7Proxy and its APIM `openai`, realtime, Voice Live,
+Code Interpreter, photo-avatar and Claude APIs are removed from source.
 
-These are routes known from repository source, not claims of current live
-readiness or deployed configuration. This transition does not change any route,
-model list, flag, secret or app tool semantics.
-
-| Surface | Source-known route | Infrastructure future owner / AI4IA responsibility |
+| Surface | Source route | Infrastructure future owner / AI4IA responsibility |
 | --- | --- | --- |
-| HTTP/SSE chat, Responses, agents, embeddings | FastAPI -> SimpleL7Proxy -> APIM -> catalog Foundry deployment | Gateway owns proxy, APIM catalog/policies and model accounts/deployments; AI4IA adapts requests and enforces user policy. |
-| OCR/document OCR, Decision, MAI chat/images, image generation/edits and REST speech/transcription | FastAPI -> SimpleL7Proxy -> exact catalog APIM provider operation -> Foundry | Gateway owns routing and provider resources; AI4IA keeps protocol adaptation, ownership, feature gates, storage and receipts. |
-| Realtime preview/GA | FastAPI WebSocket relay -> separately scoped APIM WebSocket API -> Foundry | Gateway owns APIM APIs/subscriptions/backend accounts and deployment inventory; AI4IA owns relay admission and browser lifecycle. Preview/GA selection is unchanged. |
-| Speech Voice Live, live photo avatars | FastAPI relay -> Speech Voice Live APIM WebSocket API -> AIServices home account | Gateway owns the API, subscriptions/named values and account model access; AI4IA owns avatar records, consent, video handling and relay rules. |
-| Photo avatar REST | FastAPI -> proxy -> exact photo-avatar APIM API -> Foundry project | Gateway owns API/project/account; the bounded provider preview fetch and app Blob remain AI4IA-owned. |
-| Code Interpreter files/stateful sandbox | FastAPI -> dedicated Code Interpreter APIM API -> Foundry | Gateway owns the API/key scope/model access; AI4IA owns sandbox authorization and no-replay handling. |
-| Content Understanding | FastAPI -> AIServices Content Understanding data plane; postprovision config uses the primary account | Gateway owns account, default model bindings and model access; AI4IA owns custom analyzers, document processing and authorization. No new proxy exception is introduced. |
-| Official MCP | FastAPI MCP client -> APIM MCP APIs declared in `mcpgateway.bicep` -> configured official upstream servers | AI4IA owns its MCP APIs, tool-specific backends, products, subscriptions, policies and product associations on the existing gateway-owned APIM parent; it also keeps the catalog, protocol, approval and SSRF checks. |
+| HTTP chat, Responses, agents, embeddings, image generation | FastAPI -> gateway-owned apps SimpleL7Proxy `/ai4ia/v1` -> gateway APIM -> Foundry | Gateway owns proxy, APIM routing and model accounts/deployments; AI4IA adapts requests and enforces user policy. |
+| Content Understanding | FastAPI -> AIServices Content Understanding data plane; postprovision config uses the primary account | Non-model control plane. Gateway owns account, default model bindings and model access; AI4IA owns custom analyzers, document processing and authorization. |
+| Official MCP | FastAPI MCP client -> app APIM MCP APIs (including `ai4ia-toolbox-mcp`) declared in `mcpgateway.bicep` -> configured official upstream servers | Not inference. AI4IA owns its MCP APIs, tool-specific backends, products, subscriptions, policies and product associations on the existing gateway-owned APIM parent; it also keeps the catalog, protocol, approval and SSRF checks. |
 | Foundry toolbox and agent tools | Official MCP client -> AI4IA Foundry toolbox endpoint/project connection; manifests/skills reconciled by the toolbox provisioner | AI4IA owns agents, toolbox, tools, skills and data/tool connections on the existing gateway-owned account/project. These app children are not transferred by default; no tool content is removed. |
 | BYO MCP and app Search | FastAPI -> approved user MCP endpoint or app Azure AI Search | App-owned; no gateway ownership inference from an external tool name or embedding dependency. Gateway owns only the embedding model endpoint. |
-| Claude | FastAPI provider adapter -> proxy -> source APIM -> externally bound Claude account, or existing upstream APIM | Gateway owns both APIM routing and Claude target/account/inference role resources; mode/tenant binding, disabled transitions and app admission stay unchanged. |
 
 ## Adoption before physical handoff
 
@@ -98,17 +87,17 @@ gateway base URLs, identity IDs, catalog endpoint/account metadata and existing
 API-scoped subscription outputs. Existing listSecrets expressions are preserved
 source contracts, not permission for a reviewer to fetch their values.
 
-The supplied first-slice readbacks identify `apim-pegw-eus2` and
-`ca-pegw-eus2-s7p-candidate` in `rg-planetexpress-gateway-eastus2`, and the
+The supplied first-slice readbacks identify `apim-pegw-eus2` in
+`rg-planetexpress-gateway-eastus2`, and the
 `mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o` account in
 `rg-ai4ia-slurmfactory`, all in subscription
 `e852113b-6cb5-441c-ac68-26cff884e479`. Those observations do not replace the
 legacy name defaults or select the configured first-access endpoint. The
 preserved APIM principal grant to that account is not transfer approval.
 
-Operational writer retirement remains a **separate adoption blocker**:
-`azure.yaml`/`deploy.yml` still contain proxy build/deploy operations;
-postprovision defaults, model-capacity and other named helpers have gateway control
+Operational writer retirement remains a **separate adoption blocker**. The
+hosted proxy service, image and APIM model APIs are removed from `azure.yaml`,
+`deploy.yml` and Bicep; postprovision defaults, model-capacity and other named helpers have gateway control
 plane mutations. The Bicep guard does not authorize or retire them. Do not run
 them to validate this PR. Before enabling releases, the coordinated gateway
 review must assign/retire each writer and verify the existing-resource outputs.
