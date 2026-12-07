@@ -156,7 +156,6 @@ class PermissionReadTests(unittest.TestCase):
         run(gh, "hosted-gateway-permissions-read.yml", SHA, read_kind="web-state")
         self.assertTrue(any("read_kind=web-state" in c for c in gh.calls))
         for workflow, kind in (("hosted-web-one-read.yml", "web-state"),
-                               ("hosted-gateway-release.yml", "web-state"),
                                ("hosted-gateway-permissions-read.yml", "arbitrary")):
             gh = FakeGh()
             with self.subTest(workflow=workflow, kind=kind), self.assertRaises(WRAPPER.DispatchError):

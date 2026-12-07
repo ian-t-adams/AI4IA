@@ -64,14 +64,6 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Blob (HTTPS, catalog host only, pinned public IP, no redirects, size/PNG
    checks), and the link is never stored, logged or returned
    (`photo_avatars/preview.py`).
-   The default-off `AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED` path is a third,
-   reviewed exception for gateway-owned gpt-image deployments only: one exact
-   configured binding per catalog deployment (account/deployment/provider
-   model/region/SKU, validated against the catalog at startup), Entra
-   `https://cognitiveservices.azure.com/.default`, no api-key, no cross-account
-   fallback, and admission/accounting unchanged. MAI, FLUX, edits and video stay
-   on their current paths; `AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED` is reserved and
-   refuses startup. AI4IA never declares or re-capacities those deployments.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
    requires a resolved v2 manifest validated before provisioning and at API
    startup, including exact operation/deployment/alias/SKU allowlists and a
@@ -109,9 +101,9 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Its packaged `apps_gateway.json` binds catalog IDs to gateway-issued opaque
    names and exact JSON operations; it contains no provider targets or budgets.
    It selects strict thin routing for all chat/tool/agent/memory/library/image
-   callers and denies unsupported model surfaces, including image edits and
-   the direct-image exception. The browser SSE facade uses one nonstreaming
-   model request and retains tool continuation/usage. Off preserves the original
+   callers and denies unsupported model surfaces, including image edits. The
+   browser SSE facade uses one nonstreaming model request and retains tool
+   continuation/usage. Off preserves the original
    configuration for the C3 rollback revision. Unmapped models and operations
    are open requirements in `docs/apps-gateway-requirements.json`: fail closed,
    never add a hidden direct path.
@@ -835,59 +827,6 @@ Preserve that ownership: AI4IA preflight is read-only for this connectivity and
 must never duplicate, replace, delete, or use complete-mode cleanup on c2-owned
 resources. Missing or ambiguous peering/DNS evidence blocks readiness; it does
 not authorize repair.
-`scripts/prepare-gateway-cutover.py` is offline only. Its API/web C2 revision rows
-must be sourced from `preview-api-private.py::private_revision_rows`, which uses
-the scoped `check-api-private-network.py::revision_continuation` contract. The
-constructor checks row shape, age and name collisions but cannot prove
-pagination completeness or provenance; do not treat its output as authority to
-send a PATCH.
-Any future apply path must re-read through the existing collector and bind that
-result with the live app/revision snapshot immediately before dispatch.
-C3 is offline-only for the separately classified manifest digest; schema
-validation alone is not classification. It starts from C2's R1-OFF baseline,
-adds the selector, a hash-bound reviewed `--deployments` list and the manifest
-literal, and must pass the API shared-gateway validators; never hardcode the
-deployment list.
-`scripts/regenerate-c3-shared-proxy.py` is an offline, original-hash-anchored
-derivation only. Its new hashes (informational `C3_DERIVED_SHARED_*`) do not
-update classification or release pins. The single reviewed `PLACEMENT` pin in
-`scripts/c2_shared_readiness.py` names the shared host, private DNS zone and
-exact environment address. c2's readback confirmed it, but that admits nothing:
-`RPIN`, derived and readiness pins stay unset until reviewed. An unset placement refuses
-`placement-not-pinned`; the readiness artifact can never supply its own
-expected host, zone or address;
-retained sidecar evidence is historical, not shared-proxy readiness. Keep the
-original dedicated C3 binding and C2 rollback. A separately reviewed shared-path
-lane and mixed-worker/recovery gate are required before any 0%-traffic startup;
-cross-app isolation must pass before APIM caller overlap. See the deployment
-runbook's C3 dedicated-to-shared transition.
-The release script's `c3s-api` stage is a read-only baseline/recovery-input
-preflight. It always refuses `quiet-window-unavailable`, and it is not offered
-in the workflow. Both quiet-window gates stay unavailable until an authorized
-production-wide signal/freshness source is reviewed. Required signals include
-nonterminal runs, active owner handles and outstanding or unknown effects,
-including on terminal runs. Never add a bypass, manual override,
-production-replica exec, exec token or grant to make it pass. Admin or manual
-attestation is unproven, and the stage is not a migration.
-The hosted lane's C4 source widens only the pinned C3 deployment CSV, retaining
-the exact manifest/sidecar, C3 and R1. Its bounded normal-client complete/stream
-smoke is not per-request backend-identity proof: promotion unconditionally
-refuses pending a separately reviewed evidence design, without an override.
-Aggregate provider metrics and correlation headers are not route identity.
-`rollback-c4-api` restores only the exact qualified active C3, even from unhealthy
-C4, after protected-template comparison. `deactivate-api` accepts only pinned
-untrafficked C4 candidates from the same reviewed source while C3 serves 100%,
-never C2/C3/R1 or other-source revisions.
-C4 reserves 15 minutes for guarded cleanup after its 75-minute work deadline;
-its job/step and wrapper budgets must preserve that reserve. Queue/approval
-waiting is separate from the wrapper's release-job execution timer. A deadline
-during an uncertain write never authorizes replay or speculative cleanup.
-Snapshots and payloads may contain sensitive environment values: never log,
-commit, or place them in chat or the shared repository. The CLI rejects files
-inside the repository, but that does not establish restricted ACLs or secure
-deletion; use private ephemeral storage. A future apply path needs restricted
-ephemeral handling, exact template-semantics preservation, and an explicit
-redacted receipt, not metadata-only proof.
 The foundation retains the two corporate-governance NSGs at their exact
 `vnet-<workload>-<environment>-api-private-<api|cosmos>-nsg-<location>` names
 and subnet associations. Both declare `securityRules: []`: default rules only,

@@ -1598,7 +1598,7 @@
   "operationalSourceInventory": [
     {
       "file": ".github/workflows/app-ci.yml",
-      "sha256": "2bffc51a66de82e7323c22575e1317e899159585023b7c7b000217550124de9a"
+      "sha256": "7529c5482816ab4220b5a4729307048f51eb51a655504de97c74e47407fc1af2"
     },
     {
       "file": ".github/workflows/canary-image.yml",
@@ -1625,10 +1625,6 @@
       "sha256": "b15ff385e0a0f70ee9cb9aae9eec637c897f881d633b54d73e5076623a8218f5"
     },
     {
-      "file": ".github/workflows/hosted-gateway-release.yml",
-      "sha256": "db417ac518e85e156b6e17901c7ab17919f34445bec15be5bbdd9be4ca25fdbf"
-    },
-    {
       "file": ".github/workflows/hosted-web-one-read.yml",
       "sha256": "b473acc37d2e6f823809fc7306130e43d45fb9c35c77d37277bbdf3c4740d640"
     },
@@ -1650,7 +1646,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "6466755bb81ae390fa7fb041b890a1debed6925276515dc00cdcbcd89991d6f6"
+      "sha256": "6a6af9b0aca96801fa8816bd0fdaeb07c183b8b5f21b902524d2ba651609ed50"
     },
     {
       "file": ".github/workflows/security-scan.yml",
@@ -1765,10 +1761,6 @@
       "sha256": "345f99bc7ccdf891857bd7b9ded66e1f4df835bc950a4a9b8dabf941d84d6990"
     },
     {
-      "file": "scripts/c2_shared_readiness.py",
-      "sha256": "ad70c4eb19be2c96e1bce592513677a108be7dfc2d8e064cdc471e587d176b82"
-    },
-    {
       "file": "scripts/capture-data-recovery-state.ps1",
       "sha256": "e565c8343619cdbec8a6a02e1f7a8007eeeadbc1bde9de28f9a75116001f8558"
     },
@@ -1806,7 +1798,7 @@
     },
     {
       "file": "scripts/dispatch_gated_workflow.py",
-      "sha256": "43ac700f95eefb37af3827c0de6ae07beae7a92db83f665d2fd8623775173272"
+      "sha256": "c703fc038a9bed6e63e1b3a404c686b444ca688db08a06419e20188df200e9f9"
     },
     {
       "file": "scripts/evaluations/__init__.py",
@@ -1861,10 +1853,6 @@
       "sha256": "47c9fded158913e18bef2a22010fc20393d99b3c50b8ba6113a4755f0b3e5396"
     },
     {
-      "file": "scripts/gen-shared-proxy-coverage.py",
-      "sha256": "f57e3628b5b7c673c3bf6c8ef9461b5b1d8f87e6d144295d1baedad287b1c34e"
-    },
-    {
       "file": "scripts/gen-voice-migration-docs.py",
       "sha256": "4c90c58d0829b10b1ed0a9ce46046d9728288b7adb7d07a9580ab8ff59793b5d"
     },
@@ -1878,7 +1866,7 @@
     },
     {
       "file": "scripts/hosted_gateway_release.py",
-      "sha256": "e74b26062a03ce1dfe1160dccf12937a2ee1d0d9b7470872cb4f3064301e1d2e"
+      "sha256": "38e08c792aa68f66e9992983dd208a466b09bf5fc83afcc022ae9645157552b3"
     },
     {
       "file": "scripts/hosted_oidc_read.py",
@@ -1917,10 +1905,6 @@
       "sha256": "de3d3f159471f2799ae2176e9a1abe1653ee968b41bb2279c8017b166afc32cf"
     },
     {
-      "file": "scripts/prepare-gateway-cutover.py",
-      "sha256": "6e3a25781b99f21f6bb6d98abffd5a6a07199502b966ea26ea2873ccb60beca3"
-    },
-    {
       "file": "scripts/preview-api-private.py",
       "sha256": "fc93a123a83eb25548daa48f11fabe9e4352e20aa89646bb725db437925d80c6"
     },
@@ -1943,10 +1927,6 @@
     {
       "file": "scripts/recommend-model-capacity.py",
       "sha256": "1e5708164df3c30e81f768d0a3327084c91136142d2ef00346cbe03f72d214d2"
-    },
-    {
-      "file": "scripts/regenerate-c3-shared-proxy.py",
-      "sha256": "8f9c15221121092026589303822c2346963aa3874e84b12762dd8dcef0f9e611"
     },
     {
       "file": "scripts/report-model-capacity.py",

@@ -189,34 +189,6 @@ the same declarations and does not project them into its allocation plan.
 The five Fal video deployments moved into the gateway-owned account are no
 longer declared there; AI4IA must not recreate or re-capacity them.
 
-### Direct gateway-owned image deployments (API env only)
-
-These are API container environment settings, not azd/CI variables; no Bicep
-parameter forwards them yet. All are default-off and current behavior is
-unchanged when unset.
-
-- `AI4IA_GATEWAY_DIRECT_IMAGE_ENABLED` (default `false`) sends image generation
-  for bound gpt-image deployments directly to the gateway-owned account.
-  It requires `AI4IA_IMAGE_GENERATION_ENABLED`, at least one binding, and is
-  refused under strict thin-consumer mode, chat-pilot isolation, or the shared
-  gateway `images` scope.
-- `AI4IA_GATEWAY_DIRECT_IMAGE_BINDINGS` is a comma-separated list of
-  `<catalog-deployment>=<account>/<gateway-deployment>/<provider-model>/<region>/<sku>`.
-  Each catalog deployment has exactly one binding; there is no fallback list.
-  Startup refuses malformed or duplicate rows, non-`chat` (MAI/FLUX) image
-  protocols, and any provider model, region or SKU that does not equal the
-  catalog row. Gateway deployment names are opaque and never interpreted.
-- `AI4IA_GATEWAY_DIRECT_IMAGE_TIMEOUT_SECONDS` (default `120`, range `(0, 300]`)
-  bounds each direct call. Timeouts and transport failures are reported as an
-  unknown outcome, never retried; 429 keeps the provider `Retry-After`.
-- `AI4IA_GATEWAY_DIRECT_VIDEO_ENABLED` is reserved. Setting it `true` refuses
-  startup until a reviewed video job contract exists.
-
-Calls use the API managed identity (`AZURE_CLIENT_ID`) for the
-`https://cognitiveservices.azure.com/.default` scope. The gateway owns the
-deployments and the inference role assignment (Cognitive Services OpenAI User
-on each bound account); AI4IA never grants it.
-
 Verification capacity uses the selected profile, never an observed value as its
 own expectation. For an optional production row lacking a configured allocation,
 the output carries explicit null without evaluating strict production selection.
@@ -430,7 +402,7 @@ There is no application retry, redirect following or cross-model fallback.
 is a soft alert, not an application bill cap.
 
 The selected catalog contains only existing app models with gateway-issued
-routes. Image editing, direct images, realtime/Voice Live, photo avatars, Claude
+routes. Image editing, realtime/Voice Live, photo avatars, Claude
 and Code Interpreter model surfaces are disabled in the selected process.
 Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
 `AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
@@ -715,41 +687,6 @@ Validation checks the name's format, not whether it is the intended or current
 serving revision. A provision can change an existing split or send traffic to a
 stale pin. Keep the workflow frozen until a separately reviewed reconciliation;
 the pin is not evidence of Azure's atomic transition behavior.
-
-`scripts/prepare-gateway-cutover.py --stage C2` is an offline request-body
-constructor only. Given a healthy latest/ready R0 snapshot, API C2 emits a
-Multiple-mode patch that keeps the named R0 at 100%, changes only a new
-digest-pinned image in R0's exact API repository and a unique revision suffix,
-and requires the shared-gateway selector and pilot isolation flags to be absent
-or literal `false`. Web C2 uses `--service web`, requires the exact
-`web-<environment>` ACR repository derived from the app name and an independently
-verified paired-producer image digest, and changes only the web image and
-revision suffix. The helper does not verify producer provenance. Both paths use
-the existing writable-template projection: only `revisionSuffix` and the
-schema-declared read-only `resources.ephemeralStorage` fields in containers and
-init containers are omitted; other differences are preserved or refused. This
-defines the offline request shape, not Azure PATCH acceptance.
-The revision rows must be collected with the fresh, complete, terminal-page ARM
-revisions reader. Use the rows from
-`preview-api-private.py::private_revision_rows`, which uses
-`check-api-private-network.py::revision_continuation` to rebuild only the exact
-`2024-10-02-preview` / `pageSize=20` scoped request and opaque `skipToken`;
-collection is bounded to 31 pages, 639 rows, and 120 seconds. The helper checks
-row shape, duplicate/candidate names, and a timezone-aware caller-supplied
-timestamp within its 120-second window. It cannot authenticate that the rows
-came from the collector or prove pagination completeness or freshness. It does
-not accept a caller-authored `complete=true` claim or follow `nextLink` values.
-C3 accepts only the separately classified manifest digest and C2's R1-OFF
-baseline; it adds the selector, a hash-bound reviewed `--deployments` list and the
-manifest literal, then runs the API shared-gateway validators. Schema validation
-alone is not classification. No C1/C2/C3 apply consumer
-exists, so helper output is not sent to Azure. Any future approved apply path
-must re-read with the existing collector, independently bind any approved
-manifest contract, and rebind the exact app/revision snapshot immediately before
-dispatch. The helper performs no Azure read or write, and its offline merge
-patch does not prove Azure acceptance, atomicity, current state at send time, or
-traffic behavior. It is not approval to use a production app or a replacement
-for the separately reviewed deployment/freeze gates.
 
 Onboarding dependency: `gateway.baseUrl` must identify a reachable,
 dedicated bearer-validating SimpleL7Proxy, not APIM and not AI4IA's existing
