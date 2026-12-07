@@ -211,6 +211,14 @@ class AppsReleaseTests(unittest.TestCase):
             self.assertIn('"dispatched": true', output.read_text())
             self.assertEqual(send.call_count, 1)
 
+    def test_revision_name_fits_container_apps_54_character_limit(self):
+        template = Cloud().app["properties"]["template"]
+        staged = MODULE.stage_template(template, IMAGE, "gw-5520e6a-47719103109")
+        self.assertLessEqual(len(MODULE.APP + "--" + staged["revisionSuffix"]), 54)
+        for suffix in ("apps-off-5520e6a-47719103109", "gw-5520e6a-" + "9" * 15):
+            with self.assertRaises(MODULE.Refused):
+                MODULE.stage_template(template, IMAGE, suffix)
+
     def test_health_uses_only_exact_revision_anonymous_gets(self):
         cloud = Cloud()
         result = self.run_release(cloud)
