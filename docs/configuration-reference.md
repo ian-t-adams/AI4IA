@@ -404,10 +404,12 @@ Treat skipping either phase as an outage risk, not as a harmless omission.
 
 ## Model gateway direction and trust
 
-### Thin gateway consumer (default OFF)
+### Thin gateway consumer (as-built default ON)
 
-`AI4IA_APPS_GATEWAY_ENABLED=false` (Bicep `appsGatewayEnabled`) preserves the
-current proxy/C3 configuration. `true` selects strict thin routing for every
+`AI4IA_APPS_GATEWAY_ENABLED` (Bicep `appsGatewayEnabled`) defaults to `true` in
+`infra/main.parameters.json`, `main.bicep` and `api.bicep`, and the repository
+variable is `true`, so a later deploy cannot silently revert. `false` is the
+explicit C3 rollback route (`apps-demote`). `true` selects strict thin routing for every
 model caller using the packaged gateway-issued
 `app/api/src/ai4ia_api/data/apps_gateway.json`. This single switch replaces the
 legacy selector in the process, not the stored rollback configuration. An

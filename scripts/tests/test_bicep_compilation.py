@@ -875,7 +875,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         )
         self.assertIn("variables('sharedGatewayEnv')", json.dumps(api["variables"]["apiEnv"]))
         for template in (self.template, api):
-            self.assertIs(template["parameters"]["appsGatewayEnabled"]["defaultValue"], False)
+            self.assertIs(template["parameters"]["appsGatewayEnabled"]["defaultValue"], True)
         self.assertEqual(
             module["parameters"]["appsGatewayEnabled"]["value"], "[parameters('appsGatewayEnabled')]",
         )

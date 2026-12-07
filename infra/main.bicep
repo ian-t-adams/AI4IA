@@ -187,8 +187,8 @@ param sharedGatewayConsumerMode string = 'legacy'
 @description('Refuse every legacy model route in thin consumer mode. Requires sharedGatewayEnabled and thin; default OFF.')
 param sharedGatewayStrict bool = false
 
-@description('Select the gateway-owned apps lane for all supported model calls; default OFF preserves the rollback route.')
-param appsGatewayEnabled bool = false
+@description('Route all supported model calls through the gateway-owned apps lane (as-built default). false is the explicit C3 rollback route.')
+param appsGatewayEnabled bool = true
 
 @description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty keeps every deployment on the legacy proxy; non-empty requires sharedGatewayEnabled.')
 param sharedGatewayDeployments string = ''
