@@ -122,9 +122,9 @@
       "name": "AI4IA signed OFF API revision and traffic",
       "file": "scripts/apps_gateway_release.py",
       "marker": "azure.patch(plan, fresh_etag)",
-      "operation": "Create the signed OFF revision or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes.",
+      "operation": "Create the signed OFF revision, its flag-on apps-on copy, promote/demote traffic between apps-on and C3, or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 316
+      "line": 398
     },
     {
       "name": "AI4IA OFF revision rollback deactivation",
@@ -132,15 +132,15 @@
       "marker": "azure.deactivate(name)",
       "operation": "Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration.",
       "status": "app-owned",
-      "line": 324
+      "line": 492
     },
     {
       "name": "AI4IA apps gateway release workflow",
       "file": ".github/workflows/deploy.yml",
       "marker": "python scripts/apps_gateway_release.py",
-      "operation": "Invoke the independently gated app-only signed OFF staging/rollback lane, preserving its exact target and one-use dispatch checks.",
+      "operation": "Invoke the independently gated app-only signed staging/rollback/activate/promote/demote lane, preserving its exact target and one-use dispatch checks.",
       "status": "app-owned",
-      "line": 183
+      "line": 188
     },
     {
       "name": "AI4IA skill reconciliation",
@@ -1610,7 +1610,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "e9f55527eb4f8cd4b1e0bdf0ac6dbcdd01e6139b3bbe0b5e134d807386db6ac6"
+      "sha256": "137442be4da142b2e5071b5ec24195eeee03a92662f24eb21dbfe5487c943b8e"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1754,7 +1754,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "b0186f74088e6a074b0fb5fc6e0beb24794931748383da240ee6fedf3012f17a"
+      "sha256": "a662e3d99e069dce81ede5fbfc1d212dd1f3c34007d6e09a89392dbe2dc72e81"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",
@@ -2049,7 +2049,7 @@
       "operation": "Patch the gateway proxy image/template; build/push/attest its image earlier in this workflow.",
       "followUp": "Retire or gate proxy promotion after gateway adoption and preserve app-only release.",
       "status": "pending gateway adoption",
-      "line": 1768
+      "line": 1773
     },
     {
       "name": "Release proxy custom-domain binding",
@@ -2058,7 +2058,7 @@
       "operation": "Add hostname to each selected Container App, including the gateway proxy.",
       "followUp": "Remove/gate the proxy member after gateway ingress/certificate adoption.",
       "status": "pending gateway adoption",
-      "line": 1062
+      "line": 1067
     },
     {
       "name": "Root reconciliation",
@@ -2067,7 +2067,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
       "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
       "status": "pending gateway adoption",
-      "line": 1103
+      "line": 1108
     },
     {
       "name": "Content Understanding defaults",

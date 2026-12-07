@@ -81,7 +81,7 @@ on:
       operation:
         description: "auto preserves completed releases; pending migration is preview-only"
         type: choice
-        options: [auto, preview, deploy, image, private-image, private-pair, apps-stage, apps-rollback, apps-preview]
+        options: [auto, preview, deploy, image, private-image, private-pair, apps-stage, apps-rollback, apps-preview, apps-activate, apps-promote, apps-demote]
         default: auto
       preview_binding:
         description: "Exact fresh binding from the reviewed private-phase preview; required for deploy"
@@ -119,7 +119,8 @@ jobs:
     name: apps gateway API staging
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      (inputs.operation == 'apps-stage' || inputs.operation == 'apps-rollback' || inputs.operation == 'apps-preview') &&
+      (inputs.operation == 'apps-stage' || inputs.operation == 'apps-rollback' || inputs.operation == 'apps-preview' ||
+      inputs.operation == 'apps-activate' || inputs.operation == 'apps-promote' || inputs.operation == 'apps-demote') &&
       vars.AI4IA_APPS_GATEWAY_STAGE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -135,7 +136,11 @@ jobs:
       AI4IA_API_NETWORK_PHASE: ${{ vars.AI4IA_API_NETWORK_PHASE }}
       AI4IA_APPS_GATEWAY_STAGE_ENABLED: ${{ vars.AI4IA_APPS_GATEWAY_STAGE_ENABLED }}
       AI4IA_APPS_GATEWAY_ENABLED: ${{ vars.AI4IA_APPS_GATEWAY_ENABLED }}
-      AI4IA_APPS_RELEASE_ACTION: ${{ inputs.operation == 'apps-rollback' && 'rollback' || 'stage' }}
+      AI4IA_APPS_RELEASE_ACTION: >-
+        ${{ inputs.operation == 'apps-rollback' && 'rollback' ||
+        inputs.operation == 'apps-activate' && 'activate' ||
+        inputs.operation == 'apps-promote' && 'promote' ||
+        inputs.operation == 'apps-demote' && 'demote' || 'stage' }}
       AI4IA_RELEASE_KIND: deploy
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -169,7 +174,7 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-      - name: Verify signed producer and stage or rollback exact API
+      - name: Verify signed producer and run the exact API release action
         env:
           API_IMAGE_RECEIPT: ${{ inputs.api_image_receipt }}
           APPS_DRY_RUN: ${{ inputs.operation == 'apps-preview' && 'true' || 'false' }}
@@ -422,7 +427,7 @@ jobs:
   deploy:
     needs: validate-deployment-configuration
     if: >-
-      inputs.operation != 'apps-stage' && inputs.operation != 'apps-rollback' && inputs.operation != 'apps-preview' &&
+      !startsWith(inputs.operation, 'apps-') &&
       (needs.validate-deployment-configuration.outputs.deployment_enabled == 'true' ||
       needs.validate-deployment-configuration.outputs.private_image_producer_enabled == 'true')
     permissions:
