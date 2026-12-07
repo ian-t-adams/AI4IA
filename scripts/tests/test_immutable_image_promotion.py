@@ -59,7 +59,6 @@ VERIFY_STEP = "Verify the deploy actually landed"
 DIGESTS = {
     "web-prod": "a" * 64,
     "api-prod": "b" * 64,
-    "proxy-prod": "c" * 64,
 }
 
 
@@ -259,17 +258,14 @@ class BuildAndPushStepTests(unittest.TestCase):
             {
                 "web_image": f"crai4ia1234.azurecr.io/ai4ia/web-prod@sha256:{'a' * 64}",
                 "api_image": f"crai4ia1234.azurecr.io/ai4ia/api-prod@sha256:{'b' * 64}",
-                "proxy_image": (
-                    f"crai4ia1234.azurecr.io/ai4ia/proxy-prod@sha256:{'c' * 64}"
-                ),
             },
         )
 
     def test_it_builds_each_service_from_its_own_context(self) -> None:
         _, _, docker_calls, _, _ = self.run_step()
         builds = [call for call in docker_calls if call.startswith("build ")]
-        self.assertEqual(len(builds), 3, docker_calls)
-        for context in ("app/web", "app/api", "proxy"):
+        self.assertEqual(len(builds), 2, docker_calls)
+        for context in ("app/web", "app/api"):
             self.assertTrue(
                 any(f"--file {context}/Dockerfile" in call for call in builds),
                 f"nothing built {context}/Dockerfile: {builds}",
@@ -280,14 +276,14 @@ class BuildAndPushStepTests(unittest.TestCase):
 
         _, _, docker_calls, _, _ = self.run_step()
         builds = [call for call in docker_calls if call.startswith("build ")]
-        self.assertEqual(len(builds), 3, docker_calls)
+        self.assertEqual(len(builds), 2, docker_calls)
         for call in builds:
             self.assertIn("--platform linux/amd64", call)
 
     def test_it_pushes_the_commit_tag_before_reading_the_digest(self) -> None:
         _, _, docker_calls, _, _ = self.run_step()
         sha = "1234567890abcdef1234567890abcdef12345678"
-        for service in ("web", "api", "proxy"):
+        for service in ("web", "api"):
             ref = f"crai4ia1234.azurecr.io/ai4ia/{service}-prod"
             push = f"push {ref}:{sha}"
             inspect = f"image inspect {ref}:{sha}"
@@ -372,7 +368,7 @@ class BuildAndPushStepTests(unittest.TestCase):
 
         result, outputs, _, _, _ = self.run_step(
             env_name="PROD",
-            digests={"web-prod": "a" * 64, "api-prod": "b" * 64, "proxy-prod": "c" * 64},
+            digests={"web-prod": "a" * 64, "api-prod": "b" * 64},
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(outputs["web_image"].startswith("crai4ia1234.azurecr.io/ai4ia/web-prod@"))
@@ -383,7 +379,7 @@ class BuildAndPushStepTests(unittest.TestCase):
         result, outputs, _, _, summary = self.run_step()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("1234567890abcdef1234567890abcdef12345678", summary)
-        for service in ("web", "api", "proxy"):
+        for service in ("web", "api"):
             reference = outputs[f"{service}_image"]
             self.assertIn(reference, summary)
             self.assertIn(f"{service} -> {reference}", result.stdout)

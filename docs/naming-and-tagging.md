@@ -34,7 +34,7 @@ migration plan, not silently recreating resources under new names.
 | Foundry (Cognitive) account | **yes** | `mf-<foundryToken>-<env>-<region>-<suffix>` | `mf-aiforia-dev-eastus2-3k7x` |
 | Foundry project | no (child) | `proj-default-<foundryToken>-<env>-<region>` | `proj-default-aiforia-dev-eastus2` |
 | Container Apps env | no | `cae-<workload>-<env>`, `-vnet` when VNet-injected | `cae-ai4ia-dev` |
-| Container App | no | `ca-<service>-<env>` | `ca-api-dev`, `ca-web-dev`, `ca-proxy-dev` |
+| Container App | no | `ca-<service>-<env>` | `ca-api-dev`, `ca-web-dev` |
 | Key Vault | **yes** | `kv<workload><suffix>` (≤24) | `kvai4ia3k7x` |
 | Cosmos DB | **yes** | `cosmos-<workload>-<env>-<suffix>` (≤44) | `cosmos-ai4ia-dev-3k7x` |
 | Container Registry | **yes** | `acr<workload><suffix>` | `acrai4ia3k7x` |

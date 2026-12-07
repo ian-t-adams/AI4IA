@@ -23,7 +23,7 @@ from tests.test_shared_gateway_staging import (
     CALLER_CLIENT_ID, SCOPE, TOKEN, _catalog_manifest, _settings, _token,
 )
 from tests.test_shared_gateway_v21 import resolved
-from tests.test_shared_gateway_v22_lane import lane
+from tests.test_shared_gateway_v22_lane import LANE, lane
 
 ROUTES = {
     "mai_chat": ("MAI-Thinking-1", "/deployments/{deployment}/chat/completions"),
@@ -207,7 +207,7 @@ async def test_provider_routes_are_default_off_and_exactly_bound(
         return
     native_path = ROUTES[route][1].replace("{deployment}", option.deploymentName)
     assert request.url.host == "gateway.test"
-    assert request.url.path == "/ai4ia-prod/v1" + native_path
+    assert request.url.path == LANE + native_path
     assert request.url.query == baseline.url.query
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
     expected = json.loads(baseline.content)

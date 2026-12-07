@@ -28,7 +28,7 @@ LABEL = "apps-off"
 ON_LABEL = "apps-on"
 GW_SUFFIX = r"gw-[a-f0-9]{7}-[1-9][0-9]{0,13}"
 ON_SUFFIX = r"gwon-[a-f0-9]{7}-[1-9][0-9]{0,13}"
-ON_ACTIONS = ("activate", "promote", "demote")
+ON_ACTIONS = ("activate", "promote")
 API = "2024-10-02-preview"
 
 
@@ -381,8 +381,8 @@ def switch_on(env: dict, azure, receipt: dict, output: Path, action: str, *, dry
                      {"revisionName": name, "weight": 0, "label": ON_LABEL}]
         # An unlabeled 0% row is dropped by ARM; C3 stays active for rollback without one.
         promoted = [off_row, {"revisionName": name, "weight": 100, "label": ON_LABEL}]
-        source, target = (activated, promoted) if action == "promote" else (promoted, activated)
-        require(traffic == source, f"{action}-traffic-not-exact")
+        target = promoted
+        require(traffic == activated, f"{action}-traffic-not-exact")
         plan = {"properties": {"configuration": {"ingress": {"traffic": target}}}}
     result = {
         "schemaVersion": 1, "action": action, "revision": name, "stagedRevision": off_name,

@@ -27,10 +27,10 @@ boundaries and documented limitations.
 Use plain chat for one-off questions, an agent for a reusable persona and tool
 bundle, or a workflow for repeatable steps. Documents can be temporary chat
 attachments or reusable library sources. Memory carries selected personal
-context between conversations. Voice shares the conversation rather than
-creating a separate work surface.
+context between conversations. Live voice, photo avatars and sandbox
+computation are not served in the current shared-gateway deployment.
 
-Tools can search the web, read documents, run governed sandbox computations, and
+Tools can search the web, read documents and
 create artifacts when the environment enables those capabilities. External
 calls may require approval. Optional session/run auto-approval is explicit,
 bounded, and revocable; it does not grant new tools or bypass authorization.
@@ -49,17 +49,17 @@ Browser -> Next.js -> FastAPI -> shared apps S7P (/ai4ia/v1) -> gateway APIM -> 
 
 FastAPI owns identity, user isolation, feature gates, tool authorization, and
 usage. As built (`AI4IA_APPS_GATEWAY_ENABLED=true`), model calls go to the
-shared, gateway-owned apps SimpleL7Proxy lane with a managed-identity bearer
+shared, gateway-owned apps lane with a managed-identity bearer
 token, using canonical gateway model names from the packaged
 `apps_gateway.json`. That gateway owns routing, retries, quotas and Foundry
 access. Models it does not yet serve are unavailable, not routed elsewhere;
 they are tracked in [`docs/apps-gateway-requirements.json`](docs/apps-gateway-requirements.json).
-The app-local SimpleL7Proxy -> APIM path remains only for the retained rollback
-revision.
+AI4IA hosts no model proxy; startup refuses the flag off without a configured
+legacy gateway, so flag-off is not a rollback.
 
-Non-inference exceptions use AI4IA's own APIM: the official MCP toolbox API.
-Realtime/Voice Live (FastAPI relay -> APIM) and Code Interpreter keep their
-documented paths but are disabled while the apps lane is on.
+Realtime, Voice Live, photo avatars and Code Interpreter are not served
+(refused under apps-lane strict mode). The only non-inference APIM use is
+AI4IA's official MCP toolbox API.
 Native service data planes, including Cosmos, Blob, Search, Content
 Understanding, and WebIQ, are separate from this model-inference path.
 
@@ -106,8 +106,8 @@ the owner's approval.
 | --- | --- |
 | `app/web` | Next.js/React experience and same-origin HTTP proxy |
 | `app/api` | FastAPI application, governance, integrations, and stores |
-| `infra` | Bicep, deployable parameters, model/tool/voice catalogs, APIM policies |
-| `proxy` | Pinned SimpleL7Proxy source and the maintained integration |
+| `infra` | Bicep, deployable parameters, model/tool/voice catalogs |
+| `proxy` | Pinned SimpleL7Proxy source snapshot (not hosted by AI4IA) |
 | `foundry` | Active toolbox contract, reference manifest and repository-owned skills |
 | `scripts` | Generation, validation, release, inventory, and recovery tooling |
 | `docs` / `site` | Explanatory documentation, operator runbooks, and static portal |

@@ -213,15 +213,13 @@ class RetainedInventoryContractTests(unittest.TestCase):
         return found
 
     def test_photo_avatar_rollback_names_every_object_the_flag_created(self) -> None:
-        apim = self._gated("infra/modules/gateway.bicep", "photoAvatarsEnabled", existing=True)
+        # The photo-avatar APIM API was declared in the retired gateway.bicep; the
+        # apps lane does not serve avatars. Its retained storage must still be named.
+        self.assertFalse((ROOT / "infra/modules/gateway.bicep").exists())
         data = self._gated("infra/modules/data.bicep", "deployPhotoAvatarStorage")
         # Non-vacuity: the derivation still sees every gated object.
-        self.assertEqual(sorted(apim), sorted(
-            f"Microsoft.ApiManagement/service/{kind}"
-            for kind in ("namedValues", "apis", "apis/operations", "apis/policies", "subscriptions")
-        ))
         self.assertEqual(len(data), 2)
-        inventory = sorted({*apim.values(), *data.values()})
+        inventory = sorted(data.values())
         section = _runbook_section("Custom photo avatars")
         rollback = section[section.index("**Degradation and rollback.**"):]
         for token in inventory:

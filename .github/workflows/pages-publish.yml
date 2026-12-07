@@ -39,8 +39,6 @@ on:
         required: false
       AI4IA_WEB_CUSTOM_DOMAIN:
         required: false
-      AI4IA_PROXY_CUSTOM_DOMAIN:
-        required: false
       AI4IA_UPTIME_API_URL:
         required: false
 
@@ -111,23 +109,19 @@ jobs:
           AZURE_ENV_NAME: ${{ secrets.AZURE_ENV_NAME }}
           AI4IA_WORKLOAD: ${{ secrets.AI4IA_WORKLOAD }}
           AI4IA_WEB_CUSTOM_DOMAIN: ${{ secrets.AI4IA_WEB_CUSTOM_DOMAIN }}
-          AI4IA_PROXY_CUSTOM_DOMAIN: ${{ secrets.AI4IA_PROXY_CUSTOM_DOMAIN }}
           AI4IA_UPTIME_API_URL: ${{ secrets.AI4IA_UPTIME_API_URL }}
         run: |
           $workload = $env:AI4IA_WORKLOAD
           if ([string]::IsNullOrWhiteSpace($workload)) { $workload = 'ai4ia' }
           $resourceGroup = "rg-$workload-$($env:AZURE_ENV_NAME)"
           $webDomain = $env:AI4IA_WEB_CUSTOM_DOMAIN
-          $proxyDomain = $env:AI4IA_PROXY_CUSTOM_DOMAIN
           $webUrl = if ($webDomain) { "https://$webDomain" } else { '' }
-          $proxyUrl = if ($proxyDomain) { "https://$proxyDomain" } else { '' }
           $outDir = [System.IO.Path]::Combine($env:GITHUB_WORKSPACE, 'site', 'data')
           ./scripts/status-snapshot.ps1 `
             -Public `
             -Subscription $env:AZURE_SUBSCRIPTION_ID `
             -ResourceGroup $resourceGroup `
             -WebUrl $webUrl `
-            -ProxyUrl $proxyUrl `
             -ApiUrl $env:AI4IA_UPTIME_API_URL `
             -OutDir $outDir
           foreach ($name in 'inventory.js', 'status.js') {

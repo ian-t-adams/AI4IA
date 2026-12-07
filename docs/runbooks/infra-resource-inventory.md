@@ -8,12 +8,12 @@ Existing references are reads, not ownership or proof of live adoption.
 
 | File | Symbol | Azure resource type | Owner | Before line / mode | Current line / mode |
 | --- | --- | --- | --- | --- | --- |
-| `infra/claude-access.bicep` | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 14 / existing | 15 / existing |
-| `infra/claude-access.bicep` | `inferenceAssignment` | `Microsoft.Authorization/roleAssignments` | gateway | 42 / write | removed |
-| `infra/claude-access.bicep` | `inferenceRole` | `Microsoft.Authorization/roleDefinitions` | gateway | 24 / write | 25 / existing |
-| `infra/claude-identity.bicep` | `identity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | 12 / write | 13 / existing |
-| `infra/claude-target.bicep` | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 40 / write | 40 / existing |
-| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 526 / write |
+| infra/claude-access.bicep (file removed) | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 14 / existing | removed |
+| infra/claude-access.bicep (file removed) | `inferenceAssignment` | `Microsoft.Authorization/roleAssignments` | gateway | 42 / write | removed |
+| infra/claude-access.bicep (file removed) | `inferenceRole` | `Microsoft.Authorization/roleDefinitions` | gateway | 24 / write | removed |
+| infra/claude-identity.bicep (file removed) | `identity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | 12 / write | removed |
+| infra/claude-target.bicep (file removed) | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 40 / write | removed |
+| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 401 / write |
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
@@ -26,8 +26,8 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 36 / write |
 | `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 66 / write |
 | `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 100 / write |
-| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 1184 / write |
-| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 1285 / write |
+| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 781 / write |
+| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 882 / write |
 | `infra/modules/api.bicep` | `secretSource` | `Microsoft.App/containerApps` | app | 45 / existing | 45 / existing |
 | `infra/modules/apicenter.bicep` | `apiCenter` | `Microsoft.ApiCenter/services` | app | 47 / write | 47 / write |
 | `infra/modules/apicenter.bicep` | `apiCenterDataReaders` | `Microsoft.Authorization/roleAssignments` | app | 58 / write | 58 / write |
@@ -37,10 +37,10 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/apicenter.bicep` | `mcpApiVersions` | `Microsoft.ApiCenter/services/workspaces/apis/versions` | app | 99 / write | 99 / write |
 | `infra/modules/apicenter.bicep` | `mcpApis` | `Microsoft.ApiCenter/services/workspaces/apis` | app | 88 / write | 88 / write |
 | `infra/modules/apicenter.bicep` | `mcpDeployments` | `Microsoft.ApiCenter/services/workspaces/apis/deployments` | app | 119 / write | 119 / write |
-| `infra/modules/apimcore.bicep` | `apim` | `Microsoft.ApiManagement/service` | gateway | 37 / write | 46 / existing |
+| `infra/modules/apimcore.bicep` | `apim` | `Microsoft.ApiManagement/service` | gateway | 37 / write | 42 / existing |
 | `infra/modules/apimcore.bicep` | `apimDiagnostics` | `Microsoft.Insights/diagnosticSettings` | gateway | 57 / write | removed |
-| `infra/modules/apimcore.bicep` | `mcpProduct` | `Microsoft.ApiManagement/service/products` | app | 74 / write | 54 / write |
-| `infra/modules/apimcore.bicep` | `mcpSubscription` | `Microsoft.ApiManagement/service/subscriptions` | app | 86 / write | 66 / write |
+| `infra/modules/apimcore.bicep` | `mcpProduct` | `Microsoft.ApiManagement/service/products` | app | 74 / write | 50 / write |
+| `infra/modules/apimcore.bicep` | `mcpSubscription` | `Microsoft.ApiManagement/service/subscriptions` | app | 86 / write | 62 / write |
 | `infra/modules/containerapps.bicep` | `acr` | `Microsoft.ContainerRegistry/registries` | app | 32 / write | 32 / write |
 | `infra/modules/containerapps.bicep` | `acrPullAssignments` | `Microsoft.Authorization/roleAssignments` | app | 47 / write | 47 / write |
 | `infra/modules/containerapps.bicep` | `containerEnv` | `Microsoft.App/managedEnvironments` | app | 57 / write | 57 / write |
@@ -76,61 +76,60 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/foundry.bicep` | `openAiUserAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 126 / write | removed |
 | `infra/modules/foundry.bicep` | `project` | `Microsoft.CognitiveServices/accounts/projects` | gateway | 60 / write | 53 / existing |
 | `infra/modules/foundry.bicep` | `toolboxFoundryUserAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 151 / write | removed |
-| `infra/modules/gateway.bicep` | `claudeBindingValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 382 / write | 415 / existing |
-| `infra/modules/gateway.bicep` | `claudeGatewayKey` | `Microsoft.ApiManagement/service/namedValues` | gateway | 393 / write | 422 / existing |
-| `infra/modules/gateway.bicep` | `codeInterpreterFoundryEndpointValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 683 / write | 555 / existing |
-| `infra/modules/gateway.bicep` | `codeInterpreterModelValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 693 / write | 561 / existing |
-| `infra/modules/gateway.bicep` | `foundryAccounts` | `Microsoft.CognitiveServices/accounts` | gateway | 343 / existing | 382 / existing |
-| `infra/modules/gateway.bicep` | `managedEnv` | `Microsoft.App/managedEnvironments` | app | 1138 / existing | 870 / existing |
-| `infra/modules/gateway.bicep` | `photoAvatarProjectValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 806 / write | 618 / existing |
-| `infra/modules/gateway.bicep` | `proxyApp` | `Microsoft.App/containerApps` | gateway | 1160 / write | 888 / existing |
-| `infra/modules/gateway.bicep` | `proxyCert` | `Microsoft.App/managedEnvironments/managedCertificates` | gateway | 1142 / write | 874 / existing |
-| `infra/modules/gateway.bicep` | `proxyDiagnostics` | `Microsoft.Insights/diagnosticSettings` | gateway | 1272 / write | 894 / existing |
-| `infra/modules/gateway.bicep` | `sharedApiRealtimeGaSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 665 / write | 545 / existing |
-| `infra/modules/gateway.bicep` | `sharedApiRealtimeSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 613 / write | 521 / existing |
-| `infra/modules/gateway.bicep` | `sharedApim` | `Microsoft.ApiManagement/service` | gateway | 171 / existing | 208 / existing |
-| `infra/modules/gateway.bicep` | `sharedApimCognitiveUsers` | `Microsoft.Authorization/roleAssignments` | gateway | 965 / write | 700 / existing |
-| `infra/modules/gateway.bicep` | `sharedApimOpenAiUsers` | `Microsoft.Authorization/roleAssignments` | gateway | 955 / write | 694 / existing |
-| `infra/modules/gateway.bicep` | `sharedApimSpeechVoiceLiveFoundryUser` | `Microsoft.Authorization/roleAssignments` | gateway | 987 / write | 719 / existing |
-| `infra/modules/gateway.bicep` | `sharedAttemptsApi` | `Microsoft.ApiManagement/service/apis` | gateway | 493 / write | 466 / existing |
-| `infra/modules/gateway.bicep` | `sharedAttemptsApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 519 / write | 478 / existing |
-| `infra/modules/gateway.bicep` | `sharedAttemptsOperations` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 506 / write | 472 / existing |
-| `infra/modules/gateway.bicep` | `sharedCodeInterpreterApi` | `Microsoft.ApiManagement/service/apis` | gateway | 703 / write | 566 / existing |
-| `infra/modules/gateway.bicep` | `sharedCodeInterpreterApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 759 / write | 590 / existing |
-| `infra/modules/gateway.bicep` | `sharedCodeInterpreterFileDeleteOperation` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 742 / write | 584 / existing |
-| `infra/modules/gateway.bicep` | `sharedCodeInterpreterFilesOperation` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 732 / write | 578 / existing |
-| `infra/modules/gateway.bicep` | `sharedCodeInterpreterResponsesOperation` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 722 / write | 572 / existing |
-| `infra/modules/gateway.bicep` | `sharedCodeInterpreterSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 775 / write | 595 / existing |
-| `infra/modules/gateway.bicep` | `sharedFoundryEndpointValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 350 / write | 391 / existing |
-| `infra/modules/gateway.bicep` | `sharedFoundryServicesEndpointValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 362 / write | 399 / existing |
-| `infra/modules/gateway.bicep` | `sharedModelOperations` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 446 / write | 447 / existing |
-| `infra/modules/gateway.bicep` | `sharedModelPolicyFragments` | `Microsoft.ApiManagement/service/policyFragments` | gateway | 415 / write | 436 / existing |
-| `infra/modules/gateway.bicep` | `sharedModelsApi` | `Microsoft.ApiManagement/service/apis` | gateway | 431 / write | 441 / existing |
-| `infra/modules/gateway.bicep` | `sharedModelsApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 463 / write | 453 / existing |
-| `infra/modules/gateway.bicep` | `sharedPhotoAvatarApi` | `Microsoft.ApiManagement/service/apis` | gateway | 816 / write | 623 / existing |
-| `infra/modules/gateway.bicep` | `sharedPhotoAvatarApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 842 / write | 635 / existing |
-| `infra/modules/gateway.bicep` | `sharedPhotoAvatarOperations` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 829 / write | 629 / existing |
-| `infra/modules/gateway.bicep` | `sharedProxyAttemptsSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 532 / write | 483 / existing |
-| `infra/modules/gateway.bicep` | `sharedProxyIngressProduct` | `Microsoft.ApiManagement/service/products` | gateway | 548 / write | 491 / existing |
-| `infra/modules/gateway.bicep` | `sharedProxyIngressSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 560 / write | 496 / existing |
-| `infra/modules/gateway.bicep` | `sharedProxyModelSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 476 / write | 459 / existing |
-| `infra/modules/gateway.bicep` | `sharedProxyPhotoAvatarSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 856 / write | 640 / existing |
-| `infra/modules/gateway.bicep` | `sharedRealtimeApi` | `Microsoft.ApiManagement/service/apis` | gateway | 576 / write | 503 / existing |
-| `infra/modules/gateway.bicep` | `sharedRealtimeApiPolicy` | `Microsoft.ApiManagement/service/apis/operations/policies` | gateway | 601 / write | 516 / existing |
-| `infra/modules/gateway.bicep` | `sharedRealtimeGaApi` | `Microsoft.ApiManagement/service/apis` | gateway | 630 / write | 529 / existing |
-| `infra/modules/gateway.bicep` | `sharedRealtimeGaApiPolicy` | `Microsoft.ApiManagement/service/apis/operations/policies` | gateway | 653 / write | 540 / existing |
-| `infra/modules/gateway.bicep` | `sharedRealtimeGaHandshake` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 648 / existing | 534 / existing |
-| `infra/modules/gateway.bicep` | `sharedRealtimeHandshake` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 596 / existing | 510 / existing |
-| `infra/modules/gateway.bicep` | `sharedRealtimeWssEndpointValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 405 / write | 430 / existing |
-| `infra/modules/gateway.bicep` | `sharedSpeechVoiceLiveApi` | `Microsoft.ApiManagement/service/apis` | gateway | 898 / write | 665 / existing |
-| `infra/modules/gateway.bicep` | `sharedSpeechVoiceLiveApiPolicy` | `Microsoft.ApiManagement/service/apis/operations/policies` | gateway | 923 / write | 678 / existing |
-| `infra/modules/gateway.bicep` | `sharedSpeechVoiceLiveHandshake` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 918 / existing | 672 / existing |
-| `infra/modules/gateway.bicep` | `sharedSpeechVoiceLiveSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 939 / write | 686 / existing |
-| `infra/modules/gateway.bicep` | `speechVoiceLiveAccount` | `Microsoft.CognitiveServices/accounts` | gateway | 979 / existing | 709 / existing |
-| `infra/modules/gateway.bicep` | `speechVoiceLiveAudienceValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 886 / write | 658 / existing |
-| `infra/modules/gateway.bicep` | `speechVoiceLiveWssEndpointValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 876 / write | 652 / existing |
-| `infra/modules/identity.bicep` | `identities` | `Microsoft.ManagedIdentity/userAssignedIdentities` | app | 18 / write (mixed app + gateway proxy loop) | 24 / write |
-| `infra/modules/identity.bicep` | `proxyIdentity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | removed | 30 / existing |
+| infra/modules/gateway.bicep (file removed) | `claudeBindingValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 382 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `claudeGatewayKey` | `Microsoft.ApiManagement/service/namedValues` | gateway | 393 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `codeInterpreterFoundryEndpointValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 683 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `codeInterpreterModelValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 693 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `foundryAccounts` | `Microsoft.CognitiveServices/accounts` | gateway | 343 / existing | removed |
+| infra/modules/gateway.bicep (file removed) | `managedEnv` | `Microsoft.App/managedEnvironments` | app | 1138 / existing | removed |
+| infra/modules/gateway.bicep (file removed) | `photoAvatarProjectValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 806 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `proxyApp` | `Microsoft.App/containerApps` | gateway | 1160 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `proxyCert` | `Microsoft.App/managedEnvironments/managedCertificates` | gateway | 1142 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `proxyDiagnostics` | `Microsoft.Insights/diagnosticSettings` | gateway | 1272 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedApiRealtimeGaSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 665 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedApiRealtimeSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 613 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedApim` | `Microsoft.ApiManagement/service` | gateway | 171 / existing | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedApimCognitiveUsers` | `Microsoft.Authorization/roleAssignments` | gateway | 965 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedApimOpenAiUsers` | `Microsoft.Authorization/roleAssignments` | gateway | 955 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedApimSpeechVoiceLiveFoundryUser` | `Microsoft.Authorization/roleAssignments` | gateway | 987 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedAttemptsApi` | `Microsoft.ApiManagement/service/apis` | gateway | 493 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedAttemptsApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 519 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedAttemptsOperations` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 506 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedCodeInterpreterApi` | `Microsoft.ApiManagement/service/apis` | gateway | 703 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedCodeInterpreterApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 759 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedCodeInterpreterFileDeleteOperation` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 742 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedCodeInterpreterFilesOperation` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 732 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedCodeInterpreterResponsesOperation` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 722 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedCodeInterpreterSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 775 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedFoundryEndpointValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 350 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedFoundryServicesEndpointValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 362 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedModelOperations` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 446 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedModelPolicyFragments` | `Microsoft.ApiManagement/service/policyFragments` | gateway | 415 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedModelsApi` | `Microsoft.ApiManagement/service/apis` | gateway | 431 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedModelsApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 463 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedPhotoAvatarApi` | `Microsoft.ApiManagement/service/apis` | gateway | 816 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedPhotoAvatarApiPolicy` | `Microsoft.ApiManagement/service/apis/policies` | gateway | 842 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedPhotoAvatarOperations` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 829 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedProxyAttemptsSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 532 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedProxyIngressProduct` | `Microsoft.ApiManagement/service/products` | gateway | 548 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedProxyIngressSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 560 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedProxyModelSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 476 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedProxyPhotoAvatarSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 856 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedRealtimeApi` | `Microsoft.ApiManagement/service/apis` | gateway | 576 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedRealtimeApiPolicy` | `Microsoft.ApiManagement/service/apis/operations/policies` | gateway | 601 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedRealtimeGaApi` | `Microsoft.ApiManagement/service/apis` | gateway | 630 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedRealtimeGaApiPolicy` | `Microsoft.ApiManagement/service/apis/operations/policies` | gateway | 653 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedRealtimeGaHandshake` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 648 / existing | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedRealtimeHandshake` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 596 / existing | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedRealtimeWssEndpointValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 405 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedSpeechVoiceLiveApi` | `Microsoft.ApiManagement/service/apis` | gateway | 898 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedSpeechVoiceLiveApiPolicy` | `Microsoft.ApiManagement/service/apis/operations/policies` | gateway | 923 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedSpeechVoiceLiveHandshake` | `Microsoft.ApiManagement/service/apis/operations` | gateway | 918 / existing | removed |
+| infra/modules/gateway.bicep (file removed) | `sharedSpeechVoiceLiveSubscription` | `Microsoft.ApiManagement/service/subscriptions` | gateway | 939 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `speechVoiceLiveAccount` | `Microsoft.CognitiveServices/accounts` | gateway | 979 / existing | removed |
+| infra/modules/gateway.bicep (file removed) | `speechVoiceLiveAudienceValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 886 / write | removed |
+| infra/modules/gateway.bicep (file removed) | `speechVoiceLiveWssEndpointValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 876 / write | removed |
+| `infra/modules/identity.bicep` | `identities` | `Microsoft.ManagedIdentity/userAssignedIdentities` | app | 18 / write (mixed app + gateway proxy loop) | 17 / write |
 | `infra/modules/keyvault.bicep` | `appConfig` | `Microsoft.AppConfiguration/configurationStores` | app | 59 / write | 61 / write |
 | `infra/modules/keyvault.bicep` | `appConfigDataOwnerAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 108 / write | removed |
 | `infra/modules/keyvault.bicep` | `appConfigDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 137 / write | 117 / write |
@@ -154,10 +153,10 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/search.bicep` | `apiSearchServiceRole` | `Microsoft.Authorization/roleAssignments` | app | 94 / write | 94 / write |
 | `infra/modules/search.bicep` | `search` | `Microsoft.Search/searchServices` | app | 63 / write | 63 / write |
 | `infra/modules/search.bicep` | `searchDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 107 / write | 107 / write |
-| `infra/modules/web.bicep` | `managedEnv` | `Microsoft.App/managedEnvironments` | app | 211 / existing | 211 / existing |
-| `infra/modules/web.bicep` | `webApp` | `Microsoft.App/containerApps` | app | 235 / write | 235 / write |
-| `infra/modules/web.bicep` | `webCert` | `Microsoft.App/managedEnvironments/managedCertificates` | app | 215 / write | 215 / write |
-| `infra/modules/web.bicep` | `webDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 292 / write | 292 / write |
+| `infra/modules/web.bicep` | `managedEnv` | `Microsoft.App/managedEnvironments` | app | 211 / existing | 176 / existing |
+| `infra/modules/web.bicep` | `webApp` | `Microsoft.App/containerApps` | app | 235 / write | 200 / write |
+| `infra/modules/web.bicep` | `webCert` | `Microsoft.App/managedEnvironments/managedCertificates` | app | 215 / write | 180 / write |
+| `infra/modules/web.bicep` | `webDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 292 / write | 257 / write |
 
 ## Operational writers pending gateway adoption
 
@@ -168,17 +167,14 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 
 | Writer | File:line | Gateway resource / operation | Required follow-up |
 | --- | --- | --- | --- |
-| Live APIM compiler probe | `scripts/test-apim-policy-compiler.ps1:301` | Create temporary compiler probes on APIM, publish policy fragments, then remove the probes. | Transfer or gate the live APIM compiler probe after gateway ownership review. |
 | Model retirement reader setup | `scripts/setup-retirement-reader.py:173` | Create reporting UAMI, model-read custom role, assignments and federated trust via approved operator apply. | Transfer/gate model-reporting identity and role setup after gateway reporting adoption. |
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
-| Legacy proxy azd service | `azure.yaml:34` | Build/push/deploy the legacy gateway proxy Container App through azd. | Retire or gate the proxy azd service after gateway import. |
-| Release proxy rollout | `.github/workflows/deploy.yml:1773` | Patch the gateway proxy image/template; build/push/attest its image earlier in this workflow. | Retire or gate proxy promotion after gateway adoption and preserve app-only release. |
-| Release proxy custom-domain binding | `.github/workflows/deploy.yml:1067` | Add hostname to each selected Container App, including the gateway proxy. | Remove/gate the proxy member after gateway ingress/certificate adoption. |
-| Root reconciliation | `.github/workflows/deploy.yml:1108` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
-| Content Understanding defaults | `scripts/postprovision.ps1:976` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
-| Proxy App Configuration sentinel | `scripts/postprovision.ps1:819` | PUT proxy hot-reload sentinel in App Configuration (shared app configuration store). | Gate/transfer gateway sentinel mutation after proxy configuration adoption. |
+| Release custom-domain binding | `.github/workflows/deploy.yml:912` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
+| Root reconciliation | `.github/workflows/deploy.yml:952` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
+| Content Understanding defaults | `scripts/postprovision.ps1:918` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
+| Proxy App Configuration sentinel | `scripts/postprovision.ps1:761` | PUT the legacy proxy hot-reload sentinel in App Configuration (shared app configuration store); inert since the hosted proxy is retired. | Retire the sentinel write with the App Configuration store after the retained proxy resources are deleted. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
-| Serving revision restoration | `scripts/post-deploy-verify.py:1046` | Restore selected serving Container App revision/traffic, including gateway proxy in the service inventory. | Remove/gate gateway proxy restoration after gateway rollout ownership. |
+| Serving revision restoration | `scripts/post-deploy-verify.py:1045` | Restore selected serving Container App revision/traffic for the app-owned web and API services; the retired gateway proxy is no longer in the inventory. | Keep restoration app-only; never re-add a gateway-owned app. |
 | Resource group teardown | `scripts/teardown.ps1:104` | Delete selected workload resource groups, potentially containing retained gateway resources. | Require exact app-only inventory/gate before group deletion after gateway adoption. |
 | Cognitive account purge | `scripts/purge-soft-deleted.ps1:61` | Purge explicitly approved soft-deleted gateway Cognitive Services accounts. | Transfer/gate gateway account purge; preserve separate app Key Vault cleanup. |
 
@@ -190,7 +186,7 @@ These remain AI4IA-owned. They are not pending transfer to the gateway.
 | --- | --- | --- |
 | AI4IA signed OFF API revision and traffic | `scripts/apps_gateway_release.py:404` | Create the signed OFF revision, its flag-on apps-on copy, promote/demote traffic between apps-on and C3, or restore C3 traffic only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes. |
 | AI4IA OFF revision rollback deactivation | `scripts/apps_gateway_release.py:498` | Deactivate only the exact staged apps-off revision of ca-api-private-slurmfactory after confirmed C3 traffic restoration. |
-| AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:188` | Invoke the independently gated app-only signed staging/rollback/activate/promote/demote lane, preserving its exact target and one-use dispatch checks. |
+| AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:180` | Invoke the independently gated app-only signed staging/rollback/activate/promote/demote lane, preserving its exact target and one-use dispatch checks. |
 | AI4IA skill reconciliation | `scripts/provision-foundry-toolbox.py:677` | Create AI4IA skill versions and activate their defaults on the existing Foundry project. |
 | AI4IA toolbox reconciliation | `scripts/provision-foundry-toolbox.py:840` | Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project. |
 | AI4IA Foundry asset workflow | `.github/workflows/foundry-assets.yml:167` | Invoke AI4IA toolbox and skill reconciliation; preserve its independent admission controls. |

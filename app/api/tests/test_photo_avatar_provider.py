@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import pickle
 import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import httpx
@@ -30,7 +29,6 @@ from ai4ia_api.photo_avatars.provider import (
     new_provider_avatar_id,
     parse_avatar,
     parse_features,
-    provider_not_found,
     valid_provider_avatar_id,
 )
 from tests.conftest import make_settings
@@ -139,17 +137,6 @@ def test_create_body_carries_only_the_prompt_and_listed_attributes():
     body = build_create_body("A host.", {"gender": "Female", "age": None, "ethnicity": None, "style": "Realistic"})
     assert body == {"properties": {"prompt": "A host.", "gender": "Female", "style": "Realistic"}}
     assert "description" not in body
-
-
-def test_front_paths_match_the_generated_apim_policy():
-    gateway = _gateway(Recorder(httpx.Response(200)))
-    avatar_id = new_provider_avatar_id()
-    assert gateway.root == f"https://proxy.test/{API_PATH}"
-    assert gateway.avatar_url(avatar_id) == f"https://proxy.test/{API_PATH}/photoavatars/{avatar_id}"
-    policy = (REPO / "infra" / "policies" / "photo-avatars.xml").read_text(encoding="utf-8")
-    inner = PROVIDER_ID_PATTERN.pattern.strip("^$")
-    assert f"/{API_PATH}/(features|project|photoavatars/({inner}))" in policy
-    assert re.search(r"text\.Length &gt; (\d+)", policy)
 
 
 async def test_create_is_single_attempt_admitted_and_bounded_by_the_proxy_ttl():
@@ -288,20 +275,6 @@ async def test_only_the_providers_not_found_proves_an_avatar_or_project_absent(b
         "ai4ia-0123456789abcdef0123",
     ) == "absent"
     assert await _gateway(Recorder(httpx.Response(404, json=NOT_FOUND))).get_project() == "absent"
-
-
-def test_the_generated_policy_cannot_answer_in_the_providers_not_found_shape():
-    policy = ET.parse(REPO / "infra" / "policies" / "photo-avatars.xml").getroot()
-    refusals = policy.findall(".//return-response")
-    assert len(refusals) >= 2  # the 400 request refusal and the 502 gateway error
-    for refusal in refusals:
-        status = int(refusal.find("set-status").get("code"))
-        body = json.loads(refusal.find("set-body").text)
-        assert status != 404
-        assert body["error"]["code"] != provider_module.PROVIDER_NOT_FOUND
-        assert not provider_not_found(httpx.Response(404, json=body))
-    # Control: the provider's own shape is recognized.
-    assert provider_not_found(httpx.Response(404, json=NOT_FOUND))
 
 
 # ---- a sent create is never lost to a parsing or classification fault ----

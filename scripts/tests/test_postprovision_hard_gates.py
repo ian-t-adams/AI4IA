@@ -129,50 +129,6 @@ def _run_model_with_external(
         )
 
 
-def _run_topology(overrides: dict[str, str | None] | None = None) -> dict[str, object]:
-    values: dict[str, str | None] = {
-        "AZURE_PROXY_URL": "https://proxy.example.test",
-        "AZURE_MODEL_GATEWAY_URL": "https://proxy.example.test/openai",
-        "AZURE_APIM_GATEWAY_URL": "https://apim.example.test",
-        "AZURE_REALTIME_GATEWAY_URL": "https://apim.example.test/openai",
-    }
-    values.update(overrides or {})
-    env_cases = "\n".join(
-        f"    {_ps_literal(name)} {{ return {('$null' if value is None else _ps_literal(value))} }}"
-        for name, value in values.items()
-    )
-    command = rf"""
-$tokens = $null
-$errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile(
-  {_ps_literal(str(SCRIPT))}, [ref]$tokens, [ref]$errors
-)
-if ($errors.Count -gt 0) {{ throw ($errors | Out-String) }}
-$fn = $ast.Find({{
-  param($node)
-  $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-    $node.Name -eq 'Test-GatewayTopology'
-}}, $true)
-if (-not $fn) {{ throw 'function not found' }}
-Invoke-Expression $fn.Extent.Text
-$script:Results = @()
-function Add-Result {{
-  param([string]$Name, [string]$Status, [string]$Detail)
-  $script:Results += [pscustomobject]@{{ name=$Name; status=$Status; detail=$Detail }}
-}}
-function Get-EnvValue {{
-  param([Parameter(Mandatory)][string]$Name)
-  switch ($Name) {{
-{env_cases}
-    default {{ return $null }}
-  }}
-}}
-Test-GatewayTopology
-[pscustomobject]@{{ results=$script:Results }} | ConvertTo-Json -Depth 8 -Compress
-"""
-    return _run_pwsh(command, cwd=REPO)
-
-
 def _run_token_helper(name: str) -> dict[str, object]:
     command = rf"""
 $tokens = $null
@@ -217,7 +173,7 @@ $value = if ({_ps_literal(name)} -eq 'Get-CognitiveServicesToken') {{
     return _run_pwsh(command, cwd=REPO)
 
 
-def _run_claude_dispatch(*, enabled: str, python_exit: int = 0) -> dict[str, object]:
+def _run_dispatch() -> dict[str, object]:
     source = SCRIPT.read_text(encoding="utf-8")
     dispatch = source[source.index("$checks = @("):source.index("$pass = @(")]
     command = rf"""
@@ -245,17 +201,14 @@ $ErrorActionPreference = 'Stop'
 function Get-EnvValue {{
   param([Parameter(Mandatory)][string]$Name)
   switch ($Name) {{
-    'AI4IA_CLAUDE_EXTERNAL_ENABLED' {{ return {_ps_literal(enabled)} }}
-    'AZURE_PROXY_URL' {{ return 'https://proxy.example.test' }}
-    'AZURE_MODEL_GATEWAY_URL' {{ return 'https://proxy.example.test/openai' }}
-    'AZURE_APIM_GATEWAY_URL' {{ return 'https://apim.example.test' }}
-    'AZURE_REALTIME_GATEWAY_URL' {{ return 'https://apim.example.test/openai' }}
+    'AI4IA_CLAUDE_EXTERNAL_ENABLED' {{ return 'true' }}
+    'AI4IA_CLAUDE_GATEWAY_ENABLED' {{ return 'true' }}
     default {{ return $null }}
   }}
 }}
 function python {{
   $script:PythonCalls += ,([string[]]@($args))
-  $global:LASTEXITCODE = {python_exit}
+  $global:LASTEXITCODE = 0
 }}
 function Test-ModelDeployment {{ $script:Executed += 'models' }}
 function Test-ApiHealth {{ $script:Executed += 'api' }}
@@ -274,27 +227,15 @@ function azd {{ throw 'azd must not execute in an offline dispatcher test' }}
     return _run_pwsh(command, cwd=REPO)
 
 
-class ClaudeBindingDispatcherTests(unittest.TestCase):
-    def test_default_off_dispatch_leaves_normal_topology_and_never_invokes_python(self):
-        for disabled in ("", "false", "FALSE"):
-            with self.subTest(disabled=disabled):
-                payload = _run_claude_dispatch(enabled=disabled)
-                self.assertEqual(payload["exitCode"], 0, payload["results"])
-                self.assertEqual(payload["pythonCalls"], [])
-                self.assertEqual([row["Name"] for row in payload["results"]], ["gateway-topology"])
-                self.assertEqual(payload["executed"], ["models", "api", "dns", "sentinel", "content"])
-
-    def test_staged_dispatch_passes_or_fails_from_actual_routed_python_result(self):
-        for exit_code in (0, 1):
-            with self.subTest(exit_code=exit_code):
-                payload = _run_claude_dispatch(enabled="true", python_exit=exit_code)
-                self.assertEqual(payload["exitCode"], exit_code, payload["results"])
-                self.assertEqual(payload["pythonCalls"], [[str(SCRIPT.parent / "check-claude-binding.py"), "--routed"]])
-                self.assertEqual(
-                    [(row["Name"], row["Status"]) for row in payload["results"]],
-                    [("gateway-topology", "PASS"), ("claude-binding", "FAIL" if exit_code else "PASS")],
-                )
-                self.assertEqual(payload["executed"], ["models", "api", "dns", "sentinel", "content"])
+class RetiredGatewayChecksDispatcherTests(unittest.TestCase):
+    def test_dispatch_runs_remaining_checks_without_retired_proxy_or_claude_gates(self):
+        # Even with legacy Claude variables set, the retired topology and binding
+        # checks (which read deleted proxy/APIM outputs) must not run.
+        payload = _run_dispatch()
+        self.assertEqual(payload["exitCode"], 0, payload["results"])
+        self.assertEqual(payload["pythonCalls"], [])
+        self.assertEqual(payload["results"], [])
+        self.assertEqual(payload["executed"], ["models", "api", "dns", "sentinel", "content"])
 
 
 class TokenAcquisitionTests(unittest.TestCase):
@@ -778,24 +719,6 @@ class WindowsPowerShell51ModelDeploymentTests(ModelDeploymentHardGateTests):
         runner_patch = patch(__name__ + "._run_pwsh", runner)
         self.addCleanup(runner_patch.stop)
         runner_patch.start()
-
-
-class GatewayTopologyHardGateTests(unittest.TestCase):
-    def test_valid_split_topology_passes(self) -> None:
-        payload = _run_topology()
-        self.assertEqual(payload["results"][0]["status"], "PASS")
-
-    def test_each_missing_topology_output_fails_closed(self) -> None:
-        for name in (
-            "AZURE_PROXY_URL",
-            "AZURE_MODEL_GATEWAY_URL",
-            "AZURE_APIM_GATEWAY_URL",
-            "AZURE_REALTIME_GATEWAY_URL",
-        ):
-            with self.subTest(name=name):
-                payload = _run_topology({name: None})
-                self.assertEqual(payload["results"][0]["status"], "FAIL")
-                self.assertIn(name, payload["results"][0]["detail"])
 
 
 if __name__ == "__main__":

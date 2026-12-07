@@ -86,7 +86,9 @@ def main() -> int:
                     return "removed"
                 suffix = " (mixed app + gateway proxy loop)" if value.get("gatewayMembers") else ""
                 return f"{value['line']} / {'existing' if value['existing'] else 'write'}{suffix}"
-            lines.append(f"| `{row['file']}` | `{row['symbol']}` | `{row['type']}` | {row['owner']} | {position(old)} | {position(new)} |")
+            # A removed file is historical evidence, not a live path citation.
+            file_cell = f"`{row['file']}`" if row["file"] in sources else f"{row['file']} (file removed)"
+            lines.append(f"| {file_cell} | `{row['symbol']}` | `{row['type']}` | {row['owner']} | {position(old)} | {position(new)} |")
         lines.extend([
             "",
             "## Operational writers pending gateway adoption",

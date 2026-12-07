@@ -2,7 +2,7 @@
 """Derive the azd transports of the JSON-valued deployment variables.
 
 azd inserts environment values into infra/main.parameters.json without JSON
-escaping, so AI4IA_CLAUDE_BINDING_JSON and AI4IA_GROUP_POLICY_JSON
+escaping, so AI4IA_GROUP_POLICY_JSON and the shared-gateway activation manifest
 travel as <NAME>_B64 base64 transports
 (scripts/_json_transport.py). The raw variables stay the operator contract; never
 set a transport by hand.

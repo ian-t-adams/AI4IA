@@ -196,7 +196,8 @@ class PagesStatusRefreshTests(unittest.TestCase):
         run = refresh["run"]
         self.assertIn("-ResourceGroup $resourceGroup", run)
         self.assertIn("-WebUrl $webUrl", run)
-        self.assertIn("-ProxyUrl $proxyUrl", run)
+        self.assertNotIn("ProxyUrl", run)
+        self.assertNotIn("AI4IA_PROXY_CUSTOM_DOMAIN", run)
         self.assertIn("-OutDir $outDir", run)
         self.assertIn("LastWriteTimeUtc", run)
         self.assertNotIn("${{ vars.", run)

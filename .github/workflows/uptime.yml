@@ -20,5 +20,4 @@ jobs:
     uses: ./.github/workflows/uptime-publish.yml
     secrets:
       AI4IA_WEB_CUSTOM_DOMAIN: ${{ vars.AI4IA_WEB_CUSTOM_DOMAIN }}
-      AI4IA_PROXY_CUSTOM_DOMAIN: ${{ vars.AI4IA_PROXY_CUSTOM_DOMAIN }}
       AI4IA_UPTIME_API_URL: ${{ vars.AI4IA_UPTIME_API_URL }}

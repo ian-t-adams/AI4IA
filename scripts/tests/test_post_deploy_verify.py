@@ -382,7 +382,6 @@ class NamingTests(unittest.TestCase):
             {
                 "api": "ca-api-slurmfactory",
                 "web": "ca-web-slurmfactory",
-                "proxy": "ca-proxy-slurmfactory",
             },
         )
 
@@ -393,7 +392,6 @@ class NamingTests(unittest.TestCase):
             for relative in (
                 "infra/main.bicep",
                 "infra/modules/api.bicep",
-                "infra/modules/gateway.bicep",
             )
         )
         for prefix in pdv.APP_NAME_PREFIX.values():
@@ -483,16 +481,16 @@ class RolloutProblemTests(unittest.TestCase):
         self.assertIn("0 running replicas", problems[0])
 
     def test_scale_to_zero_is_only_acceptable_when_it_is_configured(self) -> None:
-        """A minReplicas=0 proxy that has scaled down is correct, not broken.
+        """A minReplicas=0 app that has scaled down is correct, not broken.
 
         The same state on a minReplicas>=1 app means the replicas died.
         """
         idle = revision_payload(running="ScaledToZero", replicas=0)
         self.assertEqual(
             pdv.rollout_problems(
-                service="proxy",
-                previous_revision="ca-proxy-x--r1",
-                current_revision="ca-proxy-x--r2",
+                service="web",
+                previous_revision="ca-web-x--r1",
+                current_revision="ca-web-x--r2",
                 revision_detail=idle,
                 require_replicas=False,
             ),
@@ -500,9 +498,9 @@ class RolloutProblemTests(unittest.TestCase):
         )
         self.assertTrue(
             pdv.rollout_problems(
-                service="proxy",
-                previous_revision="ca-proxy-x--r1",
-                current_revision="ca-proxy-x--r2",
+                service="web",
+                previous_revision="ca-web-x--r1",
+                current_revision="ca-web-x--r2",
                 revision_detail=idle,
                 require_replicas=True,
             )
@@ -657,8 +655,8 @@ class ExpectedImageTests(unittest.TestCase):
 
     def test_parsing_tolerates_a_digest_bearing_reference(self) -> None:
         """`@sha256:` contains no `=`, but a naive split() would still be wrong."""
-        parsed = pdv.parse_expected_images([f"proxy={DIGEST_A}"])
-        self.assertEqual(parsed["proxy"], DIGEST_A)
+        parsed = pdv.parse_expected_images([f"web={DIGEST_A}"])
+        self.assertEqual(parsed["web"], DIGEST_A)
 
     def test_parsing_rejects_a_missing_separator(self) -> None:
         with self.assertRaises(pdv.VerifyInputError):
@@ -789,7 +787,7 @@ class ProbeTests(unittest.TestCase):
             self.assertFalse(pdv.is_retryable(pdv.HttpOutcome(status=status)), status)
 
     def test_a_scale_to_zero_cold_start_is_retried_not_failed(self) -> None:
-        """The proxy can be minReplicas=0; the first request wakes a replica."""
+        """An app can be minReplicas=0; the first request wakes a replica."""
         responses = [
             pdv.HttpOutcome(status=None, error="TimeoutError"),
             pdv.HttpOutcome(status=503),
@@ -801,7 +799,7 @@ class ProbeTests(unittest.TestCase):
             return responses.pop(0)
 
         outcome, attempts = pdv.probe(
-            "https://proxy.test/startup",
+            "https://api.test/health/live",
             attempts=5,
             delay=7.5,
             request=request,
@@ -816,7 +814,7 @@ class ProbeTests(unittest.TestCase):
             return pdv.HttpOutcome(status=503)
 
         outcome, attempts = pdv.probe(
-            "https://proxy.test/startup",
+            "https://api.test/health/live",
             attempts=4,
             request=request,
             sleep=lambda _: None,
@@ -840,18 +838,6 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(outcome.status, 404)
         self.assertEqual(attempts, 1)
         self.assertEqual(len(calls), 1)
-
-    def test_the_proxy_probe_accepts_an_authenticating_gateways_rejection(self) -> None:
-        """401/404 prove a replica answered; every 5xx means the container is faulted."""
-        for status in (200, 401, 403, 404):
-            self.assertTrue(pdv.ingress_responds(pdv.HttpOutcome(status=status)), status)
-        # 500 in particular: /startup is defined to answer 200 or 503, so a 500
-        # from it is a fault inside the proxy, not a healthy gateway saying no.
-        for status in (500, 502, 503, 504):
-            self.assertFalse(pdv.ingress_responds(pdv.HttpOutcome(status=status)), status)
-        self.assertFalse(
-            pdv.ingress_responds(pdv.HttpOutcome(status=None, error="TimeoutError"))
-        )
 
     def test_the_web_root_may_redirect_but_not_error(self) -> None:
         """Redirects are never followed, so a root that 307s must still count."""
@@ -878,7 +864,7 @@ class ProbeTests(unittest.TestCase):
             return pdv.HttpOutcome(status=503)
 
         outcome, attempts = pdv.probe(
-            "https://proxy.test/startup",
+            "https://api.test/health/live",
             attempts=50,
             delay=1.0,
             request=request,
@@ -893,7 +879,7 @@ class ProbeTests(unittest.TestCase):
             return pdv.HttpOutcome(status=503)
 
         _, attempts = pdv.probe(
-            "https://proxy.test/startup",
+            "https://api.test/health/live",
             attempts=3,
             request=request,
             sleep=lambda _: None,
@@ -1960,7 +1946,6 @@ ENV = "slurmfactory"
 APPS = {
     "api": f"ca-api-{ENV}",
     "web": f"ca-web-{ENV}",
-    "proxy": f"ca-proxy-{ENV}",
 }
 
 
@@ -1968,7 +1953,6 @@ def world(
     *,
     api_revision: str = f"ca-api-{ENV}--r2",
     web_revision: str = f"ca-web-{ENV}--r2",
-    proxy_revision: str = f"ca-proxy-{ENV}--r2",
     api_detail: dict | None = None,
     custom_domains: list[dict] | None = None,
     resource_group: str = GROUP,
@@ -1984,27 +1968,22 @@ def world(
             custom_domains=custom_domains,
             resource_group=resource_group,
         ),
-        APPS["proxy"]: container_app(
-            name=APPS["proxy"], revision=proxy_revision, fqdn="proxy.test", min_replicas=0,
-            resource_group=resource_group,
-        ),
     }
     revisions = {}
     for service, name in APPS.items():
         props = apps[name]["properties"]
         current = props["latestReadyRevisionName"]
         captured = f"{name}--r1"
-        minimum = 0 if service == "proxy" else 1
         if current == captured:
             props["template"]["containers"][0]["image"] = RESTORED_IMAGE
         revisions[(name, captured)] = revision_payload(
             name=captured, active=False, health=None, running=None, provisioned=None,
-            replicas=0, image=RESTORED_IMAGE, min_replicas=minimum,
+            replicas=0, image=RESTORED_IMAGE, min_replicas=1,
             resource_group=resource_group,
         )
         revisions[(name, current)] = revision_payload(
-            name=current, template=props["template"], min_replicas=minimum, replicas=minimum,
-            running="Running" if minimum else "ScaledToZero", resource_group=resource_group,
+            name=current, template=props["template"], min_replicas=1, replicas=1,
+            running="Running", resource_group=resource_group,
         )
     if api_detail is not None:
         revisions[(APPS["api"], api_revision)] = api_detail
@@ -2056,7 +2035,7 @@ class CaptureTests(unittest.TestCase):
             with patch.object(pdv, "run_az", az), redirect_stdout(io.StringIO()):
                 pdv.main(["capture", "--state", str(state_path), "--environment", ENV])
             state = json.loads(state_path.read_text(encoding="utf-8"))
-        self.assertEqual(len(state["apps"]), 3)
+        self.assertEqual(len(state["apps"]), 2)
         self.assertTrue(all(a["exists"] is False for a in state["apps"]))
         self.assertTrue(all(a["revision"] is None for a in state["apps"]))
 
@@ -2101,7 +2080,7 @@ class CaptureTests(unittest.TestCase):
                 )
         self.assertEqual(code, 0)
         # One read per app, no retries: the app is simply not there yet.
-        self.assertEqual(len(az.calls), 3)
+        self.assertEqual(len(az.calls), 2)
 
     def test_not_found_detection(self) -> None:
         self.assertTrue(pdv._is_not_found("ERROR: (ResourceNotFound) app not found"))
@@ -2145,9 +2124,6 @@ def healthy_http() -> FakeHttp:
             "GET /health/live": [pdv.HttpOutcome(status=200)],
             "GET /health/ready": [pdv.HttpOutcome(status=200)],
             "GET https://web.test/": [pdv.HttpOutcome(status=200)],
-            "GET /startup": [pdv.HttpOutcome(status=200)],
-            "GET /liveness": [pdv.HttpOutcome(status=200)],
-            "GET /readiness": [pdv.HttpOutcome(status=200)],
         }
     )
 
@@ -2167,7 +2143,6 @@ class VerifyTests(unittest.TestCase):
         previous = previous or {
             "api": f"ca-api-{ENV}--r1",
             "web": f"ca-web-{ENV}--r1",
-            "proxy": f"ca-proxy-{ENV}--r1",
         }
         state = {
             "version": pdv.STATE_VERSION,
@@ -2181,12 +2156,12 @@ class VerifyTests(unittest.TestCase):
                     "exists": previous[service] is not None,
                     "revision": previous[service],
                     "revisionsMode": "Single",
-                    "minReplicas": 0 if service == "proxy" else 1,
+                    "minReplicas": 1,
                     "image": (
                         "acr.azurecr.io/x:1" if previous[service] is not None else None
                     ),
                     "fqdn": (
-                        {"api": "api.test", "web": "web.test", "proxy": "proxy.test"}[
+                        {"api": "api.test", "web": "web.test"}[
                             service
                         ]
                         if previous[service] is not None
@@ -2204,8 +2179,6 @@ class VerifyTests(unittest.TestCase):
                 "--state",
                 str(state_path),
                 "--attempts",
-                "1",
-                "--proxy-attempts",
                 "1",
                 # One rollout read, no backoff: the polling behaviour has its own
                 # tests below, and leaving the default here would make every
@@ -2261,32 +2234,6 @@ class VerifyTests(unittest.TestCase):
         http.script["GET https://web.test/"] = [pdv.HttpOutcome(status=307)]
         code, out = self.verify(az=world(), http=http)
         self.assertEqual(code, 0, out)
-
-    def test_an_unreachable_supported_proxy_probe_fails(self) -> None:
-        for path in pdv.PROXY_PROBE_PATHS:
-            with self.subTest(path=path):
-                http = healthy_http()
-                http.script[f"GET {path}"] = [pdv.HttpOutcome(status=503)]
-                code, out = self.verify(az=world(), http=http)
-                self.assertEqual(code, 3)
-                self.assertIn(f"proxy: {path} never answered", out)
-
-    def test_an_authenticating_proxy_that_rejects_the_probe_still_passes(self) -> None:
-        http = healthy_http()
-        http.script["GET /startup"] = [pdv.HttpOutcome(status=401)]
-        code, out = self.verify(az=world(), http=http)
-        self.assertEqual(code, 0, out)
-
-    def test_live_verification_only_calls_side_effect_free_proxy_probes(self) -> None:
-        http = healthy_http()
-        code, out = self.verify(az=world(), http=http)
-        self.assertEqual(code, 0, out)
-        proxy_paths = {
-            urlsplit(url).path
-            for _, url in http.calls
-            if urlsplit(url).hostname == "proxy.test"
-        }
-        self.assertEqual(set(pdv.PROXY_PROBE_PATHS), proxy_paths)
 
     def test_a_crash_looping_api_fails(self) -> None:
         code, out = self.verify(
@@ -2355,7 +2302,7 @@ class VerifyTests(unittest.TestCase):
         deploy of a new tenant while the app was serving fine."""
         code, out = self.verify(
             az=world(),
-            previous={"api": None, "web": None, "proxy": None},
+            previous={"api": None, "web": None},
         )
         self.assertEqual(code, 0, out)
 
@@ -2506,7 +2453,7 @@ class CutoverEvidenceTests(unittest.TestCase):
                 self.assertFalse(evidence["probeFieldShapesTruncated"])
                 self.assertNotIn("private-field", out)
                 self.assertNotIn("private-probe-value", out)
-                self.assertEqual(len(az.calls), 9)
+                self.assertEqual(len(az.calls), 6)
                 self.assertEqual(az.apps, before_apps)
                 self.assertEqual(az.revisions, before_revisions)
                 desired["probes"] = []
@@ -2605,7 +2552,7 @@ class CutoverEvidenceTests(unittest.TestCase):
         code, evidence, _ = self.verify_web(az)
         self.assertEqual(code, 0)
         self.assertEqual(evidence["observation"], "complete")
-        self.assertEqual(len(az.calls), 9)
+        self.assertEqual(len(az.calls), 6)
         self.assertTrue(all(
             call[:2] == ["containerapp", "show"] or call[:3] == ["containerapp", "revision", "show"]
             for call in az.calls
@@ -2712,7 +2659,6 @@ class RollbackTests(unittest.TestCase):
         captured = captured or {
             "api": f"ca-api-{ENV}--r1",
             "web": f"ca-web-{ENV}--r1",
-            "proxy": f"ca-proxy-{ENV}--r1",
         }
         state = {
             "version": pdv.STATE_VERSION,
@@ -2724,7 +2670,7 @@ class RollbackTests(unittest.TestCase):
                     "exists": captured[service] is not None,
                     "revision": captured[service],
                     "revisionsMode": "Single",
-                    "minReplicas": 0 if service == "proxy" else 1,
+                    "minReplicas": 1,
                     "image": RESTORED_IMAGE,
                     "fqdn": None,
                     **(snapshot_overrides or {}).get(service, {}),
@@ -2754,7 +2700,7 @@ class RollbackTests(unittest.TestCase):
         code, out, az = self.rollback(world())
         self.assertEqual(code, 0, out)
         copies = [c for c in az.calls if "copy" in c]
-        self.assertEqual(len(copies), 3)
+        self.assertEqual(len(copies), 2)
         for call in copies:
             self.assertIn("--from-revision", call)
             self.assertTrue(any(arg.endswith("--r1") for arg in call))
@@ -2766,13 +2712,13 @@ class RollbackTests(unittest.TestCase):
         )
         self.assertEqual(code, 0, out)
         copies = [c for c in az.calls if "copy" in c]
-        self.assertEqual(len(copies), 2)
+        self.assertEqual(len(copies), 1)
         self.assertFalse([c for c in copies if APPS["web"] in c])
         self.assertIn('"outcome":"skipped"', out)
 
     def test_a_greenfield_app_has_nothing_to_restore(self) -> None:
         code, out, az = self.rollback(
-            world(), captured={"api": None, "web": None, "proxy": None}
+            world(), captured={"api": None, "web": None}
         )
         self.assertEqual(code, 0, out)
         self.assertEqual([c for c in az.calls if "copy" in c], [])
@@ -2806,8 +2752,8 @@ class RollbackTests(unittest.TestCase):
         self.assertIn("::error::", out)
 
     def test_a_restore_command_timeout_does_not_abandon_the_other_apps(self) -> None:
-        """An AzError escaping the loop would exit 2 and leave web and proxy on
-        the failed deploy."""
+        """An AzError escaping the loop would exit 2 and leave web on the
+        failed deploy."""
         az = world()
         original_call = az.__call__
 
@@ -2821,12 +2767,12 @@ class RollbackTests(unittest.TestCase):
         code, out, _ = self.rollback(inert_az(az, timeout_on_api))
         self.assertEqual(code, 4)
         self.assertIn("az timed out", out)
-        # web and proxy were still attempted and restored.
-        self.assertEqual(out.count('"outcome":"restored"'), 2)
+        # web was still attempted and restored.
+        self.assertEqual(out.count('"outcome":"restored"'), 1)
 
     def test_an_unreadable_app_is_reported_not_skipped(self) -> None:
         az = world()
-        del az.apps[APPS["proxy"]]
+        del az.apps[APPS["web"]]
         code, out, _ = self.rollback(az)
         self.assertEqual(code, 4)
         self.assertIn("unreadable", out)
@@ -2994,12 +2940,12 @@ class ServingRevisionContractTests(unittest.TestCase):
         code, out, _ = RollbackTests().rollback(az)
         self.assertEqual(code, 0, out)
         copies = [call for call in az.calls if call[:3] == ["containerapp", "revision", "copy"]]
-        self.assertEqual(len(copies), 3)
+        self.assertEqual(len(copies), 2)
         self.assertIn([
             "containerapp", "revision", "copy", "-g", GROUP, "-n", APPS["api"],
             "--subscription", SUBSCRIPTION, "--from-revision", f"{APPS['api']}--r1", "-o", "none",
         ], copies)
-        self.assertIn('"restored":3,"failed":0', out)
+        self.assertIn('"restored":2,"failed":0', out)
         self.assertFalse(az.promote_pending(APPS["api"], pending))
         self.assertEqual(self.snapshot(az).image, RESTORED_IMAGE)
         props = az.apps[APPS["api"]]["properties"]
@@ -3057,7 +3003,7 @@ class ServingRevisionContractTests(unittest.TestCase):
                 self.assertEqual(code, 4, out)
                 self.assertIn("existing state cannot authorize a restore", out)
                 self.assertFalse([call for call in az.calls if "copy" in call and APPS["api"] in call])
-                self.assertEqual(out.count('"outcome":"restored"'), 2)
+                self.assertEqual(out.count('"outcome":"restored"'), 1)
                 control = pending_world()
                 code, out, _ = RollbackTests().rollback(control)
                 self.assertEqual(code, 0, out)
@@ -3088,7 +3034,7 @@ class ServingRevisionContractTests(unittest.TestCase):
                 code, out, _ = RollbackTests().rollback(inert_az(az, bad_read))
                 self.assertEqual(code, 4, out)
                 self.assertIn('"outcome":"unreadable"', out)
-                self.assertEqual(out.count('"outcome":"restored"'), 2)
+                self.assertEqual(out.count('"outcome":"restored"'), 1)
                 self.assertFalse([call for call in az.calls if "copy" in call and APPS["api"] in call])
 
     def test_accepted_copy_needs_actual_healthy_template_and_retired_pending_candidate(self) -> None:
@@ -3120,7 +3066,7 @@ class ServingRevisionContractTests(unittest.TestCase):
                 code, out, _ = RollbackTests().rollback(inert_az(az, incomplete_copy))
                 self.assertEqual(code, 4, out)
                 self.assertIn('"outcome":"unconfirmed"', out)
-                self.assertEqual(out.count('"outcome":"restored"'), 2)
+                self.assertEqual(out.count('"outcome":"restored"'), 1)
                 if fault == "latest_pending":
                     self.assertTrue(az.promote_pending(APPS["api"], pending))
                     self.assertNotEqual(self.snapshot(az).image, RESTORED_IMAGE)
@@ -3138,8 +3084,8 @@ class ServingRevisionContractTests(unittest.TestCase):
 
         code, out, _ = RollbackTests().rollback(inert_az(az, missing_copy_metadata))
         self.assertEqual(code, 4, out)
-        self.assertEqual(out.count('"outcome":"unconfirmed"'), 3)
-        self.assertEqual(len([call for call in az.calls if "copy" in call]), 3)
+        self.assertEqual(out.count('"outcome":"unconfirmed"'), 2)
+        self.assertEqual(len([call for call in az.calls if "copy" in call]), 2)
 
     def test_an_accepted_copy_with_lost_acknowledgement_is_not_replayed(self) -> None:
         az = pending_world()
@@ -3153,7 +3099,7 @@ class ServingRevisionContractTests(unittest.TestCase):
         code, out, _ = RollbackTests().rollback(inert_az(az, lost_ack))
         self.assertEqual(code, 4, out)
         self.assertIn("copy acknowledgement was lost", out)
-        self.assertEqual(out.count('"outcome":"restored"'), 2)
+        self.assertEqual(out.count('"outcome":"restored"'), 1)
         self.assertEqual(len([call for call in az.calls if "copy" in call and APPS["api"] in call]), 1)
         self.assertEqual(self.snapshot(az).image, RESTORED_IMAGE)
 
@@ -3195,7 +3141,7 @@ class ServingRevisionContractTests(unittest.TestCase):
                 if wrong_response:
                     self.assertIn("different subscription", out)
                     self.assertIn('"outcome":"unconfirmed"', out)
-                    self.assertEqual(out.count('"outcome":"restored"'), 2)
+                    self.assertEqual(out.count('"outcome":"restored"'), 1)
 
     def test_multiple_mode_restores_exact_weights_without_copying_the_unrouted_latest(self) -> None:
         az = pending_world()
@@ -3354,11 +3300,11 @@ class TemplateProjectionTests(unittest.TestCase):
             return response
 
         code, out, _ = RollbackTests().rollback(
-            inert_az(az, projected_copy), snapshot_overrides={"proxy": {"minReplicas": 1}}
+            inert_az(az, projected_copy)
         )
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count('"outcome":"restored"'), 3)
-        self.assertEqual(len([call for call in az.calls if "copy" in call]), 3)
+        self.assertEqual(out.count('"outcome":"restored"'), 2)
+        self.assertEqual(len([call for call in az.calls if "copy" in call]), 2)
 
     def test_nullable_or_omitted_scale_matches_only_its_documented_default(self) -> None:
         for field, default in (("cooldownPeriod", 300), ("pollingInterval", 30)):
@@ -3455,7 +3401,7 @@ class TemplateProjectionTests(unittest.TestCase):
                         az=az, extra_args=["--skip-canary", *expected]
                     )
                     self.assertEqual(code, 3, out)
-                    self.assertEqual(out.count('"event":"rollout"'), 3)
+                    self.assertEqual(out.count('"event":"rollout"'), 2)
 
     def test_unknown_json_value_types_remain_distinct(self) -> None:
         for original, changed in ((True, 1), (300, 300.0), (False, 0)):
@@ -3507,12 +3453,10 @@ class TemplateProjectionTests(unittest.TestCase):
         az = self.world()
         source = az.revisions[(APPS["api"], f"{APPS['api']}--r1")]["properties"]["template"]
         source["scale"]["cooldownPeriod"] = 300.0
-        code, out, _ = RollbackTests().rollback(
-            az, snapshot_overrides={"proxy": {"minReplicas": 1}}
-        )
+        code, out, _ = RollbackTests().rollback(az)
         self.assertEqual(code, 4, out)
         self.assertFalse([call for call in az.calls if "copy" in call and APPS["api"] in call])
-        self.assertEqual(out.count('"outcome":"restored"'), 2)
+        self.assertEqual(out.count('"outcome":"restored"'), 1)
 
 
 class AzInvocationTests(unittest.TestCase):

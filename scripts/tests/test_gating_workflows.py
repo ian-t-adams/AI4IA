@@ -633,7 +633,6 @@ class DeployWorkflowOperationalScriptTriggers(unittest.TestCase):
                 "scripts/gen-model-catalog.py",
                 "scripts/gen-mcp-catalog.py",
                 "scripts/gen-voice-provider-catalog.py",
-                "scripts/gen-gateway-policy.py",
             }.issubset(paths),
             "a script deploy.yml executes can change without ever exercising "
             "itself in production",
@@ -657,43 +656,20 @@ class GeneratorDependencyTriggerTests(unittest.TestCase):
                         f"{filename} does not run when its generator dependency {source} changes",
                     )
 
-class ClaudeWorkflowBoundaryTests(unittest.TestCase):
-    def test_disabled_jobs_keep_source_identity_and_enabled_reader_is_isolated(self):
-        document = yaml.safe_load(DEPLOY_WORKFLOW.read_text(encoding="utf-8"))
+class RetiredClaudeWorkflowTests(unittest.TestCase):
+    def test_deploy_has_no_retired_claude_binding_reader_or_route_checks(self):
+        text = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+        document = yaml.safe_load(text)
         job = document["jobs"]["deploy"]
-        steps = job["steps"]
-        source = next(step for step in steps if step.get("name") == "Log in to Azure CLI (OIDC)")
-        self.assertNotIn("if", source)
-        self.assertEqual(source["with"]["client-id"], "${{ env.AZURE_CLIENT_ID }}")
-        reader = next(step for step in steps if step.get("name") == "Log in isolated Claude target reader (OIDC)")
-        self.assertEqual(reader["if"], "${{ env.AI4IA_CLAUDE_EXTERNAL_ENABLED == 'true' }}")
-        self.assertEqual(reader["env"]["AZURE_CONFIG_DIR"], "${{ runner.temp }}/claude-target-reader")
-        for input_name, field in (
-            ("client-id", "targetReaderClientId"), ("tenant-id", "targetTenantId"),
-            ("subscription-id", "targetSubscriptionId"),
+        names = [step.get("name", "") for step in job["steps"]]
+        self.assertFalse([name for name in names if "Claude" in name], names)
+        for retired in (
+            "AI4IA_CLAUDE_EXTERNAL_ENABLED", "AI4IA_CLAUDE_GATEWAY_ENABLED",
+            "AI4IA_CLAUDE_BINDING_JSON", "check-claude-binding.py", "claude-target-reader",
         ):
-            self.assertIn(field, reader["with"][input_name])
-            self.assertNotIn("AZURE_CLIENT_ID", reader["with"][input_name])
-        for name in ("AI4IA_CLAUDE_ENABLED", "AI4IA_CLAUDE_EXTERNAL_ENABLED", "AI4IA_CLAUDE_BINDING_JSON"):
-            self.assertEqual(job["env"][name], "${{ vars." + name + " }}")
-        check = next(step for step in steps if step.get("name") == "Validate cross-tenant Claude binding configuration")
-        self.assertNotIn("AI4IA_CLAUDE_TARGET_AZURE_CONFIG_DIR", job["env"])
-        self.assertIn('${RUNNER_TEMP}/claude-target-reader', check["run"])
-        self.assertIn('"$GITHUB_ENV"', check["run"])
-        self.assertIn('claude_external="${AI4IA_CLAUDE_EXTERNAL_ENABLED:-}"', check["run"])
-        self.assertIn('"${claude_external,,}" = "true"', check["run"])
-        routed = next(step for step in steps if step.get("name") == "Verify current Claude routes before image rollout")
-        deploy = next(step for step in steps if step.get("id") == "deploy")
-        self.assertLess(steps.index(check), steps.index(reader))
-        self.assertLess(steps.index(reader), steps.index(routed))
-        self.assertLess(steps.index(routed), steps.index(deploy))
-        self.assertEqual(
-            routed["if"],
-            "${{ steps.execution.outputs.allowed == 'true' && (env.AI4IA_CLAUDE_EXTERNAL_ENABLED == 'true') }}",
-        )
-        self.assertEqual(reader["if"], "${{ env.AI4IA_CLAUDE_EXTERNAL_ENABLED == 'true' }}")
-        self.assertEqual(routed["run"], "python scripts/check-claude-binding.py --routed")
-        self.assertNotIn("provision", routed["if"])
+            self.assertNotIn(retired, text)
+        for retired in ("AI4IA_CLAUDE_ENABLED", "AI4IA_CLAUDE_GATEWAY_URL"):
+            self.assertNotIn(retired, text)
 
 
 FIRST_CLI_LOGIN = "Log in to Azure CLI (OIDC)"
@@ -820,7 +796,6 @@ DERIVE_TRANSPORTS = "Derive azd transports for JSON-valued variables"
 DERIVE_COMMAND = "python scripts/derive-json-transport.py --github-env"
 TRANSPORT_RAW_VALUES = {
     "AI4IA_GROUP_POLICY_JSON": '{"version": 1, "domains": {}}',
-    "AI4IA_CLAUDE_BINDING_JSON": '{"networkMode": "public-keyless"}',
     "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST": '{"version": 2, "status": "resolved"}',
 }
 
@@ -931,8 +906,7 @@ class DeployJsonTransportTests(unittest.TestCase):
         self.assertEqual(
             result.stdout,
             f"::add-mask::{manifest_transport}\n"
-            "Derived azd transports: AI4IA_CLAUDE_BINDING_JSON_B64 (set), "
-            "AI4IA_GROUP_POLICY_JSON_B64 (set), "
+            "Derived azd transports: AI4IA_GROUP_POLICY_JSON_B64 (set), "
             "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST_B64 (set, masked).\n",
         )
         self.assertEqual(result.stderr, "")
@@ -963,12 +937,9 @@ class DeployJsonTransportTests(unittest.TestCase):
     def test_raw_variables_stay_the_exported_operator_contract(self) -> None:
         env = self.job["env"]
         self.assertEqual(env["AI4IA_GROUP_POLICY_JSON"], "${{ vars.AI4IA_GROUP_POLICY_JSON }}")
-        self.assertEqual(env["AI4IA_CLAUDE_BINDING_JSON"], "${{ vars.AI4IA_CLAUDE_BINDING_JSON }}")
+        self.assertNotIn("AI4IA_CLAUDE_BINDING_JSON", env)
         self.assertNotIn("AI4IA_PROXY_PROFILE_PROJECTION_JSON", env)
         self.assertEqual([name for name in env if name.endswith("_B64")], [], "transports are derived, never configured")
-        reader = next(step for step in self.steps if step.get("name") == "Log in isolated Claude target reader (OIDC)")
-        for value in reader["with"].values():
-            self.assertIn("fromJSON(env.AI4IA_CLAUDE_BINDING_JSON || '{}')", value)
 
 
 class WorkflowCheckoutCredentialTests(unittest.TestCase):
@@ -1231,7 +1202,6 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
         self,
         *,
         posture: str = "",
-        claude_enabled: str = "true",
         missing: tuple[str, ...] = (),
         ref: str = "refs/heads/main",
         extra: dict[str, str] | None = None,
@@ -1245,7 +1215,6 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
             env = dict(os.environ)
             env.update(self.REQUIRED)
             env["AI4IA_DEPLOYMENT_ENABLED"] = posture
-            env["AI4IA_CLAUDE_ENABLED"] = claude_enabled
             env["GITHUB_REF"] = ref
             env["GITHUB_EVENT_NAME"] = "push"
             env["GITHUB_SHA"] = "a" * 40
@@ -1276,29 +1245,21 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
             "deployment_enabled=true", "private_image_producer_enabled=false",
         ])
 
-    def test_gateway_authentication_is_explicit_and_not_a_federation_fallback(self) -> None:
-        gateway = {
-            "AI4IA_CLAUDE_EXTERNAL_ENABLED": "false", "AI4IA_CLAUDE_GATEWAY_ENABLED": "true",
-            "AI4IA_CLAUDE_GATEWAY_URL": "https://claude-fixture.azure-api.net/claude",
-        }
-        attestation = (
-            "AI4IA_CLAUDE_ORGANIZATION_NAME", "AI4IA_CLAUDE_COUNTRY_CODE", "AI4IA_CLAUDE_INDUSTRY",
-        )
-        result, output = self.run_validation(extra=gateway, missing=attestation)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(output.strip().splitlines(), [
-            "deployment_enabled=true", "private_image_producer_enabled=false",
-        ])
+    def test_retired_claude_variables_are_inert(self) -> None:
+        # The routed Claude binding is retired; leftover repository variables
+        # must neither enable anything nor block an ordinary release.
         for changes in (
-            {"AI4IA_CLAUDE_EXTERNAL_ENABLED": "true"},
-            {"AI4IA_CLAUDE_GATEWAY_URL": ""},
-            {"AI4IA_CLAUDE_GATEWAY_ENABLED": "maybe"},
+            {"AI4IA_CLAUDE_ENABLED": "true"},
+            {"AI4IA_CLAUDE_ENABLED": "enabled"},
+            {"AI4IA_CLAUDE_GATEWAY_ENABLED": "true", "AI4IA_CLAUDE_GATEWAY_URL": ""},
+            {"AI4IA_CLAUDE_EXTERNAL_ENABLED": "maybe"},
         ):
             with self.subTest(changes=changes):
-                result, output = self.run_validation(extra={**gateway, **changes}, missing=attestation)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(output, "")
-        self.assertEqual(self.run_validation(extra=gateway, missing=attestation)[0].returncode, 0)
+                result, output = self.run_validation(extra=changes)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(output.strip().splitlines(), [
+                    "deployment_enabled=true", "private_image_producer_enabled=false",
+                ])
 
     def test_only_the_exact_main_branch_can_reach_deployment_admission(self) -> None:
         for ref in ("", "main", "refs/heads/release", "refs/tags/main", "refs/heads/Main"):
@@ -1345,7 +1306,6 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
             "AZURE_LOCATION",
             "AI4IA_OWNER",
             "AI4IA_BUDGET_START_DATE",
-            "AI4IA_CLAUDE_ORGANIZATION_NAME",
         )
         result, output = self.run_validation(missing=missing)
         self.assertNotEqual(result.returncode, 0)
@@ -1359,19 +1319,11 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
             "AI4IA_CLAUDE_COUNTRY_CODE",
             "AI4IA_CLAUDE_INDUSTRY",
         )
-        result, output = self.run_validation(
-            claude_enabled="false", missing=attestation
-        )
+        result, output = self.run_validation(missing=attestation)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(output.strip().splitlines(), [
             "deployment_enabled=true", "private_image_producer_enabled=false",
         ])
-
-    def test_invalid_claude_posture_fails(self) -> None:
-        result, output = self.run_validation(claude_enabled="enabled")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(output, "")
-        self.assertIn("AI4IA_CLAUDE_ENABLED must be true, false, or unset", result.stdout)
 
     def test_explicit_disabled_posture_is_the_only_clean_skip(self) -> None:
         result, output = self.run_validation(
@@ -1765,7 +1717,6 @@ class ExistingOutputsWorkflowTests(unittest.TestCase):
         "AZURE_API_NETWORK_PHASE": "private",
         "AZURE_API_APP_NAME": "ca-api-private-slurmfactory",
         "AZURE_WEB_APP_NAME": "ca-web-slurmfactory",
-        "AZURE_PROXY_APP_NAME": "ca-proxy-slurmfactory",
         "AZURE_CONTAINER_REGISTRY_ENDPOINT": "crai4iaslurmfactory.azurecr.io",
         "AZURE_APIM_RESOURCE_ID": (
             f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-ai4ia-slurmfactory"
@@ -1825,27 +1776,11 @@ class ExistingOutputsWorkflowTests(unittest.TestCase):
         index = self.steps.index(self.step)
         self.assertLess(self.position("Provision infrastructure"), index)
         self.assertLess(self.position("Refresh the Azure CLI login after provisioning"), index)
-        for consumer in ("Verify upstream Claude gateway routes before image rollout",
-                         "Deploy application"):
-            self.assertLess(index, self.position(consumer))
+        self.assertLess(index, self.position("Deploy application"))
         for position, step in enumerate(self.steps):
             run = step.get("run", "")
             if position != index and ("azd env get-value" in run or "azd deploy" in run):
                 self.assertLess(index, position, step.get("name"))
-
-    def test_gateway_check_refuses_an_empty_apim_id(self):
-        gateway = next(step for step in self.steps
-                       if step.get("name") == "Verify upstream Claude gateway routes before image rollout")
-        self.assertIn("set -euo pipefail", gateway["run"])
-        outputs = dict(self.VALID)
-        code, out, calls = self.execute(gateway["run"], outputs={**outputs, "AZURE_APIM_RESOURCE_ID": ""})
-        self.assertNotEqual(code, 0, out)
-        self.assertIn("refusing to skip the Claude gateway route check", out)
-        self.assertFalse([call for call in calls if call.startswith("python")])
-        code, out, calls = self.execute(gateway["run"], outputs=outputs)
-        self.assertEqual(code, 0, out)
-        self.assertIn("python scripts/check-claude-binding.py --routed --source-apim-resource-id "
-                      + outputs["AZURE_APIM_RESOURCE_ID"], calls)
 
     def execute(self, script, *, outputs, refresh_fails=False, set_noop=False, **env_overrides):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1883,7 +1818,7 @@ class ExistingOutputsWorkflowTests(unittest.TestCase):
                 "AZURE_SUBSCRIPTION_ID": self.SUBSCRIPTION,
                 "RELEASE_API_APP_NAME": "ca-api-private-slurmfactory",
                 "RELEASE_MIGRATION_PENDING": "false", "RELEASE_EXECUTION_BLOCKERS": "[]",
-                "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_CLAUDE_GATEWAY_ENABLED": "true",
+                "AI4IA_API_NETWORK_PHASE": "private",
                 "AI4IA_WORKLOAD": "",
                 "AZD_STATE_DIR": posix(state), "AZD_CALLS_FILE": posix(calls),
                 "PATH": posix(bindir) + ":" + os.environ.get("PATH", ""),
@@ -1922,27 +1857,20 @@ class ExistingOutputsWorkflowTests(unittest.TestCase):
 
     def test_absent_or_empty_required_outputs_fail_closed(self):
         for name in ("AZURE_RESOURCE_GROUP", "AZURE_LOCATION", "AZURE_CONTAINER_REGISTRY_ENDPOINT",
-                     "AZURE_API_APP_NAME", "AZURE_WEB_APP_NAME", "AZURE_PROXY_APP_NAME"):
+                     "AZURE_API_APP_NAME", "AZURE_WEB_APP_NAME"):
             for value in (None, ""):
                 with self.subTest(name=name, value=value):
                     self.assert_refused(f"has no {name} output", {**self.VALID, name: value})
         # No deployment found: `env refresh` exits 0 with nothing written.
         self.assert_refused("has no AZURE_RESOURCE_GROUP output", {})
 
-    def test_gateway_requires_a_valid_apim_id_in_the_release_group(self):
-        other_group = self.VALID["AZURE_APIM_RESOURCE_ID"].replace("rg-ai4ia-slurmfactory", "rg-other")
-        other_subscription = self.VALID["AZURE_APIM_RESOURCE_ID"].replace(self.SUBSCRIPTION, "f" * 8 + self.SUBSCRIPTION[8:])
-        for value in (None, "", other_group, other_subscription,
-                      self.VALID["AZURE_APIM_RESOURCE_ID"] + "/apis/x",
-                      self.VALID["AZURE_APIM_RESOURCE_ID"].rsplit("/", 1)[0] + "/"):
-            with self.subTest(value=value):
-                self.assert_refused("no valid AZURE_APIM_RESOURCE_ID",
-                                    {**self.VALID, "AZURE_APIM_RESOURCE_ID": value})
-        self.assert_loaded({**self.VALID, "AZURE_APIM_RESOURCE_ID": self.VALID["AZURE_APIM_RESOURCE_ID"].upper()})
-        for disabled in ("false", "", None):
-            with self.subTest(gateway=disabled):
+    def test_retired_claude_gateway_no_longer_requires_an_apim_output(self):
+        # The Claude route check was the only APIM-id consumer; its removal must
+        # not leave a hidden requirement behind, whatever the stale variable says.
+        for stale in ("true", "false", None):
+            with self.subTest(gateway=stale):
                 self.assert_loaded({**self.VALID, "AZURE_APIM_RESOURCE_ID": None},
-                                   AI4IA_CLAUDE_GATEWAY_ENABLED=disabled)
+                                   AI4IA_CLAUDE_GATEWAY_ENABLED=stale)
 
     def test_outputs_must_name_the_validated_release_target(self):
         self.assert_refused("resource group does not match rg-ai4ia-slurmfactory",

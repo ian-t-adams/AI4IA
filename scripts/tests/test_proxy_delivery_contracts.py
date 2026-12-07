@@ -1,4 +1,8 @@
-"""Contracts for proxy telemetry, image evidence, and scanner scope."""
+"""Contracts for the vendored proxy source, its tests, and scanner scope.
+
+The proxy is no longer deployed: its Container App, Bicep module and image build
+were removed when AI4IA moved to the shared apps gateway.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +15,6 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-GATEWAY = ROOT / "infra" / "modules" / "gateway.bicep"
-CONTAINER_CONFIG = ROOT / "infra" / "proxy-container-config.json"
 DOCKER_BUILD = ROOT / ".github" / "workflows" / "docker-build.yml"
 CODEQL = ROOT / ".github" / "workflows" / "codeql.yml"
 SECURITY_SCAN = ROOT / ".github" / "workflows" / "security-scan.yml"
@@ -33,50 +35,6 @@ APP_CONFIG_KEY_POLICY = (
 )
 PROXY_CONFIG = ROOT / "proxy" / "SimpleL7Proxy" / "Config" / "ProxyConfig.cs"
 API_CONFIG = ROOT / "app" / "api" / "src" / "ai4ia_api" / "config.py"
-
-
-class ProxyTelemetryContracts(unittest.TestCase):
-    def setUp(self) -> None:
-        self.config = json.loads(CONTAINER_CONFIG.read_text(encoding="utf-8"))
-        self.logging = self.config["logging"]
-
-    def test_successful_probe_events_are_suppressed_at_every_proxy_sink(self) -> None:
-        self.assertIn("-probe", self.logging["logToConsole"])
-        self.assertIn("-probe", self.logging["logToAI"])
-        self.assertNotIn("probe", self.logging["logToEvents"])
-
-    def test_failure_signals_and_platform_metrics_remain_enabled(self) -> None:
-        for signal in ("circuitbreaker", "exception"):
-            self.assertIn(signal, self.logging["logToEvents"])
-        gateway = GATEWAY.read_text(encoding="utf-8")
-        self.assertIn(
-            "resource proxyApp 'Microsoft.App/containerApps@2024-10-02-preview' existing =",
-            gateway,
-        )
-        self.assertIn(
-            "resource proxyDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' existing =",
-            gateway,
-        )
-        for probe in ("Startup", "Liveness", "Readiness"):
-            self.assertNotIn(f"type: '{probe}'", gateway)
-
-    def test_generated_container_env_consumes_the_reviewed_config(self) -> None:
-        gateway = GATEWAY.read_text(encoding="utf-8")
-        self.assertIn(
-            "var proxyContainerConfig = "
-            "loadJsonContent('../proxy-container-config.json')",
-            gateway,
-        )
-        for env_name, property_name in (
-            ("LogToConsole", "logToConsole"),
-            ("LogToAI", "logToAI"),
-            ("LogToEvents", "logToEvents"),
-        ):
-            self.assertRegex(
-                gateway,
-                rf"name: '{env_name}'[\s\S]{{0,100}}"
-                rf"value: string\(proxyContainerConfig\.logging\.{property_name}\)",
-            )
 
 
 class ProxyRuntimeContracts(unittest.TestCase):
@@ -123,19 +81,9 @@ class ProxyRuntimeContracts(unittest.TestCase):
 
 
 class AppConfigurationKeyPolicyContracts(unittest.TestCase):
-    """App Configuration may set only settings that gateway.bicep does not author.
-
-    The proxy's behavior under the policy is tested in AI4IA.Proxy.Tests. This binds the
-    reviewed allowlist to the authored proxy environment, so a Bicep setting can never be
-    overridden from App Configuration, even when someone later authors a reviewed key. It
-    also binds the request-timeout floor to the API's own per-call waits.
+    """The proxy's behavior under the policy is tested in AI4IA.Proxy.Tests. This binds
+    the request-timeout floor to the API's own per-call waits.
     """
-
-    @staticmethod
-    def _reviewed_key_paths() -> list[str]:
-        source = APP_CONFIG_KEY_POLICY.read_text(encoding="utf-8")
-        start = source.index("Reviewed =")
-        return re.findall(r'\(\s*"([^"]+)"\s*,', source[start : source.index("];", start)])
 
     @staticmethod
     def _policy_constant(name: str) -> int:
@@ -146,53 +94,6 @@ class AppConfigurationKeyPolicyContracts(unittest.TestCase):
         if match is None:
             raise AssertionError(f"AppConfigKeyPolicy.cs declares no {name}")
         return int(match[1].replace("_", ""))
-
-    @staticmethod
-    def _config_names(key_path: str) -> set[str]:
-        match = re.search(
-            r'\[ConfigOption\("' + re.escape(key_path) + r'"(?P<rest>[^\]]*)\)\]\s*'
-            r"public\s+\S+\s+(?P<property>\w+)",
-            PROXY_CONFIG.read_text(encoding="utf-8"),
-        )
-        if match is None:
-            raise AssertionError(f"ProxyConfig.cs declares no [ConfigOption] for {key_path}")
-        explicit = re.search(r'ConfigName\s*=\s*"([^"]+)"', match["rest"])
-        return {match["property"]} | ({explicit[1]} if explicit else set())
-
-    @staticmethod
-    def _authored_proxy_environment() -> set[str]:
-        gateway = GATEWAY.read_text(encoding="utf-8")
-        start = gateway.index("// ---------------- SimpleL7Proxy Container App")
-        end = gateway.index("var proxySecrets", start)
-        return set(re.findall(r"name:\s*'([^']+)'", gateway[start:end]))
-
-    def test_no_bicep_authored_proxy_setting_is_app_configuration_writable(self) -> None:
-        key_paths = self._reviewed_key_paths()
-        self.assertEqual(
-            key_paths,
-            ["Sentinel", "Request:DefaultTimeout", "Request:DefaultTTLSecs"],
-        )
-        # The proxy reads its environment case-insensitively.
-        authored = {name.lower() for name in self._authored_proxy_environment()}
-        self.assertTrue(
-            {
-                "host1",
-                "host1-api-key",
-                "validateauthconfig",
-                "validateauthkey1",
-                "maxattempts",
-                "disallowedheaders",
-                "striprequestheaders",
-            }
-            <= authored,
-            f"the authored proxy environment was not found: {sorted(authored)}",
-        )
-        for key_path in key_paths:
-            names = {name.lower() for name in self._config_names(key_path)}
-            self.assertFalse(
-                names & authored,
-                f"{key_path} is authored in gateway.bicep, so App Configuration could override it",
-            )
 
     def test_request_timeout_floor_covers_every_proxied_api_wait(self) -> None:
         # The proxy gives each backend attempt at most this long to return response headers.
@@ -245,41 +146,6 @@ class ProxySupplyChainContracts(unittest.TestCase):
                 "SimpleL7Proxy/scratch",
             }.issubset(patterns)
         )
-
-    def test_pr_build_scans_final_proxy_image_and_retains_evidence(self) -> None:
-        workflow = yaml.safe_load(DOCKER_BUILD.read_text(encoding="utf-8"))
-        api_steps = workflow["jobs"]["api"]["steps"]
-        by_name = {step["name"]: step for step in api_steps}
-        build = by_name["Build proxy image (proxy/Dockerfile)"]
-        self.assertEqual(build["with"]["context"], "proxy")
-        self.assertTrue(build["with"]["load"])
-        self.assertEqual(build["with"]["tags"], "ai4ia-proxy:ci")
-
-        scan = by_name["Scan final proxy image for HIGH/CRITICAL vulnerabilities"]
-        self.assertEqual(scan["with"]["scan-type"], "image")
-        self.assertEqual(
-            scan["with"]["image-ref"],
-            "${{ steps.proxy-image.outputs.image_id }}",
-        )
-        self.assertEqual(scan["with"]["exit-code"], "1")
-        self.assertEqual(scan["with"]["severity"], "HIGH,CRITICAL")
-        self.assertEqual(scan["with"]["trivyignores"], "proxy/.trivyignore")
-
-        sbom = by_name["Generate proxy SPDX SBOM"]
-        self.assertEqual(sbom["with"]["format"], "spdx-json")
-        self.assertEqual(
-            sbom["with"]["image-ref"],
-            "${{ steps.proxy-image.outputs.image_id }}",
-        )
-        upload = by_name["Retain proxy SBOM and build metadata"]
-        self.assertIn("proxy-sbom.spdx.json", upload["with"]["path"])
-        self.assertIn("proxy-build-provenance.json", upload["with"]["path"])
-        metadata = by_name["Record proxy build metadata"]
-        self.assertEqual(
-            metadata["env"]["IMAGE_ID"],
-            "${{ steps.proxy-image.outputs.image_id }}",
-        )
-        self.assertNotIn("steps.proxy-build.outputs.digest", metadata["run"])
 
     def test_csharp_and_patched_proxy_files_are_not_blanket_excluded(self) -> None:
         codeql = yaml.safe_load(CODEQL.read_text(encoding="utf-8"))

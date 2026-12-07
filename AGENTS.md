@@ -12,10 +12,10 @@ pointer here.
 
 AI4IA is a governed, multi-model, multi-region agentic chat app on Azure Container
 Apps. The browser uses the Next.js web app; FastAPI owns auth, sessions, tools,
-memory, document/library access, usage, and model routing. HTTP/SSE model traffic
-— including Responses function calls and the Anthropic Messages adapter — flows
-SimpleL7Proxy → APIM → Foundry; realtime/Voice Live WebSockets stay on the
-FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
+memory, document/library access, usage, and model routing. Model traffic flows
+only through the gateway-owned shared apps route (`AI4IA_APPS_GATEWAY_ENABLED`).
+Realtime, Voice Live, photo avatars, Claude and Code Interpreter are not served
+(refused under apps-lane strict mode).
 
 ## Monorepo map
 
@@ -25,8 +25,9 @@ FastAPI relay → APIM path because SimpleL7Proxy does not support WebSockets.
   execution, sessions, documents, memory, usage, metrics, and gateway calls.
 - `infra` — Bicep plus azd parameters and catalogs, including the authoritative
   `infra/models.json` model catalog.
-- `proxy` — vendored `microsoft/SimpleL7Proxy` source plus AI4IA Dockerfile/notes.
-  The provenance-bound `proxy/CompanionApp` snapshot remains unhosted and unbuilt;
+- `proxy` — vendored `microsoft/SimpleL7Proxy` source plus AI4IA Dockerfile/notes,
+  retained as an unhosted source snapshot: AI4IA no longer builds, deploys or
+  routes through it. The provenance-bound `proxy/CompanionApp` snapshot remains unhosted and unbuilt;
   its former AI4IA image, deployment and operational integrations are retired.
 - `scripts` — catalog generators, validators, provisioning helpers, status
   snapshots, teardown/purge scripts, and azd hooks. `scripts/azure-cli.ps1` is a
@@ -48,22 +49,18 @@ operational-writer retirement must precede release enablement.
 AI4IA-owned MCP, agent/tool and data-connection children remain app-declared on
 existing gateway parents; exact MCP child bindings allow one writer per child.
 
-1. **Gateway-first model traffic.** Compatible HTTP/SSE calls (Chat Completions,
-   Responses, agents, embeddings, images, REST speech, and Claude Messages) go
-   SimpleL7Proxy → APIM → Foundry. FastAPI translates provider schemas but never
-   turns that into direct provider egress. Two explicit **SimpleL7Proxy**
-   exceptions, both still pass through separately scoped APIM APIs:
-   realtime/Voice Live WebSockets take FastAPI relay → APIM → Foundry because the
-   proxy has no WebSocket support, and Responses-API Code Interpreter Files +
-   stateful sandbox calls take FastAPI → Code Interpreter APIM → Foundry because
-   they are not compatible catalog deployments. Direct calls are reserved for
-   non-model control/data planes such as Content Understanding, WebIQ grounding,
-   Azure Monitor, Key Vault, Blob, Cosmos, and Azure AI Search. Photo avatar
-   calls use the proxy → exact photo-avatar APIM API; their one direct exception
-   is a single bounded fetch of the provider-issued preview SAS link into AI4IA
-   Blob (HTTPS, catalog host only, pinned public IP, no redirects, size/PNG
-   checks), and the link is never stored, logged or returned
-   (`photo_avatars/preview.py`).
+1. **Gateway-first model traffic.** Every model call goes through the
+   gateway-owned shared apps route; FastAPI translates provider schemas but never
+   turns that into direct provider egress. The app-local SimpleL7Proxy, its APIM
+   `openai` model API and their generated policies are removed from source.
+   Realtime/Voice Live, photo avatars, Claude and Code Interpreter are **not
+   served (refused under apps-lane strict mode)**. The only accepted exceptions
+   are not inference: toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API
+   (`AI4IA_OFFICIAL_MCP_GATEWAY_URL`) and direct non-model control/data planes
+   such as Content Understanding, WebIQ grounding, Azure Monitor, Key Vault,
+   Blob, Cosmos, and Azure AI Search. Startup refuses
+   `AI4IA_APPS_GATEWAY_ENABLED=false` without a legacy model gateway URL, so a
+   deleted path is never silently revived; flag-off is not a rollback.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
    requires a resolved v2 manifest validated before provisioning and at API
    startup, including exact operation/deployment/alias/SKU allowlists and a
@@ -103,8 +100,8 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    It selects strict thin routing for all chat/tool/agent/memory/library/image
    callers and denies unsupported model surfaces, including image edits. The
    browser SSE facade uses one nonstreaming model request and retains tool
-   continuation/usage. Off preserves the original
-   configuration for the C3 rollback revision. Unmapped models and operations
+   continuation/usage. Off is not a rollback (its proxy is removed); roll back
+   by restaging a prior known-good producer receipt. Unmapped models and operations
    are open requirements in `docs/apps-gateway-requirements.json`: fail closed,
    never add a hidden direct path.
    The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
@@ -410,11 +407,16 @@ The apps gateway release lane is a separate manual-main API-only operation:
 `apps-preview`, `apps-stage`, or `apps-rollback`, gated by
 `AI4IA_APPS_GATEWAY_STAGE_ENABLED`. It consumes the existing signed
 `private-image` producer receipt through the unchanged cryptographic verifier.
-OFF staging preserves C3 at 100% and labels only the new revision at zero.
-The exact production gateway peering is admitted read-only; other peers refuse.
+`apps-activate` and `apps-promote` move a staged ON revision into service;
+`apps-demote` is removed because flag-off is no longer a valid state. Roll back
+by re-running `apps-stage`, `apps-activate` and `apps-promote` with
+`api_image_receipt=<prior known-good producer run>` and `provision=false`
+(current known-good: main `a0034ff`, run `47739120631`). The lane's BASELINE
+still names the retired C3 revision, so these stages refuse until a separately
+reviewed retarget. The exact production gateway peering is admitted read-only; other peers refuse.
 The raw ACA GET currently has no ETag, so identical fresh snapshots and exclusive
 dispatch receipts bind writes without claiming a distributed ARM CAS.
-Never replay an uncertain write or turn this OFF staging lane into ON promotion.
+Never replay an uncertain write.
 `scripts.tests.test_apps_gateway_release` runs in quality with offline ARM state
 and paired dry-run/stage/rollback controls.
 
@@ -580,7 +582,7 @@ report is not approval to refresh a base or deploy.
 
 ### Docker image builds
 
-`docker-build` builds (never pushes) the `app/web`, `app/api` and `proxy`
+`docker-build` builds (never pushes) the `app/web` and `app/api`
 images on every PR, so a broken base reference, bad digest pin, or install failure fails
 CI instead of surfacing at deploy. It is separate from `quality`'s `hadolint` job,
 which only lints Dockerfile syntax:
@@ -590,11 +592,10 @@ docker buildx build --file app/web/Dockerfile --load app/web
 docker buildx build --file app\api\Dockerfile --tag ai4ia-api:local --load app\api
 docker run --rm ai4ia-api:local python -c "import ai4ia_api.main"
 Get-Content -Raw app\api\tests\test_lazy_imports_are_declared.py | docker run --rm --interactive ai4ia-api:local python -
-docker buildx build --file proxy/Dockerfile --load proxy
 ```
 
-The proxy's NuGet restore runs in locked mode, and the final image is blocked on
-HIGH/CRITICAL findings under the exact-CVE `proxy/.trivyignore` policy.
+No proxy image is built: the vendored proxy is not hosted. The job only checks
+that its two Dockerfile bases remain digest-pinned multi-platform indexes.
 The job retains SPDX SBOMs and unsigned build metadata. These load-only PR artifacts are
 never signed or substituted for the production images built by `deploy.yml`.
 
@@ -628,7 +629,7 @@ Four properties this depends on, read from the azd source rather than assumed:
   it sets `Registry` from the leading dot-bearing segment. **A registry-less
   reference silently falls back to azd building and pushing it**, which is why the
   workflow asserts the login server contains a dot.
-- `--from-package` is rejected with `--all`, so the deploy is three invocations. A
+- `--from-package` is rejected with `--all`, so the deploy is one invocation per service (web, api). A
   service added to `azure.yaml` but not `deploy.yml` would silently stop being
   deployed; `scripts/tests/test_immutable_image_promotion.py` fails on that.
 
@@ -665,7 +666,7 @@ script that needs a token for a resource the CLI has not cached must do the same
 `test_gating_workflows.py` and `test_post_deploy_verify.py` guard the workflow half.
 
 Rollback state is captured **before `azd provision`**, not merely before
-application deployment: all three Bicep app modules use a quickstart placeholder
+application deployment: both Bicep app modules use a quickstart placeholder
 image for greenfield creation, so an infrastructure reconciliation can create a
 placeholder revision before the image build starts. Capturing afterward would make
 that placeholder the rollback target once it becomes ready.
@@ -695,7 +696,7 @@ presence/type/counts from those same reads, never probe configuration values.
 These shapes do not equate missing/null/empty probes or relax a failed comparison.
 The web container declares `probes: []` to match its verified no-custom-probe
 serving configuration. Preserve that explicit intent rather than ignoring probe
-differences; API/proxy container health probes and proxy backend polling are separate.
+differences; API container health probes are separate.
 Multiple mode pins all traffic to the exact captured revision without switching
 modes. Preserve min-zero support, per-app failure isolation and no write replay;
 see `docs/runbooks/deployment.md#automatic-and-manual-rollback`.
@@ -718,7 +719,7 @@ See `docs/runbooks/conversation-deletion.md#existing-post-deployment-canary-clea
 
 ### Production image proofs
 
-Before the first `azd deploy`, `deploy.yml` scans all three exact ACR digests with
+Before the first `azd deploy`, `deploy.yml` scans both exact ACR digests (web, api) with
 Trivy 0.71.2 and publishes both SLSA v1 provenance and SPDX 2.3 attestations through
 the full-SHA-pinned `actions/attest` v4.2.2 action. Explicit subject names/digests
 come from the original build outputs, not automatic artifact discovery or PR
@@ -773,10 +774,8 @@ This is workflow-origin provenance, not a byte-for-byte reproducibility claim or
 an isolated SLSA trusted builder. A green PR is not production signing evidence.
 
 The private-network scaffold, multi-application proxy projection, proxy durable
-async, Event Hub export and hosted CompanionApp integration are removed, not
-new enablement paths. The proxy explicitly disables profiles, async and event
-loggers; shared-key authentication, identity/header checks, reviewed App
-Configuration limits, App Insights and synchronous priority reservations remain.
+async, Event Hub export, hosted CompanionApp integration and the hosted
+app-local proxy itself are removed, not new enablement paths.
 Preflight rejects retired parameters and populated legacy configuration without
 printing projection contents. Do not restore these paths through App Configuration
 or reinterpret client-supplied application headers as verified identity.
@@ -877,8 +876,8 @@ API source, Dockerfile, image workflow, lockfile or build-context control.
 Verify signatures against the original producer commit, never the consumer's.
 Retain `imageReuse: "ancestor, no image inputs changed"` and the changed paths.
 Never derive the expected fingerprint from the consumer response, rebuild at
-apply, or use API-only as a fallback for missing ordinary web/proxy evidence.
-Ordinary three-service same-run verification and job permissions stay unchanged.
+apply, or use API-only as a fallback for missing ordinary web evidence.
+Ordinary two-service same-run verification and job permissions stay unchanged.
 An existing/unknown binding-derived deployment claim refuses replay; this and
 workflow serialization are not a distributed ARM create-only fence.
 Scoped command failures may report a bounded sanitized class/ARM code/target/
@@ -930,11 +929,9 @@ check-jsonschema --schemafile infra/voice-providers.schema.json infra/voice-prov
 check-jsonschema --schemafile foundry/toolbox.manifest.schema.json foundry/toolbox.manifest.json
 check-jsonschema --schemafile foundry/toolbox.manifest.schema.json foundry/toolbox.manifest.example.json
 python scripts/validate-catalog.py
-python scripts/gen-gateway-policy.py --check
 python scripts/gen-voice-provider-catalog.py --check
 python scripts/validate-feature-prereqs.py
-python -m unittest scripts.tests.test_gateway_policy
-python -m unittest scripts.tests.test_policy_json_shape
+python -m unittest scripts.tests.test_gateway_policy  # retired model-gateway surface stays removed
 python -m unittest scripts.tests.test_voice_provider_catalog
 python -m unittest scripts.tests.test_feature_prereqs
 python -m unittest scripts.tests.test_model_capacity_profile
@@ -963,7 +960,7 @@ both Windows PowerShell 5.1 and pwsh; skipped or empty execution fails that job.
 The existing Linux/pwsh operator suite remains in place.
 
 `quality` runs actionlint + shellcheck over workflows, PSScriptAnalyzer on
-`scripts`, hadolint on the three Dockerfiles, the proxy .NET build/auth tests,
+`scripts`, hadolint on the three Dockerfiles, the vendored proxy .NET build/auth tests,
 `python3 -m yamllint -c .yamllint .`, a docs-catalog drift gate
 (`python scripts/gen-docs-catalog.py --check`), and these contract tests:
 
@@ -1102,8 +1099,8 @@ masking them before runner input/env logging; do not move them to ordinary step
 inputs/env or broaden token grants. Private diagnostic output stays outside
 `site/` and public artifacts. This does not erase public Git/history/caches.
 
-`uptime.yml` is the normal 15-minute monitor: four anonymous GETs of web, proxy
-liveness and API live/ready, without model calls, user IO, Azure login, a monitor
+`uptime.yml` is the normal 15-minute monitor: three anonymous GETs of web and
+API live/ready, without model calls, user IO, Azure login, a monitor
 identity or a lease. Reuse the bounded DNS-pinned transport and lock-derived
 HTTP dependencies. Persist only generic service status/time/latency, opaque target bindings and small
 incident counters. Alert once after three non-passing observations, recover on
@@ -1154,45 +1151,10 @@ roles, CI build or hosted route without a new reviewed feature decision.
 The existing MSTest bridge runs actual tests after locked restore/build. The
 minimum discovery floor also rejects an empty run; the isolated runner controls
 pair a passing test with an intentional failing test and zero discovery.
-No-replay tests drive public proxy sends and compile the actual APIM fragment
-expressions with the installed SDK compiler against offline context projections
-and loopback providers. They are not an Azure policy compiler or live capability
-proof. The generated-catalog routing controls also invoke the stdlib Python
-generator with synthetic model variants, execute its catalog fragments through
-both HTTP policy chains, and evaluate its preview/GA handshake conditions.
-Retain their disabled/enabled and protocol controls: a preselected fake backend
-does not prove the generated runtime gate. Generated backend fragments omit only
-parser-identified XML comment nodes to fit the unchanged 48 KiB compiler ceiling;
-authored comments and C# bytes stay intact.
-APIM's policy schema types `forward-request` `buffer-request-body`,
-`buffer-response` and `fail-on-error-status-code` as literal booleans. Since
-2026-09-25, deployment validation has rejected expressions there, even though
-the offline harness evaluates them, and `test_gateway_policy.py` guards this.
-Every forward buffers the request body: a `noReplay` request still makes exactly
-one attempt because the retry condition excludes it and the claim check refuses
-a second forward, not because its body is unbuffered.
-
-APIM supplies `context.Api.Path` with a leading slash (`/ai4ia-photo-avatars-v1`),
-although the API's ARM `path` has none. On 2026-09-26 a slashless comparison
-refused every photo avatar call in production while the harness, which supplied
-the slashless form, stayed green. Isolated API guards compare
-`(context.Api.Path ?? "").Trim('/')` exactly as their first statement, the
-generators' validators require that statement, and the harness supplies
-`"/" + path` for every API it models. `OriginalUrl.Path` is the caller's full path
-(leading slash and API suffix) and `Subscription.Id` is the subscription name.
-
-Throttle-failover controls drive the generated two-region GlobalStandard row. A
-429/5xx must mark the failed backend's `throttleId` (endpoint + region label +
-deployment) in the `throttleState` its expression returns and caches, so the retry
-reaches the other region and later requests skip only that deployment in that
-region. `affinity` stays the endpoint + label id for request affinity; isolation
-controls keep a same-region neighbor routable, and single-region and attempts-v1
-controls keep one attempt. Marks are best effort: one cache entry per API, last
-writer wins across concurrent requests, expiring 60 s after its last write.
-Newtonsoft clones a parented `JToken` inserted into another container, so write to
-the returned object. The harness projects the default `prefer-external` cache as
-the built-in cache, copying values on store and lookup; APIM's shared cache never
-aliases a request variable.
+No-replay tests drive public proxy sends against loopback providers. The
+offline APIM-policy harness tests were removed with the app-local gateway
+policies and their generator; the vendored proxy is not hosted, so these tests
+cover source integrity only, never a live route.
 
 When a proxy project dependency changes, refresh from the top-level test project
 with `dotnet restore ... --force-evaluate`. NuGet does not recalculate
@@ -1487,8 +1449,6 @@ The shipped Balanced pool is Astra/Sol/Luna, not a restriction on other app choi
    ```powershell
    python scripts/gen-model-catalog.py
    python scripts/gen-model-catalog.py --check
-   python scripts/gen-gateway-policy.py
-   python scripts/gen-gateway-policy.py --check
    python scripts/validate-catalog.py
    ```
 
@@ -1499,93 +1459,26 @@ The shipped Balanced pool is Astra/Sol/Luna, not a restriction on other app choi
    `app/api/src/ai4ia_api/data/pricing.json`; `test_usage_pricing.py` blocks an
    unpriced addition. Keep unverified image meters explicitly cost-unknown.
 4. A new provider protocol needs a tested adapter in
-   `app/api/src/ai4ia_api/gateway`, generated APIM routing/auth changes,
-   non-streaming plus SSE tool-call controls, and an end-to-end agent-loop test. A
-   catalog row alone is not a working integration.
-5. **The model's `category` must be in `ROUTABLE_CATEGORIES` in
-   `scripts/gen-gateway-policy.py`.** `provider_path` falls back to `"openai"` for
-   any unrecognised `api`, so a category with no served surface silently gets a
-   plausible-looking OpenAI route that can only 404. Generation now fails instead
-   of inventing a route; adding a category to the allowlist without giving it a real
-   provider path just moves the failure later.
-6. Provider-native media routes are catalog-owned. MAI image models use the
-   `.services.ai.azure.com/mai/v1/images/generations` surface with `width` and
-   `height`. Keep the deployment in the proxy-facing path so SimpleL7Proxy can
-   stamp the trusted model header, then let APIM rewrite to the fixed provider
-   operation. Do not reuse the Azure OpenAI image route or the retired
-   video-generation contract.
-   Every image row also carries a generated APIM operation allowlist:
-   `images/generations`, plus `images/edits` only when the row declares the strict
-   `imageEditing` Boolean (Azure OpenAI image rows only). Edits are
-   deployment-scoped multipart requests forwarded unparsed; never JSON-parse,
-   rebuild or move them to the v1 `model`-in-body surface. One availability
-   predicate (`images/availability.py`) gates every editing seam, and sources
-   are only the caller's own conversation or owned in-scope library images.
-7. Anthropic deployments additionally require explicit `modelProviderData` and the
-   default-off `AI4IA_CLAUDE_ENABLED` gate. Never infer the legal entity, country,
-   or industry from tags; `validate-feature-prereqs.py` must fail before provision
-   when Claude is enabled and the attestation is missing or placeholder-shaped.
-   Shipping Claude rows have `deploymentTarget: external-claude`. Main-stack
-   provisioning must never place them in source regional accounts. The separate
-   default-off target/identity/access Bicep units are operator approvals, not azd
-   hooks. `AI4IA_CLAUDE_EXTERNAL_ENABLED` stages a preapproved source UAMI alongside
-   APIM's unchanged system identity; `AI4IA_CLAUDE_ENABLED` independently admits
-   advertisement/traffic. Exact configured target tokens flow only through the
-   existing proxy/APIM path. Never use a Foundry account key, runtime Graph calls, a shared
-   deployment credential or built-in Foundry User as a narrow inference grant.
-   The custom inference role grants only
-   `Microsoft.CognitiveServices/accounts/AIServices/*` data actions; the
-   documented MaaS-only role did not authorize Claude Messages in a 2026-09-25
-   live check. It is exact-account assigned and read back.
-   Separate source/target readers must prove app/FIC/SP/role/model/route metadata
-   freshly; saved JSON and flags do not prove it. Single-subscription reports
-   retain external unknowns, not borrowed source evidence. A live binding must be
-   observed disabled before replacement. Network mode is explicitly public-keyless;
-   unresolved Private Link requirements still block activation.
-   APIM raw XML readback may normalize inter-element indentation/comments only:
-   compare ordered policy structure and exact parsed expression/body/value text,
-   never collapse whitespace inside code or payloads. Keep stable raw observations
-   around that comparison and keep the postprovision check at script scope.
-   New Claude profiles are either thinking-disabled text/tools or the explicit
-   adaptive text-only profile (`anthropicThinking: "adaptive"`, `toolCalling:
-   false`), with low/medium/high native effort throughout catalog,
-   consent/publication and adapter/receipts. Adaptive requests omit `thinking`,
-   refuse tools, forced tool choice and tool history before dispatch, and never
-   surface thinking or redacted-thinking blocks in events, history, receipts or
-   logs. Tool-capable adaptive continuation (signed block replay) is unsupported.
-   Exact deployment/SKU selects frozen pricing, including the US DataZone premium;
-   missing cache-write duration or lost cache coverage stays unknown. No hidden
-   reasoning, historical repricing or Cosmos schema change is introduced. See
-   [the source/activation contract](docs/runbooks/feature-enablement.md#cross-tenant-claude-source-contract).
+   `app/api/src/ai4ia_api/gateway`, a gateway-owner route in the apps-gateway
+   manifest, non-streaming plus SSE tool-call controls, and an end-to-end
+   agent-loop test. A catalog row alone is not a working integration; an
+   unmapped model or operation fails closed.
+5. Image rows declare `imageEditing` only for Azure OpenAI image rows; edits are
+   **not served** under the apps lane. One availability predicate
+   (`images/availability.py`) gates every editing seam.
+6. Do not reuse the retired video-generation contract.
+7. Claude is **not served (refused under apps-lane strict mode)**. Its catalog
+   rows (`deploymentTarget: external-claude`), adapter and pricing remain as
+   source contracts, but the target/identity/access Bicep units, binding checks
+   and the app gateway hop are removed. `validate-feature-prereqs.py` still
+   refuses an enabled Claude gate without explicit `modelProviderData`; never
+   infer the legal entity, country or industry from tags. Adaptive profiles
+   never surface thinking blocks, and missing cache evidence stays cost-unknown.
 
-The selected Sonnet/Haiku 5.5 version-2 profiles reuse existing external targets.
-Sonnet 5.5 is adaptive text-only: even its `between_tools` mode requires signed
-thinking replay, and `disabled` is invalid. Haiku 5.5 supports disabled thinking
-and tools through high effort. Their sparse `defaultReasoningEffort` is
-catalog-owned (high/medium respectively); omission preserves older profiles.
-Haiku's 100,000-input-token price threshold includes cache input and selects
-rates for the entire individual call. Freeze both tiers before awaiting the
-provider; never price a context-free lookup or summed calls as one cheap prompt.
 DeepSeek V4 Flash's initial single-region profile is text-only with native
 default reasoning; tool continuation would require private reasoning replay.
 Strip `reasoning_content` from JSON and raw SSE while preserving native numerical
 usage/model identity. Missing cache evidence remains cost-unknown.
-
-The alternative default-off `AI4IA_CLAUDE_GATEWAY_ENABLED` mode keeps the same
-proxy and source APIM, adding an existing upstream APIM hop with a dedicated
-API-scoped key. It is mutually exclusive with federation, never a failure
-fallback. API catalog construction and native HTTP/SSE dispatch share
-`Settings.claude_runtime_enabled`: admission must be on with exactly one mode.
-Only source APIM holds its secure named value; no key or upstream
-URL reaches FastAPI/browser. Preserve the catalog/path/scope guards, disabled
-transition before a host/mode change and actual source-policy readback. It
-does not provision the upstream, grant its roles or adopt unreviewed models.
-
-The existing infra/API jobs run `scripts.tests.test_claude_binding`, and API CI
-checks `_claude_binding.py`, `_model_targets.py` and `check-claude-binding.py` with
-Ruff/Pyright. `ClaudeFederationTests` compiles and exercises the actual generated
-catalog and authored auth expressions in the existing .NET offline runner.
-These controls are not live cross-tenant authorization or network evidence.
 
 Model deployment `capacity` is the portable baseline. Optional `maxCapacity` values
 are subscription-specific output from `scripts/sync-model-capacity.py`; never
@@ -1810,6 +1703,11 @@ validators share `app/web/test-fixtures/workflow_money.json`.
 
 ## Staged GA Realtime protocol
 
+**Not served (refused under apps-lane strict mode).** The realtime, GA and
+Speech Voice Live APIM APIs, keys and base URLs are removed from IaC; the apps
+lane forces realtime, GA realtime and Voice Live off. The relay/adapter source
+contract below remains for a future reviewed gateway-owned route.
+
 `AI4IA_REALTIME_GA_ENABLED=false` stages no GA infrastructure; enabling it only
 admits/provisions the separate APIM WebSocket API and scoped key.
 `AI4IA_REALTIME_PROTOCOL=preview` remains the independent server-only selector.
@@ -1832,8 +1730,7 @@ discarding the saved preview preference. The safe runtime config field is
 
 Preserve raw unaffected legacy/Speech frames, cancellation/truncation IDs,
 usage, error classification and cleanup. Do not retry/downgrade or replay a
-possibly accepted response/tool/audio frame. `gen-gateway-policy.py --check`
-covers both generated Realtime policies; `test_realtime_protocol.py`,
+possibly accepted response/tool/audio frame. `test_realtime_protocol.py`,
 `test_realtime_staged_api.py`, existing voice tests and the shared synthetic
 `app/web/test-fixtures/realtime_protocol.json` cover both sides of the boundary.
 Keep shared browser fixtures inside the web Docker build context.
@@ -1879,9 +1776,10 @@ Deployment-profile lookup keeps disabled metadata for fail-closed adaptation;
 both Claude HTTP and SSE construction refuse a runtime-disabled profile before
 egress, rather than dropping it and restoring provider defaults.
 
-The owner approved phase 1 for merge on 2026-09-26. A merge to main runs
-deploy.yml's `azd provision`, which creates the three GA-only deployments; it is
-still no live success claim, protocol/default cutover or physical legacy removal.
+The owner approved phase 1 for merge on 2026-09-26. Model deployments are
+gateway-owned: `infra/modules/models.bicep` only references them as `existing`,
+so provisioning never creates or re-capacities them, and none is served while
+realtime is refused.
 Keep `AI4IA_REALTIME_PROTOCOL=preview` until a separately approved GA cutover:
 under preview the additions stay unlisted and refused.
 The strict desired-inventory check stays intact through coexistence; phase 2
@@ -1899,8 +1797,11 @@ Issue #413 stays open for its realtime/model/cutover and approved cleanup criter
 
 ## Live photo avatars on Speech Voice Live
 
-Live avatars reuse the relay → APIM Voice Live WebSocket path. They need no
-rule-1 exception. `output_protocol: websocket` is mandatory: never enable
+**Not served (refused under apps-lane strict mode).** The photo-avatar and Voice
+Live APIM APIs are removed; records and previews are retained, not deleted. The
+source contract below applies only if a reviewed route is restored.
+
+Live avatars reused the relay → APIM Voice Live WebSocket path. `output_protocol: websocket` is mandatory: never enable
 WebRTC, forward ICE/TURN credentials or SDP, or open a browser media plane without
 a new owner-approved exception.
 

@@ -2,8 +2,8 @@
 
 `azd` provisions AI4IA from [`main.bicep`](./main.bicep) at subscription scope.
 The deployment creates the resource group, shared tags, identities, observability,
-data services, model deployments, Container Apps, SimpleL7Proxy/APIM, and optional
-feature resources.
+data services, `existing` model deployment references, web/API Container Apps,
+the official MCP APIM plane, and optional feature resources.
 
 ## Files
 
@@ -14,8 +14,6 @@ feature resources.
 - `models.schema.json` — schema for `models.json`.
 - `mcp-servers.json` / `mcp-servers.schema.json` — official MCP inventory.
 - `voice-providers.json` / `voice-providers.schema.json` — realtime provider catalog.
-- `proxy-container-config.json` — reviewed SimpleL7Proxy logging posture.
-- `policies/` — hand-authored APIM policy sources plus generated catalog shards.
 - `abbreviations.json` — reference shorthand; actual names come from Bicep expressions.
 - `modules/` — Bicep modules consumed by `main.bicep`.
 
@@ -27,29 +25,28 @@ feature resources.
 | `monitoring.bicep` | Log Analytics and workspace-based Application Insights |
 | `monitoring-reader-sub.bicep` | Subscription-scoped Monitoring Reader assignment for the API |
 | `keyvault.bicep` | Key Vault and App Configuration RBAC; postprovision reconciles the label-aware warm sentinel with the deployment identity |
-| `foundry.bicep` / `models.bicep` | Foundry accounts/projects and catalog-driven deployments |
+| `foundry.bicep` / `models.bicep` | Foundry account/project references and `existing` (non-writing) catalog deployment references |
 | `data.bicep` | Cosmos (canonical state) plus document/media/blob containers; PostgreSQL was retired and deleted |
 | `search.bicep` | Azure AI Search service and RBAC |
 | `containerapps.bicep` | Container Apps environment and ACR |
 | `api.bicep` / `web.bicep` | API and web Container Apps |
-| `apimcore.bicep` / `gateway.bicep` | Shared APIM plus public SimpleL7Proxy HTTP/SSE edge, model/realtime APIs, policy, auth, and Foundry RBAC |
+| `apimcore.bicep` | Existing APIM reference plus the app-owned MCP product/subscription |
 | `mcpgateway.bicep` / `apicenter.bicep` | Official MCP APIM plane and optional API Center inventory |
 | `durabletask.bicep` | Optional Durable Task Scheduler and task hub |
 | `alerts.bicep` / `cost.bicep` | Monitor alerting and budget tracking |
 
-Normal model traffic is DNS/custom domain -> SimpleL7Proxy -> APIM -> Foundry.
-The FastAPI Voice Live relay bypasses SimpleL7Proxy and uses the separately scoped
-APIM realtime API because the proxy does not support WebSockets.
+Model traffic goes API -> gateway-owned shared apps lane -> Foundry
+(`AI4IA_APPS_GATEWAY_ENABLED=true`). AI4IA declares no model proxy and no APIM
+model API. Realtime, Voice Live, photo avatars and Code Interpreter are not
+served (refused under apps-lane strict mode).
 
 ### Shared APIM cutover posture
 
-`apimcore.bicep` owns the unconditional `apim-mcp-<workload>-<environmentName>-<uniqueSuffix>`
-Basic v2 service (capacity 1), its system identity, and its sole diagnostic setting.
-`gateway.bicep` references it as existing and adds catalog model/realtime APIs, scoped
-subscriptions, policy fragments, and Foundry RBAC. The official MCP APIs are feature-gated
-inside `mcpgateway.bicep`; their product-scoped key is associated only with MCP APIs, so it cannot
-call `openai` or `openai/realtime` after consolidation. SimpleL7Proxy holds the model key;
-FastAPI holds distinct opaque proxy-ingress and realtime keys.
+`apimcore.bicep` references the gateway-owned
+`apim-mcp-<workload>-<environmentName>-<uniqueSuffix>` Basic v2 service as
+`existing` and declares only the app-owned MCP product and subscription. The official MCP APIs are feature-gated inside `mcpgateway.bicep`; their
+product-scoped key is associated only with MCP APIs. It is the only AI4IA APIM
+credential and carries no model inference.
 
 The `-<uniqueSuffix>` is load-bearing, not cosmetic. APIM, API Center, and Foundry account
 names are unique across all of Azure, so the original unsuffixed names could only ever be
@@ -59,21 +56,11 @@ pins every globally unique name.
 
 `apim-mcp-*` is the only APIM service in the environment; the original Consumption APIM
 and every child were deleted once the Basic v2 plane was proven. The tradeoff is a shared
-gateway blast radius: capacity, health, and resiliency monitoring now protect MCP,
-HTTP/SSE, and Voice Live together. Rewire callers only after the shared APIs/RBAC are ready.
-
-Regenerate and validate policy routing after any `models.json` change:
-
-```powershell
-python scripts/gen-gateway-policy.py
-python scripts/gen-gateway-policy.py --check
-python -m unittest scripts.tests.test_gateway_policy
-```
+gateway blast radius for the MCP APIs it still serves.
 
 The incomplete private-network scaffold and dormant proxy profiles, async,
 Event Hub export and hosted CompanionApp integrations are retired. The supported
-posture remains public endpoints with identity-based data-plane access and
-separate proxy/APIM credentials, not private networking or multi-application
+posture remains public endpoints with identity-based data-plane access, not private networking or multi-application
 onboarding. No existing resource or user record is deleted by this source change.
 Review [the retained cleanup boundary](../docs/runbooks/feature-enablement.md#retired-scaffolding-and-operational-add-ons)
 before any separately approved cleanup or migration of an experimental deployment.

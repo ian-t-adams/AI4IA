@@ -113,10 +113,8 @@ edit, regenerate and verify:
 
 ```powershell
 python scripts/gen-model-catalog.py
-python scripts/gen-gateway-policy.py
 python scripts/validate-catalog.py
 python scripts/gen-model-catalog.py --check
-python scripts/gen-gateway-policy.py --check
 ```
 
 The `--check` runs must exit 0. The same checks run as a non-optional `azd`
@@ -268,9 +266,8 @@ identity nor that service principal, and the role-assignment template declares
 `principalType: 'ServicePrincipal'`, so substituting a user object id is not a
 supported workaround.
 
-Leave all four custom-domain variables empty for this run
-(`AI4IA_WEB_CUSTOM_DOMAIN`, `AI4IA_WEB_MANAGED_CERT_NAME`,
-`AI4IA_PROXY_CUSTOM_DOMAIN`, `AI4IA_PROXY_MANAGED_CERT_NAME`).
+Leave both custom-domain variables empty for this run
+(`AI4IA_WEB_CUSTOM_DOMAIN`, `AI4IA_WEB_MANAGED_CERT_NAME`).
 
 Ask, then:
 

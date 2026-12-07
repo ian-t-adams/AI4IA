@@ -101,12 +101,11 @@ class ProviderStateLookupTests(unittest.TestCase):
 
 
 class CatalogRequirementTests(unittest.TestCase):
-    def test_decision_name_alias_is_shared_by_preflight_capacity_and_gateway(self) -> None:
+    def test_decision_name_alias_is_shared_by_preflight_and_capacity(self) -> None:
         from scripts._model_naming import deployment_name
 
         source = json.loads((ROOT / "infra" / "models.json").read_text(encoding="utf-8"))
         generator = load_script("decision_model_catalog_generator", ROOT / "scripts" / "gen-model-catalog.py")
-        gateway = load_script("decision_gateway_generator", ROOT / "scripts" / "gen-gateway-policy.py")
         model = {
             "name": "Microsoft-Decision-1", "deploymentNameBase": "decision-1",
             "format": "Microsoft", "category": "decision", "api": "decision",
@@ -131,13 +130,8 @@ class CatalogRequirementTests(unittest.TestCase):
         self.assertEqual(observed.model.name, "Microsoft-Decision-1")
         self.assertEqual((desired["name"], desired["format"], desired["version"], desired["capacity"]),
                          ("Microsoft-Decision-1", "Microsoft", "1", 5))
-        blocks, _ = gateway.render_catalog(source)
-        matching = [block for block in blocks if f'new JProperty("{name}", ' in block]
-        self.assertEqual(len(matching), 1)
-        self.assertIn('new JProperty("path", "providers/microsoft/v1")', matching[0])
-        self.assertIn(f'new JProperty("deployment", "{name}")', matching[0])
         del model["deploymentNameBase"]
-        for produce in (AVAILABILITY.catalog_requirements, generator.build_catalog, gateway.render_catalog):
+        for produce in (AVAILABILITY.catalog_requirements, generator.build_catalog):
             with self.assertRaisesRegex(ValueError, "deploymentNameBase"):
                 produce(source)
 

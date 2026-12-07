@@ -65,7 +65,14 @@ APP_CI = ROOT / ".github/workflows/app-ci.yml"
 # pinned commit and carries its own upstream Dockerfile, which AI4IA does not
 # build (the AI4IA image is `proxy/Dockerfile`, one level up) and must not edit.
 # `.yamllint` excludes the same path for the same reason.
-UNPINNED_DOCKERFILES: dict[str, str] = {}
+UNPINNED_DOCKERFILES: dict[str, str] = {
+    "proxy/Dockerfile": (
+        "The vendored proxy is no longer deployed (its Container App and image "
+        "build were removed with the shared apps gateway cutover), so docker-build "
+        "does not build it. Its two digest pins are still checked as multi-platform "
+        "indexes by docker-build and reported by check-base-image-drift."
+    ),
+}
 
 # Expected (image name, tag prefix) per CI toolchain version key.
 CI_TOOLCHAIN = {
@@ -254,7 +261,6 @@ class BaseImagePinTests(unittest.TestCase):
             {
                 "app/web/Dockerfile",
                 "app/api/Dockerfile",
-                "proxy/Dockerfile",
             },
         )
 

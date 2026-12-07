@@ -8,7 +8,7 @@ window.AI4IA_META = {
     "AI4IA provides governed multimodal and agent chat for enterprise knowledge work while " +
     "showcasing Azure capabilities. It is a monorepo: a Next.js web app, a FastAPI backend that owns all " +
     "governance (auth, sessions, tools, memory, usage metering, entitlements, model routing), " +
-    "a vendored SimpleL7Proxy model gateway, and Azure infrastructure as Bicep. Everything " +
+    "a thin consumer of the shared apps gateway for model traffic, and Azure infrastructure as Bicep. Everything " +
     "deploys through the Azure Developer CLI (azd).",
   links: {
     app: "https://ai4ia.nomad-analytics.com",
@@ -36,7 +36,7 @@ window.AI4IA_META = {
   // variable can override the template without changing the checked-in default.
   features: [
     { name: "Governed model calls", templateOn: true, observedOn: true, core: true,
-      note: "HTTP/SSE routes SimpleL7Proxy -> APIM; Voice Live routes FastAPI relay -> APIM." },
+      note: "HTTP model calls go through the shared apps gateway in strict mode; no app-local model proxy remains." },
     { name: "Microsoft Entra / MSAL authentication", templateOn: true, observedOn: true, core: true,
       note: "Non-spoofable identity; an internal user id is decoupled from the IdP." },
     { name: "Agents, workflows & governed tools", templateOn: true, observedOn: true, core: true,
@@ -50,16 +50,15 @@ window.AI4IA_META = {
     { name: "Usage metering & entitlements", templateOn: true, observedOn: true, core: true,
       note: "Per-request token/cost ledger with per-user and default limits." },
     { name: "Voice: STT / TTS", templateOn: true, observedOn: true },
-    { name: "Azure OpenAI Voice Live", templateOn: true, observedOn: true, param: "voiceLiveEnabled",
-      note: "Live under the owner-approved non-blocking assessment policy; provider assessment coverage remains incomplete." },
-    { name: "Speech Voice Live", templateOn: false, observedOn: true, param: "speechVoiceLiveEnabled",
-      note: "Production override is on; template default is off. Non-blocking policy is approved; assessment coverage remains incomplete." },
+    { name: "Realtime, Voice Live and photo avatars", templateOn: false, observedOn: false,
+      note: "Not served: refused under apps-lane strict mode." },
     { name: "Image generation", templateOn: true, observedOn: true, param: "imageGenerationEnabled",
       note: "Live under the non-blocking policy; provider-specific assessment visibility remains incomplete." },
     { name: "Image editing", templateOn: false, observedOn: false, param: "imageEditingEnabled",
-      note: "New and default-off. Requires image generation; edits run on catalog models that declare imageEditing, with GPT Image 2.5 Sunburst preferred. Not yet observed live." },
+      note: "Not served: refused under apps-lane strict mode." },
     { name: "Document & multimodal understanding (Content Understanding)", templateOn: true, observedOn: true, param: "documentUnderstandingEnabled" },
-    { name: "Document compute (Responses API code interpreter)", templateOn: true, observedOn: true, param: "documentComputeEnabled" },
+    { name: "Document compute (Responses API code interpreter)", templateOn: false, observedOn: false,
+      note: "Not served: refused under apps-lane strict mode." },
     { name: "Custom (bring-your-own) MCP tools", templateOn: true, observedOn: true, param: "customToolsEnabled",
       note: "Per-user MCP servers behind an SSRF guard; credentials in per-user Key Vault; approval-gated." },
     { name: "Official MCP plane (shared APIM + Foundry toolbox)", templateOn: true, observedOn: true,
@@ -68,17 +67,13 @@ window.AI4IA_META = {
       note: "IaC-owned MCP assets deploy the governed APIM consumer URLs for Foundry discovery." },
     { name: "Automatic context summarization (auto-fold)", templateOn: true, observedOn: true, param: "autoSummarizationEnabled" },
     { name: "Admin dashboards (usage rollups + Azure Monitor resource panels)", templateOn: true, observedOn: true },
-    { name: "Inline-attachment code interpreter", templateOn: true, observedOn: true, param: "inlineDocumentComputeEnabled",
-      note: "Sends attachment bytes to the external Responses sandbox; interactive use is held for exact-call approval under the default policy." },
     { name: "WebIQ search and retrieval", templateOn: true, observedOn: true, param: "webSearchEnabled",
       note: "Eleven tools: web/news/image/video search, classic structured answers (including weather), finance, places, sports, Sonic, autosuggest and browsing. Bounded, metered and governed; extra endpoint access is subject to WebIQ entitlement. Observed on refers to the WebIQ gate, not deployment or entitlement of every expanded capability." },
-    { name: "Proxy priority reservations", templateOn: false, observedOn: true, param: "proxyPrioritiesEnabled",
-      note: "Production repository override is on; template default is off. Reservations are per replica." },
   ],
   stack: [
     { layer: "Web", tech: "Next.js 16 · React 19 · TypeScript 6", host: "Azure Container Apps" },
     { layer: "API", tech: "FastAPI · Python 3.12 · Pydantic", host: "Azure Container Apps" },
-    { layer: "Model gateway", tech: ".NET SimpleL7Proxy -> APIM", host: "Azure Container Apps + API Management" },
+    { layer: "Model gateway", tech: "Shared apps gateway (externally owned)", host: "API Management" },
     { layer: "App data", tech: "Cosmos DB (NoSQL, canonical state)", host: "Azure Cosmos DB" },
     { layer: "Memory / chunks", tech: "Cosmos DB vectors (canonical memory); Azure AI Search (document chunks)", host: "Azure Cosmos DB · Azure AI Search" },
     { layer: "Search", tech: "Azure AI Search (optional retrieval)", host: "Azure AI Search" },

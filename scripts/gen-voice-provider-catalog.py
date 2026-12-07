@@ -15,8 +15,8 @@ The infra catalog is the source of truth for both providers:
   of the Voice Live ``voice.rate`` (any voice) and ``voice.temperature`` (Dragon
   HD voices only) a user may set. Its
   ``echoCancellation.clientReference`` block is the opt-in, preview
-  Live-Reference AEC path: the one api-version and ``features`` flag for which
-  the generated Speech APIM policy lets a session leave the pinned version.
+  Live-Reference AEC path: the one api-version and ``features`` flag a session
+  may use instead of the pinned version.
   Each managed model pins ``samplingSupported`` (named as in
   ``infra/models.json``) and an optional server-owned ``reasoningEffort``,
   which must be a value ``infra/models.json`` probed for a model of the same
@@ -25,8 +25,10 @@ The infra catalog is the source of truth for both providers:
 It also owns the ``photoAvatars`` block: the custom photo avatar home region
 (cross-checked against ``infra/models.json``), the undocumented creation
 api-version, the Limited Access feature name, the observed attribute values and
-the preview host. From it the generator renders the exact-operation photo
-avatar APIM policy (``infra/policies/photo-avatars.xml``).
+the preview host.
+
+The APIM policies this script once rendered belonged to the retired app-local
+gateway; Speech Voice Live and photo avatars are not served on the apps lane.
 
 Run from the repo root:  python scripts/gen-voice-provider-catalog.py
 Verify-only (CI drift):  python scripts/gen-voice-provider-catalog.py --check
@@ -34,7 +36,6 @@ Verify-only (CI drift):  python scripts/gen-voice-provider-catalog.py --check
 from __future__ import annotations
 
 import copy
-import html
 import json
 import re
 import sys
@@ -50,44 +51,9 @@ API_TARGET = (
     REPO_ROOT / "app" / "api" / "src" / "ai4ia_api" / "data" / "voice_provider_catalog.json"
 )
 WEB_TARGET = REPO_ROOT / "app" / "web" / "src" / "lib" / "data" / "voice_provider_catalog.ts"
-POLICY_TARGET = REPO_ROOT / "infra" / "policies" / "speech-voice-live.xml"
-PHOTO_AVATAR_POLICY_TARGET = REPO_ROOT / "infra" / "policies" / "photo-avatars.xml"
 MODELS_SOURCE = REPO_ROOT / "infra" / "models.json"
 
-# Photo avatar gateway contract shared with infra/modules/gateway.bicep and
-# app/api/src/ai4ia_api/photo_avatars/provider.py (parity is test-enforced).
-PHOTO_AVATAR_API_PATH = "ai4ia-photo-avatars-v1"
-PHOTO_AVATAR_SUBSCRIPTION_PLACEHOLDER = "__AI4IA_PHOTO_AVATAR_SUBSCRIPTION_ID__"
-# Stricter than the provider's own id pattern: APIM accepts only ids AI4IA
-# issues, so an avatar created in the portal (or by anyone else) in the same
-# account can never be read, replaced or deleted through this route.
-PHOTO_AVATAR_ID_PATTERN = "ai4ia-[0-9a-f]{20}"
-PHOTO_AVATAR_BODY_MAX_BYTES = 16384
-PHOTO_AVATAR_FORWARD_TIMEOUT_SECONDS = 30
-PHOTO_AVATAR_OPERATIONS = (
-    ("photo-avatar-features", "GET", "/features"),
-    ("photo-avatar-project-read", "GET", "/project"),
-    ("photo-avatar-project-create", "PUT", "/project"),
-    ("photo-avatar-create", "PUT", "/photoavatars"),
-    ("photo-avatar-read", "GET", "/photoavatars"),
-    ("photo-avatar-delete", "DELETE", "/photoavatars"),
-)
 PHOTO_AVATAR_ATTRIBUTE_NAMES = ("gender", "age", "ethnicity", "style")
-PHOTO_AVATAR_STRIPPED_HEADERS = (
-    "Ocp-Apim-Subscription-Key",
-    "api-key",
-    "Authorization",
-    "S7P-KEY",
-    "S7PTTL",
-    "S7PTimeout",
-    "x-S7PPriority",
-    "X-AI4IA-App-Id",
-    "X-AI4IA-User-Id",
-    "X-UserProfile",
-    "x-LLMModel",
-    "x-PolicyCycleCounter",
-    "x-LifetimePolicyCycleCounter",
-)
 
 EXPECTED_PROVIDER_IDS = ("azure_openai", "speech_voice_live")
 EXPECTED_DEFAULT_PROVIDER_ID = "azure_openai"
@@ -1337,322 +1303,6 @@ def render_ts(catalog: dict[str, Any]) -> str:
     )
 
 
-def render_speech_voice_live_policy(catalog: dict[str, Any]) -> str:
-    """Render the Speech Voice Live onHandshake policy from the catalog.
-
-    Every session connects at the managed models' pinned api-version, except one
-    that names the catalog's exact Live-Reference AEC pair: the echo-reference
-    api-version together with its exact ``features`` flag. Any other ``features``
-    value (or the flag with another version) is refused, so the only flag that
-    can reach Voice Live is the reviewed one, and only with its own version.
-    """
-    speech = next(
-        provider
-        for provider in catalog["providers"]
-        if provider["id"] == "speech_voice_live"
-    )
-    model_ids = tuple(model["id"] for model in speech["managedModels"])
-    default_model_id = speech["defaultManagedModelId"]
-    api_version = speech["managedModels"][0]["apiVersion"]
-    echo_reference = speech["capabilities"]["echoCancellation"]["clientReference"]
-    echo_version = echo_reference["apiVersion"]
-    echo_features = echo_reference["features"]
-    allowed_expression = " ||\n              ".join(
-        f'"{model_id}".Equals(model, StringComparison.Ordinal)'
-        for model_id in model_ids
-    )
-    reject_expression = (
-        "@{\n"
-        '            string model = context.Request.Url.Query.GetValueOrDefault("model", "");\n'
-        "            return !String.IsNullOrWhiteSpace(model) &&\n"
-        "              !(\n"
-        f"              {allowed_expression}\n"
-        "              );\n"
-        "          }"
-    )
-    echo_opt_in = (
-        f'context.Request.Url.Query.GetValueOrDefault("features", "") == "{echo_features}" && '
-        f'context.Request.Url.Query.GetValueOrDefault("api-version", "") == "{echo_version}"'
-    )
-    feature_reject_expression = (
-        f'@(context.Request.Url.Query.ContainsKey("features") && !({echo_opt_in}))'
-    )
-    api_version_expression = f'@(({echo_opt_in}) ? "{echo_version}" : "{api_version}")'
-    model_expression = (
-        "@(String.IsNullOrWhiteSpace("
-        'context.Request.Url.Query.GetValueOrDefault("model", "")) '
-        f'? "{default_model_id}" : '
-        'context.Request.Url.Query.GetValueOrDefault("model", ""))'
-    )
-    return (
-        "<policies>\n"
-        "  <inbound>\n"
-        "    <base />\n"
-        "    <!-- GENERATED by scripts/gen-voice-provider-catalog.py from the managed-model catalog.\n"
-        "         Only the exact Live-Reference AEC pair (its api-version and features flag) leaves\n"
-        "         the pinned api-version; any other features value is refused. -->\n"
-        "    <choose>\n"
-        f'      <when condition="{html.escape(reject_expression, quote=True)}">\n'
-        "        <return-response>\n"
-        '          <set-status code="400" reason="Voice Live model is not in the AI4IA catalog" />\n'
-        "        </return-response>\n"
-        "      </when>\n"
-        f'      <when condition="{html.escape(feature_reject_expression, quote=True)}">\n'
-        "        <return-response>\n"
-        '          <set-status code="400" reason="Voice Live feature is not in the AI4IA catalog" />\n'
-        "        </return-response>\n"
-        "      </when>\n"
-        "    </choose>\n"
-        '    <set-query-parameter name="model" exists-action="override">\n'
-        f"      <value>{html.escape(model_expression, quote=False)}</value>\n"
-        "    </set-query-parameter>\n"
-        '    <set-query-parameter name="api-version" exists-action="override">\n'
-        f"      <value>{html.escape(api_version_expression, quote=False)}</value>\n"
-        "    </set-query-parameter>\n"
-        '    <set-query-parameter name="deployment" exists-action="delete" />\n'
-        '    <set-query-parameter name="subscription-key" exists-action="delete" />\n'
-        '    <set-query-parameter name="api-key" exists-action="delete" />\n'
-        '    <set-query-parameter name="agent_id" exists-action="delete" />\n'
-        '    <set-query-parameter name="project_id" exists-action="delete" />\n'
-        '    <set-backend-service base-url="{{speech-voice-live-wss-endpoint}}/voice-live/realtime" />\n'
-        '    <set-header name="x-correlation-id" exists-action="override">\n'
-        "      <value>@(context.RequestId.ToString())</value>\n"
-        "    </set-header>\n"
-        '    <set-header name="Ocp-Apim-Subscription-Key" exists-action="delete" />\n'
-        '    <set-header name="api-key" exists-action="delete" />\n'
-        '    <set-header name="Authorization" exists-action="delete" />\n'
-        '    <set-header name="X-AI4IA-App-Id" exists-action="delete" />\n'
-        '    <set-header name="X-AI4IA-User-Id" exists-action="delete" />\n'
-        '    <set-header name="X-UserProfile" exists-action="delete" />\n'
-        '    <authentication-managed-identity resource="{{speech-voice-live-mi-audience}}" />\n'
-        "  </inbound>\n"
-        "  <backend>\n"
-        "    <base />\n"
-        "  </backend>\n"
-        "  <outbound>\n"
-        "    <base />\n"
-        "  </outbound>\n"
-        "  <on-error>\n"
-        "    <base />\n"
-        '    <set-header name="x-correlation-id" exists-action="override">\n'
-        "      <value>@(context.RequestId.ToString())</value>\n"
-        "    </set-header>\n"
-        "    <return-response>\n"
-        '      <set-status code="502" reason="Speech Voice Live handshake failed" />\n'
-        "    </return-response>\n"
-        "  </on-error>\n"
-        "</policies>\n"
-    )
-
-
-def _csharp_strings(values: list[str]) -> str:
-    return "new string[] { " + ", ".join(f'"{value}"' for value in values) + " }"
-
-
-def render_photo_avatar_policy(catalog: dict[str, Any]) -> str:
-    """Render the exact-operation photo avatar API policy from the catalog.
-
-    One inbound validation expression admits only the six AI4IA operations on
-    the API-scoped subscription, AI4IA-issued avatar ids, no caller query and,
-    for create, a bounded JSON object of catalog-enumerated properties. APIM
-    re-serializes that validated object, owns the avatar project body and the
-    provider path/api-version, strips caller and proxy headers before managed
-    identity, and forwards exactly once: no retry element exists.
-    """
-    block = catalog["photoAvatars"]
-    attributes = block["attributes"]
-    api_version = block["apiVersion"]
-    suffix = block["projectSuffix"]
-    operations = "\n".join(
-        f'        operation == "{name}" ? "{method} {route}" :'
-        for name, method, route in PHOTO_AVATAR_OPERATIONS
-    )
-    allowed = "\n".join(
-        f'            item.Name == "{name}" ? {_csharp_strings(attributes[name])} :'
-        for name in PHOTO_AVATAR_ATTRIBUTE_NAMES
-    )
-    # The runtime forms this expression relies on, as APIM supplies them:
-    # - context.Api.Path carries a leading slash ("/ai4ia-photo-avatars-v1"), although
-    #   the API's ARM `path` has none. A slashless comparison refused every call in
-    #   production (2026-09-26). The guard trims slashes, then compares exactly, so
-    #   "/ai4ia-photo-avatars-v10" and "/ai4ia-photo-avatars-v1/x" still fail.
-    # - context.Request.OriginalUrl.Path is the caller's full path, leading slash and
-    #   API suffix included ("/ai4ia-photo-avatars-v1/features"): the form that
-    #   simplel7proxy_inbound_pre_32.xml also binds.
-    # - context.Subscription.Id is the subscription's name (its sid), the value
-    #   GatewayLogs records as apimSubscriptionId; gateway.bicep substitutes it.
-    validation = (
-        "@{\n"
-        f'    if ((context.Api.Path ?? "").Trim(\'/\') != "{PHOTO_AVATAR_API_PATH}" ||\n'
-        "        context.Subscription == null ||\n"
-        f'        context.Subscription.Id != "{PHOTO_AVATAR_SUBSCRIPTION_PLACEHOLDER}") {{ return ""; }}\n'
-        "    string operation = context.Operation.Id;\n"
-        "    string expected =\n"
-        f"{operations}\n"
-        '        "";\n'
-        "    string query = context.Request.OriginalUrl.QueryString;\n"
-        '    if (expected.Length == 0 || (!string.IsNullOrEmpty(query) && query != "?")) { return ""; }\n'
-        "    var match = System.Text.RegularExpressions.Regex.Match(context.Request.OriginalUrl.Path,\n"
-        f'        @"\\A/{PHOTO_AVATAR_API_PATH}/(features|project|photoavatars/({PHOTO_AVATAR_ID_PATTERN}))\\z");\n'
-        '    if (!match.Success) { return ""; }\n'
-        '    string route = match.Groups[2].Success ? "/photoavatars" : "/" + match.Groups[1].Value;\n'
-        '    if (context.Request.Method + " " + route != expected) { return ""; }\n'
-        '    if (match.Groups[2].Success && (!context.Request.MatchedParameters.ContainsKey("avatarId") ||\n'
-        '        context.Request.MatchedParameters["avatarId"] != match.Groups[2].Value)) { return ""; }\n'
-        "    byte[] bytes = context.Request.Body == null\n"
-        "        ? new byte[0] : context.Request.Body.As<byte[]>(preserveContent: true);\n"
-        '    if (operation != "photo-avatar-create") { return bytes.Length == 0 ? operation : ""; }\n'
-        f'    if (bytes.Length == 0 || bytes.Length > {PHOTO_AVATAR_BODY_MAX_BYTES}) {{ return ""; }}\n'
-        "    JObject body;\n"
-        "    try { body = JObject.Parse(System.Text.Encoding.UTF8.GetString(bytes)); }\n"
-        '    catch (Exception) { return ""; }\n'
-        '    JObject properties = body["properties"] as JObject;\n'
-        '    if (body.Properties().Count() != 1 || properties == null) { return ""; }\n'
-        '    JToken prompt = properties["prompt"];\n'
-        '    if (prompt == null || prompt.Type != JTokenType.String) { return ""; }\n'
-        "    string text = prompt.Value<string>();\n"
-        f'    if (text.Trim().Length == 0 || text.Length > {block["promptMaxChars"]}) {{ return ""; }}\n'
-        "    foreach (JProperty item in properties.Properties()) {\n"
-        '        if (item.Name == "prompt") { continue; }\n'
-        "        string[] allowed =\n"
-        f"{allowed}\n"
-        "            null;\n"
-        "        if (allowed == null || item.Value.Type != JTokenType.String ||\n"
-        '            !allowed.Contains(item.Value.Value<string>())) { return ""; }\n'
-        "    }\n"
-        "    return operation;\n"
-        "}"
-    )
-    canonical = (
-        "@{\n"
-        "    JObject body = JObject.Parse(System.Text.Encoding.UTF8.GetString(\n"
-        "        context.Request.Body.As<byte[]>(preserveContent: true)));\n"
-        '    JObject properties = (JObject)body["properties"];\n'
-        "    JObject canonical = new JObject();\n"
-        f'    foreach (string name in {_csharp_strings(["prompt", *PHOTO_AVATAR_ATTRIBUTE_NAMES])}) {{\n'
-        "        JToken value = properties[name];\n"
-        "        if (value != null) { canonical.Add(new JProperty(name, value.Value<string>())); }\n"
-        "    }\n"
-        '    return new JObject(new JProperty("properties", canonical)).ToString(\n'
-        "        Newtonsoft.Json.Formatting.None);\n"
-        "}"
-    )
-    correlation = (
-        "@{\n"
-        '      var supplied = context.Request.Headers.GetValueOrDefault("x-correlation-id", "");\n'
-        "      return !String.IsNullOrWhiteSpace(supplied) && supplied.Length <= 128\n"
-        "        ? supplied\n"
-        "        : context.RequestId.ToString();\n"
-        "    }"
-    )
-
-    def selected(name: str) -> str:
-        return html.escape(
-            f'@((string)context.Variables["photoAvatarOperation"] == "{name}")', quote=True
-        )
-
-    project_uri = f"/CustomAvatar/projects/{{{{photo-avatar-project}}}}{suffix}?api-version={api_version}"
-    avatar_uri = (
-        f"/CustomAvatar/projects/{{{{photo-avatar-project}}}}{suffix}/photoavatars/{{avatarId}}"
-        f"?api-version={api_version}"
-    )
-    json_header = (
-        '        <set-header name="Content-Type" exists-action="override">\n'
-        "          <value>application/json</value>\n"
-        "        </set-header>\n"
-    )
-    strips = "".join(
-        f'    <set-header name="{name}" exists-action="delete" />\n'
-        for name in PHOTO_AVATAR_STRIPPED_HEADERS
-    )
-    empty_check = html.escape(
-        '@(string.IsNullOrEmpty((string)context.Variables["photoAvatarOperation"]))', quote=True
-    )
-    correlation_value = html.escape(
-        '@((string)context.Variables["ai4ia-correlation-id"])', quote=False
-    )
-    # A literal apostrophe is legal in this double-quoted attribute and is the form the
-    # deployed hand-authored policies already use (TrimStart('?')); html.escape would
-    # otherwise emit a numeric character reference no deployed policy relies on.
-    validation_attribute = html.escape(validation, quote=True).replace("&#x27;", "'")
-    return (
-        "<policies>\n"
-        "  <inbound>\n"
-        "    <!-- GENERATED by scripts/gen-voice-provider-catalog.py from the photoAvatars catalog.\n"
-        "         Exact operations and no base inheritance. gateway.bicep binds the subscription id\n"
-        "         to the API-scoped proxy subscription; no caller supplies it. APIM supplies\n"
-        "         context.Api.Path with a leading slash, so the guard trims slashes before its\n"
-        "         exact comparison. OriginalUrl.Path is the caller's full path, leading slash and\n"
-        "         API suffix included; Subscription.Id is the subscription name. -->\n"
-        f'    <set-variable name="photoAvatarOperation" value="{validation_attribute}" />\n'
-        "    <choose>\n"
-        f'      <when condition="{empty_check}">\n'
-        "        <return-response>\n"
-        '          <set-status code="400" reason="Invalid photo avatar request" />\n'
-        '          <set-header name="Content-Type" exists-action="override">\n'
-        "            <value>application/json</value>\n"
-        "          </set-header>\n"
-        '          <set-body>{"error":{"code":"invalid_photo_avatar_request"}}</set-body>\n'
-        "        </return-response>\n"
-        "      </when>\n"
-        "    </choose>\n"
-        "    <choose>\n"
-        f'      <when condition="{selected("photo-avatar-features")}">\n'
-        f'        <rewrite-uri template="/customavatar/features/?api-version={api_version}" copy-unmatched-params="false" />\n'
-        "      </when>\n"
-        f'      <when condition="{selected("photo-avatar-project-read")}">\n'
-        f'        <rewrite-uri template="{project_uri}" copy-unmatched-params="false" />\n'
-        "      </when>\n"
-        f'      <when condition="{selected("photo-avatar-project-create")}">\n'
-        f'        <rewrite-uri template="{project_uri}" copy-unmatched-params="false" />\n'
-        f"{json_header}"
-        "        <set-body>{\"kind\":\"PhotoAvatar\",\"foundryProjectName\":\"{{photo-avatar-project}}\"}</set-body>\n"
-        "      </when>\n"
-        f'      <when condition="{selected("photo-avatar-create")}">\n'
-        f'        <rewrite-uri template="{avatar_uri}" copy-unmatched-params="false" />\n'
-        f"{json_header}"
-        f"        <set-body>{html.escape(canonical, quote=False)}</set-body>\n"
-        "      </when>\n"
-        "      <otherwise>\n"
-        f'        <rewrite-uri template="{avatar_uri}" copy-unmatched-params="false" />\n'
-        "      </otherwise>\n"
-        "    </choose>\n"
-        f'    <set-backend-service base-url="{{{{foundry-{block["homeRegion"]}-endpoint}}}}" />\n'
-        f'    <set-variable name="ai4ia-correlation-id" value="{html.escape(correlation, quote=True)}" />\n'
-        '    <set-header name="x-correlation-id" exists-action="override">\n'
-        f"      <value>{correlation_value}</value>\n"
-        "    </set-header>\n"
-        '    <set-header name="x-apim-request-id" exists-action="override">\n'
-        "      <value>@(context.RequestId.ToString())</value>\n"
-        "    </set-header>\n"
-        f"{strips}"
-        '    <set-query-parameter name="subscription-key" exists-action="delete" />\n'
-        '    <authentication-managed-identity resource="https://cognitiveservices.azure.com" />\n'
-        "  </inbound>\n"
-        "  <backend>\n"
-        f'    <forward-request timeout="{PHOTO_AVATAR_FORWARD_TIMEOUT_SECONDS}" http-version="1" '
-        'follow-redirects="false" buffer-request-body="true" buffer-response="true" '
-        'fail-on-error-status-code="false" />\n'
-        "  </backend>\n"
-        "  <outbound>\n"
-        '    <set-header name="S7PREQUEUE" exists-action="delete" />\n'
-        '    <set-header name="x-correlation-id" exists-action="override">\n'
-        f"      <value>{correlation_value}</value>\n"
-        "    </set-header>\n"
-        "  </outbound>\n"
-        "  <on-error>\n"
-        "    <return-response>\n"
-        '      <set-status code="502" reason="Photo avatar gateway error" />\n'
-        '      <set-header name="Content-Type" exists-action="override">\n'
-        "        <value>application/json</value>\n"
-        "      </set-header>\n"
-        '      <set-body>{"error":{"code":"photo_avatar_gateway_error"}}</set-body>\n'
-        "    </return-response>\n"
-        "  </on-error>\n"
-        "</policies>\n"
-    )
-
-
 def _write_if_needed(path: Path, content: str, *, check: bool) -> None:
     if check:
         current = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -1672,29 +1322,20 @@ def main() -> int:
 
     api_json = json.dumps(catalog, indent=2, ensure_ascii=False) + "\n"
     web_ts = render_ts(catalog) + "\n"
-    policy_xml = render_speech_voice_live_policy(catalog)
-    photo_avatar_policy_xml = render_photo_avatar_policy(catalog)
 
     if args.check:
         _write_if_needed(API_TARGET, api_json, check=True)
         _write_if_needed(WEB_TARGET, web_ts, check=True)
-        _write_if_needed(POLICY_TARGET, policy_xml, check=True)
-        _write_if_needed(PHOTO_AVATAR_POLICY_TARGET, photo_avatar_policy_xml, check=True)
-        print("voice provider catalog and policy outputs are up to date.")
+        print("voice provider catalog outputs are up to date.")
         return 0
 
     _write_if_needed(API_TARGET, api_json, check=False)
     _write_if_needed(WEB_TARGET, web_ts, check=False)
-    _write_if_needed(POLICY_TARGET, policy_xml, check=False)
-    _write_if_needed(PHOTO_AVATAR_POLICY_TARGET, photo_avatar_policy_xml, check=False)
     print(
-        f"Wrote {API_TARGET.relative_to(REPO_ROOT)}, {WEB_TARGET.relative_to(REPO_ROOT)}, "
-        f"{POLICY_TARGET.relative_to(REPO_ROOT)}, "
-        f"and {PHOTO_AVATAR_POLICY_TARGET.relative_to(REPO_ROOT)} "
+        f"Wrote {API_TARGET.relative_to(REPO_ROOT)} and {WEB_TARGET.relative_to(REPO_ROOT)} "
         f"({len(catalog['providers'])} providers)."
     )
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -14,7 +14,8 @@ from ai4ia_api.shared_gateway_contract import (
 from tests.test_shared_gateway_staging import DEPLOYMENT, _settings, _token
 from tests.test_shared_gateway_v21 import resolved
 
-LANE = "/ai4ia-prod/v1"
+# Synthetic host with the as-built apps-lane prefix.
+LANE = "/ai4ia/v1"
 
 
 def lane(prefix: str = LANE, base_prefix: str | None = None) -> dict:
@@ -49,7 +50,7 @@ def load(value: dict, *, pilot_mode: bool = False):
 def test_lane_prefix_loads_and_resolves_opted_in_deployment():
     manifest = load(lane())
     assert manifest.contract_version == "2.2.0"
-    assert manifest.base_url == "https://gateway.test/ai4ia-prod/v1"
+    assert manifest.base_url == "https://gateway.test/ai4ia/v1"
     assert manifest.resolve_shared_model_key(
         DEPLOYMENT, "GlobalStandard", "/responses",
     ) == DEPLOYMENT
@@ -79,22 +80,22 @@ async def test_lane_request_uses_single_v1_under_the_lane_prefix():
         )
 
     assert [str(r.url) for r in requests] == [
-        "https://gateway.test/ai4ia-prod/v1/chat/completions",
+        "https://gateway.test/ai4ia/v1/chat/completions",
     ]
 
 
 @pytest.mark.parametrize(
     ("prefix", "base_prefix"),
     [
-        ("/ai4ia-prod/v1/v1", None),
-        ("/ai4ia-prod", None),
-        ("/ai4ia-prod/../v1", None),
-        ("/ai4ia.prod/v1", None),
-        ("/AI4IA-prod/v1", None),
-        ("/ai4ia-prod/v1/", None),
+        ("/ai4ia/v1/v1", None),
+        ("/ai4ia", None),
+        ("/ai4ia/../v1", None),
+        ("/ai4.ia/v1", None),
+        ("/AI4IA/v1", None),
+        ("/ai4ia/v1/", None),
         ("/-ai4ia/v1", None),
-        ("/ai4ia-prod/v1", "/other-lane/v1"),
-        ("/ai4ia-prod/v1", "/ai4ia-prod/v1/"),
+        ("/ai4ia/v1", "/other-lane/v1"),
+        ("/ai4ia/v1", "/ai4ia/v1/"),
     ],
 )
 def test_lane_prefix_rejects_malformed_or_mismatched_paths(prefix, base_prefix):

@@ -15,17 +15,11 @@ param workload string = 'ai4ia'
 @description('Lowercase azd environment name (for example ai4ia-dev). Use only letters, digits, and internal hyphens; the preprovision validator enforces this before Azure receives resource names.')
 param environmentName string
 
-@description('Existing gateway APIM/proxy resource group. Legacy name remains the default; gateway adoption must precede use.')
+@description('Existing gateway APIM resource group. Legacy name remains the default; gateway adoption must precede use.')
 param gatewayResourceGroupName string = 'rg-${workload}-${environmentName}'
 
 @description('Existing gateway APIM name; does not replace the legacy source default.')
 param gatewayApimName string = take('apim-mcp-${workload}-${environmentName}-${uniqueString(subscription().id, environmentName)}', 50)
-
-@description('Existing gateway proxy Container App name.')
-param gatewayProxyAppName string = 'ca-proxy-${environmentName}'
-
-@description('Existing gateway proxy managed identity name.')
-param gatewayProxyIdentityName string = 'id-proxy-${environmentName}'
 
 @description('Existing gateway-owned Cognitive Services resource group.')
 param foundryResourceGroupName string = 'rg-${workload}-${environmentName}'
@@ -60,28 +54,8 @@ param cosmosPrivateEndpointSubnetPrefix string = ''
 @description('Run-bound existing candidate digest read by preflight. Preserves staged code during activation/cutover; first candidate provisioning uses only the inert placeholder.')
 param apiPrivateInitialImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 param privateWebImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
-param privateProxyImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
-@description('Enable Anthropic model deployment and API advertisement. Default OFF until Marketplace fulfillment is approved and working for the subscription.')
-param claudeEnabled bool = false
-
-@description('Attach the separately approved source UAMI and stage the external Claude binding. Default OFF; never creates target resources or directory objects.')
-param claudeExternalEnabled bool = false
-
-@description('Use an existing upstream APIM for Claude with an AI4IA-only API-scoped key. Default OFF; mutually exclusive with direct cross-tenant federation. Never creates the upstream gateway or its keys.')
-param claudeGatewayEnabled bool = false
-
-@description('Exact existing upstream APIM base URL, HTTPS Azure API Management host with /claude suffix. Not a direct provider URL.')
-param claudeGatewayUrl string = ''
-
-@secure()
-@description('Dedicated upstream API subscription key, supplied from the deployment secret store. Never shared with Desktop, emitted as an output, or delivered to the API/browser.')
-param claudeGatewayApiKey string = ''
-
-@description('Operator-owned exact cross-tenant binding JSON (AI4IA_CLAUDE_BINDING_JSON), carried as its UTF-8 base64 transport because azd substitutes parameter values unescaped; checked by check-claude-binding.py using two isolated authenticated readers. No credentials. Empty by default; configuration is not readback proof.')
-param claudeBindingJsonBase64 string = ''
-
-@description('Legal entity name sent to Anthropic in modelProviderData. Required when claudeEnabled; supplying it accepts the applicable Marketplace terms. Never use an inferred owner tag or placeholder.')
+@description('Legal entity name sent to Anthropic in modelProviderData. Supplying it accepts the applicable Marketplace terms. Never use an inferred owner tag or placeholder.')
 param claudeOrganizationName string = ''
 
 @maxLength(2)
@@ -115,7 +89,7 @@ param budgetStartDateCurrentMonth string = utcNow('yyyy-MM-01')
 @description('APIM publisher email for the shared active APIM front door. Override per deployment.')
 param apimPublisherEmail string = 'ai4ia@example.com'
 
-@description('Opt-in: provision curated "official" MCP backends/APIs/policies/subscription on the shared active Basic v2 APIM (infra/modules/mcpgateway.bicep), so MCP traffic is gated on an APIM subscription key. The param DEFAULT is false (a fresh consumer of this template provisions no MCP APIs); this repo sets it true in main.parameters.json to front the Foundry toolbox. The shared Basic v2 APIM is created/adopted unconditionally because model and realtime traffic also require it.')
+@description('Opt-in: provision curated "official" MCP backends/APIs/policies/subscription on the shared active Basic v2 APIM (infra/modules/mcpgateway.bicep), so MCP traffic is gated on an APIM subscription key. The param DEFAULT is false (a fresh consumer of this template provisions no MCP APIs); this repo sets it true in main.parameters.json to front the Foundry toolbox. The shared Basic v2 APIM is referenced unconditionally; it carries only the toolbox MCP plane for AI4IA (model inference uses the gateway-owned shared apps lane).')
 param enableOfficialMcp bool = false
 
 @description('Opt-in: enable the Foundry Agent Service toolbox bridge. Grants the shared active APIM system-assigned identity the "Foundry User" role on the primary Foundry project so it can mint the AAD bearer the toolbox MCP endpoint requires, and emits AZURE_FOUNDRY_PROJECT_ENDPOINT for the provisioning scripts. Requires enableOfficialMcp=true to have any effect (the toolbox is consumed as an official MCP server fronted by that APIM). Default OFF; no toolbox is created by the deploy itself (provisioning is a documented, opt-in script step).')
@@ -165,15 +139,6 @@ param entraWebClientId string = ''
 @description('API scope the web SPA requests (empty derives <entraAudience>/.default when an audience is set).')
 param entraApiScope string = ''
 
-@description('Enable Voice Live end to end: the API realtime relay and the browser live-voice control. Default OFF (no behavior change).')
-param voiceLiveEnabled bool = false
-
-@description('Stage the separate GA Realtime APIM API/key. Default OFF. Requires voiceLiveEnabled and leaves preview selected until realtimeProtocol is explicitly changed with approval.')
-param realtimeGaEnabled bool = false
-
-@description('Stage only the isolated one-attempt v1 routes/key on the existing APIM. Default OFF; does not select bounded runtime traffic or activate quotas.')
-param gatewayAttemptsV1Staged bool = false
-
 @description('Select the AI4IA stateless shared-gateway route only with resolved issued configuration for the selected consumer mode and separate canary approval. Default OFF.')
 param sharedGatewayEnabled bool = false
 
@@ -187,10 +152,10 @@ param sharedGatewayConsumerMode string = 'legacy'
 @description('Refuse every legacy model route in thin consumer mode. Requires sharedGatewayEnabled and thin; default OFF.')
 param sharedGatewayStrict bool = false
 
-@description('Route all supported model calls through the gateway-owned apps lane (as-built default). false is the explicit C3 rollback route.')
+@description('Route all supported model calls through the gateway-owned apps lane (as-built default). false is not a rollback: the legacy proxy path is removed and the API refuses to start without a gateway route.')
 param appsGatewayEnabled bool = true
 
-@description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty keeps every deployment on the legacy proxy; non-empty requires sharedGatewayEnabled.')
+@description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no list; non-empty requires sharedGatewayEnabled.')
 param sharedGatewayDeployments string = ''
 
 @description('API Container App revision mode. Single (default) preserves current behavior; Multiple is only for a reviewed, pipeline-frozen staged traffic cutover.')
@@ -214,31 +179,6 @@ param chatPilotApiAllowedHost string = ''
 @maxLength(87384)
 param sharedGatewayActivationManifestBase64 string = ''
 
-@allowed([
-  'preview'
-  'ga'
-])
-@description('Server-authoritative Azure OpenAI Realtime wire protocol. Default preview; ga requires realtimeGaEnabled plus approved canary/cutover. Speech Voice Live is unaffected.')
-param realtimeProtocol string = 'preview'
-
-@description('Additional comma-separated browser Origin allowlist entries for the live-voice relay handshake. The deployed web app origins (the Container Apps default FQDN, plus webCustomDomain when set) are ALWAYS derived and included, so this is only needed for extra origins. Leave empty for a normal deployment; never hardcode an environment hostname here.')
-param realtimeAllowedOrigins string = ''
-
-@description('Enable governed tool calling inside a live voice session (calculator, current time). Inert unless voiceLiveEnabled is also true. Default OFF in bicep (matches the image/video feature pattern); set TRUE in main.parameters.json so enabling Voice Live in the live env gives the assistant tools.')
-param voiceLiveToolsEnabled bool = false
-
-@description('Enable Azure AI Speech Voice Live as a second selectable realtime provider (a dedicated APIM WebSocket API + distinct subscription key on the SAME APIM; no new APIM or Foundry resource). Default OFF (fail closed): inert unless voiceLiveEnabled is also true, and the api refuses to start with an incomplete configuration. The live-validation gate on managed-identity audience and account posture is closed; see docs/runbooks/feature-enablement.md for the enablement steps.')
-param speechVoiceLiveEnabled bool = false
-
-@description('Ordered, comma-separated server-authoritative voice provider allowlist (maps to AI4IA_VOICE_PROVIDER_ALLOWLIST). Must always include azure_openai; add speech_voice_live only once speechVoiceLiveEnabled is deliberately turned on and its prerequisites are complete.')
-param voiceProviderAllowlist string = 'azure_openai'
-
-@description('Server-authoritative default voice provider (maps to AI4IA_VOICE_DEFAULT_PROVIDER); must be a member of voiceProviderAllowlist.')
-param voiceDefaultProvider string = 'azure_openai'
-
-@description('Managed-identity audience (APIM authentication-managed-identity "resource") APIM uses to authenticate to the Speech Voice Live AIServices account. Defaults to the audience the azure-ai-voicelive SDK requests by default for the fixed api-version this stack pins. Configurable, never caller-influenced.')
-param speechVoiceLiveManagedIdentityAudience string = 'https://ai.azure.com'
-
 @description('Enable automatic context summarization (auto-fold) on the API. Default OFF in bicep (no behavior change: the manual /summarize command still works, but the auto-fold path stays dormant and the default chat path is byte-for-byte unchanged). Set TRUE in main.parameters.json to enable it in the live env. No additional infra is required.')
 param autoSummarizationEnabled bool = false
 
@@ -254,19 +194,7 @@ param cuPreviewEnabled bool = false
 @description('Existing remote Content Understanding analyzer whose workflow resolves to agentic.2026-06-01-preview. Empty keeps Agentic absent. Enabling requires preview plus at least 400K TPM on the CU completion deployment.')
 param cuAgenticAnalyzerId string = ''
 
-@description('Enable compute over the library: intent router + code_interpreter + "adjust & return" export. Layered ON TOP of documentUnderstandingEnabled. Default OFF (the chat hot path is byte-for-byte unchanged).')
-param documentComputeEnabled bool = false
-
-@description('Deployment/model name that serves the Responses API code_interpreter tool (for example gpt-5.4-mini). Required when enabling document compute in a deployed env.')
-param codeInterpreterModel string = ''
-
-@description('Enable the inline-attachment code interpreter (analyze_attachment): the chat agent can crack/analyze an INLINE composer attachment (PDF layout / xlsx cells / image) in the Responses API code_interpreter sandbox. Reuses the same code_interpreter endpoint/model as document compute. Default OFF: no original bytes are retained, the tool is never advertised, and no ephemeral container is provisioned, so the chat hot path is byte-for-byte unchanged.')
-param inlineDocumentComputeEnabled bool = false
-
-@description('Hand the code interpreter each library document\'s ORIGINAL bytes (the uploaded PDF/xlsx/csv) instead of its Content Understanding parsed text, so the sandbox reads the real file. Layered ON TOP of documentComputeEnabled and reuses the same code_interpreter endpoint/model. Only Azure-OpenAI-supported file types under the size cap are eligible; anything else — unsupported type, oversize, missing original, or an upload failure — transparently falls back to the parsed-text path, so this can never break an existing run. Default OFF (parsed text only).')
-param codeInterpreterRawFilesEnabled bool = false
-
-@description('Run multi-step workflows durably on an Azure Durable Task Scheduler instead of synchronously inside the HTTP request, so a run survives a replica restart, deploy, or scale-in. Default OFF: this PROVISIONS A PAID RESOURCE (a DTS scheduler + task hub), so enabling it is a deliberate, approved operator action. When on, callers may opt a single run in with "durable": true and poll GET /api/workflows/runs/{runId}; runs that do not ask for it are byte-for-byte unchanged. Model calls from a durable run still go proxy -> APIM -> Foundry.')
+@description('Run multi-step workflows durably on an Azure Durable Task Scheduler instead of synchronously inside the HTTP request, so a run survives a replica restart, deploy, or scale-in. Default OFF: this PROVISIONS A PAID RESOURCE (a DTS scheduler + task hub), so enabling it is a deliberate, approved operator action. When on, callers may opt a single run in with "durable": true and poll GET /api/workflows/runs/{runId}; runs that do not ask for it are byte-for-byte unchanged. Model calls from a durable run still go through the shared apps gateway.')
 param enableDurableWorkflows bool = false
 
 @description('Durable Task Scheduler SKU. Consumption is pay-per-use and right for intermittent workflow load; Dedicated buys reserved capacity and predictable latency for sustained load. Only used when enableDurableWorkflows is true.')
@@ -289,28 +217,6 @@ param workflowSchedulingEnabled bool = false
 param imageGenerationEnabled bool = false
 @description('Enable governed image editing (edit_image tool and the image-edit endpoint) for catalog models that declare imageEditing. Default OFF. Requires imageGenerationEnabled: edits read and store generated-image artifacts in the same durable storage.')
 param imageEditingEnabled bool = false
-@description('Enable custom photo avatars generated from a text description. Default OFF. When on: a photoAvatars Cosmos container, an avatars container on the shared generated-media account, and the exact-operation photo avatar APIM API with its proxy host. Creation additionally requires the Limited Access capability at runtime; see docs/photo-avatars.md.')
-param photoAvatarsEnabled bool = false
-
-@description('Most photo avatars one user may hold at once. Enforced by the API ledger.')
-@minValue(1)
-@maxValue(50)
-param photoAvatarMaxPerUser int = 5
-
-@description('Most photo avatar creations one user may dispatch in a rolling 24 hours. Enforced by the API ledger.')
-@minValue(1)
-@maxValue(50)
-param photoAvatarMaxCreationsPerDay int = 5
-
-@description('Longest live photo avatar session, in minutes, on Speech Voice Live. realtime_max_session_seconds tightens it further when set. Avatar time bills while connected.')
-@minValue(1)
-@maxValue(60)
-param photoAvatarLiveMaxMinutesPerSession int = 10
-
-@description('Seconds without conversation (microphone audio and idle video never count) after which the relay ends a live photo avatar session.')
-@minValue(30)
-@maxValue(900)
-param photoAvatarLiveIdleTimeoutSeconds int = 120
 
 @description('Provision an Azure AI Search service (for indexing/retrieval). Default OFF: nothing is created. When on, the api identity gets data-plane RBAC (Index Data Contributor + Service Contributor) and AI4IA_SEARCH_ENDPOINT is emitted to the api.')
 param searchEnabled bool = false
@@ -396,33 +302,6 @@ param webCustomDomain string = ''
 @description('Existing Azure-managed cert name the web app adopts (empty derives a stable name).')
 param webManagedCertName string = ''
 
-@description('Custom domain bound to the proxy ingress (empty disables the binding).')
-param proxyCustomDomain string = ''
-
-@description('Existing Azure-managed cert name the proxy adopts (empty derives a stable name).')
-param proxyManagedCertName string = ''
-
-@description('Enable priority-key mapping and reserved proxy workers. Default OFF.')
-param proxyPrioritiesEnabled bool = false
-
-@description('Reserved proxy workers in priority:count format. Required when proxyPrioritiesEnabled.')
-param proxyPriorityWorkers string = ''
-
-@minValue(1)
-@description('SimpleL7Proxy workers per replica.')
-param proxyWorkers int = 10
-
-@minValue(1)
-@description('Warm proxy replicas. Keep at least one because queues and fairness are in-memory per replica.')
-param proxyMinReplicas int = 1
-
-@minValue(1)
-@description('Maximum proxy replicas.')
-param proxyMaxReplicas int = 3
-
-@description('Optional App Configuration label for the proxy hot-reload scope.')
-param proxyAppConfigLabel string = ''
-
 @description('Memory backend emitted to the API. Use disabled during the migration freeze, then cosmos after verification.')
 @allowed([
   'disabled'
@@ -439,7 +318,6 @@ with account keys live, anything holding one can reach a Foundry deployment
 directly and skip APIM's rate limiting, residency policy, usage metering and
 priority routing. See `infra/modules/foundry.bicep` for the evidence gathered
 before this was turned on. FastAPI now holds no OpenAI inference role:
-Responses-API Code Interpreter uses a dedicated API-scoped APIM route, while
 Content Understanding retains only its narrow data-plane role.''')
 param foundryDisableLocalAuth bool = true
 
@@ -474,14 +352,11 @@ var deployableCatalog = filter(catalog, model => deploymentTarget(model) == 'sou
 // azd substitutes environment values into main.parameters.json without JSON
 // escaping, so the JSON-valued settings arrive as UTF-8 base64 transports derived
 // from the raw operator variables (scripts/_json_transport.py). Decode them here;
-// every consumer still receives the raw JSON string, and empty stays empty. The
-// secret proxy projection is decoded inline at the gateway module instead.
-var claudeBindingJson = empty(claudeBindingJsonBase64) ? '' : base64ToString(claudeBindingJsonBase64)
+// every consumer still receives the raw JSON string, and empty stays empty.
 var groupPolicyJson = empty(groupPolicyJsonBase64) ? '' : base64ToString(groupPolicyJsonBase64)
 var sharedGatewayActivationManifest = empty(sharedGatewayActivationManifestBase64)
   ? ''
   : base64ToString(sharedGatewayActivationManifestBase64)
-var claudeBinding = claudeExternalEnabled ? json(claudeBindingJson) : {}
 
 // Naming tokens come from models.json `naming` (the single source of truth also read by
 // scripts/gen-model-catalog.py, scripts/validate-catalog.py, and the app runtime). Changing
@@ -537,8 +412,6 @@ module identity 'modules/identity.bicep' = {
     location: location
     tags: tags
     environmentName: environmentName
-    proxyIdentityResourceGroupName: gatewayResourceGroupName
-    proxyIdentityName: gatewayProxyIdentityName
   }
 }
 
@@ -555,16 +428,13 @@ module monitoring 'modules/monitoring.bicep' = {
 
 // All app identities pull images; runtime data-plane access is split below by
 // demonstrated need. Never reuse this array for Key Vault or App Configuration.
-var allPrincipalIds = map(filter(identity.outputs.identities, x => x.service != 'proxy'), x => x.principalId)
+var allPrincipalIds = map(identity.outputs.identities, x => x.principalId)
 // The api identity owns the canonical data store (Cosmos).
 var apiIdentity = filter(identity.outputs.identities, x => x.service == 'api')[0]
-// The proxy identity runs the SimpleL7Proxy gateway container.
-var proxyIdentity = filter(identity.outputs.identities, x => x.service == 'proxy')[0]
 // The web identity runs the Next.js frontend container (ACR pull only).
 var webIdentity = filter(identity.outputs.identities, x => x.service == 'web')[0]
-// FastAPI has no direct OpenAI inference grant. Compatible model traffic goes
-// through SimpleL7Proxy -> APIM, realtime goes through its scoped APIM API, and
-// Code Interpreter now goes through its own scoped APIM API.
+// FastAPI has no direct OpenAI inference grant. Model traffic goes through the
+// gateway-owned shared apps lane with the API managed identity.
 var nativeFoundryPrincipalIds = []
 // Content Understanding is configured only on the primary Foundry account.
 // The API needs this role to analyze documents; the deploy identity needs it to
@@ -599,15 +469,15 @@ module keyvault 'modules/keyvault.bicep' = {
     workload: workload
     environmentName: environmentName
     uniqueSuffix: uniqueSuffix
-    // Container App secretRefs are resolved by ARM at deploy time; the web and
-    // proxy workloads do not need Key Vault data-plane access. The API's only
+    // Container App secretRefs are resolved by ARM at deploy time; the web
+    // workload does not need Key Vault data-plane access. The API's only
     // runtime vault path is the optional per-user MCP secret store, and Secrets
     // Officer already includes read/write when that feature is enabled.
     keyVaultReaderPrincipalIds: []
-    // SimpleL7Proxy is the only runtime App Configuration consumer and remains read-only.
-    appConfigReaderPrincipalIds: [proxyIdentity.principalId]
+    // No runtime identity reads App Configuration.
+    appConfigReaderPrincipalIds: []
     // The deployment identity reconciles Warm:Sentinel after ARM completes. Never
-    // grant this write role to web, api, or proxy runtime identities.
+    // grant this write role to web or api runtime identities.
     appConfigDataOwnerPrincipalIds: empty(deploymentPrincipalId) ? [] : [deploymentPrincipalId]
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
     enablePurgeProtection: keyVaultPurgeProtection
@@ -631,19 +501,10 @@ module data 'modules/data.bicep' = {
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
     // Document library blob storage. Gated on the feature flag, so the
     // storage account + container + RBAC are created only when enabled — default OFF.
-    // The inline-attachment code interpreter (default OFF) reuses this same account
-    // for its EPHEMERAL original-byte retention, so the account is also provisioned
-    // when that flag is on; the ephemeral container itself is gated separately below.
-    deployDocumentStorage: documentUnderstandingEnabled || inlineDocumentComputeEnabled
-    // Dedicated short-lived container for inline-attachment original bytes (gated on
-    // the inline code-interpreter flag — default OFF). Carries a blob lifecycle TTL.
-    deployInlineAttachmentStorage: inlineDocumentComputeEnabled
+    deployDocumentStorage: documentUnderstandingEnabled
     // Generated-image blob storage. Dedicated, independent of the
     // library account; gated on the image-generation flag — default OFF.
     deployImageStorage: imageGenerationEnabled
-    // Photo avatar records (Cosmos) and previews (shared media account);
-    // gated on the photo avatar flag — default OFF.
-    deployPhotoAvatarStorage: photoAvatarsEnabled
   }
 }
 
@@ -696,17 +557,13 @@ module cost 'modules/cost.bicep' = {
   }
 }
 
-// --- Model gateway (SimpleL7Proxy + shared APIM front door) ---
-// The proxy is the public HTTP/SSE entry point. Its single backend is APIM; APIM
-// selects and rewrites to catalog-compatible regional Foundry deployments.
+// --- Primary Foundry facts (Content Understanding control plane) ---
+// Model inference uses the gateway-owned shared apps lane, not an AI4IA proxy.
 var regionNames = map(regionList, r => r.name)
 var primaryFoundryIndex = filter(range(0, length(regionList)), i => regionNames[i] == location)[0]
 
 // Content Understanding remains a direct non-model data plane with its own narrow
-// role. Code Interpreter uses the primary Foundry account only as the backend of
-// a dedicated API-scoped APIM route; FastAPI never receives direct Foundry RBAC.
-// The CI model defaults to the primary-region gpt-5.4-mini deployment (naming:
-// {model}-slurmfactory-{region}-glbl).
+// role; FastAPI never receives direct Foundry inference RBAC.
 var primaryFoundryEndpoint = foundry[primaryFoundryIndex].outputs.endpoint
 // Content Understanding consumes these exact deployment records. The plan-time
 // validator proves both records exist in every catalog region allowed as primary.
@@ -714,48 +571,10 @@ var primaryModelDeployments = modelDeploymentsByRegion[primaryFoundryIndex]
 var primaryCuCompletionDeployment = filter(primaryModelDeployments, d => d.modelName == 'gpt-5.2' && d.sku == 'GlobalStandard')[0]
 var primaryCuEmbeddingDeployment = filter(primaryModelDeployments, d => d.modelName == 'text-embedding-3-large' && d.sku == 'GlobalStandard')[0]
 
-// Speech Voice Live is fixed to the existing eastus2 AIServices account
-// regardless of which region this deployment's primary `location` is, because
-// infra/voice-providers.json pins managedModel.initialRegion to "eastus2" (the
-// only fully managed gpt-realtime region documented at write time alongside
-// swedencentral; eastus2 is picked as the initial region). regionList always
-// includes eastus2 (see infra/models.json regions), independent of `location`,
-// so a foundry[] account for it always exists. Keep this literal in sync with
-// infra/voice-providers.json if that catalog value ever changes.
-var speechVoiceLiveRegionName = 'eastus2'
-var speechVoiceLiveIndex = filter(range(0, length(regionList)), i => regionNames[i] == speechVoiceLiveRegionName)[0]
-var speechVoiceLiveAccountName = foundry[speechVoiceLiveIndex].outputs.accountName
-var speechVoiceLiveAccountEndpoint = foundry[speechVoiceLiveIndex].outputs.endpoint
-// Photo avatars live in the catalog home account (infra/voice-providers.json
-// photoAvatars.homeRegion, validated against infra/models.json by the
-// generator), in the Foundry project this template creates in that account.
-var photoAvatarHomeRegion = loadJsonContent('voice-providers.json').photoAvatars.homeRegion
-var photoAvatarIndex = filter(range(0, length(regionList)), i => regionNames[i] == photoAvatarHomeRegion)[0]
 var effectiveCuBaseUrl = !empty(cuBaseUrl) ? cuBaseUrl : primaryFoundryEndpoint
-var effectiveCodeInterpreterModel = !empty(codeInterpreterModel) ? codeInterpreterModel : 'gpt-5.4-mini-${subscriptionToken}-${location}-glbl'
 
-// --- Realtime (Voice Live) browser Origin allowlist ---
-// The relay fails closed on an Origin it doesn't recognize, so the allowlist has
-// to name the *deployed* web app. Hardcoding a hostname here is a tenant-move
-// hazard: a stale entry still satisfies the api's "non-empty allowlist" startup
-// check, so the app boots green and then 1008s every real browser. Derive the
-// origins this deployment actually serves instead — the Container Apps default
-// FQDN (always) plus the bound custom domain (when one is configured) — and union
-// them with whatever the operator supplied. Result: a clean-room standup in a new
-// tenant/subscription is correct with zero configuration, and
-// AI4IA_REALTIME_ALLOWED_ORIGINS remains available for extra origins.
-// `webAppName` is passed to the web module so this derivation cannot drift from
-// the resource name.
+// `webAppName` is passed to the web module so the name stays in one place.
 var webAppName = 'ca-web-${environmentName}'
-var derivedRealtimeOrigins = union(
-  [ 'https://${webAppName}.${platform.outputs.containerEnvDefaultDomain}' ],
-  empty(trim(webCustomDomain)) ? [] : [ 'https://${trim(webCustomDomain)}' ]
-)
-var suppliedRealtimeOrigins = map(
-  filter(split(realtimeAllowedOrigins, ','), o => !empty(trim(o))),
-  o => trim(o)
-)
-var effectiveRealtimeAllowedOrigins = join(union(derivedRealtimeOrigins, suppliedRealtimeOrigins), ',')
 
 module apimcore 'modules/apimcore.bicep' = {
   name: 'apimcore'
@@ -769,79 +588,12 @@ module apimcore 'modules/apimcore.bicep' = {
     uniqueSuffix: uniqueSuffix
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
     apimPublisherEmail: apimPublisherEmail
-    claudeIdentityResourceId: claudeExternalEnabled ? claudeBinding.sourceIdentityResourceId : ''
-  }
-}
-
-module gateway 'modules/gateway.bicep' = {
-  name: 'gateway'
-  // APIM serializes service child updates. When official MCP is enabled, first
-  // move its legacy all-APIs key to the MCP-only product; only then add model and
-  // realtime APIs so the MCP credential never has a cross-API authorization window.
-  dependsOn: [
-    mcpgateway
-  ]
-  scope: resourceGroup(gatewayResourceGroupName)
-  params: {
-    existingProxyAppName: gatewayProxyAppName
-    foundryResourceGroupName: foundryResourceGroupName
-    proxyImage: apiNetworkPhase == 'legacy' ? 'mcr.microsoft.com/k8se/quickstart:latest' : privateProxyImage
-    location: location
-    tags: tags
-    environmentName: environmentName
-    workload: workload
-    containerEnvId: platform.outputs.containerEnvId
-    sharedApimName: apimcore.outputs.apimName
-    sharedApimResourceId: apimcore.outputs.apimId
-    sharedApimGatewayUrl: apimcore.outputs.gatewayUrl
-    sharedApimPrincipalId: apimcore.outputs.principalId
-    claudeEnabled: claudeEnabled
-    claudeExternalEnabled: claudeExternalEnabled
-    claudeGatewayEnabled: claudeGatewayEnabled
-    claudeGatewayUrl: claudeGatewayUrl
-    claudeGatewayApiKey: claudeGatewayApiKey
-    claudeBinding: claudeBinding
-    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
-    proxyIdentityResourceId: proxyIdentity.resourceId
-    proxyIdentityClientId: proxyIdentity.clientId
-    acrLoginServer: platform.outputs.acrLoginServer
-    foundryBackends: [for (r, i) in regionList: {
-      region: r.name
-      endpoint: foundry[i].outputs.endpoint
-      accountName: foundry[i].outputs.accountName
-    }]
-    primaryFoundryEndpoint: primaryFoundryEndpoint
-    appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
-    appConfigEndpoint: keyvault.outputs.appConfigEndpoint
-    appConfigLabel: proxyAppConfigLabel
-    proxyPrioritiesEnabled: proxyPrioritiesEnabled
-    proxyPriorityWorkers: proxyPriorityWorkers
-    proxyWorkers: proxyWorkers
-    proxyMinReplicas: proxyMinReplicas
-    proxyMaxReplicas: proxyMaxReplicas
-    customDomain: proxyCustomDomain
-    managedCertificateName: proxyManagedCertName
-    containerEnvName: platform.outputs.containerEnvName
-    speechVoiceLiveEnabled: speechVoiceLiveEnabled
-    realtimeGaEnabled: realtimeGaEnabled
-    gatewayAttemptsV1Staged: gatewayAttemptsV1Staged
-    // Speech Voice Live reuses the existing eastus2 AIServices account computed
-    // above; no new AIServices account is provisioned for this capability.
-    speechVoiceLiveAccountName: speechVoiceLiveAccountName
-    speechVoiceLiveAccountEndpoint: speechVoiceLiveAccountEndpoint
-    speechVoiceLiveManagedIdentityAudience: speechVoiceLiveManagedIdentityAudience
-    codeInterpreterEnabled: documentComputeEnabled || inlineDocumentComputeEnabled
-    codeInterpreterModel: effectiveCodeInterpreterModel
-    photoAvatarsEnabled: photoAvatarsEnabled
-    photoAvatarAccountEndpoint: foundry[photoAvatarIndex].outputs.endpoint
-    photoAvatarProjectName: foundry[photoAvatarIndex].outputs.projectName
   }
 }
 
 // --- Official MCP children on the shared Basic v2 APIM (opt-in) ---
 // Curated MCP servers (infra/mcp-servers.json) are fronted by the shared active
-// APIM so MCP traffic is gated on an APIM subscription key while model/realtime
-// reuse the same Basic v2 gateway. Ships with the Foundry toolbox registered;
+// APIM so MCP traffic is gated on an APIM subscription key. Ships with the Foundry toolbox registered;
 // provisioned only when enableOfficialMcp is true.
 //
 // Portability: an entry flagged `foundryToolbox: true` deliberately omits its
@@ -927,7 +679,7 @@ module durabletask 'modules/durabletask.bicep' = if (enableDurableWorkflows) {
     environmentName: environmentName
     uniqueSuffix: uniqueSuffix
     skuName: durableTaskSkuName
-    // Only the API talks to the scheduler; the web and proxy identities get no
+    // Only the API talks to the scheduler; the web identity gets no
     // grant, so a compromised front end cannot read orchestration payloads.
     dataContributorPrincipalIds: [
       apiIdentity.principalId
@@ -935,7 +687,7 @@ module durabletask 'modules/durabletask.bicep' = if (enableDurableWorkflows) {
   }
 }
 
-// Existing public environment/web/proxy remain untouched. This is not an
+// Existing public environment/web remain untouched. This is not an
 // in-place VNet attachment; ACA network type is immutable after creation.
 module apiPrivateNetwork 'modules/api-private-network.bicep' = if (apiNetworkPhase != 'legacy') {
   name: 'api-private-network'
@@ -959,14 +711,6 @@ var servingApiUrl = apiNetworkPhase == 'private' || apiNetworkPhase == 'legacy' 
 // --- Backend API (FastAPI) Container App ---
 module api 'modules/api.bicep' = {
   name: 'api'
-  // Do not create a caller revision until the shared active gateway module has
-  // completed its APIs, policies, scoped subscriptions, and ACA secrets.
-  dependsOn: [
-    // Output references also create this edge; retain it explicitly so a future
-    // wiring refactor cannot update an API revision before gateway completion.
-    #disable-next-line no-unnecessary-dependson
-    gateway
-  ]
   scope: rg
   params: {
     location: location
@@ -981,14 +725,6 @@ module api 'modules/api.bicep' = {
     apiIdentityResourceId: apiIdentity.resourceId
     apiIdentityClientId: apiIdentity.clientId
     acrLoginServer: platform.outputs.acrLoginServer
-    // FastAPI calls the proxy with an opaque ingress key; it never receives the
-    // shared active model APIM subscription held by SimpleL7Proxy.
-    modelGatewayUrl: gateway.outputs.proxyIngressUrl
-    modelGatewayAllowedHosts: gateway.outputs.proxyIngressHosts
-    modelGatewayAuthMode: 'api_key'
-    modelGatewayApiKey: gateway.outputs.proxyIngressKey
-    modelGatewayApiKeyHeader: 'S7P-KEY'
-    gatewayAttemptsV1Staged: gatewayAttemptsV1Staged
     sharedGatewayEnabled: sharedGatewayEnabled
     sharedGatewayConsumerMode: sharedGatewayConsumerMode
     sharedGatewayStrict: sharedGatewayStrict
@@ -997,13 +733,6 @@ module api 'modules/api.bicep' = {
     sharedGatewayActivationManifest: sharedGatewayActivationManifest
     activeRevisionsMode: apiActiveRevisionsMode
     trafficRevisionName: apiTrafficRevisionName
-    // Realtime stays on the FastAPI relay -> APIM path because the proxy does
-    // not support WebSockets. The separately scoped subscription key cannot call
-    // the normal APIM model API, so compatible traffic cannot bypass the proxy.
-    realtimeBaseUrl: gateway.outputs.realtimeGatewayUrl
-    realtimeGatewayApiKey: gateway.outputs.realtimeGatewayKey
-    realtimeGaBaseUrl: gateway.outputs.realtimeGaGatewayUrl
-    realtimeGaGatewayApiKey: gateway.outputs.realtimeGaGatewayKey
     cosmosEndpoint: data.outputs.cosmosEndpoint
     cosmosDatabase: data.outputs.cosmosDatabaseName
     // Cosmos is the canonical per-user memory store.
@@ -1020,29 +749,6 @@ module api 'modules/api.bicep' = {
     hardQuotaEnabled: hardQuotaEnabled
     hardQuotaRolloutId: hardQuotaRolloutId
     adminApiSecret: adminApiSecret
-    claudeEnabled: claudeEnabled
-    claudeExternalEnabled: claudeExternalEnabled
-    claudeGatewayEnabled: claudeGatewayEnabled
-    // The API stamps the priority band; the proxy reserves workers for it. Both
-    // sides read the same switch so they can never be half-enabled: a band with
-    // no reservation is inert, and a reservation with no band starves.
-    proxyPrioritiesEnabled: proxyPrioritiesEnabled
-    // Voice Live realtime relay. Default OFF; the Origin allowlist is
-    // required (non-empty) when enabling in a deployed env or the relay fails closed.
-    realtimeEnabled: voiceLiveEnabled
-    realtimeGaEnabled: realtimeGaEnabled
-    realtimeProtocol: realtimeProtocol
-    realtimeAllowedOrigins: effectiveRealtimeAllowedOrigins
-    realtimeToolsEnabled: voiceLiveToolsEnabled
-    // Speech Voice Live: a second, additive realtime provider. Default OFF; the
-    // base URL/key come only from the gateway module's dedicated APIM
-    // subscription (never a user-suppliable value), matching the realtime
-    // provider pattern above. Inert unless voiceLiveEnabled is also true.
-    speechVoiceLiveEnabled: speechVoiceLiveEnabled
-    voiceProviderAllowlist: voiceProviderAllowlist
-    voiceDefaultProvider: voiceDefaultProvider
-    speechVoiceLiveBaseUrl: gateway.outputs.speechVoiceLiveGatewayUrl
-    speechVoiceLiveGatewayApiKey: gateway.outputs.speechVoiceLiveGatewayKey
     // Auto-summarization (context auto-fold). Default OFF; when on, the api folds
     // older turns into the session's running summary once the transcript exceeds
     // the model-derived threshold. No additional infra is required.
@@ -1061,21 +767,6 @@ module api 'modules/api.bicep' = {
     cuCompletionDeployment: primaryCuCompletionDeployment.deploymentName
     cuEmbeddingModel: 'text-embedding-3-large'
     cuEmbeddingDeployment: primaryCuEmbeddingDeployment.deploymentName
-    // Compute over the library. The stateful Responses/Files surfaces bypass
-    // SimpleL7Proxy but stay behind their own API-scoped APIM subscription.
-    documentComputeEnabled: documentComputeEnabled
-    codeInterpreterBaseUrl: gateway.outputs.codeInterpreterGatewayUrl
-    codeInterpreterModel: effectiveCodeInterpreterModel
-    codeInterpreterAuthMode: 'api_key'
-    codeInterpreterApiKey: gateway.outputs.codeInterpreterGatewayKey
-    // Inline-attachment code interpreter (default OFF). Reuses the same code_interpreter
-    // endpoint/model above; emits its enable flag + ephemeral container name only when on.
-    inlineDocumentComputeEnabled: inlineDocumentComputeEnabled
-    inlineAttachmentBlobContainer: data.outputs.inlineAttachmentBlobContainerName
-    // Raw-file compute (default OFF). Gives the code interpreter the document's
-    // original bytes rather than its parsed text; falls back transparently when a
-    // file is ineligible, so it only ever adds fidelity.
-    codeInterpreterRawFilesEnabled: codeInterpreterRawFilesEnabled
     durableWorkflowsEnabled: enableDurableWorkflows
     // Read the endpoint off the provisioned scheduler rather than rebuilding it
     // from name + region: a hand-built host would keep deploying happily while
@@ -1092,13 +783,6 @@ module api 'modules/api.bicep' = {
     imageEditingEnabled: imageEditingEnabled
     imageBlobAccountUrl: data.outputs.imageBlobAccountUrl
     imageBlobContainer: data.outputs.imageBlobContainerName
-    photoAvatarsEnabled: photoAvatarsEnabled
-    photoAvatarBlobAccountUrl: data.outputs.photoAvatarBlobAccountUrl
-    photoAvatarBlobContainer: data.outputs.photoAvatarBlobContainerName
-    photoAvatarMaxPerUser: photoAvatarMaxPerUser
-    photoAvatarMaxCreationsPerDay: photoAvatarMaxCreationsPerDay
-    photoAvatarLiveMaxMinutesPerSession: photoAvatarLiveMaxMinutesPerSession
-    photoAvatarLiveIdleTimeoutSeconds: photoAvatarLiveIdleTimeoutSeconds
     // Azure AI Search (for indexing/retrieval). The endpoint is emitted to the api
     // env only when the service is provisioned (searchEnabled); the api reaches it
     // via managed identity (no keys). Empty string when off -> env var not set.
@@ -1170,15 +854,6 @@ module web 'modules/web.bicep' = {
     entraClientId: entraWebClientId
     entraTenantId: entraTenantId
     entraApiScope: !empty(entraApiScope) ? entraApiScope : (empty(entraAudience) ? '' : '${entraAudience}/.default')
-    // Voice Live: surface the flag + the API's public URL so the browser
-    // can open the live-voice WebSocket directly against the API ingress (the web
-    // proxy can't proxy WebSockets). Emitted only when enabled; default OFF.
-    voiceLiveEnabled: voiceLiveEnabled
-    // Advertise governed live-voice tools to the browser only when the same root
-    // flag that arms them on the API is on (and voice itself is enabled, gated in
-    // the web module). Default OFF -> the panel never offers the tools opt-in.
-    voiceLiveToolsEnabled: voiceLiveToolsEnabled
-    apiPublicUrl: servingApiUrl
     // Document library: surface the same feature flag that drives the
     // API ingest/retrieval path so the browser shows the library UI only when the
     // feature is on. Default OFF -> no control, no change.
@@ -1247,21 +922,15 @@ output AZURE_TAGS object = tags
 output AZURE_KEY_VAULT_NAME string = keyvault.outputs.keyVaultName
 output AZURE_KEY_VAULT_URI string = keyvault.outputs.keyVaultUri
 output AZURE_APP_CONFIG_ENDPOINT string = keyvault.outputs.appConfigEndpoint
-output AZURE_APP_CONFIG_LABEL string = proxyAppConfigLabel
 output AZURE_COSMOS_ENDPOINT string = data.outputs.cosmosEndpoint
 output AZURE_COSMOS_DATABASE string = data.outputs.cosmosDatabaseName
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = platform.outputs.acrLoginServer
 output AZURE_CONTAINER_REGISTRY_NAME string = platform.outputs.acrName
 output AZURE_CONTAINER_APPS_ENVIRONMENT_NAME string = platform.outputs.containerEnvName
 output AZURE_CONTAINER_APPS_ENVIRONMENT_ID string = platform.outputs.containerEnvId
-output AZURE_MODEL_GATEWAY_URL string = gateway.outputs.proxyIngressUrl
-output AZURE_APIM_GATEWAY_URL string = gateway.outputs.apimGatewayUrl
+output AZURE_APIM_GATEWAY_URL string = apimcore.outputs.gatewayUrl
 output AZURE_APIM_NAME string = apimcore.outputs.apimName
 output AZURE_APIM_RESOURCE_ID string = apimcore.outputs.apimId
-output AZURE_REALTIME_GATEWAY_URL string = gateway.outputs.realtimeGatewayUrl
-output AZURE_REALTIME_GA_GATEWAY_URL string = gateway.outputs.realtimeGaGatewayUrl
-output AZURE_PROXY_URL string = gateway.outputs.proxyUrl
-output AZURE_PROXY_APP_NAME string = gateway.outputs.proxyAppName
 // Empty unless enableOfficialMcp; subscription key is intentionally NOT output
 // (it is wired module->module to the api during the runtime phase).
 output AZURE_OFFICIAL_MCP_GATEWAY_URL string = enableOfficialMcp ? apimcore.outputs.gatewayUrl : ''

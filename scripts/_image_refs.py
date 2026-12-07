@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-SERVICES = ("api", "web", "proxy")
+SERVICES = ("api", "web")
 
 
 class ImageInputError(ValueError):

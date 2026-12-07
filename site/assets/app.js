@@ -448,7 +448,7 @@
       }).join("");
     }
     if (pk) {
-      pk.innerHTML = ["api", "web", "proxy"].map(function (k) {
+      pk.innerHTML = ["api", "web"].map(function (k) {
         var p = r.packages[k];
         if (!p) return "";
         var items = (p.items || []).map(function (i) {
@@ -488,7 +488,7 @@
   // ---------- anonymous uptime ----------
   var UPTIME_STALE_MS = 45 * 60 * 1000;
   var UPTIME_ENDPOINTS = [
-    ["web", "Web"], ["proxy", "Proxy liveness"],
+    ["web", "Web"],
     ["api_live", "API liveness"], ["api_ready", "API readiness"]
   ];
 

@@ -20,7 +20,7 @@ def source():
         "identity": {"type": "UserAssigned", "userAssignedIdentities": {IDENTITY: {}}},
         "properties": {"configuration": {
             "registries": [{"server": "testregistry.azurecr.io", "identity": IDENTITY}],
-            "secrets": [{"name": "model-gateway-api-key", "keyVaultUrl": None, "identity": None}],
+            "secrets": [{"name": "admin-api-secret", "keyVaultUrl": None, "identity": None}],
         }},
     }
 
@@ -72,7 +72,7 @@ class RecoveryInputTests(unittest.TestCase):
         self.assertEqual(result["recoverySource"], "legacy")
         self.assertIs(result["recoveryCandidate"], True)
         self.assertIs(result["privateCosmosRequired"], True)
-        self.assertEqual(result["recoverySecretDescriptors"], [{"name": "model-gateway-api-key"}])
+        self.assertEqual(result["recoverySecretDescriptors"], [{"name": "admin-api-secret"}])
         self.assertEqual(result["apiImage"], IMAGE)
         app = source()
         app["identity"]["userAssignedIdentities"] = {IDENTITY.lower(): {}}
@@ -114,7 +114,7 @@ class RecoveryInputTests(unittest.TestCase):
 
     def test_secret_values_unknown_names_and_duplicates_fail_without_echo(self):
         marker = "must-not-escape-super-secret-value"
-        row = {"name": "model-gateway-api-key"}
+        row = {"name": "admin-api-secret"}
         for rows in ([{**row, "value": marker}], [{**row, "value": None}],
                      [{"name": marker}], [row, row], None,
                      [{**row, "identity": IDENTITY}]):
@@ -126,10 +126,10 @@ class RecoveryInputTests(unittest.TestCase):
     def test_record_projection_never_requests_secure_values(self):
         template = {"parameters": {
             "location": {"type": "string"},
-            "modelGatewayApiKey": {"type": "securestring", "defaultValue": ""},
+            "adminApiSecret": {"type": "securestring", "defaultValue": ""},
             "recoverySource": {"type": "string", "defaultValue": "none"},
         }}
-        metadata = {"names": ["location", "modelGatewayApiKey"], "types": ["String", "SecureString"],
+        metadata = {"names": ["location", "adminApiSecret"], "types": ["String", "SecureString"],
                     "timestamp": "2026-10-24T00:00:00Z", "hash": "1234", "state": "Succeeded"}
         calls = []
 
@@ -141,13 +141,13 @@ class RecoveryInputTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0], calls[2])
         self.assertIn("location:location.value", calls[1][-1])
-        self.assertNotIn("modelGatewayApiKey", calls[1][-1])
+        self.assertNotIn("adminApiSecret", calls[1][-1])
         result = packets.record_parameters(template, observed, values, {"recoverySource": "legacy"})
         self.assertEqual(result, {"location": {"value": "eastus2"}, "recoverySource": {"value": "legacy"}})
         with self.assertRaises(packets.PacketError):
-            packets.record_parameters(template, observed, {**values, "modelGatewayApiKey": "secret"}, {})
+            packets.record_parameters(template, observed, {**values, "adminApiSecret": "secret"}, {})
         with self.assertRaises(packets.PacketError):
-            packets.record_parameters(template, observed, values, {"modelGatewayApiKey": "secret"})
+            packets.record_parameters(template, observed, values, {"adminApiSecret": "secret"})
         with self.assertRaises(packets.PacketError):
             packets.record_parameters(template, {**metadata, "types": ["String", "String"]}, values, {})
         count = 0
@@ -190,7 +190,7 @@ class RecoveryInputTests(unittest.TestCase):
 
     def test_only_masked_secret_values_can_enter_configuration_comparison(self):
         before = {"activeRevisionsMode": "Single", "ingress": {"external": True},
-                  "secrets": [{"name": "model-gateway-api-key"}]}
+                  "secrets": [{"name": "admin-api-secret"}]}
         masked = deepcopy(before)
         masked["secrets"][0]["value"] = "********"
         self.assertEqual(packets.configuration_intent(before), packets.configuration_intent(masked))
@@ -232,7 +232,7 @@ class RecoveryCompiledTests(unittest.TestCase):
         inherited = resources["apiApp"]["properties"]["configuration"]["secrets"]
         self.assertTrue(inherited.startswith("[if(variables('inheritsSecrets'), "))
         self.assertIn("map(parameters('recoverySecretDescriptors')", inherited)
-        self.assertIn("variables('speechVoiceLiveGatewaySecrets')", inherited)
+        self.assertNotIn("speechVoiceLiveGatewaySecrets", inherited)
         self.assertEqual(inherited.count("variables('sharedGatewayManifestSecrets')"), 2)
         self.assertIn("listSecrets('secretSource', '2025-07-01')", inherited)
         self.assertIn("equals(lambdaVariables('current').name, lambdaVariables('secret').name)", inherited)
@@ -256,14 +256,10 @@ class RecoveryCompiledTests(unittest.TestCase):
         self.assertIn("'name', 'AI4IA_METRICS_CONTAINER_APP_RESOURCE_ID', 'value', variables('apiAppResourceId')",
                       variables["resourceMetricsEnv"])
 
-    def test_compiled_speech_key_keeps_both_feature_gates_and_default_off_inheritance(self):
+    def test_compiled_secret_inheritance_stays_default_off_without_retired_gateway_keys(self):
         variables = self.modules["api"]["variables"]
-        self.assertEqual(
-            variables["hasSpeechVoiceLiveGatewayKey"],
-            "[and(and(parameters('realtimeEnabled'), parameters('speechVoiceLiveEnabled')), "
-            "or(not(empty(parameters('speechVoiceLiveGatewayApiKey'))), "
-            "contains(variables('inheritedSecretNames'), 'speech-voice-live-gateway-api-key')))]",
-        )
+        for retired in ("hasSpeechVoiceLiveGatewayKey", "hasModelGatewayKey", "gatewayKeyEnv"):
+            self.assertNotIn(retired, variables)
         self.assertEqual(
             variables["inheritedSecretNames"],
             "[if(variables('inheritsSecrets'), map(parameters('recoverySecretDescriptors'), "

@@ -1,15 +1,15 @@
 # app/api — AI4IA Backend
 
 FastAPI is the application's trust boundary: auth, user-scoped state, chat,
-agents, tools, documents, memory, usage, and admin operations. Compatible
-HTTP/SSE model calls use SimpleL7Proxy -> APIM -> Foundry. Realtime and Code
-Interpreter use separately scoped APIM APIs; native service data planes are
-distinct from model inference.
+agents, tools, documents, memory, usage, and admin operations. Deployed model
+calls use only the gateway-owned shared apps lane
+(`AI4IA_APPS_GATEWAY_ENABLED=true`); native service data planes are distinct
+from model inference. Realtime, Voice Live, photo avatars and Code Interpreter
+are not served (refused under apps-lane strict mode).
 
-`AI4IA_MODEL_GATEWAY_URL` is the SimpleL7Proxy `/openai` URL for compatible
-HTTP/SSE calls. When Voice Live is enabled, `AI4IA_REALTIME_BASE_URL` is the APIM
-`/openai` URL used by the server-side WebSocket relay; it intentionally bypasses
-SimpleL7Proxy.
+`AI4IA_MODEL_GATEWAY_URL` is only for local development with the apps lane off;
+startup refuses flag-off without it, so the removed app-local proxy path cannot
+be silently revived.
 
 ## Responsibilities
 

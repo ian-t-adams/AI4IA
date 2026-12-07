@@ -124,6 +124,10 @@ tool all refuse or withhold tools for a `toolCalling: false` model server-side.
 
 #### Current Claude status
 
+**Superseded:** Claude is now **not served (refused under apps-lane strict
+mode)**, and its target, identity, access and binding units are removed from
+AI4IA source. The record below is historical.
+
 AI4IA does not serve Claude yet (2026-09-25). The integration shipped
 default-off in #493: `AI4IA_CLAUDE_ENABLED` is `false`, the external staging
 flag and binding are unset, and APIM keeps its disabled Claude policy. Tenant
@@ -133,7 +137,7 @@ per-tenant Azure CLI profiles, the pattern
 
 Done on 2026-09-25, through the approved operator units:
 
-- **Dedicated target account.** `infra/claude-target.bicep` provisioned a
+- **Dedicated target account.** The since-removed Claude target Bicep unit provisioned a
   keyless (`disableLocalAuth`, `public-keyless`) account holding Opus 5
   DataZoneStandard 40, Sonnet 5 GlobalStandard 80 and DataZoneStandard 80, and
   Opus 5.5 GlobalStandard 40 and DataZoneStandard 40. Every deployment is
@@ -148,7 +152,7 @@ Done on 2026-09-25, through the approved operator units:
 - **Live model check.** With temporary operator access, the adapter's exact
   payload (thinking disabled, effort `low`) returned HTTP 200 from Opus 5 DZ and
   from Sonnet 5 GS and DZ. Opus 5.5 behaved as recorded above.
-- **Source identity.** `infra/claude-identity.bicep` created the dedicated
+- **Source identity.** The since-removed Claude identity Bicep unit created the dedicated
   UAMI. A multitenant application in the source tenant has no password or key
   credential, and exactly one federated credential for that UAMI.
 
@@ -161,7 +165,7 @@ What still blocks activation:
   admin consent for the application.
 - **Inference role (fixed in the access unit).** The documented MaaS-only
   custom role (`Microsoft.CognitiveServices/accounts/MaaS/*`), which
-  `infra/claude-access.bicep` originally created and the binding readback
+  the since-removed Claude access Bicep unit originally created and the binding readback
   required, did not authorize Claude Messages: calls still returned HTTP 401
   `Principal does not have access to API/Operation` after 15 minutes. The
   provider's registered operations contain no `MaaS` data action at all. A

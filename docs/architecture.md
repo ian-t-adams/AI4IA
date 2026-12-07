@@ -17,14 +17,15 @@ its SVG; rendering does not send the architecture to an external drawing service
 
 ## Architectural invariants
 
-1. Compatible HTTP/SSE model traffic goes through **SimpleL7Proxy -> APIM ->
-   Foundry**. Provider adapters do not create direct model egress. As built,
-   that proxy is the shared gateway's apps lane (see
-   [As-built model path](#as-built-model-path-shared-apps-gateway)).
-2. Realtime WebSockets and stateful Code Interpreter operations bypass only
-   SimpleL7Proxy, using separately scoped APIM APIs.
+1. Model traffic goes only through the gateway-owned shared apps lane
+   (`AI4IA_APPS_GATEWAY_ENABLED=true`; see
+   [As-built model path](#as-built-model-path-shared-apps-gateway)). Provider
+   adapters do not create direct model egress, and AI4IA hosts no model proxy.
+2. Realtime, Voice Live, photo avatars and Code Interpreter are not served
+   (refused under apps-lane strict mode). Startup refuses flag-off without a
+   configured legacy gateway, so the removed path cannot be silently revived.
 3. `infra/models.json` owns the model/deployment contract. Generated runtime
-   catalogs and gateway policies must agree with it.
+   catalogs and the packaged `apps_gateway.json` must agree with it.
 4. Cosmos owns user records and memory text/vectors; Blob owns source documents
    and generated artifacts. Retrieval indexes are derived.
 5. The API enforces feature gates, ownership, entitlements, and tool permissions.
@@ -38,15 +39,15 @@ its SVG; rendering does not send the architecture to an external drawing service
 
 | Azure feature on display | Role in AI4IA | Design implication |
 | --- | --- | --- |
-| Container Apps revisions, probes, and scaling | Separate web, API, and SimpleL7Proxy containers | Replicas can be replaced; local state cannot be the durable record |
-| API Management policies and managed identity | Scoped model, realtime, sandbox, and official MCP APIs on one gateway | Central authority and less duplication, but a shared gateway failure affects multiple capabilities |
+| Container Apps revisions, probes, and scaling | Separate web and API containers | Replicas can be replaced; local state cannot be the durable record |
+| Shared apps gateway (gateway-owned) and AI4IA APIM | Model inference via the apps lane; AI4IA APIM serves only the official MCP toolbox | Gateway failure affects model capabilities; AI4IA does not declare or write gateway-owned resources |
 | Foundry model deployments | Catalogued providers, pinned versions, regional/SKU choices | Model availability and processing location are explicit contracts, not assumptions from an endpoint name |
 | Cosmos DB for NoSQL | User partitions, transactional coordination, ETags, memory vectors, continuous backup | Consistency and recovery are application concerns as well as storage features |
 | Blob Storage | Source files, parsed artifacts, generated media | Bytes stay private and are delivered by authenticated API routes; durable storage is not a complete backup plan |
 | Azure AI Search | Hybrid keyword/vector document retrieval and semantic reranking | An index can be rebuilt; authorization must still filter every query |
 | Durable Task Scheduler | Persistent orchestration state for opted-in workflows | Work can survive an API restart; scheduling does not make external effects exactly-once |
 | Entra ID, managed identities, and Key Vault | User authentication, service permissions, durable MCP secrets | End-user identity and application identity are distinct; RBAC does not replace user-level ownership checks |
-| App Configuration | Sentinel-driven refresh of two reviewed proxy request limits | Only `Warm:Sentinel` and the reviewed request timeout and TTL, within reviewed ranges, apply. Every other proxy setting comes from the Container App environment, and the store is not a second authority for application features |
+| App Configuration | Retained store with its sentinel; no hosted consumer since the app-local proxy was removed | Not a second authority for application features |
 | Application Insights, Log Analytics, Azure Monitor | Correlation, operational signals, fixed admin queries | Metadata-only telemetry is distinct from owner-visible execution receipts |
 
 WebIQ is a separate, feature-gated grounding service. Content Understanding is a
@@ -59,15 +60,12 @@ chat inference.
 flowchart LR
   B["Browser"] --> W["Next.js"]
   W --> A["FastAPI<br/>user and tool authority"]
-  A --> P["SimpleL7Proxy<br/>HTTP/SSE queue"]
-  P --> G["Shared APIM"]
-  G --> F["Foundry"]
-  B -. "Voice WebSocket" .-> A
-  A -. "Realtime / sandbox APIs" .-> G
+  A --> P["Shared apps gateway<br/>(gateway-owned)"]
+  P --> F["Foundry"]
   A --> C[("Cosmos")]
   A --> D[("Blob + AI Search")]
   A --> T["Governed tools"]
-  T --> M["Official MCP via APIM"]
+  T --> M["Official MCP via AI4IA APIM"]
   T --> X["BYO MCP / WebIQ"]
 ```
 
@@ -96,9 +94,8 @@ path. JSON embeddings require the explicit nonstreaming `/embeddings` operation
 on both the manifest and model key, in addition to deployment/SKU opt-in. Older
 manifests leave embeddings on the existing route. The isolated pilot remains
 chat-only, with no background eligibility.
-Stateful Responses (`store=true`, prior response, background, or conversation),
-images, speech, Anthropic, realtime/Voice Live, Agent Service, CU,
-Search, and specialist routes remain on their existing paths.
+Under the apps lane these legacy shared-gateway scopes are inert: every
+model call uses the apps route below.
 
 The gateway owns retries. AI4IA makes one attempt and closes SSE when the caller
 disconnects. At `/api/chat`, a shared-gateway throttle becomes HTTP 429 for a
@@ -112,7 +109,7 @@ non-streaming calls use the existing gateway timeout profile. The client
 refuses every shared HTTP 3xx without following the redirect or reading its body,
 even when an injected HTTP client enables redirect following. Redirects become
 sanitized HTTP 502 or the existing generic SSE error, never a second dispatch.
-This client guard does not establish redirect or retry behavior inside the proxy.
+This client guard does not establish redirect or retry behavior inside the gateway.
 The source prepares a canary selector only; resolved values, synthetic hub proof, a
 reviewed deployment plan and approval remain prerequisites to activation.
 Additional review/study capture and user attribution are still disabled and
@@ -123,24 +120,19 @@ See [the canary configuration and rollback boundary](configuration-reference.md#
 
 | Credential | Holder and allowed use |
 | --- | --- |
-| Proxy-ingress key | FastAPI authenticates to SimpleL7Proxy; its backing APIM product has no APIs |
-| Model-APIM key | SimpleL7Proxy alone calls the compatible model API |
-| Realtime key | FastAPI relay calls the Azure OpenAI WebSocket API |
-| Speech Voice Live key | Optional provider's separate APIM WebSocket API |
-| Code Interpreter key | FastAPI calls the constrained Responses/Files sandbox API |
+| API managed identity | FastAPI calls the apps lane with an Entra bearer token for the gateway audience |
 | Official MCP key | FastAPI's official MCP service calls only that product's APIs |
 
-These application credentials are scoped and are not reused across hops.
-APIM strips caller credentials before authenticating to Foundry with managed
-identity. Foundry local-key authentication is disabled by default. FastAPI has
-no direct model-inference role; its native Content Understanding permission is
-separate. User MCP credentials live in Key Vault, with opaque references in Cosmos.
+Application credentials are scoped and are not reused across hops. The gateway
+authenticates to Foundry with its own identity. FastAPI has no direct
+model-inference role; its native Content Understanding permission is separate.
+User MCP credentials live in Key Vault, with opaque references in Cosmos.
 
 ### As-built model path (shared apps gateway)
 
 Production serves with `AI4IA_APPS_GATEWAY_ENABLED=true` (the IaC default and
 repository variable). FastAPI posts nonstreaming JSON to the gateway-owned
-apps SimpleL7Proxy route `/ai4ia/v1` with the API's managed-identity bearer
+apps route `/ai4ia/v1` with the API's managed-identity bearer
 token. Supported operations are `/chat/completions`, `/responses`
 (`store=false`), `/embeddings`, `/images/generations` and
 `/mai/images/generations`. Canonical model names come from the packaged
@@ -159,95 +151,46 @@ Accepted exceptions that do not use the apps lane:
 | --- | --- |
 | Official MCP toolbox via AI4IA APIM | Tool protocol, not model inference |
 | Content Understanding, WebIQ, Search, Cosmos, Blob, Key Vault, Monitor | Native control/data planes, not model inference |
-| Realtime/Voice Live relay -> AI4IA APIM | WebSockets are not served by the apps lane; disabled while it is on |
 
-The previous app-local SimpleL7Proxy -> APIM path described below remains
-only for the retained rollback revision until it is released.
+Flag-off is not a rollback: the app-local proxy and APIM `openai` API are
+removed. Roll back by restaging a prior known-good API producer receipt (see
+[the deployment runbook](runbooks/deployment.md)).
 
 ### Compatible HTTP/SSE lifecycle
 
 1. FastAPI loads the owned session, checks entitlement/feature posture, resolves
    the catalog model, and constructs the effective instructions and context.
-2. It offers only the permitted tools and sends the request through SimpleL7Proxy.
-3. The proxy authenticates the caller, replaces internal/auth headers, queues the
-   request, and stamps the catalog deployment identity.
-4. APIM selects an eligible backend, enforces provider-specific policy, and uses
-   managed identity for the upstream call.
-5. FastAPI streams observable activity and output, then persists messages,
+2. It offers only the permitted tools and sends one nonstreaming request to the
+   apps lane with its managed-identity token.
+3. The gateway maps the canonical model name, selects a backend, and owns
+   retries and partition limits.
+4. FastAPI streams observable activity and output, then persists messages,
    receipts, and usage.
 
 Chat Completions is the agent loop's internal shape. Adapters translate it to
-Responses or Anthropic Messages where the catalog requires those protocols.
-Provider-native image paths stay catalog-bound through the same gateway.
-The default-off `external-claude` target is a separate account/tenant, not a
-second application stack. It still uses the existing proxy and APIM. Only those
-routes use a source UAMI assertion and fixed target-tenant token exchange;
-ordinary routes retain APIM's system identity. External target rows are excluded
-from main-stack provisioning, not from coverage accounting. See the
-[cross-tenant source contract](runbooks/feature-enablement.md#cross-tenant-claude-source-contract).
-Keyless public HTTPS is not private networking; Private Link/tier/DNS changes
-require a separate approved design.
-An explicitly selected existing-gateway mode can instead forward Claude from
-the source APIM to an upstream APIM using a dedicated API-scoped subscription
-key held only by the source gateway. The upstream APIM uses its own managed
-identity to Foundry. This adds a hop; it does not bypass SimpleL7Proxy/APIM,
-enable Foundry account keys, or use an interactive user's credentials.
+Responses where the catalog requires it. Claude and other models without a
+gateway mapping are unavailable.
 Responses chat uses `store=false` and resends Cosmos history rather than chaining
 provider-stored conversations. Opaque encrypted reasoning items needed within a
 tool loop remain transient and are not persisted as messages or receipts.
 
-Retry ownership is deliberately split:
-
-| Layer | Owns | Does not promise |
-| --- | --- | --- |
-| APIM | Bounded immediate attempts across eligible backends | A complete regional disaster-recovery solution |
-| SimpleL7Proxy | Delayed requeue, queue expiry, per-replica circuit breaking | Durable queueing or globally ordered fairness |
-| FastAPI | User-visible outcome, governance, and usage accounting | Infinite retries hidden from the caller |
-
-When all eligible backends throttle, APIM returns the `429` / `S7PREQUEUE` /
-`retry-after-ms` contract. The proxy makes one attempt per dispatch against its
-single catch-all host, so it does not multiply APIM's immediate attempts. See the
-[proxy integration](../proxy/README.md).
+Retry ownership: the gateway owns bounded retries; FastAPI makes one attempt
+and owns the user-visible outcome, governance and usage accounting.
 
 ### Realtime and voice lifecycle
 
-The browser opens `/api/voice/live` directly on FastAPI: neither the Next.js HTTP
-proxy nor SimpleL7Proxy carries WebSockets. The relay validates the user, Origin,
-session, entitlements, provider, and allowed tools before opening APIM.
-Instructions come from the selected agent or saved conversation, not an
-independent client-controlled voice prompt.
-
-Azure OpenAI is the server-authoritative default in the shipped profile and
-resolves realtime deployments from the model catalog. Speech Voice Live defaults
-off in that profile and Bicep; when enabled, it uses its own curated catalog,
-APIM API/key, and East US 2 backend. Settings apply on the next connection.
-Finalized turns join the same conversation; a persistence failure cannot keep
-the microphone running.
-Turn-based transcription and text-to-speech remain ordinary gateway HTTP calls.
-A live photo avatar (default-off) rides the same Speech socket: the relay injects the
-owner's resolved avatar with `output_protocol: websocket`, so its video arrives as
-bounded `response.video.delta` frames on that socket, never over WebRTC.
-
-GA Realtime is staged separately from selection: `AI4IA_REALTIME_GA_ENABLED`
-defaults off, while `AI4IA_REALTIME_PROTOCOL` stays `preview`. A gated second
-APIM WebSocket API/key serves `/openai/v1/realtime`; the backend adapter maps GA
-session/audio/content/event shapes to the existing browser contract. No client
-setting can select it, no failed call is downgraded/replayed, and Speech remains
-independent. The [operator staging procedure](runbooks/feature-enablement.md#staged-ga-realtime)
-requires approved live evidence before any default cutover or legacy removal.
+Not served (refused under apps-lane strict mode). `select_apps_gateway` forces
+realtime, GA realtime, Voice Live and photo avatars off; the relay code remains
+but has no configured upstream. Turn-based transcription and text-to-speech use
+the apps lane only where a gateway mapping exists.
 
 ### Code Interpreter
 
-Document/attachment compute uses a dedicated APIM API because Files and stateful
-Responses sandboxes are not ordinary catalog deployment calls. The policy
-requires the configured model, `store=false`, and exactly one
-`code_interpreter` tool. Multipart uploads and deletes retain their file contract.
-Ownership, entitlement, file-size, approval, and attempt-metering checks still
-apply at the caller.
+Not served (refused under apps-lane strict mode). Document compute is forced
+off and no sandbox API or key is configured.
 
-The sandbox is Azure-managed execution, not arbitrary shell access to an API
-replica. [ACA Sandboxes research](aca-sandboxes-evaluation.md) is a separate
-evaluation, not a deployed replacement or permission to bypass this boundary.
+[ACA Sandboxes research](aca-sandboxes-evaluation.md) is a separate
+evaluation, not a deployed replacement.
 
 ## State, ownership, and consistency
 
@@ -342,7 +285,7 @@ Built-ins, synthetic capabilities, BYO MCP, and official MCP share execution-tim
 governance. Tool aliases retain plane/server identity so a remote name collision
 cannot silently switch the dispatch target.
 
-Official MCP goes through a dedicated product on the shared APIM. Foundry
+Official MCP goes through a dedicated product on AI4IA's APIM. Foundry
 Toolbox is a curated upstream, not a second agent runtime. Only approved generated
 catalog entries may supply instruction resources. Skills advertise bounded
 metadata first and load their full instructions through `load_skill`; BYO MCP
@@ -621,7 +564,7 @@ For AI4IA's opt-in behavior and prerequisites, use the
 | --- | --- |
 | Missing enabled-feature prerequisite | Fail closed at startup or report unavailable; no pretend implementation |
 | Unknown model or incompatible capability | Reject before provider dispatch; no invented default deployment |
-| Backend throttling / proxy saturation | Bounded retry or explicit failure, not unbounded background work |
+| Backend throttling / gateway saturation | Bounded retry or explicit failure, not unbounded background work |
 | Tool denial, changed host, revoked consent | Structured denial/error; no success-shaped fallback |
 | Stale edit, forget race, or checkpoint | Conflict/fence protects newer state |
 | Canonical write failure | Surface failure or partial completion; do not claim the result was saved |
@@ -650,7 +593,7 @@ coverage, and operational interpretation.
 **Model redundancy is narrower than application redundancy.** Foundry
 deployments span East US 2, Sweden Central, and targeted West US capabilities.
 The application/gateway/data topology has its own regional dependencies.
-The shared Basic v2 APIM is not a Premium multi-region gateway, and a single
+The gateway-owned apps lane has its own regional dependencies, and a single
 Search replica is not a redundant search tier.
 
 Model SKU determines processing geography. A Sweden Central `GlobalStandard`
@@ -687,7 +630,7 @@ whatever happens to be live.
 | Choice or gap | Implication |
 | --- | --- |
 | Public endpoints with identity-based access | This is not private networking. The incomplete isolation scaffold is removed; any private endpoint/DNS design requires a new reviewed implementation, not a flag flip |
-| One shared APIM and an in-memory proxy queue | Lower operational complexity, with shared failure domains and per-replica rather than global fairness |
+| One gateway-owned apps lane | Lower operational complexity; a gateway failure affects every model capability, and there is no app-local fallback |
 | Optional paid capabilities | Search, durable orchestration, model capacity, and supporting services need explicit cost/quota review; a budget alert is not a spending cap |
 | Library without an Azure Search endpoint | An in-memory chunk store is allowed outside local development, so vector retrieval becomes replica-local/restart-volatile even while manifests and source bytes remain durable |
 | Cross-container conversation deletion | A writer authorized before deletion can insert a child after the deletion scan. Transactional co-location or durable orphan reconciliation needs a separate data/retention design |
@@ -695,7 +638,7 @@ whatever happens to be live.
 | Key Vault purge protection defaults off | Rebuild flexibility trades away irreversible-delete protection; enabling it is an irreversible operational decision |
 | Non-blocking safety assessment policy | Provider refusals still apply; missing assessments are not safe verdicts. Coverage, disclosure, monitoring, and escalation remain incomplete in the [decision record](rai-decision-record.md) |
 | No per-user memory opt-out | Users can manage active records, but cannot switch the capability off for their profile |
-| Pinned vendored proxy | Local patches are auditable; upstream upgrades require a dedicated compatibility review |
+| Vendored proxy source retained | Not hosted or deployed by AI4IA; kept as a provenance-bound snapshot |
 
 For implementation work, [AGENTS.md](../AGENTS.md) owns invariants and CI commands.
 For operations, use the [configuration reference](configuration-reference.md),

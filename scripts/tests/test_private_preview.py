@@ -339,8 +339,8 @@ class PreviewTests(unittest.TestCase):
         from scripts.tests.test_private_metadata import live_snapshot
 
         descriptor = {
-            "secrets": [{"name": "model-gateway-api-key", "kind": "containerApp"}],
-            "envSecretRefs": {"AI4IA_MODEL_GATEWAY_API_KEY": "model-gateway-api-key"},
+            "secrets": [{"name": "admin-api-secret", "kind": "containerApp"}],
+            "envSecretRefs": {"AI4IA_ADMIN_API_SECRET": "admin-api-secret"},
             "envValueNames": [], "emptyEnvValues": [], "valueOrigins": [],
         }
         for fault in ("none", "metadata", "read", "containment", "missing-proof", "flags"):
@@ -971,7 +971,7 @@ class PreviewTests(unittest.TestCase):
         baseline = {"id": legacy, "location": "eastus2", "tags": {"azd-service-name": "api"},
             "identity": {"type": "UserAssigned", "userAssignedIdentities": {identity: {}}},
             "properties": {"managedEnvironmentId": prefix + "Microsoft.App/managedEnvironments/old",
-                "configuration": {"activeRevisionsMode": "Single", "secrets": [{"name": "model-gateway-api-key"}],
+                "configuration": {"activeRevisionsMode": "Single", "secrets": [{"name": "admin-api-secret"}],
                     "ingress": {"external": True, "targetPort": 8080, "transport": "auto", "allowInsecure": False},
                     "registries": [{"server": "example.azurecr.io", "identity": identity}]},
                 "template": {"scale": {"minReplicas": 1, "maxReplicas": 3}, "containers": [{
@@ -1057,17 +1057,17 @@ class PreviewTests(unittest.TestCase):
         before_props["configuration"].update(identitySettings=[], maxInactiveRevisions=None)
         before_props["configuration"]["ingress"]["transport"] = "Auto"
         before_props["template"]["containers"][0]["env"] += [
-            {"name": "AI4IA_MODEL_GATEWAY_API_KEY", "secretRef": "model-gateway-api-key"},
+            {"name": "AI4IA_ADMIN_API_SECRET", "secretRef": "admin-api-secret"},
             {"name": "AI4IA_HARD_QUOTA_ROLLOUT_ID", "value": ""},
         ]
         after_props["configuration"]["secrets"][0]["name"] = "*******"
         after_props["template"]["containers"][0]["env"] += [
-            {"name": "AI4IA_MODEL_GATEWAY_API_KEY", "secretRef": "*******"},
+            {"name": "AI4IA_ADMIN_API_SECRET", "secretRef": "*******"},
             {"name": "AI4IA_HARD_QUOTA_ROLLOUT_ID"},
         ]
         descriptor = {
-            "secrets": [{"name": "model-gateway-api-key", "kind": "containerApp"}],
-            "envSecretRefs": {"AI4IA_MODEL_GATEWAY_API_KEY": "model-gateway-api-key"},
+            "secrets": [{"name": "admin-api-secret", "kind": "containerApp"}],
+            "envSecretRefs": {"AI4IA_ADMIN_API_SECRET": "admin-api-secret"},
             "envValueNames": sorted(row["name"] for row in after_props["template"]["containers"][0]["env"]
                                     if "secretRef" not in row),
             "emptyEnvValues": ["AI4IA_HARD_QUOTA_ROLLOUT_ID"], "valueOrigins": [],
@@ -1100,11 +1100,11 @@ class PreviewTests(unittest.TestCase):
         app = {
             "id": "synthetic", "properties": {
                 "configuration": {"activeRevisionsMode": "Single", "secrets": [
-                    {"name": "model-gateway-api-key", "value": "must-not-escape"},
+                    {"name": "admin-api-secret", "value": "must-not-escape"},
                     {"name": "webiq-api-key", "value": "must-not-escape-either",
                      "keyVaultUrl": "https://example.vault.azure.net/secrets/webiq", "identity": "same-identity"},
                 ]}, "template": {"containers": [{"name": "api", "env": [
-                    {"name": "KEY", "secretRef": "model-gateway-api-key"},
+                    {"name": "KEY", "secretRef": "admin-api-secret"},
                 ]}]},
             },
         }
@@ -1515,7 +1515,8 @@ class PreviewTests(unittest.TestCase):
         source = json.loads((ROOT / "infra/main.parameters.json").read_text())
         result = PREVIEW.resolve_parameters(source, template, {})
         self.assertEqual(set(result), set(source["parameters"]))
-        self.assertGreater(len(result), 100)
+        # The legacy model-proxy parameters were removed; the contract is still large.
+        self.assertGreater(len(result), 70)
         self.assertEqual(result["apiNetworkPhase"], {"value": "legacy"})
 
 
@@ -1529,12 +1530,12 @@ class PatchCloud:
             row["properties"]["provisioningState"] = "Succeeded"
         container = self.current["properties"]["template"]["containers"][0]
         container["env"].extend([
-            {"name": "AI4IA_MODEL_GATEWAY_API_KEY", "secretRef": "model-gateway-api-key"},
+            {"name": "AI4IA_ADMIN_API_SECRET", "secretRef": "admin-api-secret"},
             {"name": "EMPTY_SETTING"},
         ])
         container["probes"] = [{"type": "Readiness", "httpGet": {"path": "/health/ready", "port": 8000}}]
         container["resources"]["ephemeralStorage"] = "2Gi"
-        self.current["properties"]["configuration"]["secrets"] = [{"name": "model-gateway-api-key"}]
+        self.current["properties"]["configuration"]["secrets"] = [{"name": "admin-api-secret"}]
         self.image = container["image"]
         self.inventory = {"appId": self.legacy["id"], "pageCount": 1, "rowCount": 1, "digest": "d" * 64,
                           "activeRevisions": [], "replicaReadCount": 0}
@@ -1598,7 +1599,7 @@ class PatchCloud:
         elif self.fault == "post-secret":
             secrets = self.current["properties"]["configuration"].get("secrets")
             if not secrets:
-                self.current["properties"]["configuration"]["secrets"] = [{"name": "model-gateway-api-key"}]
+                self.current["properties"]["configuration"]["secrets"] = [{"name": "admin-api-secret"}]
             self.current["properties"]["configuration"]["secrets"][0].update(
                 keyVaultUrl="https://changed.vault.azure.net/secrets/key",
                 identity=next(iter(self.current["identity"]["userAssignedIdentities"])),

@@ -130,8 +130,6 @@ If it lacks quota, request an increase or lower capacity. After any catalog edit
 ```powershell
 python scripts/gen-model-catalog.py
 python scripts/gen-model-catalog.py --check
-python scripts/gen-gateway-policy.py
-python scripts/gen-gateway-policy.py --check
 python scripts/validate-catalog.py
 ```
 
@@ -317,8 +315,6 @@ The admin Web search health panel reports `api_key`, `managed_identity`, or
 `unconfigured` and categorizes recent failures.
 
 Any profile-projection JSON is also secret and must not be a repository variable.
-Proxy application profiles remain blocked while the public edge uses shared-key
-identity.
 
 ### 3.3 Protect the production environment and enable Pages
 
@@ -465,7 +461,6 @@ If either catalog naming token changes, regenerate before provisioning:
 
 ```powershell
 python scripts/gen-model-catalog.py
-python scripts/gen-gateway-policy.py
 python scripts/validate-catalog.py
 ```
 
@@ -476,12 +471,10 @@ source of truth.
 
 ### 6.1 First provision without custom domains
 
-For a new environment, leave these four values empty:
+For a new environment, leave these two values empty:
 
 - `AI4IA_WEB_CUSTOM_DOMAIN`
 - `AI4IA_WEB_MANAGED_CERT_NAME`
-- `AI4IA_PROXY_CUSTOM_DOMAIN`
-- `AI4IA_PROXY_MANAGED_CERT_NAME`
 
 The first standup must use the GitHub deployment workflow from `main`:
 
@@ -497,8 +490,7 @@ client id as an object id), exports it as azd's native
 **Cognitive Services Content Understanding Contributor** on the primary Foundry
 account. The postprovision hook runs under the same OIDC identity, reconciles the label-aware
 `Warm:Sentinel` with Entra authentication, and PATCHes the Content Understanding
-model defaults. The proxy retains only App Configuration Data Reader; web and API
-receive no App Configuration data role.
+model defaults. Web and API receive no App Configuration data role.
 
 A local human operator is neither the API managed identity nor that service
 principal. The current role-assignment template declares
@@ -521,9 +513,6 @@ $web = az containerapp show -g rg-ai4ia-<environment> -n ca-web-<environment> `
   --query "{fqdn:properties.configuration.ingress.fqdn,verificationId:properties.customDomainVerificationId}" |
   ConvertFrom-Json
 $web
-
-az containerapp show -g rg-ai4ia-<environment> -n ca-proxy-<environment> `
-  --query "{fqdn:properties.configuration.ingress.fqdn,verificationId:properties.customDomainVerificationId}"
 ```
 
 Now add the deployed web origin to the existing SPA registration:
@@ -548,7 +537,7 @@ with `RequireCustomHostnameInEnvironment`.
 
 Use this order:
 
-1. Provision with all four domain variables empty.
+1. Provision with both domain variables empty.
 2. At the public DNS provider, point each `CNAME` to the new Container App FQDN
    and set `TXT asuid.<host>` to that app's verification id.
 3. Wait for the old TTL and verify through a public resolver.
@@ -561,8 +550,8 @@ Use this order:
      -Apply
    ```
 
-5. Set `AI4IA_WEB_CUSTOM_DOMAIN` and `AI4IA_PROXY_CUSTOM_DOMAIN`. Leave managed
-   certificate names empty for this first bind so Bicep derives new names.
+5. Set `AI4IA_WEB_CUSTOM_DOMAIN`. Leave the managed
+   certificate name empty for this first bind so Bicep derives new names.
 6. Rerun the GitHub deployment with provision enabled.
 
 The workflow's **Preflight custom-domain bindings** step runs
@@ -574,11 +563,6 @@ az containerapp hostname add `
   -g rg-ai4ia-<environment> `
   -n ca-web-<environment> `
   --hostname <web-host>
-
-az containerapp hostname add `
-  -g rg-ai4ia-<environment> `
-  -n ca-proxy-<environment> `
-  --hostname <proxy-host>
 
 azd provision
 ```
@@ -592,9 +576,9 @@ az containerapp show -g rg-ai4ia-<environment> -n ca-web-<environment> `
   --query "properties.configuration.ingress.customDomains[].{name:name,binding:bindingType}"
 ```
 
-Once issued, record the actual managed certificate names in
-`AI4IA_WEB_MANAGED_CERT_NAME` and `AI4IA_PROXY_MANAGED_CERT_NAME`. Every later
-provision must include all four values; omitting a hostname removes its binding.
+Once issued, record the actual managed certificate name in
+`AI4IA_WEB_MANAGED_CERT_NAME`. Every later provision must include both values;
+omitting the hostname removes its binding.
 
 Never copy certificate names from another tenant. Managed certificates belong
 to that tenant's Container Apps environment.
@@ -692,23 +676,18 @@ Run the first-release checks. This is an **acceptance procedure**, not evidence
 that any check has run. Record timestamp, operator, revision/digest, and result
 for every row; keep failures as failures rather than converting them to notes.
 
-1. When deployed through GitHub, confirm all three Container Apps serve the exact
+1. When deployed through GitHub, confirm both Container Apps serve the exact
    digests in the deploy job summary and are active, healthy, and running. A
    local `azd up` does not produce this evidence.
-2. Confirm API `/health/live` and `/health/ready`, web `/`, and proxy ingress.
+2. Confirm API `/health/live` and `/health/ready`, and web `/`.
 3. Confirm every configured custom domain is `SniEnabled`.
 4. Sign in through the SPA at the default ACA FQDN and, when configured, the
    vanity hostname; perform one model-backed chat.
-5. Verify the authenticated API path reaches SimpleL7Proxy → APIM → Foundry.
+5. Verify the authenticated API path reaches the shared apps gateway → Foundry.
 6. Exercise each enabled capability with the bounded fixtures below; the
-   deployment canary proves only one non-streaming chat turn.
-   For Voice Live, derive `wss://.../api/voice/live` from the direct
-   `AZURE_API_URL`; never use the web/Next.js hostname, which cannot proxy
-   WebSockets. A fresh standup keeps Speech Voice Live off unless both
-   `AI4IA_SPEECH_VOICE_LIVE_ENABLED=true` and
-   `AI4IA_VOICE_PROVIDER_ALLOWLIST=azure_openai,speech_voice_live` are supplied.
-   Run the authenticated canary for both providers and verify `outcome=success`
-   after enabling either one.
+   deployment canary proves only one non-streaming chat turn. Realtime, Voice
+   Live, photo avatars and Code Interpreter are not served (refused under
+   apps-lane strict mode); do not attempt to enable them.
 7. Confirm the expected admin user can reach `/api/admin/*`.
 8. Confirm Web search health reports the intended auth mode.
 9. If Pages is enabled, run/publish it and confirm the status snapshot names the

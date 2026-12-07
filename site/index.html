@@ -49,7 +49,7 @@
         <p class="eyebrow">Self-documenting portal</p>
         <h1><span class="grad">AI4IA</span> — a governed, multi-model agentic chat platform on Azure</h1>
         <p class="lede">Governed multimodal and agent chat for enterprise knowledge work, built as an Azure capability
-          showcase. A Next.js web app, a FastAPI governance backend, a SimpleL7Proxy model gateway, and Azure
+          showcase. A Next.js web app, a FastAPI governance backend on the shared apps gateway, and Azure
           infrastructure as Bicep — all in one monorepo, all deployed through <span class="mono">azd</span>. This
           portal explains what it is, how it fits together, what it runs on, and what the latest snapshot reported.</p>
         <div class="btn-row">
@@ -66,15 +66,15 @@
       <div class="container">
         <h2 class="section-title">What it is</h2>
         <p class="section-sub">The web frontend calls the FastAPI backend; the backend owns auth, session state,
-          tools, memory, document/library access, usage metering, and all model routing. Compatible HTTP/SSE calls go
-          SimpleL7Proxy -> APIM -> Foundry; Voice Live uses the FastAPI relay -> APIM path.</p>
+          tools, memory, document/library access, usage metering, and all model routing. HTTP model calls go through
+          the gateway-owned shared apps gateway in strict mode; realtime and Voice Live are not served.</p>
         <div class="grid cols-2">
           <div class="card">
             <h3>🎯 Purpose &amp; principles</h3>
-            <p><strong>Gateway-first:</strong> HTTP/SSE uses SimpleL7Proxy -> APIM; realtime uses the relay -> APIM.</p>
+            <p><strong>Gateway-first:</strong> model calls use the shared apps gateway; AI4IA hosts no model proxy.</p>
             <p><strong>Catalog-driven:</strong> <span class="mono">infra/models.json</span> is the deployment source of truth.</p>
             <p><strong>Feature-gated:</strong> advanced surfaces fail closed and default safe.</p>
-            <p><strong>Identity-first:</strong> Azure data planes use managed identity; scoped hop keys remain app secrets.</p>
+            <p><strong>Identity-first:</strong> Azure data planes use managed identity; the toolbox MCP key remains an app secret.</p>
             <p><strong>Cosmos is canonical:</strong> sessions, messages, usage, user agents/workflows, MCP server
               records, document manifests, and memory text/vectors. Search indexes, document chunks, and parsed
               artifacts are rebuildable.</p>

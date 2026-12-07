@@ -29,22 +29,18 @@
        Set AI4IA_SMOKE_REQUIRE_API_HEALTH=true (e.g. when invoked as a post-deploy
        smoke) to promote it to a hard gate.
 
-    3. Custom-domain DNS (BEST-EFFORT). When AI4IA_WEB_CUSTOM_DOMAIN /
-       AI4IA_PROXY_CUSTOM_DOMAIN are set, confirm the hostname resolves. DNS lives
+    3. Custom-domain DNS (BEST-EFFORT). When AI4IA_WEB_CUSTOM_DOMAIN is set,
+       confirm the hostname resolves. DNS lives
        outside Azure (external registrar, propagation lag) so a miss is a WARN.
 
-    4. Gateway topology outputs (HARD GATE). The normal model URL must be the
-       proxy /openai URL, while realtime must be the APIM /openai URL. This catches
-       reversed or looped module wiring before an application image is deployed.
-
-    5. App Configuration sentinel (HARD GATE). Reconciles Warm:Sentinel through
+    4. App Configuration sentinel (HARD GATE). Reconciles Warm:Sentinel through
        the signed-in deployment identity after ARM role creation, with bounded
        retries for data-plane RBAC propagation. Each attempt PUTs the key through
        the data-plane REST API with a freshly minted Entra token from
        `azd auth token` (falls back to `az account get-access-token`); the store
        has local authentication disabled, so no access key is ever involved.
 
-    6. Content Understanding defaults (HARD GATE WHEN ENABLED). Consumes explicit
+    5. Content Understanding defaults (HARD GATE WHEN ENABLED). Consumes explicit
        primary account/region/endpoint/deployment outputs from Bicep and PATCHes
        the documented resource defaults. Missing outputs/token or exhausted RBAC
        retries fail the provision. Disabled CU remains an explicit SKIP.
@@ -692,66 +688,12 @@ function Test-ApiHealth {
   }
 }
 
-function Test-GatewayTopology {
-    $proxyUrl = Get-EnvValue 'AZURE_PROXY_URL'
-    $modelUrl = Get-EnvValue 'AZURE_MODEL_GATEWAY_URL'
-    $apimUrl = Get-EnvValue 'AZURE_APIM_GATEWAY_URL'
-    $realtimeUrl = Get-EnvValue 'AZURE_REALTIME_GATEWAY_URL'
-
-    $missing = @(
-      @{ Name = 'AZURE_PROXY_URL'; Value = $proxyUrl }
-      @{ Name = 'AZURE_MODEL_GATEWAY_URL'; Value = $modelUrl }
-      @{ Name = 'AZURE_APIM_GATEWAY_URL'; Value = $apimUrl }
-      @{ Name = 'AZURE_REALTIME_GATEWAY_URL'; Value = $realtimeUrl }
-    ) | Where-Object { [string]::IsNullOrWhiteSpace($_.Value) }
-    if ($missing.Count -gt 0) {
-      Add-Result -Name 'gateway-topology' -Status 'FAIL' -Detail "missing output(s): $((@($missing.Name) -join ', '))"
-      return
-    }
-
-    $expectedModel = "$($proxyUrl.TrimEnd('/'))/openai"
-    $expectedRealtime = "$($apimUrl.TrimEnd('/'))/openai"
-    $modelMatches = [string]::Equals($modelUrl.TrimEnd('/'), $expectedModel, [System.StringComparison]::OrdinalIgnoreCase)
-    $realtimeMatches = [string]::Equals($realtimeUrl.TrimEnd('/'), $expectedRealtime, [System.StringComparison]::OrdinalIgnoreCase)
-    $pathsAreSplit = -not [string]::Equals($modelUrl.TrimEnd('/'), $realtimeUrl.TrimEnd('/'), [System.StringComparison]::OrdinalIgnoreCase)
-
-    if ($modelMatches -and $realtimeMatches -and $pathsAreSplit) {
-      Add-Result -Name 'gateway-topology' -Status 'PASS' -Detail 'HTTP/SSE=proxy -> APIM; realtime=APIM'
-      return
-    }
-
-    Add-Result -Name 'gateway-topology' -Status 'FAIL' -Detail "expected model=$expectedModel realtime=$expectedRealtime; got model=$modelUrl realtime=$realtimeUrl"
-}
-
-function Test-ClaudeBinding {
-  $enabled = Get-EnvValue 'AI4IA_CLAUDE_EXTERNAL_ENABLED'
-  $gatewayEnabled = Get-EnvValue 'AI4IA_CLAUDE_GATEWAY_ENABLED'
-  if ($gatewayEnabled -eq 'true') {
-    $apimId = Get-EnvValue 'AZURE_APIM_RESOURCE_ID'
-    & python (Join-Path $PSScriptRoot 'check-claude-binding.py') --routed --source-apim-resource-id $apimId
-    if ($LASTEXITCODE -ne 0) {
-      Add-Result -Name 'claude-gateway' -Status 'FAIL' -Detail 'upstream gateway source route readback unavailable'
-      return
-    }
-    Add-Result -Name 'claude-gateway' -Status 'PASS' -Detail 'source routes and protected credential metadata verified; not live inference proof'
-    return
-  }
-  if ($enabled -ne 'true') { return }
-  & python (Join-Path $PSScriptRoot 'check-claude-binding.py') --routed
-  if ($LASTEXITCODE -ne 0) {
-    Add-Result -Name 'claude-binding' -Status 'FAIL' -Detail 'exact target/identity/route readback unavailable'
-    return
-  }
-  Add-Result -Name 'claude-binding' -Status 'PASS' -Detail 'exact target/identity/route metadata verified; not a live inference proof'
-}
-
 function Test-CustomDomainDns {
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '',
     Justification = 'Dns is an acronym, not a plural noun; renaming would obscure intent.')]
   param()
   $domains = @(
     @{ Var = 'AI4IA_WEB_CUSTOM_DOMAIN'; Value = (Get-EnvValue 'AI4IA_WEB_CUSTOM_DOMAIN') }
-    @{ Var = 'AI4IA_PROXY_CUSTOM_DOMAIN'; Value = (Get-EnvValue 'AI4IA_PROXY_CUSTOM_DOMAIN') }
   ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Value) }
   if ($domains.Count -eq 0) {
     Add-Result -Name 'custom-domain-dns' -Status 'SKIP' -Detail 'no custom-domain vars set'
@@ -1023,8 +965,6 @@ $checks = @(
   @{ Label = 'Model deployments (hard gate)'; Fn = { Test-ModelDeployment } }
   @{ Label = 'API health'; Fn = { Test-ApiHealth } }
   @{ Label = 'Custom-domain DNS'; Fn = { Test-CustomDomainDns } }
-  @{ Label = 'Gateway topology outputs (hard gate)'; Fn = { Test-GatewayTopology } }
-  @{ Label = 'Cross-tenant Claude binding (hard gate when staged)'; Fn = { Test-ClaudeBinding } }
   @{ Label = 'App Configuration sentinel'; Fn = { Register-AppConfigurationSentinel } }
   @{ Label = 'Content Understanding defaults'; Fn = { Register-ContentUnderstandingDefault } }
 )

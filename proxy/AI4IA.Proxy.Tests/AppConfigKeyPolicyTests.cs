@@ -362,7 +362,7 @@ public sealed class AppConfigKeyPolicyTests
         using var environment = new EnvironmentScope(
             ("Host1", authored["Host1"]), ("Host1-api-key", EnvironmentModelKey), ("APPENDHOSTSFILE", "false"));
         var live = new ProxyConfig();
-        var hosts = new VersionedHostConfigTests.CapturedHosts();
+        var hosts = new CapturedHosts();
         ConfigFactory.RegisterBackends(live, null, null, hosts);
         var before = DescribeHosts(hosts);
         Assert.AreEqual(1, before.Count);
@@ -557,7 +557,7 @@ public sealed class AppConfigKeyPolicyTests
             log.Entries.Any(entry => entry.Contains("key policy refused") && entry.Contains(key)),
             $"{key} was not reported as refused:\n" + string.Join("\n", log.Entries));
 
-    /// <summary>The authored gateway.bicep proxy environment, as the Container App supplies it.</summary>
+    /// <summary>The last authored proxy environment, as the retired Container App supplied it.</summary>
     private static (string Name, string? Value)[] AuthoredEnvironment()
     {
         var hosts = GatewayUpstreamPolicyTests.AuthoredHosts();
@@ -593,7 +593,7 @@ public sealed class AppConfigKeyPolicyTests
         service.Start();
         var (_, options) = await ConfigFactory.CreateOptions(service);
         options.Client?.Dispose();
-        var hosts = new VersionedHostConfigTests.CapturedHosts();
+        var hosts = new CapturedHosts();
         ConfigFactory.RegisterBackends(options, null, service.WarmSettings, hosts);
         return (options, DescribeHosts(hosts), log);
     }
@@ -621,7 +621,7 @@ public sealed class AppConfigKeyPolicyTests
         return (notified, log);
     }
 
-    private static List<string> DescribeHosts(VersionedHostConfigTests.CapturedHosts hosts) =>
+    private static List<string> DescribeHosts(CapturedHosts hosts) =>
         hosts.Current.Hosts
             .Select(host => $"{host.Config.ConfigKey} {host.Host} {host.Config.PartialPath} {host.Config.ApiKey}")
             .OrderBy(host => host, StringComparer.Ordinal)

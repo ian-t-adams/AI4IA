@@ -15,7 +15,7 @@ from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.hard_quota.models import QuotaError
 from tests.test_shared_gateway_provider_routes import _option
 from tests.test_shared_gateway_staging import SCOPE, TOKEN, _catalog_manifest, _settings, _token
-from tests.test_shared_gateway_v22_lane import lane
+from tests.test_shared_gateway_v22_lane import LANE, lane
 
 GENERATE = "/deployments/{deployment}/images/generations"
 EDIT = "/deployments/{deployment}/images/edits"
@@ -150,7 +150,7 @@ async def test_multipart_routes_are_default_off_and_preserve_the_form(
         return
     native_path = ROUTES[route][1].replace("{deployment}", option.deploymentName)
     assert request.url.host == "gateway.test"
-    assert request.url.path == "/ai4ia-prod/v1" + native_path
+    assert request.url.path == LANE + native_path
     assert request.url.query == baseline.url.query
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
     # Only the bearer credential and httpx's own framing headers are sent.

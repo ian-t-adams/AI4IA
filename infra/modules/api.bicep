@@ -27,7 +27,7 @@ param recoverySource string = 'none'
 
 @sealed()
 type RecoverySecretDescriptor = {
-  name: 'model-gateway-api-key' | 'webiq-api-key' | 'admin-api-secret' | 'realtime-gateway-api-key' | 'realtime-ga-gateway-api-key' | 'speech-voice-live-gateway-api-key' | 'code-interpreter-api-key' | 'official-mcp-subscription-key'
+  name: 'webiq-api-key' | 'admin-api-secret' | 'official-mcp-subscription-key'
   keyVaultUrl: string?
   identity: string?
 }
@@ -73,27 +73,6 @@ param acrLoginServer string
 @description('Container image for the api; azd replaces the default with the built app/api image.')
 param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
-@description('Model gateway base URL (SimpleL7Proxy front door + /openai).')
-param modelGatewayUrl string
-
-@description('Comma-separated SimpleL7Proxy ingress hostnames the API may call in production.')
-param modelGatewayAllowedHosts string
-
-@description('Inbound auth mode the api uses when calling the model gateway (none|api_key|bearer). Must not be none in prod.')
-@allowed([
-  'none'
-  'api_key'
-  'bearer'
-])
-param modelGatewayAuthMode string = 'none'
-
-@description('Model gateway API key (only used when modelGatewayAuthMode == api_key). Stored as a Container App secret.')
-@secure()
-param modelGatewayApiKey string = ''
-
-@description('Header carrying the model gateway API key. Use a proxy-only header when the upstream APIM also uses a subscription key.')
-param modelGatewayApiKeyHeader string = 'Ocp-Apim-Subscription-Key'
-
 @description('Infrastructure staging posture only. Default OFF; runtime selection still requires independently verified deployment compatibility.')
 param gatewayAttemptsV1Staged bool = false
 
@@ -113,7 +92,7 @@ param sharedGatewayStrict bool = false
 @description('Select the strict canonical apps gateway using the packaged gateway-issued allowlist (as-built default).')
 param appsGatewayEnabled bool = true
 
-@description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no variable; unlisted deployments stay on the legacy proxy.')
+@description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no variable.')
 param sharedGatewayDeployments string = ''
 
 @description('Container App revision mode. Single preserves current behavior; Multiple is only for a reviewed staged traffic cutover.')
@@ -186,67 +165,6 @@ param hardQuotaRolloutId string = ''
 @secure()
 param adminApiSecret string = ''
 
-@description('Enable Anthropic Claude in the server-authoritative model catalog (AI4IA_CLAUDE_ENABLED).')
-param claudeEnabled bool = false
-
-@description('Cross-tenant Claude gateway staging gate. Must accompany claudeEnabled; not an identity or deployment proof.')
-param claudeExternalEnabled bool = false
-param claudeGatewayEnabled bool = false
-
-@description('Emit the server-derived SimpleL7Proxy priority band header on outbound gateway calls (AI4IA_PROXY_PRIORITIES_ENABLED). Must match the proxy-side switch.')
-param proxyPrioritiesEnabled bool = false
-
-@description('Enable the Voice Live realtime WebSocket relay. Default OFF (the /api/voice/live route refuses, so the app is inert).')
-param realtimeEnabled bool = false
-
-@description('WebSocket-capable shared active APIM /openai URL for the realtime relay. This intentionally differs from modelGatewayUrl, which points at SimpleL7Proxy.')
-param realtimeBaseUrl string = ''
-
-@secure()
-@description('Shared active APIM realtime subscription key. Kept separate from the proxy ingress key and model subscription.')
-param realtimeGatewayApiKey string = ''
-
-@description('Azure OpenAI realtime api-version the relay uses for the upstream WebSocket.')
-param realtimeApiVersion string = '2025-04-01-preview'
-
-@description('Enable the staged GA APIM route prerequisites. Does not select GA; default OFF.')
-param realtimeGaEnabled bool = false
-
-@allowed([
-  'preview'
-  'ga'
-])
-@description('Server-only protocol selection for Azure OpenAI realtime; Speech Voice Live is unaffected.')
-param realtimeProtocol string = 'preview'
-
-@description('Shared active APIM /openai/v1 URL for GA realtime; never a direct Foundry URL.')
-param realtimeGaBaseUrl string = ''
-
-@secure()
-@description('Dedicated GA realtime API-scoped APIM key, distinct from legacy realtime and all other planes.')
-param realtimeGaGatewayApiKey string = ''
-
-@description('Comma-separated browser Origin allowlist for the live-voice relay handshake. Required (non-empty) when realtimeEnabled in a deployed env (the relay fails closed otherwise).')
-param realtimeAllowedOrigins string = ''
-
-@description('Enable governed tool calling inside a live session (the relay injects the safe built-in tools and executes the model\'s function calls in-process). Inert unless realtimeEnabled is also true.')
-param realtimeToolsEnabled bool = true
-
-@description('Enable Azure AI Speech Voice Live as a second selectable realtime provider. Default OFF (AI4IA_SPEECH_VOICE_LIVE_ENABLED unset); inert unless realtimeEnabled is also true, and the relay refuses the provider without a complete base URL + gateway key.')
-param speechVoiceLiveEnabled bool = false
-
-@description('Ordered, comma-separated server-authoritative voice provider allowlist (AI4IA_VOICE_PROVIDER_ALLOWLIST). Must include azure_openai.')
-param voiceProviderAllowlist string = 'azure_openai'
-
-@description('Server-authoritative default voice provider (AI4IA_VOICE_DEFAULT_PROVIDER); must be a member of voiceProviderAllowlist.')
-param voiceDefaultProvider string = 'azure_openai'
-
-@description('Dedicated APIM WebSocket API base URL for Speech Voice Live (.../speech/voice-live). Distinct from realtimeBaseUrl; never points at Foundry directly, and the relay appends /realtime itself.')
-param speechVoiceLiveBaseUrl string = ''
-
-@secure()
-@description('Dedicated APIM subscription key for the Speech Voice Live API. Must differ from every other gateway key (proxy ingress, model, realtime, official MCP) or the api fails closed at startup.')
-param speechVoiceLiveGatewayApiKey string = ''
 
 @description('Enable automatic context summarization (auto-fold). Default OFF: the manual /summarize command still works, but the auto path that folds older turns into the running summary stays dormant, so the default chat path is byte-for-byte unchanged. When ON, once the assembled transcript would exceed the model-derived threshold, the oldest turns are folded into the session\'s running summary and only the newest turns are sent verbatim; the full transcript is always retained in storage + the UI scrollback.')
 param autoSummarizationEnabled bool = false
@@ -284,35 +202,6 @@ param cuEmbeddingModel string = 'text-embedding-3-large'
 @description('Exact primary Foundry deployment Content Understanding uses for embeddings.')
 param cuEmbeddingDeployment string = ''
 
-@description('Enable compute over the library: intent router + code_interpreter + "adjust & return" export. Layered ON TOP of documentUnderstandingEnabled. Default OFF (the chat hot path is byte-for-byte unchanged; neither synthetic tool is advertised).')
-param documentComputeEnabled bool = false
-
-@description('Azure OpenAI resource endpoint (e.g. https://<resource>.openai.azure.com) that serves the Responses API code_interpreter tool. Required when enabling document compute in a deployed env; the api fails closed at startup otherwise.')
-param codeInterpreterBaseUrl string = ''
-
-@description('Deployment/model name that serves the Responses API code_interpreter tool (e.g. gpt-4.1). Required when enabling document compute in a deployed env.')
-param codeInterpreterModel string = ''
-
-@description('Authentication mode for the Code Interpreter endpoint. Deployed AI4IA uses an API-scoped APIM subscription key; local/direct test setups may use bearer.')
-@allowed([
-  'api_key'
-  'bearer'
-])
-param codeInterpreterAuthMode string = 'bearer'
-
-@secure()
-@description('API-scoped Code Interpreter APIM subscription key when codeInterpreterAuthMode is api_key.')
-param codeInterpreterApiKey string = ''
-
-@description('Enable the inline-attachment code interpreter (analyze_attachment): the chat agent can crack/analyze an INLINE composer attachment in the Responses API code_interpreter sandbox, reusing the same endpoint/model as document compute. Default OFF: no original bytes retained, the tool is never advertised, no ephemeral container env is emitted — the chat hot path is byte-for-byte unchanged.')
-param inlineDocumentComputeEnabled bool = false
-
-@description('Dedicated short-lived blob container holding inline-attachment original bytes (inline code interpreter). Emitted as AI4IA_INLINE_ATTACHMENT_BLOB_CONTAINER only when the feature is on.')
-param inlineAttachmentBlobContainer string = 'ephemeral-attachments'
-
-@description('Hand the library code interpreter each document\'s ORIGINAL bytes instead of its Content Understanding parsed text. Layered ON TOP of documentComputeEnabled and reuses the same code_interpreter endpoint/model. Ineligible files (unsupported type, oversize, missing original, upload failure) transparently fall back to parsed text, so this only ever adds fidelity. Default OFF.')
-param codeInterpreterRawFilesEnabled bool = false
-
 @description('Run workflows durably on a Durable Task Scheduler rather than inside the HTTP request. Default OFF.')
 param durableWorkflowsEnabled bool = false
 
@@ -342,35 +231,6 @@ param imageBlobAccountUrl string = ''
 
 @description('Blob container tool-generated images are written to.')
 param imageBlobContainer string = 'images'
-
-@description('Enable custom photo avatars. Default OFF. The Boolean is always emitted; the Blob and limit settings only while it is on.')
-param photoAvatarsEnabled bool = false
-
-@description('Blob account URL backing photo avatar previews. Required for enabled photo avatars outside local development.')
-param photoAvatarBlobAccountUrl string = ''
-
-@description('Blob container photo avatar previews are written to.')
-param photoAvatarBlobContainer string = 'avatars'
-
-@description('Most photo avatars one user may hold at once.')
-@minValue(1)
-@maxValue(50)
-param photoAvatarMaxPerUser int = 5
-
-@description('Most photo avatar creations one user may dispatch in a rolling 24 hours.')
-@minValue(1)
-@maxValue(50)
-param photoAvatarMaxCreationsPerDay int = 5
-
-@description('Longest live photo avatar session, in minutes.')
-@minValue(1)
-@maxValue(60)
-param photoAvatarLiveMaxMinutesPerSession int = 10
-
-@description('Seconds without conversation before the relay ends a live photo avatar session.')
-@minValue(30)
-@maxValue(900)
-param photoAvatarLiveIdleTimeoutSeconds int = 120
 
 @description('Azure AI Search endpoint (e.g. https://<svc>.search.windows.net). Empty unless a search service is provisioned; when set, emitted as AI4IA_SEARCH_ENDPOINT so the api can index/query via managed identity.')
 param searchEndpoint string = ''
@@ -456,14 +316,6 @@ var entraEnv = authProvider == 'entra' ? [
   }
 ] : []
 
-// Gateway API key is held as a Container App secret and referenced by env when present.
-var hasGatewayKey = !empty(modelGatewayApiKey) || contains(inheritedSecretNames, 'model-gateway-api-key')
-var gatewaySecrets = hasGatewayKey ? [
-  {
-    name: 'model-gateway-api-key'
-    value: modelGatewayApiKey
-  }
-] : []
 var sharedGatewayManifestSecrets = !empty(sharedGatewayActivationManifest) ? [
   {
     name: 'shared-gateway-activation-manifest'
@@ -502,17 +354,6 @@ var sharedGatewayEnv = concat([
     value: sharedGatewayDeployments
   }
 ] : [])
-var gatewayKeyEnv = hasGatewayKey ? [
-  {
-    name: 'AI4IA_MODEL_GATEWAY_API_KEY'
-    secretRef: 'model-gateway-api-key'
-  }
-  {
-    name: 'AI4IA_MODEL_GATEWAY_API_KEY_HEADER'
-    value: modelGatewayApiKeyHeader
-  }
-] : []
-
 // Web IQ search (default-OFF). The API key is held as a Container App secret and
 // referenced by env only when web search is enabled AND a key is supplied;
 // otherwise the api falls back to EntraID (managed identity) when the feature is
@@ -583,12 +424,6 @@ var adminEnv = concat(
       name: 'AI4IA_ADMIN_API_SECRET'
       secretRef: 'admin-api-secret'
     }
-  ] : [],
-  proxyPrioritiesEnabled ? [
-    {
-      name: 'AI4IA_PROXY_PRIORITIES_ENABLED'
-      value: 'true'
-    }
   ] : []
 )
 
@@ -598,116 +433,6 @@ var memoryEnv = [
     value: memoryStore
   }
 ]
-
-// Voice Live realtime relay settings. Default OFF: with the flag unset
-// the /api/voice/live WebSocket refuses immediately, so the relay is inert and the
-// app's default behavior is unchanged. When enabled, the relay uses the APIM-only
-// realtime base URL (SimpleL7Proxy does not support WebSockets) while reusing the
-// separately scoped server-side credential.
-var hasRealtimeGatewayKey = realtimeEnabled && (!empty(realtimeGatewayApiKey) || contains(inheritedSecretNames, 'realtime-gateway-api-key'))
-var realtimeGatewaySecrets = hasRealtimeGatewayKey ? [
-  {
-    name: 'realtime-gateway-api-key'
-    value: realtimeGatewayApiKey
-  }
-] : []
-var realtimeGatewayKeyEnv = hasRealtimeGatewayKey ? [
-  {
-    name: 'AI4IA_REALTIME_GATEWAY_API_KEY'
-    secretRef: 'realtime-gateway-api-key'
-  }
-] : []
-
-var realtimeEnv = realtimeEnabled ? [
-  {
-    name: 'AI4IA_REALTIME_ENABLED'
-    value: 'true'
-  }
-  {
-    name: 'AI4IA_REALTIME_API_VERSION'
-    value: realtimeApiVersion
-  }
-  {
-    name: 'AI4IA_REALTIME_BASE_URL'
-    value: realtimeBaseUrl
-  }
-  {
-    name: 'AI4IA_REALTIME_ALLOWED_ORIGINS'
-    value: realtimeAllowedOrigins
-  }
-  {
-    name: 'AI4IA_REALTIME_TOOLS_ENABLED'
-    value: realtimeToolsEnabled ? 'true' : 'false'
-  }
-] : []
-
-var hasRealtimeGaGatewayKey = realtimeEnabled && realtimeGaEnabled && (!empty(realtimeGaGatewayApiKey) || contains(inheritedSecretNames, 'realtime-ga-gateway-api-key'))
-var realtimeGaGatewaySecrets = hasRealtimeGaGatewayKey ? [
-  {
-    name: 'realtime-ga-gateway-api-key'
-    value: realtimeGaGatewayApiKey
-  }
-] : []
-var realtimeGaEnv = concat([
-  {
-    name: 'AI4IA_REALTIME_GA_ENABLED'
-    value: realtimeGaEnabled ? 'true' : 'false'
-  }
-  {
-    name: 'AI4IA_REALTIME_PROTOCOL'
-    value: realtimeProtocol
-  }
-], realtimeGaEnabled ? [
-  {
-    name: 'AI4IA_REALTIME_GA_BASE_URL'
-    value: realtimeGaBaseUrl
-  }
-] : [], hasRealtimeGaGatewayKey ? [
-  {
-    name: 'AI4IA_REALTIME_GA_GATEWAY_API_KEY'
-    secretRef: 'realtime-ga-gateway-api-key'
-  }
-] : [])
-
-// Speech Voice Live: a second, additive realtime provider. Inert unless
-// realtimeEnabled is ALSO true (see config.py validate_runtime), matching the
-// same master-gate posture as every other realtime setting above. The
-// allowlist/default provider are meaningful only once the relay itself is
-// enabled, so they are emitted in the same conditional bundle rather than
-// unconditionally.
-var hasSpeechVoiceLiveGatewayKey = realtimeEnabled && speechVoiceLiveEnabled && (!empty(speechVoiceLiveGatewayApiKey) || contains(inheritedSecretNames, 'speech-voice-live-gateway-api-key'))
-var speechVoiceLiveGatewaySecrets = hasSpeechVoiceLiveGatewayKey ? [
-  {
-    name: 'speech-voice-live-gateway-api-key'
-    value: speechVoiceLiveGatewayApiKey
-  }
-] : []
-var speechVoiceLiveGatewayKeyEnv = hasSpeechVoiceLiveGatewayKey ? [
-  {
-    name: 'AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY'
-    secretRef: 'speech-voice-live-gateway-api-key'
-  }
-] : []
-
-var speechVoiceLiveEnv = realtimeEnabled ? concat([
-  {
-    name: 'AI4IA_VOICE_PROVIDER_ALLOWLIST'
-    value: voiceProviderAllowlist
-  }
-  {
-    name: 'AI4IA_VOICE_DEFAULT_PROVIDER'
-    value: voiceDefaultProvider
-  }
-], speechVoiceLiveEnabled ? [
-  {
-    name: 'AI4IA_SPEECH_VOICE_LIVE_ENABLED'
-    value: 'true'
-  }
-  {
-    name: 'AI4IA_SPEECH_VOICE_LIVE_BASE_URL'
-    value: speechVoiceLiveBaseUrl
-  }
-] : []) : []
 
 // Auto-summarization (context auto-fold). Default OFF: with the flag unset the
 // chat assembler never folds older turns, so the default chat path is
@@ -733,11 +458,7 @@ var summarizationEnv = autoSummarizationEnabled ? [
 // document stays at `stored` with its instant quick-text summary). The Cosmos
 // containers it uses (userDocuments, analyzers) are created unconditionally by the
 // data module — empty + harmless when the flag is off.
-// The blob ACCOUNT url is shared infra: it backs both the document library and the
-// inline code interpreter's EPHEMERAL original-byte retention (which writes to a
-// SEPARATE container on the same account), so it is emitted when EITHER feature is
-// on. The library-specific documents container is emitted only under understanding.
-var documentBlobAccountEnv = ((documentUnderstandingEnabled || inlineDocumentComputeEnabled) && !empty(documentBlobAccountUrl)) ? [
+var documentBlobAccountEnv = (documentUnderstandingEnabled && !empty(documentBlobAccountUrl)) ? [
   {
     name: 'AI4IA_DOCUMENT_BLOB_ACCOUNT_URL'
     value: documentBlobAccountUrl
@@ -793,55 +514,6 @@ var documentEnv = documentUnderstandingEnabled ? concat([
   }
 ], documentBlobEnv, documentCuEnv, documentCuPreviewEnv) : []
 
-// Code interpreter endpoint (base url + model + scoped credential) is shared by library
-// compute AND the inline-attachment code interpreter, so it is emitted when EITHER
-// is on (and a base url is supplied). Emitted once here to avoid duplicate env keys
-// when both features are enabled; non-empty gating keeps the default-OFF posture.
-var hasCodeInterpreterKey = codeInterpreterAuthMode == 'api_key' && (!empty(codeInterpreterApiKey) || contains(inheritedSecretNames, 'code-interpreter-api-key'))
-var codeInterpreterSecrets = hasCodeInterpreterKey ? [
-  {
-    name: 'code-interpreter-api-key'
-    value: codeInterpreterApiKey
-  }
-] : []
-var computeCiEnv = (((documentUnderstandingEnabled && documentComputeEnabled) || inlineDocumentComputeEnabled) && !empty(codeInterpreterBaseUrl)) ? concat([
-  {
-    name: 'AI4IA_CODE_INTERPRETER_BASE_URL'
-    value: codeInterpreterBaseUrl
-  }
-  {
-    name: 'AI4IA_CODE_INTERPRETER_MODEL'
-    value: codeInterpreterModel
-  }
-  {
-    name: 'AI4IA_CODE_INTERPRETER_AUTH_MODE'
-    value: codeInterpreterAuthMode
-  }
-], hasCodeInterpreterKey ? [
-  {
-    name: 'AI4IA_CODE_INTERPRETER_API_KEY'
-    secretRef: 'code-interpreter-api-key'
-  }
-] : []) : []
-
-var computeEnv = (documentUnderstandingEnabled && documentComputeEnabled) ? [
-  {
-    name: 'AI4IA_DOCUMENT_COMPUTE_ENABLED'
-    value: 'true'
-  }
-] : []
-
-// Raw-file compute (default OFF). Only meaningful when the library code interpreter
-// is actually running, so it is gated on the same conditions as computeCiEnv rather
-// than on its own flag alone — that keeps the flag from being independently "on" in
-// an environment where nothing reads it. Ineligible files fall back to parsed text.
-var computeRawFilesEnv = (codeInterpreterRawFilesEnabled && documentUnderstandingEnabled && documentComputeEnabled && !empty(codeInterpreterBaseUrl)) ? [
-  {
-    name: 'AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED'
-    value: 'true'
-  }
-] : []
-
 // Durable workflow execution (default OFF). Emitted only when the scheduler was
 // actually provisioned AND its endpoint is non-empty: an enable flag without an
 // endpoint would fail startup validation, which is correct but a worse failure
@@ -877,20 +549,6 @@ var durableWorkflowsEnv = (durableWorkflowsEnabled && !empty(durableTaskEndpoint
   }
 ] : []
 
-// Inline-attachment code interpreter (default OFF). Emits its enable flag + the
-// dedicated ephemeral container name only when on; the code_interpreter endpoint it
-// uses comes from computeCiEnv above, and the blob account from documentBlobAccountEnv.
-var inlineComputeEnv = inlineDocumentComputeEnabled ? [
-  {
-    name: 'AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED'
-    value: 'true'
-  }
-  {
-    name: 'AI4IA_INLINE_ATTACHMENT_BLOB_CONTAINER'
-    value: inlineAttachmentBlobContainer
-  }
-] : []
-
 // Always emit the Boolean gates; removing storage must never enable an
 // in-memory generation fallback in a deployed API.
 var mediaFeatureEnv = [
@@ -914,40 +572,6 @@ var imageEnv = (imageGenerationEnabled && !empty(imageBlobAccountUrl)) ? [
     value: imageBlobContainer
   }
 ] : []
-
-// Always emit the Boolean so a deployed API can never fall back to an implicit
-// default; storage and limits reach the API only while the feature is on.
-var photoAvatarEnv = concat([
-  {
-    name: 'AI4IA_PHOTO_AVATARS_ENABLED'
-    value: string(photoAvatarsEnabled)
-  }
-], photoAvatarsEnabled ? [
-  {
-    name: 'AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL'
-    value: photoAvatarBlobAccountUrl
-  }
-  {
-    name: 'AI4IA_PHOTO_AVATAR_BLOB_CONTAINER'
-    value: photoAvatarBlobContainer
-  }
-  {
-    name: 'AI4IA_PHOTO_AVATAR_MAX_PER_USER'
-    value: string(photoAvatarMaxPerUser)
-  }
-  {
-    name: 'AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY'
-    value: string(photoAvatarMaxCreationsPerDay)
-  }
-  {
-    name: 'AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION'
-    value: string(photoAvatarLiveMaxMinutesPerSession)
-  }
-  {
-    name: 'AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS'
-    value: string(photoAvatarLiveIdleTimeoutSeconds)
-  }
-] : [])
 
 // Azure AI Search endpoint, emitted only when a search service is provisioned.
 // The api reaches the data plane via its managed identity (no keys); empty here
@@ -1067,21 +691,6 @@ var openapiEnv = [
   }
 ]
 
-var claudeEnv = claudeEnabled ? [
-  {
-    name: 'AI4IA_CLAUDE_ENABLED'
-    value: 'true'
-  }
-  {
-    name: 'AI4IA_CLAUDE_EXTERNAL_ENABLED'
-    value: string(claudeExternalEnabled)
-  }
-  {
-    name: 'AI4IA_CLAUDE_GATEWAY_ENABLED'
-    value: string(claudeGatewayEnabled)
-  }
-] : []
-
 var toolApprovalEnv = [
   {
     name: 'AI4IA_TOOL_AUTO_APPROVE_ENABLED'
@@ -1144,18 +753,6 @@ var apiEnv = concat([
     value: string(allowDevAuth)
   }
   {
-    name: 'AI4IA_MODEL_GATEWAY_URL'
-    value: modelGatewayUrl
-  }
-  {
-    name: 'AI4IA_MODEL_GATEWAY_ALLOWED_HOSTS'
-    value: modelGatewayAllowedHosts
-  }
-  {
-    name: 'AI4IA_MODEL_GATEWAY_AUTH_MODE'
-    value: modelGatewayAuthMode
-  }
-  {
     name: 'AI4IA_GATEWAY_ATTEMPTS_V1_STAGED'
     value: string(gatewayAttemptsV1Staged)
   }
@@ -1179,7 +776,7 @@ var apiEnv = concat([
     name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
     value: appInsightsConnectionString
   }
-], openapiEnv, claudeEnv, toolApprovalEnv, groupPolicyEnv, hardQuotaEnv, sessionDeletionEnv, gatewayKeyEnv, sharedGatewayEnv, realtimeGatewayKeyEnv, realtimeGaEnv, speechVoiceLiveGatewayKeyEnv, entraEnv, memoryEnv, summarizationEnv, adminEnv, realtimeEnv, speechVoiceLiveEnv, documentEnv, documentBlobAccountEnv, computeEnv, computeCiEnv, computeRawFilesEnv, durableWorkflowsEnv, workflowAutomationEnv, inlineComputeEnv, mediaFeatureEnv, imageEnv, photoAvatarEnv, searchEnv, customToolsEnv, officialMcpEnv, webSearchEnv, resourceMetricsEnv, logAnalyticsEnv)
+], openapiEnv, toolApprovalEnv, groupPolicyEnv, hardQuotaEnv, sessionDeletionEnv, sharedGatewayEnv, entraEnv, memoryEnv, summarizationEnv, adminEnv, documentEnv, documentBlobAccountEnv, durableWorkflowsEnv, workflowAutomationEnv, mediaFeatureEnv, imageEnv, searchEnv, customToolsEnv, officialMcpEnv, webSearchEnv, resourceMetricsEnv, logAnalyticsEnv)
 
 resource apiApp 'Microsoft.App/containerApps@2024-10-02-preview' = {
   name: apiAppName
@@ -1197,7 +794,7 @@ resource apiApp 'Microsoft.App/containerApps@2024-10-02-preview' = {
     managedEnvironmentId: containerEnvId
     configuration: {
       activeRevisionsMode: activeRevisionsMode
-      secrets: inheritsSecrets ? concat(inheritedSecrets, sharedGatewayManifestSecrets) : concat(gatewaySecrets, realtimeGatewaySecrets, realtimeGaGatewaySecrets, speechVoiceLiveGatewaySecrets, codeInterpreterSecrets, adminSecrets, webIqSecrets, officialMcpSecrets, sharedGatewayManifestSecrets)
+      secrets: inheritsSecrets ? concat(inheritedSecrets, sharedGatewayManifestSecrets) : concat(adminSecrets, webIqSecrets, officialMcpSecrets, sharedGatewayManifestSecrets)
       // Single mode emits no traffic block (unchanged). Multiple mode always names
       // the pinned revision so an omitted rule never defaults to the newest revision.
       ingress: union({

@@ -1,10 +1,11 @@
 # proxy — Model Gateway (SimpleL7Proxy + APIM)
 
-The governed entry point for compatible HTTP/SSE model traffic. Applications call
-SimpleL7Proxy; the proxy queues and forwards to APIM; APIM selects catalog-driven Foundry
-backends with managed-identity auth. Voice Live/realtime WebSockets are the explicit exception:
-the FastAPI relay calls the APIM realtime API directly because SimpleL7Proxy is not a WebSocket
-proxy.
+**Not hosted by AI4IA.** AI4IA no longer builds, deploys or routes through this
+proxy: its Container App, identity, image and the app APIM `openai` model API are
+removed from source, and model traffic uses only the gateway-owned apps route
+(`/ai4ia/v1`). This directory is retained as a provenance-bound vendored source
+snapshot whose .NET build and auth tests still run in CI. The runtime and routing
+sections below describe the retired hosted configuration and are historical.
 
 Upstream: https://github.com/microsoft/SimpleL7Proxy (.NET L7 proxy for Azure AI on Container
 Apps; integrates App Configuration, App Insights, Event Hubs, Blob, Service Bus, APIM; Entra
@@ -253,88 +254,15 @@ is byte-for-byte identical to upstream, and update both pin references.
 
 ## Runtime shape
 
-- **Worker** (generic host, not a web host). The L7 `HttpListener` is bound to the
-  `Port` env var (Bicep sets `8080`; Container Apps ingress `targetPort: 8080`) and
-  serves `/readiness`, `/startup`, and `/liveness` on that listener.
-- Token refresh runs as non-blocking background tasks, so the listener binds
-  independently of backend token acquisition. Container Apps probes those
-  endpoints on port `8080`.
-- ACA startup/readiness/liveness probes remain configured at 5/10/30-second
-  intervals, but `EventType.Probe` is excluded from proxy console, App Insights,
-  and event-log routing because upstream does not distinguish healthy hits from
-  failures. ACA platform health/restart metrics remain enabled, and exception,
-  circuit-breaker, and recovery warning signals are retained.
-- The backend comes from `Host1` (set in `infra/modules/gateway.bicep`) and targets APIM:
-  `host=<apim-gateway>;mode=apim;probe=/openai/status;processor=OpenAI;api-key-header=Ocp-Apim-Subscription-Key;retryafter=false`.
-  The APIM subscription key is a Container App secret exposed only through `Host1-api-key`; it is
-  never embedded in `Host1`.
-- Separately scoped APIM APIs get their own specific-path hosts. A request whose path matches a
-  specific host goes only to the matching specific hosts, never to the catch-all `Host1`. Numbered
-  `HostN` entries are read only until the first gap, so an optional host that could follow an
-  absent conditional `Host2` must be **named** (`Host-<name>` plus `Host-<name>-api-key`), which
-  the loader reads from the environment separately. The default-off photo avatar surface uses
-  `Host-photoavatars` (`path=/ai4ia-photo-avatars-v1;stripprefix=false;retryafter=false`, its own
-  API-scoped key) for this reason; with `MaxAttempts=1`, single-pass iteration and no
-  `S7PREQUEUE`, a create is sent at most once.
-- APIM supplies `context.Api.Path` with a leading slash (`/ai4ia-photo-avatars-v1`), although
-  the API's ARM `path` has none. The photo avatar and versioned API guards trim slashes before
-  their exact comparison, and the offline APIM harness
-  (`proxy/AI4IA.Proxy.Tests/ApimPolicyHarness.cs`) supplies the same form. A slashless
-  comparison refused every photo avatar call in production on 2026-09-26, while the harness,
-  which then supplied the slashless form, stayed green.
-- APIM's system identity, not the proxy identity, holds Cognitive Services data-plane roles on
-  Foundry. This makes APIM the only model-backend trust boundary for normal proxy traffic.
+Historical: the hosted AI4IA proxy is removed. It ran as a worker Container App on port 8080 whose single backend host targeted the app APIM `openai` API with an API-scoped subscription key; APIM's system identity held the Foundry data-plane roles.
 
 ## Routing and retry ownership
 
-The proxy forwards the **incoming request path verbatim** to APIM. A request to
-`https://<proxy>/openai/deployments/<deployment>/...` therefore reaches the APIM `openai` API
-with the full `/openai` path intact.
-
-APIM uses the generated `infra/policies/simplel7proxy-endpoints.xml` catalog fragment to map each
-catalog deployment name to every compatible regional deployment. It performs bounded immediate
-regional failover and rewrites the deployment path/body to the selected region. If every eligible
-backend is throttled, APIM returns the upstream SimpleL7Proxy contract (`429`,
-`S7PREQUEUE: true`, `retry-after-ms`) and the proxy performs the delayed requeue.
-
-One matching host and the default `SinglePass` iteration prevent retry multiplication: APIM owns
-immediate backend attempts inside one proxy dispatch; the proxy owns delayed requeue, queue TTL,
-and its per-replica circuit breaker. `MaxAttempts=1` bounds `MultiPass`, the only mode it applies
-to, so a caller-selected `S7P-Iterator: MultiPass` makes at most one lifetime attempt. Both hosts
-set `retryafter=false`, so a host is blocked only when its breaker reaches the failure threshold.
-While it is blocked, ordinary requests are requeued with a delay rather than failed.
-The synchronous queue is in-memory and per replica, so it is not a durable or globally ordered
-fairness mechanism.
-
-Three distinct APIM subscription keys separate these hops, each a Container App secret:
-
-- The API authenticates to the proxy with a proxy-ingress key (`AI4IA_MODEL_GATEWAY_API_KEY`)
-  scoped to an APIM product with no APIs attached, so it cannot invoke any model or realtime API
-  even if leaked.
-- The proxy authenticates to APIM's model API with its own key (`sharedProxyModelSubscription` in
-  `gateway.bicep`), injected only into the proxy's `Host1` configuration and never exposed to the
-  API; it strips the incoming ingress key before forwarding and injects this key instead.
-- The FastAPI realtime relay authenticates directly to APIM's realtime WebSocket API with a third,
-  separately scoped key (`AI4IA_REALTIME_GATEWAY_API_KEY`), bypassing the proxy entirely because it
-  cannot proxy WebSockets.
-
-`app/api`'s `Settings.validate_runtime()` fails startup if the realtime key and the proxy-ingress
-key are ever set to the same value, so the two cannot be silently reused for each other. This
-temporary key design is isolated per hop; the migration target is Entra workload authentication at
-every edge.
+Historical: the hosted AI4IA proxy is removed. APIM owned regional failover and deployment rewriting through generated catalog policy fragments, and the proxy performed delayed requeue only on the upstream `S7PREQUEUE` contract. Those fragments and their generator are removed.
 
 ## Optional controls
 
-- App Configuration is read with `id-proxy` for the sentinel-driven warm refresh, restricted
-  by the [App Configuration key policy](#app-configuration-key-policy). Every other proxy
-  setting comes from the Container App environment.
-- The former profile projection, durable proxy async and Event Hub export integrations are
-  removed. Container env explicitly fixes `UseProfiles=false`, `AsyncModeEnabled=false` and
-  `EVENT_LOGGERS=none`, with no profile mount or async/telemetry endpoints. Shared-key auth,
-  identity/header checks, App Insights and synchronous priority reservations are unchanged.
-- A caller-supplied application id never establishes another application's identity.
-  The proxy does not read canonical Cosmos profiles, and no user identity or record is
-  deleted by retiring the projection.
+Historical: the hosted AI4IA proxy is removed. Profiles, proxy async and Event Hub export were explicitly disabled; App Configuration warm refresh and priority reservations were the only optional controls.
 
 ## App Configuration key policy
 
@@ -425,25 +353,18 @@ exact-resource approval under
 
 CI restores the four active proxy projects from checked-in NuGet locks,
 builds and tests them, and CodeQL analyzes the active C# build.
-The PR image build resolves both digest-pinned base images, then scans the final
-loaded proxy image for HIGH/CRITICAL findings using the
-CVE-specific `proxy/.trivyignore` policy. It retains SPDX SBOMs, plus the proxy's
-build metadata, for 30 days.
+The PR Docker workflow verifies that both proxy bases remain digest-pinned
+multi-platform indexes; no proxy image is built, scanned or deployed.
 
 Repository secret/config scans also cover the vendored tree. Their only
 upstream exceptions are exact-file/fingerprint entries whose paths are checked
 against `upstream-provenance.json` as unpatched blobs.
 
-The PR build evidence is deliberately marked unsigned and is never deployed.
-Production images are signed separately. deploy.yml attests and verifies the
-web, api and proxy digests. See
+Production web and API images are signed separately; see
 [the release runbook](../docs/runbooks/deployment.md#production-image-attestations).
 
 ## Current scope
 
-- SimpleL7Proxy + APIM front the Foundry endpoints with a `models.json`-derived
-  allowlist, auth, routing, request IDs, multi-region selection, queueing/requeue,
-  and App Insights. Priority reservations remain optional and default off.
-  Profiles, proxy async and Event Hub export are explicitly disabled, not
-  supported feature toggles.
-- Custom domain: `genaiproxy.nomad-analytics.com` (public, governed).
+- Vendored source snapshot only: locked restore/build, auth tests, provenance
+  checks, CodeQL and Dockerfile base-pin/lint checks remain. No image is built or
+  deployed, and no AI4IA route depends on it.

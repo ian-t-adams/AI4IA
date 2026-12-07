@@ -72,15 +72,6 @@ param entraTenantId string = ''
 @description('API scope the SPA requests (e.g. api://<api-app-id>/.default; required when authProvider == entra).')
 param entraApiScope string = ''
 
-@description('Enable the Voice Live browser control. Default OFF (no live-voice UI is surfaced).')
-param voiceLiveEnabled bool = false
-
-@description('Advertise governed tool calling for live-voice sessions to the browser (mirrors the API realtimeToolsEnabled). Default OFF: the panel never offers the tools opt-in.')
-param voiceLiveToolsEnabled bool = false
-
-@description('Public URL of the API external ingress the browser opens the live-voice WebSocket against (converted to wss in the browser). Required when voiceLiveEnabled.')
-param apiPublicUrl string = ''
-
 @description('Enable the document-library browser UI. Default OFF (no library control is surfaced).')
 param documentLibraryEnabled bool = false
 
@@ -127,34 +118,8 @@ var devUserEnv = injectDevUser ? [
   }
 ] : []
 
-// Voice Live is only surfaced to the browser when the flag is on AND a
-// public API URL is supplied (the browser opens the WS directly against the API
-// ingress). Both are emitted together or not at all, so a half-config can never
-// half-enable the live-voice control. Default OFF -> no env, no UI, no change.
-var voiceLiveReady = voiceLiveEnabled && !empty(apiPublicUrl)
-var voiceLiveEnv = voiceLiveReady ? [
-  {
-    name: 'VOICE_LIVE_ENABLED'
-    value: 'true'
-  }
-  {
-    name: 'API_PUBLIC_URL'
-    value: apiPublicUrl
-  }
-] : []
-
-// Governed live-voice tools are advertised to the browser only when live voice is
-// itself surfaced AND the tools flag is on (mirrors the API's realtimeToolsEnabled,
-// driven from the same root param). Default OFF -> no env -> the panel never offers
-// the opt-in, and the relay stays tool-free even if a client forces ?tools=1.
-var voiceLiveToolsEnv = (voiceLiveReady && voiceLiveToolsEnabled) ? [
-  {
-    name: 'VOICE_LIVE_TOOLS_ENABLED'
-    value: 'true'
-  }
-] : []
-// flag is on. The library API itself goes through the same-origin Next proxy (no
-// public URL needed, unlike the live-voice WebSocket). Default OFF -> no env, no
+// The document-library browser control is surfaced only when its flag is on. The
+// library API goes through the same-origin Next proxy. Default OFF -> no env, no
 // control, no change to the chat UI.
 var documentLibraryEnv = documentLibraryEnabled ? [
   {
@@ -199,7 +164,7 @@ var webEnv = concat([
     name: 'API_BASE_URL'
     value: apiBaseUrl
   }
-], entraEnv, devUserEnv, voiceLiveEnv, voiceLiveToolsEnv, documentLibraryEnv, customToolsEnv, chatPilotUiEnv)
+], entraEnv, devUserEnv, documentLibraryEnv, customToolsEnv, chatPilotUiEnv)
 
 // Custom-domain binding. The Azure-managed cert lives at the environment scope and
 // is referenced from the app ingress so `azd provision` keeps the binding durable

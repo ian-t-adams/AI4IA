@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AI4IA — Requirements (IaC, permissions, packages)</title>
-  <meta name="description" content="AI4IA requirements: infrastructure-as-code modules, the RBAC/permissions model, and package dependencies for the API, web and proxy." />
+  <meta name="description" content="AI4IA requirements: infrastructure-as-code modules, the RBAC/permissions model, and package dependencies for the API and web." />
   <link rel="icon" href="assets/favicon.ico" />
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
@@ -63,10 +63,9 @@
     <section style="padding-top:6px">
       <div class="container">
         <h2 class="section-title">Permissions (RBAC)</h2>
-        <p class="section-sub">Azure service data planes use managed identities and scoped role assignments. The
-          gateway currently uses three independently scoped APIM subscription keys: proxy-ingress (FastAPI to
-          proxy), proxy-to-model (proxy to APIM), and realtime (FastAPI to APIM), plus an optional fourth for
-          Speech Voice Live. All are stored only as Container App secrets. Azure data planes use managed identity;
+        <p class="section-sub">Azure service data planes use managed identities and scoped role assignments. Model
+          calls use the gateway-owned shared apps gateway with the API's caller identity. The only APIM subscription
+          key is the official MCP toolbox key, stored as a Container App secret. Azure data planes use managed identity;
           Application Insights uses its scoped connection string when telemetry is enabled. No Foundry account keys
           or SQL passwords are used at runtime.</p>
         <div class="table-wrap">

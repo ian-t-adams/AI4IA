@@ -19,10 +19,8 @@ a future reader will want when something 401s:
   generated gateway catalog and zero `api-key`.
 * Content Understanding is the only direct Foundry data plane held by FastAPI,
   and it uses its narrow contributor role with managed identity.
-* Responses-API Code Interpreter bypasses SimpleL7Proxy because its Files and
-  stateful container surfaces do not fit the compatible catalog route, but it no
-  longer bypasses APIM. FastAPI holds an API-scoped subscription key; APIM strips
-  it and authenticates to Foundry with managed identity.
+* Responses-API Code Interpreter is not served: the apps lane refuses it under
+  strict mode, and its former app APIM API and scoped key are no longer declared.
 * The main API identity has no Cognitive Services OpenAI User assignment.
 """
 from __future__ import annotations
@@ -96,7 +94,7 @@ class FoundryLocalAuthStaysDisabled(unittest.TestCase):
 
 
 class TheEvidenceForTheFlipStaysTrue(unittest.TestCase):
-    """Pin the remaining direct data plane and the APIM Code Interpreter route."""
+    """Pin the remaining direct data plane and the retired Code Interpreter route."""
 
     def test_content_understanding_defaults_to_managed_identity(self) -> None:
         config = (REPO / "app" / "api" / "src" / "ai4ia_api" / "config.py").read_text(
@@ -110,21 +108,14 @@ class TheEvidenceForTheFlipStaysTrue(unittest.TestCase):
         assert match is not None
         self.assertEqual(match.group(1), "bearer")
 
-    def test_code_interpreter_is_wired_to_a_scoped_apim_key(self) -> None:
+    def test_code_interpreter_has_no_direct_or_gateway_wiring(self) -> None:
         main = MAIN.read_text(encoding="utf-8")
         api = (REPO / "infra" / "modules" / "api.bicep").read_text(encoding="utf-8")
         direct = main.split("var nativeFoundryPrincipalIds =", 1)[1].split("\n", 1)[0]
         self.assertIn("[]", direct)
-        self.assertIn(
-            "codeInterpreterBaseUrl: gateway.outputs.codeInterpreterGatewayUrl",
-            main,
-        )
-        self.assertIn(
-            "codeInterpreterApiKey: gateway.outputs.codeInterpreterGatewayKey",
-            main,
-        )
-        self.assertIn("codeInterpreterAuthMode: 'api_key'", main)
-        self.assertIn("name: 'AI4IA_CODE_INTERPRETER_API_KEY'", api)
+        for text in (main, api):
+            self.assertNotIn("codeInterpreter", text)
+            self.assertNotIn("AI4IA_CODE_INTERPRETER", text)
 
     def test_deploy_fails_closed_on_incrementally_retained_direct_roles(self) -> None:
         workflow = (

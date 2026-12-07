@@ -60,10 +60,11 @@ Local, non-metered built-ins and canonical source reads remain available.
 
 ### Why catalog token limits are not enough
 
-The gateway path can do more than one backend attempt.
-`infra/policies/simplel7proxy_backend_32.xml` has an outer retry with `count="50"`,
+The gateway path can do more than one backend attempt. The retired app-local
+APIM backend policy had an outer retry with `count="50"`,
 an independently decremented `RetryCount`, temporary-error failover, and
-`Return429` / `RequeueAllowed` logic that can hand work back to SimpleL7Proxy.
+`Return429` / `RequeueAllowed` logic that could hand work back to SimpleL7Proxy; the gateway-owned
+apps route likewise owns its own retries.
 The app sees final usage, not proof of all earlier attempts.
 
 No multiplier is inferred from that outer count. The shipping admission factory

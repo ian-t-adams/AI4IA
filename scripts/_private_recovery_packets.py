@@ -8,10 +8,7 @@ import math
 from typing import Any, Callable
 
 SECRET_NAMES = frozenset({
-    "model-gateway-api-key", "webiq-api-key", "admin-api-secret",
-    "realtime-gateway-api-key", "realtime-ga-gateway-api-key",
-    "speech-voice-live-gateway-api-key", "code-interpreter-api-key",
-    "official-mcp-subscription-key",
+    "webiq-api-key", "admin-api-secret", "official-mcp-subscription-key",
 })
 MODULES = {
     "foundation": "api-private-network.bicep",

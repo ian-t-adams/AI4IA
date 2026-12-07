@@ -196,15 +196,15 @@ def test_managed_identity_is_the_issued_workload_not_default_credentials(monkeyp
 
 
 def test_prepared_app_caller_binding_is_accepted_only_for_its_workload_identity():
-    # Non-secret staging preparation only; caller reachability/ingress is unqualified.
+    # The as-built apps-lane caller binding (non-secret; see data/apps_gateway.json).
     caller = "39f0bdd7-4df0-4862-858c-fd96208d87cc"
     audience = "api://1fbab12a-6526-44b5-ac43-b8dd54a25256"
     settings = _settings(
         AZURE_CLIENT_ID=caller,
         shared_gateway_activation_manifest=json.dumps(_manifest(
             baseUrl=(
-                "https://ca-pegw-eus2-s7p-candidate.thankfulbay-dd5d4573."
-                "eastus2.azurecontainerapps.io/ai4ia-prod/v1"
+                "https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573."
+                "eastus2.azurecontainerapps.io/ai4ia/v1"
             ),
             callerClientId=caller, audience=audience, scope=f"{audience}/.default",
         )),

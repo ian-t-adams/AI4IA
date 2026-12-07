@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -10,8 +9,9 @@ using SimpleL7Proxy.Config;
 namespace AI4IA.Proxy.Tests;
 
 /// <summary>
-/// Binds the authored gateway.bicep proxy settings to the vendored parser, host
-/// configuration and circuit breaker, so a pin refresh that changes their meaning fails here.
+/// Binds the last authored AI4IA proxy settings to the vendored parser, host configuration and
+/// circuit breaker, so a pin refresh that changes their meaning fails here. The hosted proxy and
+/// its gateway.bicep are retired; <see cref="GatewaySource"/> freezes their final authored values.
 /// </summary>
 [TestClass]
 [DoNotParallelize] // HostConfig keeps its service provider in static state.
@@ -127,10 +127,38 @@ public sealed class GatewayUpstreamPolicyTests
         return services.BuildServiceProvider();
     }
 
-    internal static string GatewaySource() => File.ReadAllText(Path.GetFullPath(Path.Combine(
-        Path.GetDirectoryName(SourceFile())!, "..", "..", "infra", "modules", "gateway.bicep")));
-
-    private static string SourceFile([CallerFilePath] string path = "") => path;
+    // Verbatim excerpt of the retired infra/modules/gateway.bicep proxy environment.
+    internal static string GatewaySource() => """
+          {
+            name: 'Host1'
+            value: 'host=${sharedApimGatewayUrl};mode=apim;probe=/openai/status;processor=OpenAI;api-key-header=Ocp-Apim-Subscription-Key;retryafter=false'
+          }
+          {
+            name: 'Host2'
+            value: 'host=${sharedApimGatewayUrl};path=/ai4ia-attempts-v1;stripprefix=false;mode=apim;probe=/;processor=OpenAI;api-key-header=Ocp-Apim-Subscription-Key;retryafter=false'
+          }
+          { name: 'MaxAttempts', value: '1' }
+          { name: 'ValidateAuthConfig', value: 'enabled=true;mode=key;header=S7P-KEY' }
+          {
+            name: 'StripRequestHeaders'
+            value: string([
+              'Authorization'
+              'S7P-KEY'
+              'X-AI4IA-App-Id'
+              'X-AI4IA-User-Id'
+              'X-UserProfile'
+            ])
+          }
+          {
+            name: 'DisallowedHeaders'
+            value: string([
+              'S7P-Model-Override'
+              'S7PDEBUGBODY'
+              'S7PDEBUGSTREAM'
+            ])
+          }
+          { name: 'LogAllRequestHeaders', value: 'false' }
+        """;
 
     // HostConfig resolves its token provider by type name; the authored hosts use API keys only.
     private sealed class AzureProvider : IBackendTokenProvider

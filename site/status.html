@@ -41,7 +41,7 @@
         <div class="grid cols-2" id="uptime-endpoints"></div>
         <div class="notice" style="margin-top:16px">
           These are sampled observations, not a continuous uptime SLA or an end-to-end chat test.
-          Web checks require HTTP 200 HTML; proxy liveness requires its expected anonymous response.
+          Web checks require HTTP 200 HTML.
           API liveness checks the process; readiness checks the canonical session store.
           Redirects and auth challenges do not pass. GitHub scheduling can be delayed; evidence older
           than 45 minutes is unknown. Three consecutive non-passing observations open an incident,
@@ -58,7 +58,7 @@
         <h2>Deployment snapshot</h2>
         <p class="lede">Generic service observations for the hosted AI4IA deployment, generated
           from Azure Resource Graph (the authoritative inventory), Azure Resource Health, and probes of the public
-          web and model-proxy endpoints plus direct API liveness and canonical session-store readiness.</p>
+          web endpoint plus direct API liveness and canonical session-store readiness.</p>
         <p class="updated" id="updated" aria-live="polite">Loading snapshot…</p>
       </div>
     </section>
@@ -81,7 +81,7 @@
     <section style="padding-top:6px">
       <div class="container">
         <h2 class="section-title">Deployment snapshot endpoint probes</h2>
-        <p class="section-sub">Web and proxy probes establish ingress reachability, including an auth challenge (401/403).
+        <p class="section-sub">The web probe establishes ingress reachability, including an auth challenge (401/403).
           API liveness requires the expected successful health response; readiness additionally checks the cached canonical
           session store. Redirects, auth challenges, invalid responses and unresolved targets never pass API health.
           These probes do not authenticate a user, call a model, test Search or establish end-to-end chat health.</p>

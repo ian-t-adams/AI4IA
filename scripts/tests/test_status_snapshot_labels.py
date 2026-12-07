@@ -423,13 +423,13 @@ class StatusSnapshotLabelTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 status = _load_assignment(out_dir / "status.js", "AI4IA_STATUS")
                 inventory = _load_assignment(out_dir / "inventory.js", "AI4IA_INVENTORY")
-                self.assertEqual(status["summary"]["endpointsTot"], 4)
+                self.assertEqual(status["summary"]["endpointsTot"], 3)
                 self.assertEqual(status["summary"]["endpointsUp"], passing)
-                self.assertEqual(status["endpoints"][2]["kind"], "liveness")
-                self.assertTrue(status["endpoints"][2]["ok"])
-                self.assertEqual(status["endpoints"][3]["kind"], "readiness")
-                self.assertEqual(status["endpoints"][3]["outcome"], outcome)
-                self.assertIsNotNone(status["endpoints"][3]["observedAt"])
+                self.assertEqual(status["endpoints"][1]["kind"], "liveness")
+                self.assertTrue(status["endpoints"][1]["ok"])
+                self.assertEqual(status["endpoints"][2]["kind"], "readiness")
+                self.assertEqual(status["endpoints"][2]["outcome"], outcome)
+                self.assertIsNotNone(status["endpoints"][2]["observedAt"])
                 self.assertEqual(
                     json.loads((out_dir / "probes.json").read_text(encoding="utf-8-sig")),
                     ["https://api.example.test/health/live", "https://api.example.test/health/ready"],
@@ -444,9 +444,9 @@ class StatusSnapshotLabelTests(unittest.TestCase):
             result = self._run_snapshot("valid", out_dir)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             status = _load_assignment(out_dir / "status.js", "AI4IA_STATUS")
-            self.assertEqual(status["summary"]["endpointsTot"], 4)
+            self.assertEqual(status["summary"]["endpointsTot"], 3)
             self.assertEqual(status["summary"]["endpointsUp"], 0)
-            for endpoint in status["endpoints"][2:]:
+            for endpoint in status["endpoints"][1:]:
                 self.assertFalse(endpoint["ok"])
                 self.assertEqual(endpoint["outcome"], "target_unresolved")
                 self.assertIsNone(endpoint["observedAt"])
