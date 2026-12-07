@@ -386,6 +386,9 @@ retired features. They are listed in machine-readable form, with operation,
 request/response shape and acceptance criteria, in
 `docs/apps-gateway-requirements.json`. While the switch is on they stay
 unavailable; there is no direct or legacy fallback.
+Code Interpreter is tracked separately in that file's `separateRequirements`
+(Responses `code_interpreter` tool plus Files upload/delete); it is not one of
+the model requirements and is not served.
 FLUX, MAI Thinking, Mistral document OCR, Cohere embeddings, audio, transcription
 and TTS have no eligible model route. Saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement

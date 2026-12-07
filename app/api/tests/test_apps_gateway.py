@@ -413,3 +413,20 @@ def test_open_requirements_are_unmapped_and_fail_closed(tmp_path):
         assert full.get(model) is not None, model
         assert catalog.get(model) is None, model
         assert f'"{model}"' not in mapped, model
+
+
+def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):
+    from pathlib import Path
+
+    doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
+    separate = {entry["id"]: entry for entry in doc["separateRequirements"]}
+    entry = separate["code-interpreter"]
+    assert entry["status"] == "not-served" and entry["supported"] is False
+    assert "code-interpreter" not in {e["catalogId"] for e in doc["requirements"]}
+    assert {step["step"] for step in entry["lifecycle"]} >= {"execute (session create + run)", "cleanup"}
+    settings = _apps_settings(tmp_path)
+    assert not settings.document_compute_enabled and not settings.inline_document_compute_enabled
+    from ai4ia_api.code_interpreter.client import CodeInterpreterClient, CodeInterpreterError
+
+    with pytest.raises(CodeInterpreterError):
+        CodeInterpreterClient(settings)

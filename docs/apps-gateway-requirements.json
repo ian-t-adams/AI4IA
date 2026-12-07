@@ -774,5 +774,118 @@
       },
       "notes": "toolCalling=true; anthropicThinking=disabled. Thinking/redacted_thinking blocks are never surfaced. No streaming until SSE is qualified."
     }
+  ],
+  "separateRequirements": [
+    {
+      "id": "code-interpreter",
+      "status": "not-served",
+      "supported": false,
+      "catalogId": null,
+      "catalogNote": "No infra/models.json row. The model is the configured AI4IA_CODE_INTERPRETER_MODEL deployment (config.py:629); usage is metered as code-interpreter (usage/models.py:74), not a catalog id. No IaC sets the code_interpreter_* settings.",
+      "currentState": "Refused. The apps lane forces document_compute_enabled and inline_document_compute_enabled false (config.py:1139-1144), strict validation refuses them (config.py:1160-1170), and CodeInterpreterClient raises in strict mode (code_interpreter/client.py:136-137). run_code and analyze_attachment are therefore never advertised; there is no direct or legacy fallback.",
+      "callers": [
+        "app/api/src/ai4ia_api/library/compute_capability.py:301 (run_code raw-file upload), :372 (run), :391 (cleanup)",
+        "app/api/src/ai4ia_api/documents/analyze_capability.py:220 (analyze_attachment upload), :254 (run), :275 (cleanup)",
+        "app/api/src/ai4ia_api/library/compute_factory.py:108 (client construction)"
+      ],
+      "legacyIdentity": "Default bearer: DefaultAzureCredential token for code_interpreter_aad_scope https://ai.azure.com/.default (config.py:633-637, client.py:104-108, :193-195); api_key mode sends an api-key header (client.py:189-190). Neither is the gateway caller contract.",
+      "lifecycle": [
+        {
+          "step": "file upload (optional)",
+          "method": "POST",
+          "legacyPath": "{base}/openai/v1/files",
+          "evidence": "app/api/src/ai4ia_api/code_interpreter/client.py:171-178, :267-321",
+          "streaming": false,
+          "request": {
+            "contentType": "multipart/form-data",
+            "file": "original document bytes (CI-supported types only, <= code_interpreter_max_raw_file_bytes, default 25 MiB)",
+            "purpose": "assistants"
+          },
+          "response": {
+            "id": "file-[A-Za-z0-9_-]{1,123}"
+          },
+          "notes": "Used only when code_interpreter_raw_files_enabled (run_code) or for analyze_attachment. An upload failure falls back to the parsed-text path for run_code."
+        },
+        {
+          "step": "execute (session create + run)",
+          "method": "POST",
+          "legacyPath": "{base}/openai/v1/responses",
+          "evidence": "app/api/src/ai4ia_api/code_interpreter/client.py:52-55, :65-73, :210-265",
+          "streaming": false,
+          "request": {
+            "model": "<code interpreter model>",
+            "instructions": "string",
+            "input": "string",
+            "tools": [
+              {
+                "type": "code_interpreter",
+                "container": {
+                  "type": "auto",
+                  "file_ids": [
+                    "file-... (optional)"
+                  ]
+                }
+              }
+            ],
+            "store": false
+          },
+          "response": {
+            "status": "completed",
+            "output_text": "string (optional)",
+            "output": [
+              {
+                "type": "message",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "string"
+                  }
+                ]
+              },
+              {
+                "type": "code_interpreter_call",
+                "outputs": [
+                  {
+                    "type": "logs",
+                    "logs": "string"
+                  },
+                  {
+                    "type": "image|file",
+                    "url|file_id|filename": "string"
+                  }
+                ]
+              }
+            ]
+          },
+          "notes": "One synchronous request; the provider creates an automatic container. AI4IA never creates, polls or reuses a container explicitly. A non-completed status is an error (client.py:256-261)."
+        },
+        {
+          "step": "file/artifact download",
+          "method": null,
+          "legacyPath": null,
+          "evidence": "app/api/src/ai4ia_api/code_interpreter/models.py:55-64",
+          "notes": "Not used. Artifact references are recorded as names only; no container-file download call exists."
+        },
+        {
+          "step": "cleanup",
+          "method": "DELETE",
+          "legacyPath": "{base}/openai/v1/files/{file_id}",
+          "evidence": "app/api/src/ai4ia_api/code_interpreter/client.py:323-346",
+          "streaming": false,
+          "notes": "Best-effort delete of the uploaded original after every run, success or failure. No explicit container teardown; the automatic container expires provider-side."
+        }
+      ],
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin calls through the apps S7P lane for each used step (upload, responses with the code_interpreter tool and store:false, file delete)",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Separate from the historical 15 model requirements: it needs a tool-bearing Responses operation plus multipart Files upload and delete, which the apps lane does not offer. Gateway contract and ownership are not yet decided."
+    }
   ]
 }
