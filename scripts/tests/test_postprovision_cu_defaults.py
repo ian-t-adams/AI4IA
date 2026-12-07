@@ -290,27 +290,15 @@ class ContentUnderstandingProvisioningWiringTests(unittest.TestCase):
         params = (REPO / "infra" / "main.parameters.json").read_text(encoding="utf-8")
         self.assertIn("${AZURE_PRINCIPAL_ID=}", params)
         self.assertIn("deploymentPrincipalId string = ''", main)
-        self.assertIn(
-            "contentUnderstandingPrincipalIds: (i == primaryFoundryIndex) "
-            "? contentUnderstandingPrincipalIds : []",
-            main,
-        )
-        self.assertIn("var nativeFoundryPrincipalIds = []", main)
-        self.assertTrue(
-            "var contentUnderstandingPrincipalIds = concat([\n"
-            "  apiIdentity.principalId\n"
-            "], empty(deploymentPrincipalId) ? [] : [\n"
-            "  deploymentPrincipalId\n"
-            "])" in main,
-            "CU access intent must contain only API and deployment principals",
+        for retired in ("contentUnderstandingPrincipalIds", "nativeFoundryPrincipalIds"):
+            self.assertNotIn(retired, main)
+            self.assertNotIn(retired, foundry)
+        self.assertNotRegex(
+            foundry,
+            r"(?m)^resource\s+\w+\s+'Microsoft\.Authorization/roleAssignments@",
         )
         self.assertIn("scope: resourceGroup(foundryResourceGroupName)", main)
         self.assertIn("accountName: foundryAccountNames[i]", main)
-        self.assertIn("param contentUnderstandingPrincipalIds array = []", foundry)
-        self.assertIn(
-            "narrowly scoped Cognitive Services Content Understanding Contributor role",
-            foundry,
-        )
         self.assertIn(
             "resource account 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' "
             "existing = {\n  name: accountName\n}",

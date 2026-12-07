@@ -92,14 +92,14 @@ class WildcardCognitiveRoleStaysUnassigned(unittest.TestCase):
 
     def test_content_understanding_is_granted_narrowly(self) -> None:
         text = _bicep()
-        self.assertIn("param contentUnderstandingPrincipalIds array = []", text)
+        self.assertNotIn("contentUnderstandingPrincipalIds", text)
         self.assertNotRegex(text, re.compile(r"^resource\s+\w+\s+'Microsoft.Authorization/roleAssignments@", re.M))
         self.assertIn("resource account 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' existing =", text)
 
     def test_the_openai_grant_is_still_the_only_inference_path(self) -> None:
         """If this fails, inference RBAC changed shape and P1-4 needs re-reading."""
         text = _bicep()
-        self.assertIn("param dataPlanePrincipalIds array = []", text)
+        self.assertNotIn("dataPlanePrincipalIds", text)
         self.assertNotIn("principalId: pid", text)
         ids = set(re.findall(r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'", text))
         unexpected = ids - {
