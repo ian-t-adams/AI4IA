@@ -107,7 +107,27 @@ def stage_template(template: dict, image: str, suffix: str) -> dict:
     return result
 
 
-def baseline_snapshot(app: dict, revision: dict, *, staged_name: str | None = None) -> dict:
+def rolled_back_desired(template: dict, baseline: dict, prior: dict | None) -> bool:
+    # After a tested rollback, the desired template remains the deactivated gw revision.
+    if not isinstance(prior, dict) or not isinstance(prior.get("properties"), dict):
+        return False
+    name = prior.get("name")
+    props = prior["properties"]
+    if not isinstance(name, str) or not name.startswith(APP + "--gw-") or props.get("active") is not False:
+        return False
+    staged = props.get("template")
+    if not isinstance(staged, dict) or not same_template(template, staged):
+        return False
+    try:
+        image = staged["containers"][0]["image"]
+        expected = stage_template(baseline, image, name[len(APP) + 2:])
+    except (Refused, KeyError, IndexError, TypeError):
+        return False
+    return same_template(staged, expected)
+
+
+def baseline_snapshot(app: dict, revision: dict, *, staged_name: str | None = None,
+                      prior: dict | None = None) -> dict:
     require(app.get("id", "").casefold() == APP_ID.casefold(), "wrong-app")
     props = app["properties"]
     require(props.get("environmentId", "").casefold() == ENVIRONMENT_ID.casefold(), "wrong-api-environment")
@@ -137,7 +157,9 @@ def baseline_snapshot(app: dict, revision: dict, *, staged_name: str | None = No
             and current.get("healthState") == "Healthy"
             and current.get("provisioningState") == "Provisioned", "baseline-not-healthy")
     if staged_name is None:
-        require(same_template(props["template"], current["template"]), "baseline-template-mismatch")
+        require(same_template(props["template"], current["template"])
+                or rolled_back_desired(props["template"], current["template"], prior),
+                "baseline-template-mismatch")
     env_rows(current["template"])
     return {"traffic": deepcopy(traffic[:1]), "template": deepcopy(current["template"]),
             "protected": digest(protected_state(app))}
@@ -294,7 +316,12 @@ def execute(env: dict, azure, receipt: dict, output: Path, *, dry_run=False,
     name = APP + "--" + suffix
     app, etag = azure.get(APP_ID)
     baseline, _ = azure.get(APP_ID + "/revisions/" + BASELINE)
-    original = baseline_snapshot(app, baseline, staged_name=name if action == "rollback" else None)
+    prior = None
+    latest = app["properties"].get("latestRevisionName")
+    if action == "stage" and isinstance(latest, str) and latest.startswith(APP + "--gw-"):
+        prior, _ = azure.get(APP_ID + "/revisions/" + latest)
+    original = baseline_snapshot(app, baseline, staged_name=name if action == "rollback" else None,
+                                 prior=prior)
     template = stage_template(original["template"], receipt["image"], suffix)
     existing, _ = azure.get(APP_ID + "/revisions")
     require(set(existing) <= {"value", "nextLink"} and existing.get("nextLink") is None
