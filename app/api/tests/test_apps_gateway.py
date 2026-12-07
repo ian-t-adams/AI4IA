@@ -330,6 +330,21 @@ async def test_final_apps_dispatch_refuses_streaming_before_auth(tmp_path):
         )
 
 
+def test_apps_lane_neutralizes_retained_realtime_and_voice_selectors():
+    settings = Settings(
+        _env_file=None, env="dev", auth_provider="entra",
+        entra_tenant_id="00000000-0000-0000-0000-000000000001",
+        entra_audience="api://00000000-0000-0000-0000-000000000002",
+        AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+        apps_gateway_enabled=True, realtime_protocol="ga",
+        voice_provider_allowlist="azure_openai,speech_voice_live",
+        voice_default_provider="speech_voice_live",
+    )
+    settings.validate_runtime()
+    assert settings.realtime_protocol == "preview"
+    assert settings.voice_provider_allowlist_list == ["azure_openai"]
+
+
 def test_packaged_allowlist_matches_catalog_protocol_and_real_caller():
     settings = Settings(
         _env_file=None, env="dev", auth_provider="entra",

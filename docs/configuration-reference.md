@@ -430,6 +430,9 @@ is a soft alert, not an application bill cap.
 The selected catalog contains only existing app models with gateway-issued
 routes. Image editing, direct images, realtime/Voice Live, photo avatars, Claude
 and Code Interpreter model surfaces are disabled in the selected process.
+Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
+`AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
+their off-state defaults in that process so they cannot refuse startup.
 FLUX, MAI Thinking, Mistral document OCR, Cohere embeddings, audio, transcription
 and TTS have no eligible model route. Saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement
