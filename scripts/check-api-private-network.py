@@ -321,8 +321,8 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     # the web must already target that private origin (checked below).
     retired = legacy is None
     if retired:
-        require(selected == "private" and candidate is not None,
-                "Legacy API is absent before a completed private cutover.")
+        if selected != "private" or candidate is None:
+            raise AdmissionError("Legacy API is absent before a completed private cutover.")
         source_name = private_name
         legacy_revision = (serving_revision(candidate, registry_only=True) if registry_only
                            else candidate["properties"].get("latestRevisionName"))
