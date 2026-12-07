@@ -314,10 +314,23 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
             require(all(not space.overlaps(ipaddress.ip_network(prefix)) for prefix in network["prefixes"]),
                     "Private API address plan overlaps an observed subscription VNet.")
     legacy_query = ["containerapp", "show", *scope, "-n", api_name(environment, "legacy"), "--query", APP_QUERY]
-    legacy = read(legacy_query)
-    legacy_revision = legacy["properties"]["latestReadyRevisionName"]
+    legacy = read(legacy_query, absent=True)
+    # After a completed private cutover the legacy app may be deleted. Its
+    # absence is admitted only for the private phase with an existing private
+    # API, whose own serving revision then names the canonical Cosmos account;
+    # the web must already target that private origin (checked below).
+    retired = legacy is None
+    if retired:
+        if selected != "private" or candidate is None:
+            raise AdmissionError("Legacy API is absent before a completed private cutover.")
+        source_name = private_name
+        legacy_revision = (serving_revision(candidate, registry_only=True) if registry_only
+                           else candidate["properties"].get("latestRevisionName"))
+    else:
+        source_name = api_name(environment, "legacy")
+        legacy_revision = legacy["properties"]["latestReadyRevisionName"]
     require(bool(legacy_revision), "Legacy API configuration has no exact source revision.")
-    old_detail = read(["containerapp", "revision", "show", *scope, "-n", api_name(environment, "legacy"),
+    old_detail = read(["containerapp", "revision", "show", *scope, "-n", source_name,
                        "--revision", legacy_revision, "--query", REVISION_QUERY])
     old_values = {row["name"]: row.get("value") for row in old_detail["properties"]["template"]["containers"][0]["env"]}
     old_cosmos = old_values.get("AI4IA_COSMOS_ENDPOINT")
@@ -328,7 +341,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     cosmos = read(["cosmosdb", "show", *scope, "-n", host.split(".")[0]])
     require(cosmos.get("publicNetworkAccess") == "Disabled" and cosmos.get("disableLocalAuth") is True,
             "Cosmos must remain private and Entra-only before any recovery step.")
-    require(read(legacy_query) == legacy, "Legacy API configuration changed during admission.")
+    require(read(legacy_query, absent=True) == legacy, "Legacy API configuration changed during admission.")
     preserved = {}
     web_values = {}
     for service in ("web",):
@@ -349,15 +362,15 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
         require(read(query) == app, "Web changed during image capture.")
         if not registry_only:
             preserved[f"AI4IA_PRIVATE_{service.upper()}_IMAGE"] = image
-    legacy_origin = "https://" + legacy["properties"]["configuration"]["ingress"]["fqdn"]
     candidate_origin = None if candidate is None else "https://" + candidate["properties"]["configuration"]["ingress"]["fqdn"]
-    allowed_origins = {legacy_origin}
+    legacy_origin = None if retired else "https://" + legacy["properties"]["configuration"]["ingress"]["fqdn"]
+    allowed_origins = {candidate_origin} if retired else {legacy_origin}
     if selected == "private" and candidate_origin:
         allowed_origins.add(candidate_origin)
     require(web_values.get("API_BASE_URL") in allowed_origins
             and web_values.get("API_PUBLIC_URL", web_values.get("API_BASE_URL")) == web_values.get("API_BASE_URL"),
             "Web/voice source target is unknown or this phase would undo a completed cutover.")
-    if selected == "private" and web_values.get("API_BASE_URL") == legacy_origin:
+    if selected == "private" and not retired and web_values.get("API_BASE_URL") == legacy_origin:
         require(env.get("AI4IA_DEPLOY_VERIFY_CANARY") == "false",
                 "Initial private cutover requires nonbillable acceptance, not a model canary.")
     if candidate is None:
@@ -373,7 +386,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     require(props["managedEnvironmentId"].casefold() == expected_env.casefold(), "Candidate environment mismatch.")
     identity = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-api-{environment}"
     candidate_identity = dict(candidate["identity"])
-    legacy_identity = dict(legacy["identity"])
+    legacy_identity = candidate_identity if retired else dict(legacy["identity"])
     for observed in (candidate_identity, legacy_identity):
         assigned = observed["userAssignedIdentities"]
         require(isinstance(assigned, dict) and len(assigned) == 1
@@ -413,6 +426,10 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     inventory_proof = None
     if selected == "candidate":
         require(staged, "Refuse to demote an active private API through candidate staging.")
+    elif retired:
+        # No legacy revisions remain to drain. Historical activation/cutover
+        # packets require the inventory and therefore keep refusing.
+        require(not staged, "A retired legacy API requires an activated private API.")
     else:
         inventory = legacy_revision_inventory(subscription, group, api_name(environment, "legacy"), read,
                                                require_drained=not preview)

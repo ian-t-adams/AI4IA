@@ -2305,6 +2305,10 @@ only the exact production gateway peering (read-only).
    `AI4IA_API_IMAGE_PRODUCER_ENABLED` gate. The private preflight requires a
    single revision at 100%, so run `apps-retire` first if an earlier rollout
    left the prior revision active. Retain the producer's API-image receipt.
+   The deleted legacy `ca-api-<env>` app is admitted as absent only in the
+   `private` phase after a completed cutover (no staged candidate, web on the
+   private origin); the Cosmos endpoint then comes from the serving private
+   revision. Absence in any earlier phase still refuses.
 2. `operation=apps-preview` with the receipt in `api_image_receipt` verifies the
    signatures through the unchanged private-image consumer and emits only a
    content-free plan (dry run of rollout).

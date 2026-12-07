@@ -256,6 +256,42 @@ class PrivateAdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no-model-call"):
             MODULE.admission({**ENV, "AI4IA_DEPLOY_VERIFY_CANARY": ""}, Cloud().read, lambda _: True)
 
+    def test_retired_legacy_app_is_admitted_only_after_completed_private_cutover(self):
+        def retired(staged=False, cutover=True):
+            cloud = Cloud(staged=staged)
+            cloud.apps["ca-api-test"] = None
+            if cutover:
+                cloud.details["ca-web-test"]["properties"]["template"]["containers"][0]["env"] = [
+                    {"name": key, "value": "https://ca-api-private-test.synthetic.azurecontainerapps.io"}
+                    for key in ("API_BASE_URL", "API_PUBLIC_URL")
+                ]
+            return cloud
+        cloud = retired()
+        result = MODULE.admission({**ENV, "AI4IA_API_NETWORK_PHASE": "private"}, cloud.read, lambda _: True)
+        self.assertEqual(result["AI4IA_PRIVATE_MIGRATION_PENDING"], "false")
+        self.assertEqual(result["AI4IA_PRIVATE_COSMOS_ENDPOINT"], "https://cosmos-test.documents.azure.com:443/")
+        self.assertNotIn("AI4IA_PRIVATE_LEGACY_INVENTORY", result)
+        self.assertFalse(any(args[:3] == ["rest", "--method", "get"] for args in cloud.calls))
+        # Control: the identical completed state with the legacy app present still drains it.
+        present = Cloud(staged=False)
+        present.details["ca-web-test"] = retired().details["ca-web-test"]
+        self.assertIn("AI4IA_PRIVATE_LEGACY_INVENTORY",
+                      MODULE.admission({**ENV, "AI4IA_API_NETWORK_PHASE": "private"}, present.read, lambda _: True))
+        for phase, staged, cutover, message in (
+            ("candidate", True, False, "before a completed private cutover"),
+            ("activate", True, False, "before a completed private cutover"),
+            ("private", False, False, "undo a completed cutover"),
+            ("private", True, True, "requires an activated private API"),
+        ):
+            with self.subTest(phase=phase, staged=staged, cutover=cutover):
+                with self.assertRaisesRegex(ValueError, message):
+                    MODULE.admission({**ENV, "AI4IA_API_NETWORK_PHASE": phase},
+                                     retired(staged, cutover).read, lambda _: True)
+        cloud = retired()
+        cloud.details["ca-api-private-test"]["properties"]["template"]["containers"][0]["env"][0]["value"] = "nope"
+        with self.assertRaisesRegex(ValueError, "Cosmos"):
+            MODULE.admission({**ENV, "AI4IA_API_NETWORK_PHASE": "private"}, cloud.read, lambda _: True)
+
     def test_legacy_cannot_silently_retarget_after_private_staging(self):
         env = {"AZURE_ENV_NAME": "test", "AZURE_SUBSCRIPTION_ID": SUB}
         cloud = Cloud()
