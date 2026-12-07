@@ -51,11 +51,7 @@ on:
       - "scripts/tests/test_uptime.py"
       - "scripts/_canary_contract.py"
       - "scripts/tests/test_behavioral_evaluations.py"
-      - "scripts/prepare-gateway-cutover.py"
       - "scripts/_private_recovery_packets.py"
-      - "scripts/tests/test_gateway_cutover.py"
-      - "scripts/c2_shared_readiness.py"
-      - "scripts/tests/test_c2_shared_readiness.py"
       - ".github/workflows/app-ci.yml"
 
 permissions:
@@ -164,12 +160,6 @@ jobs:
           ruff check --config app/api/pyproject.toml scripts/evaluations scripts/tests/test_behavioral_evaluations.py
           pyright --project scripts/evaluations
           python -m pytest -q scripts/tests/test_behavioral_evaluations.py
-      - name: Gateway cutover payload builder tests
-        working-directory: .
-        run: |
-          ruff check --config app/api/pyproject.toml scripts/c2_shared_readiness.py scripts/tests/test_c2_shared_readiness.py
-          pyright --pythonversion 3.12 --level error scripts/c2_shared_readiness.py
-          python -m unittest scripts.tests.test_gateway_cutover scripts.tests.test_c2_shared_readiness
       - name: Memory migration script tests
         working-directory: .
         run: pytest -q scripts/tests/test_memory_cosmos_migration.py

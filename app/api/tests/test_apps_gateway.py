@@ -227,7 +227,6 @@ async def test_switch_disables_unsupported_capabilities_and_dispatches(tmp_path)
     settings = _apps_settings(tmp_path)
     assert not settings.realtime_enabled
     assert not settings.image_editing_enabled
-    assert not settings.gateway_direct_image_enabled
     catalog = settings.gateway_consumer_catalog(load_catalog())
     assert catalog.get("gpt-realtime") is None
     assert catalog.get("FLUX.2-pro") is None

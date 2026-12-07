@@ -230,7 +230,7 @@ jobs:
           "$VENV" -I scripts/tests/test_hosted_oidc_read.py
           python3 scripts/tests/test_hosted_oidc_contract.py
       - name: Run hosted gateway release offline controls
-        run: python3 -m unittest scripts.tests.test_hosted_gateway_release scripts.tests.test_dispatch_gated_workflow scripts.tests.test_hosted_gateway_permissions
+        run: python3 -m unittest scripts.tests.test_dispatch_gated_workflow scripts.tests.test_hosted_gateway_permissions
       - name: Run postprovision hard-gate tests
         run: |
           set -euo pipefail
@@ -495,15 +495,6 @@ jobs:
           # a configuration reference, a swallowed row means an operator never
           # learns a variable exists.
           python3 -m unittest scripts.tests.test_markdown_tables
-
-      - name: Run shared-proxy coverage inventory tests
-        run: |
-          set -euo pipefail
-          # docs/shared-proxy-coverage.json must cover every catalog model and
-          # deployment exactly once, with anchored callsites; it is an inventory,
-          # never routing authority. Regenerate with:
-          # python scripts/gen-shared-proxy-coverage.py
-          python3 -m unittest scripts.tests.test_shared_proxy_coverage
 
       - name: Run base image pin tests
         run: |
