@@ -435,6 +435,12 @@ and Code Interpreter model surfaces are disabled in the selected process.
 Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
 `AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
 their off-state defaults in that process so they cannot refuse startup.
+
+Catalog models without a gateway route are open migration requirements, not
+retired features. They are listed in machine-readable form, with operation,
+request/response shape and acceptance criteria, in
+`docs/apps-gateway-requirements.json`. While the switch is on they stay
+unavailable; there is no direct or legacy fallback.
 FLUX, MAI Thinking, Mistral document OCR, Cohere embeddings, audio, transcription
 and TTS have no eligible model route. Saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement

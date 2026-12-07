@@ -1,0 +1,778 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "infra/models.json, app/api/src/ai4ia_api/data/apps_gateway.json and live deployment readback 2026-12-07",
+  "lane": {
+    "baseUrl": "https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia/v1",
+    "partition": "ai4ia"
+  },
+  "status": "open",
+  "currentState": "While AI4IA_APPS_GATEWAY_ENABLED=true these models have no canonical name or operation in apps_gateway.json, so the API refuses them (fail closed). No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing are disabled by the strict lane at startup.",
+  "requirements": [
+    {
+      "catalogId": "FLUX.2-pro",
+      "providerModel": {
+        "format": "Black Forest Labs",
+        "name": "FLUX.2-pro",
+        "version": "1"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "FLUX.2-pro-slurmfactory-eastus2-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "FLUX.2-pro-slurmfactory-swedencentral-glbl"
+        }
+      ],
+      "operation": "images/generations",
+      "gatewayPath": "/images/generations",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "prompt": "string",
+        "n": 1,
+        "size": "WxH"
+      },
+      "response": {
+        "data": [
+          {
+            "b64_json": "string"
+          }
+        ]
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-pro with width/height, num_images, output_format=png and server-owned safety_tolerance=2. The gateway may translate the OpenAI-shaped body; AI4IA needs only a canonical model name and an operation entry."
+    },
+    {
+      "catalogId": "FLUX.2-flex",
+      "providerModel": {
+        "format": "Black Forest Labs",
+        "name": "FLUX.2-flex",
+        "version": "1"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "FLUX.2-flex-slurmfactory-eastus2-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "FLUX.2-flex-slurmfactory-swedencentral-glbl"
+        }
+      ],
+      "operation": "images/generations",
+      "gatewayPath": "/images/generations",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "prompt": "string",
+        "n": 1,
+        "size": "WxH"
+      },
+      "response": {
+        "data": [
+          {
+            "b64_json": "string"
+          }
+        ]
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-flex with width/height, num_images, output_format=png and server-owned safety_tolerance=2. The gateway may translate the OpenAI-shaped body; AI4IA needs only a canonical model name and an operation entry."
+    },
+    {
+      "catalogId": "mistral-document-ai-2512",
+      "providerModel": {
+        "format": "Mistral AI",
+        "name": "mistral-document-ai-2512",
+        "version": "1"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "mistral-document-ai-2512-slurmfactory-eastus2-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "mistral-document-ai-2512-slurmfactory-swedencentral-glbl"
+        }
+      ],
+      "operation": "document OCR",
+      "gatewayPath": "/document/ocr (new; legacy APIM providers/mistral/azure/ocr)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "document": {
+          "type": "document_url|image_url",
+          "document_url|image_url": "data: URI (base64)"
+        },
+        "include_image_base64": false
+      },
+      "response": {
+        "pages": [
+          {
+            "index": 0,
+            "markdown": "string"
+          }
+        ],
+        "usage_info": {
+          "pages_processed": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Library document ingestion OCR. Non-streaming JSON, bounded document size."
+    },
+    {
+      "catalogId": "mistral-ocr-4-0",
+      "providerModel": {
+        "format": "Mistral AI",
+        "name": "mistral-ocr-4-0",
+        "version": "1"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "mistral-ocr-4-0-slurmfactory-eastus2-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "mistral-ocr-4-0-slurmfactory-swedencentral-glbl"
+        }
+      ],
+      "operation": "document OCR",
+      "gatewayPath": "/document/ocr (new; legacy APIM providers/mistral/azure/ocr)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "document": {
+          "type": "document_url|image_url",
+          "document_url|image_url": "data: URI (base64)"
+        },
+        "include_image_base64": false
+      },
+      "response": {
+        "pages": [
+          {
+            "index": 0,
+            "markdown": "string"
+          }
+        ],
+        "usage_info": {
+          "pages_processed": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Library document ingestion OCR. Non-streaming JSON, bounded document size."
+    },
+    {
+      "catalogId": "embed-v-4-0",
+      "providerModel": {
+        "format": "Cohere",
+        "name": "embed-v-4-0",
+        "version": "1"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "embed-v-4-0-slurmfactory-eastus2-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "embed-v-4-0-slurmfactory-swedencentral-glbl"
+        }
+      ],
+      "operation": "embeddings",
+      "gatewayPath": "/embeddings",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "input": [
+          "string"
+        ],
+        "encoding_format": "float"
+      },
+      "response": {
+        "data": [
+          {
+            "embedding": [
+              0.0
+            ],
+            "index": 0
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "/embeddings already exists on the gateway; only a canonical model name and its operation entry are missing."
+    },
+    {
+      "catalogId": "gpt-audio-1.5",
+      "providerModel": {
+        "format": "OpenAI",
+        "name": "gpt-audio-1.5",
+        "version": "2026-02-23"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "gpt-audio-1.5-slurmfactory-eastus2-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "gpt-audio-1.5-slurmfactory-swedencentral-glbl"
+        }
+      ],
+      "operation": "chat/completions (audio modalities)",
+      "gatewayPath": "/chat/completions",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "modalities": [
+          "text",
+          "audio"
+        ],
+        "audio": {
+          "voice": "string",
+          "format": "wav"
+        },
+        "messages": []
+      },
+      "response": {
+        "choices": [
+          {
+            "message": {
+              "content": "string|null",
+              "audio": {
+                "data": "base64",
+                "transcript": "string"
+              }
+            }
+          }
+        ],
+        "usage": {}
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Uses the existing /chat/completions operation with audio input/output; needs a canonical name and an audio-capable route."
+    },
+    {
+      "catalogId": "whisper",
+      "providerModel": {
+        "format": "OpenAI",
+        "name": "whisper",
+        "version": "001"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "whisper-slurmfactory-eastus2-std"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "whisper-slurmfactory-swedencentral-std"
+        }
+      ],
+      "operation": "audio/transcriptions",
+      "gatewayPath": "/audio/transcriptions (new)",
+      "streaming": false,
+      "request": {
+        "contentType": "multipart/form-data",
+        "fields": {
+          "model": "<canonical>",
+          "file": "audio bytes",
+          "response_format": "json"
+        }
+      },
+      "response": {
+        "text": "string"
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Multipart, forwarded unparsed by AI4IA. Standard SKU in both regions."
+    },
+    {
+      "catalogId": "gpt-4o-mini-tts",
+      "providerModel": {
+        "format": "OpenAI",
+        "name": "gpt-4o-mini-tts",
+        "version": "2025-12-15"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "gpt-4o-mini-tts-slurmfactory-eastus2-glbl"
+        }
+      ],
+      "operation": "audio/speech",
+      "gatewayPath": "/audio/speech (new)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "input": "string (<=4000 chars)",
+        "voice": "string",
+        "response_format": "mp3"
+      },
+      "response": {
+        "contentType": "audio/*",
+        "body": "binary audio"
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Binary response body returned unchanged."
+    },
+    {
+      "catalogId": "tts-hd",
+      "providerModel": {
+        "format": "OpenAI",
+        "name": "tts-hd",
+        "version": "001"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "tts-hd-slurmfactory-swedencentral-std"
+        }
+      ],
+      "operation": "audio/speech",
+      "gatewayPath": "/audio/speech (new)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "input": "string (<=4000 chars)",
+        "voice": "string",
+        "response_format": "mp3"
+      },
+      "response": {
+        "contentType": "audio/*",
+        "body": "binary audio"
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "Standard SKU, swedencentral only."
+    },
+    {
+      "catalogId": "MAI-Thinking-1",
+      "providerModel": {
+        "format": "Microsoft",
+        "name": "MAI-Thinking-1",
+        "version": "2026-06-01"
+      },
+      "deployments": [
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "MAI-Thinking-1-slurmfactory-eastus2-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+          "region": "swedencentral",
+          "deployment": "MAI-Thinking-1-slurmfactory-swedencentral-glbl"
+        }
+      ],
+      "operation": "MAI chat completions",
+      "gatewayPath": "/mai/chat/completions (new; legacy APIM mai/v1/chat/completions)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "messages": [],
+        "max_tokens": 0
+      },
+      "response": {
+        "choices": [
+          {
+            "message": {
+              "content": "string"
+            }
+          }
+        ],
+        "usage": {}
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "MAI-native chat surface with native model in body; no tools; no reasoning effort parameter."
+    },
+    {
+      "catalogId": "claude-opus-5",
+      "providerModel": {
+        "format": "Anthropic",
+        "name": "claude-opus-5",
+        "version": "2"
+      },
+      "deployments": [
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "DataZoneStandard"
+        }
+      ],
+      "operation": "Claude Messages",
+      "gatewayPath": "/anthropic/v1/messages (new)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "max_tokens": 0,
+        "messages": [],
+        "system": "string",
+        "tools": "[] only if toolCalling",
+        "thinking": "omitted (disabled profile)",
+        "output_config": {
+          "effort": "low|medium|high"
+        }
+      },
+      "response": {
+        "content": [
+          {
+            "type": "text|tool_use"
+          }
+        ],
+        "stop_reason": "string",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "toolCalling=true; anthropicThinking=disabled. Thinking/redacted_thinking blocks are never surfaced. No streaming until SSE is qualified."
+    },
+    {
+      "catalogId": "claude-sonnet-5",
+      "providerModel": {
+        "format": "Anthropic",
+        "name": "claude-sonnet-5",
+        "version": "2"
+      },
+      "deployments": [
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "GlobalStandard"
+        },
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "DataZoneStandard"
+        }
+      ],
+      "operation": "Claude Messages",
+      "gatewayPath": "/anthropic/v1/messages (new)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "max_tokens": 0,
+        "messages": [],
+        "system": "string",
+        "tools": "[] only if toolCalling",
+        "thinking": "omitted (disabled profile)",
+        "output_config": {
+          "effort": "low|medium|high"
+        }
+      },
+      "response": {
+        "content": [
+          {
+            "type": "text|tool_use"
+          }
+        ],
+        "stop_reason": "string",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "toolCalling=true; anthropicThinking=disabled. Thinking/redacted_thinking blocks are never surfaced. No streaming until SSE is qualified."
+    },
+    {
+      "catalogId": "claude-opus-5-5",
+      "providerModel": {
+        "format": "Anthropic",
+        "name": "claude-opus-5-5",
+        "version": "2"
+      },
+      "deployments": [
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "GlobalStandard"
+        },
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "DataZoneStandard"
+        }
+      ],
+      "operation": "Claude Messages",
+      "gatewayPath": "/anthropic/v1/messages (new)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "max_tokens": 0,
+        "messages": [],
+        "system": "string",
+        "tools": "[] only if toolCalling",
+        "thinking": "omitted (adaptive profile)",
+        "output_config": {
+          "effort": "low|medium|high"
+        }
+      },
+      "response": {
+        "content": [
+          {
+            "type": "text|tool_use"
+          }
+        ],
+        "stop_reason": "string",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "toolCalling=false; anthropicThinking=adaptive. Thinking/redacted_thinking blocks are never surfaced. No streaming until SSE is qualified."
+    },
+    {
+      "catalogId": "claude-sonnet-5-5",
+      "providerModel": {
+        "format": "Anthropic",
+        "name": "claude-sonnet-5-5",
+        "version": "2"
+      },
+      "deployments": [
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "GlobalStandard"
+        },
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "DataZoneStandard"
+        }
+      ],
+      "operation": "Claude Messages",
+      "gatewayPath": "/anthropic/v1/messages (new)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "max_tokens": 0,
+        "messages": [],
+        "system": "string",
+        "tools": "[] only if toolCalling",
+        "thinking": "omitted (adaptive profile)",
+        "output_config": {
+          "effort": "low|medium|high"
+        }
+      },
+      "response": {
+        "content": [
+          {
+            "type": "text|tool_use"
+          }
+        ],
+        "stop_reason": "string",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "toolCalling=false; anthropicThinking=adaptive. Thinking/redacted_thinking blocks are never surfaced. No streaming until SSE is qualified."
+    },
+    {
+      "catalogId": "claude-haiku-5-5",
+      "providerModel": {
+        "format": "Anthropic",
+        "name": "claude-haiku-5-5",
+        "version": "2"
+      },
+      "deployments": [
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "GlobalStandard"
+        },
+        {
+          "account": "external-claude target (separate tenant; account not recorded in AI4IA source)",
+          "region": "eastus2",
+          "sku": "DataZoneStandard"
+        }
+      ],
+      "operation": "Claude Messages",
+      "gatewayPath": "/anthropic/v1/messages (new)",
+      "streaming": false,
+      "request": {
+        "model": "<canonical>",
+        "max_tokens": 0,
+        "messages": [],
+        "system": "string",
+        "tools": "[] only if toolCalling",
+        "thinking": "omitted (disabled profile)",
+        "output_config": {
+          "effort": "low|medium|high"
+        }
+      },
+      "response": {
+        "content": [
+          {
+            "type": "text|tool_use"
+          }
+        ],
+        "stop_reason": "string",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "acceptance": {
+        "status": 200,
+        "origin": "AI4IA API app-origin call through the apps S7P lane",
+        "requiredHeaders": [
+          "x-gw-request-id",
+          "apim-request-id"
+        ],
+        "partition": "ai4ia",
+        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+      },
+      "notes": "toolCalling=true; anthropicThinking=disabled. Thinking/redacted_thinking blocks are never surfaced. No streaming until SSE is qualified."
+    }
+  ]
+}

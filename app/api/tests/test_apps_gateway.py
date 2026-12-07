@@ -398,3 +398,19 @@ async def test_exact_gateway_body_limit(tmp_path, overflow):
             await call
             assert len(requests) == 1
             assert len(requests[0].content) == 1024 * 1024
+
+def test_open_requirements_are_unmapped_and_fail_closed(tmp_path):
+    from pathlib import Path
+
+    doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
+    ids = [entry["catalogId"] for entry in doc["requirements"]]
+    assert len(ids) == len(set(ids)) == 15
+    full = load_catalog()
+    catalog = _apps_settings(tmp_path).gateway_consumer_catalog(full)
+    mapped = json.dumps(json.loads(
+        (Path(__file__).resolve().parents[1] / "src" / "ai4ia_api" / "data" / "apps_gateway.json").read_text()
+    ))
+    for model in ids:
+        assert full.get(model) is not None, model
+        assert catalog.get(model) is None, model
+        assert f'"{model}"' not in mapped, model
