@@ -1,5 +1,5 @@
 // Existing gateway-owned Foundry account/project. Adoption must precede use.
-// Writer-only parameters remain compatible inputs; this module grants no roles.
+// This module grants no roles: the gateway owns CU, toolbox and inference grants.
 @description('Azure region for this Foundry account.')
 #disable-next-line no-unused-params
 param location string
@@ -29,18 +29,6 @@ Set false only if a live deploy proves an unforeseen key dependency. Doing so
 re-opens the bypass, so record why.''')
 #disable-next-line no-unused-params
 param disableLocalAuth bool = true
-
-@description('Principal IDs granted the Cognitive Services OpenAI User role (direct OpenAI data-plane access).')
-#disable-next-line no-unused-params
-param dataPlanePrincipalIds array = []
-
-@description('Principal IDs granted the narrowly scoped Cognitive Services Content Understanding Contributor role. Populate only on the account that hosts the configured CU endpoint.')
-#disable-next-line no-unused-params
-param contentUnderstandingPrincipalIds array = []
-
-@description('Principal IDs granted the "Foundry User" role on the PROJECT (Agent Service data plane). Includes APIM for toolbox invocation and, when enabled, the deployment identity for asset reconciliation. Default empty; populated only for the primary project.')
-#disable-next-line no-unused-params
-param toolboxPrincipalIds array = []
 
 @description('Central Log Analytics workspace resource id. Diagnostic settings stream account logs/metrics there for the admin observability plane.')
 #disable-next-line no-unused-params

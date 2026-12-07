@@ -433,18 +433,6 @@ var allPrincipalIds = map(identity.outputs.identities, x => x.principalId)
 var apiIdentity = filter(identity.outputs.identities, x => x.service == 'api')[0]
 // The web identity runs the Next.js frontend container (ACR pull only).
 var webIdentity = filter(identity.outputs.identities, x => x.service == 'web')[0]
-// FastAPI has no direct OpenAI inference grant. Model traffic goes through the
-// gateway-owned shared apps lane with the API managed identity.
-var nativeFoundryPrincipalIds = []
-// Content Understanding is configured only on the primary Foundry account.
-// The API needs this role to analyze documents; the deploy identity needs it to
-// PATCH the data-plane defaults after ARM provisioning. Keep this separate from
-// nativeFoundryPrincipalIds: CU access must never imply OpenAI inference access.
-var contentUnderstandingPrincipalIds = concat([
-  apiIdentity.principalId
-], empty(deploymentPrincipalId) ? [] : [
-  deploymentPrincipalId
-])
 // The api managed identity reads Azure Monitor platform metrics for the admin
 // dashboard's resource panels via the batch metrics API (metrics:getBatch), which
 // requires Monitoring Reader at SUBSCRIPTION scope — per-resource grants are not
@@ -635,13 +623,6 @@ module mcpgateway 'modules/mcpgateway.bicep' = if (enableOfficialMcp) {
     mcpProductName: apimcore.outputs.mcpProductName
   }
 }
-
-// Foundry-toolbox bridge (opt-in): APIM needs Foundry User to invoke the toolbox;
-// the deployment identity needs the same project-scoped role to reconcile the
-// canonical toolbox assets. The latter is provisioning-only, never app runtime.
-var foundryToolboxApimPrincipal = (enableOfficialMcp && enableFoundryToolbox) ? [apimcore.outputs.principalId] : []
-var foundryToolboxDeploymentPrincipal = (enableFoundryToolbox && !empty(deploymentPrincipalId)) ? [deploymentPrincipalId] : []
-var foundryToolboxPrincipalIds = union(foundryToolboxApimPrincipal, foundryToolboxDeploymentPrincipal)
 
 // --- Private tool catalog (Azure API Center; opt-in) ---
 var apiCenterCatalogReaderPrincipalIds = (enablePrivateToolCatalog && !empty(deploymentPrincipalId)) ? [deploymentPrincipalId] : []
@@ -894,10 +875,7 @@ module foundry 'modules/foundry.bicep' = [for (r, i) in regionList: {
     tags: tags
     accountName: foundryAccountNames[i]
     projectName: foundryProjectNames[i]
-    dataPlanePrincipalIds: nativeFoundryPrincipalIds
-    contentUnderstandingPrincipalIds: (i == primaryFoundryIndex) ? contentUnderstandingPrincipalIds : []
     disableLocalAuth: foundryDisableLocalAuth
-    toolboxPrincipalIds: (i == primaryFoundryIndex) ? foundryToolboxPrincipalIds : []
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
   }
 }]

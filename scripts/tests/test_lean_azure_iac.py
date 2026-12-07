@@ -160,22 +160,16 @@ class DefenderEventingTests(unittest.TestCase):
 
 
 class FoundryAssetProvisioningRoleTests(unittest.TestCase):
-    def test_deployment_principal_is_gated_for_toolbox_asset_reconciliation(self) -> None:
-        self.assertIn(
-            "var foundryToolboxDeploymentPrincipal = "
-            "(enableFoundryToolbox && !empty(deploymentPrincipalId)) "
-            "? [deploymentPrincipalId] : []",
-            MAIN,
-        )
-        self.assertIn(
-            "union(foundryToolboxApimPrincipal, foundryToolboxDeploymentPrincipal)",
-            MAIN,
-        )
-        self.assertIn(
-            "toolboxPrincipalIds: (i == primaryFoundryIndex) "
-            "? foundryToolboxPrincipalIds : []",
-            MAIN,
-        )
+    def test_retired_toolbox_principal_inputs_stay_removed(self) -> None:
+        """The gateway owns the Foundry User grant; IaC passes no principals."""
+        for name in (
+            "foundryToolboxApimPrincipal",
+            "foundryToolboxDeploymentPrincipal",
+            "foundryToolboxPrincipalIds",
+            "toolboxPrincipalIds",
+        ):
+            self.assertNotIn(name, MAIN)
+            self.assertNotIn(name, FOUNDRY)
 
     def test_workflow_supplies_the_principal_object_id_not_the_client_id(self) -> None:
         self.assertIn('"${AZURE_PRINCIPAL_ID=}"', MAIN_PARAMETERS)
@@ -193,7 +187,7 @@ class FoundryAssetProvisioningRoleTests(unittest.TestCase):
         self.assertIn("parent: account", project)
         self.assertIn("name: projectName", project)
         self.assertNotIn("resource toolboxFoundryUserAssignments ", FOUNDRY)
-        self.assertIn("param toolboxPrincipalIds array = []", FOUNDRY)
+        self.assertNotIn("toolboxPrincipalIds", FOUNDRY)
 
 
 class ApiCenterCatalogTests(unittest.TestCase):

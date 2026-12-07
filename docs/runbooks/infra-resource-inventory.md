@@ -69,12 +69,12 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/durabletask.bicep` | `dataContributorAssignments` | `Microsoft.Authorization/roleAssignments` | app | 91 / write | 91 / write |
 | `infra/modules/durabletask.bicep` | `scheduler` | `Microsoft.DurableTask/schedulers` | app | 58 / write | 58 / write |
 | `infra/modules/durabletask.bicep` | `taskHub` | `Microsoft.DurableTask/schedulers/taskHubs` | app | 83 / write | 83 / write |
-| `infra/modules/foundry.bicep` | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 41 / write | 49 / existing |
+| `infra/modules/foundry.bicep` | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 41 / write | 37 / existing |
 | `infra/modules/foundry.bicep` | `accountDiagnostics` | `Microsoft.Insights/diagnosticSettings` | gateway | 166 / write | removed |
-| `infra/modules/foundry.bicep` | `annotateOnlyRaiPolicy` | `Microsoft.CognitiveServices/accounts/raiPolicies` | gateway | 85 / write | 59 / existing |
+| `infra/modules/foundry.bicep` | `annotateOnlyRaiPolicy` | `Microsoft.CognitiveServices/accounts/raiPolicies` | gateway | 85 / write | 47 / existing |
 | `infra/modules/foundry.bicep` | `contentUnderstandingAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 136 / write | removed |
 | `infra/modules/foundry.bicep` | `openAiUserAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 126 / write | removed |
-| `infra/modules/foundry.bicep` | `project` | `Microsoft.CognitiveServices/accounts/projects` | gateway | 60 / write | 53 / existing |
+| `infra/modules/foundry.bicep` | `project` | `Microsoft.CognitiveServices/accounts/projects` | gateway | 60 / write | 41 / existing |
 | `infra/modules/foundry.bicep` | `toolboxFoundryUserAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 151 / write | removed |
 | infra/modules/gateway.bicep (file removed) | `claudeBindingValues` | `Microsoft.ApiManagement/service/namedValues` | gateway | 382 / write | removed |
 | infra/modules/gateway.bicep (file removed) | `claudeGatewayKey` | `Microsoft.ApiManagement/service/namedValues` | gateway | 393 / write | removed |

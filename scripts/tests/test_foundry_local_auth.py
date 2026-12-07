@@ -111,8 +111,8 @@ class TheEvidenceForTheFlipStaysTrue(unittest.TestCase):
     def test_code_interpreter_has_no_direct_or_gateway_wiring(self) -> None:
         main = MAIN.read_text(encoding="utf-8")
         api = (REPO / "infra" / "modules" / "api.bicep").read_text(encoding="utf-8")
-        direct = main.split("var nativeFoundryPrincipalIds =", 1)[1].split("\n", 1)[0]
-        self.assertIn("[]", direct)
+        self.assertNotIn("nativeFoundryPrincipalIds", main)
+        self.assertNotIn("dataPlanePrincipalIds", main)
         for text in (main, api):
             self.assertNotIn("codeInterpreter", text)
             self.assertNotIn("AI4IA_CODE_INTERPRETER", text)
