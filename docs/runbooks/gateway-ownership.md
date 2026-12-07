@@ -48,6 +48,16 @@ before-transition inventory as a way to claim physical cleanup.
 
 ## Endpoint surfaces and future owner
 
+**As built (December 7):** with `AI4IA_APPS_GATEWAY_ENABLED=true`, HTTP model
+inference uses the gateway-owned apps SimpleL7Proxy route `/ai4ia/v1`. Only
+the operations in `apps_gateway.json` are served; every other model surface
+fails closed and is tracked in
+[`apps-gateway-requirements.json`](../apps-gateway-requirements.json).
+In apps mode, realtime/Voice Live, photo avatars, Code Interpreter, Claude and
+image edits are disabled. The routes below describe source paths that are still
+used by the retained C3 rollback revision and by non-inference exceptions such
+as Official MCP and Content Understanding.
+
 These are routes known from repository source, not claims of current live
 readiness or deployed configuration. This transition does not change any route,
 model list, flag, secret or app tool semantics.

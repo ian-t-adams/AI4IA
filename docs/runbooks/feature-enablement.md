@@ -811,8 +811,17 @@ acceptance case rather than adding a retry/probe loop.
 
 ### Thin gateway consumer
 
-**Apps-lane cutover (December 6):** the replacement target is the gateway-owned
-`s7p-apps` `/ai4ia/v1` route, not the candidate `/ai4ia-prod/v1` route below.
+**Apps-lane cutover (as built, December 7):** production serves through the
+gateway-owned `s7p-apps` `/ai4ia/v1` route. The revision
+`ca-api-private-slurmfactory--gwon-a0034ff-47739120631` (label `apps-on`) has
+served 100% since 03:07 UTC on December 7. Before that, a tested demote to C3
+and a re-promote ran (deploy runs 47739668413, 47739773635 and 47739935559),
+and the gateway confirmed the per-operation request IDs in APIM.
+`AI4IA_APPS_GATEWAY_ENABLED` is true in both the repository variable and the IaC
+default. C3 and the `apps-off` revision stay active only as the rollback target
+(`operation=apps-demote`). The procedure below is the historical activation
+record. The candidate `/ai4ia-prod/v1` route described later is superseded.
+
 The packaged secretless `apps_gateway.json` retains the gateway-issued allowlist
 received at 22:04:58Z, projected onto existing AI4IA catalog IDs and their
 protocols. It is staged, not live qualification. The API caller is the existing

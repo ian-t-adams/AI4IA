@@ -40,7 +40,7 @@ reasoning**.
 ## How it fits together
 
 ```text
-Browser -> Next.js -> FastAPI -> SimpleL7Proxy -> APIM -> Foundry
+Browser -> Next.js -> FastAPI -> shared apps S7P (/ai4ia/v1) -> gateway APIM -> Foundry
                         |
                         +-> Cosmos: records and memory text/vectors
                         +-> Blob: source documents and generated artifacts
@@ -48,12 +48,18 @@ Browser -> Next.js -> FastAPI -> SimpleL7Proxy -> APIM -> Foundry
 ```
 
 FastAPI owns identity, user isolation, feature gates, tool authorization, and
-usage. SimpleL7Proxy owns HTTP/SSE queueing and delayed retries; API Management
-owns model routing, bounded regional attempts, and managed-identity access to
-Foundry. Models and generated gateway routes come from `infra/models.json`.
+usage. As built (`AI4IA_APPS_GATEWAY_ENABLED=true`), model calls go to the
+shared, gateway-owned apps SimpleL7Proxy lane with a managed-identity bearer
+token, using canonical gateway model names from the packaged
+`apps_gateway.json`. That gateway owns routing, retries, quotas and Foundry
+access. Models it does not yet serve are unavailable, not routed elsewhere;
+they are tracked in [`docs/apps-gateway-requirements.json`](docs/apps-gateway-requirements.json).
+The app-local SimpleL7Proxy -> APIM path remains only for the retained rollback
+revision.
 
-Two model paths bypass **only SimpleL7Proxy**, never APIM: realtime WebSockets
-use the FastAPI relay, and Code Interpreter uses its own constrained APIM API.
+Non-inference exceptions use AI4IA's own APIM: the official MCP toolbox API.
+Realtime/Voice Live (FastAPI relay -> APIM) and Code Interpreter keep their
+documented paths but are disabled while the apps lane is on.
 Native service data planes, including Cosmos, Blob, Search, Content
 Understanding, and WebIQ, are separate from this model-inference path.
 

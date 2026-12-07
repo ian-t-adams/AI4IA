@@ -18,7 +18,9 @@ its SVG; rendering does not send the architecture to an external drawing service
 ## Architectural invariants
 
 1. Compatible HTTP/SSE model traffic goes through **SimpleL7Proxy -> APIM ->
-   Foundry**. Provider adapters do not create direct model egress.
+   Foundry**. Provider adapters do not create direct model egress. As built,
+   that proxy is the shared gateway's apps lane (see
+   [As-built model path](#as-built-model-path-shared-apps-gateway)).
 2. Realtime WebSockets and stateful Code Interpreter operations bypass only
    SimpleL7Proxy, using separately scoped APIM APIs.
 3. `infra/models.json` owns the model/deployment contract. Generated runtime
@@ -133,6 +135,34 @@ APIM strips caller credentials before authenticating to Foundry with managed
 identity. Foundry local-key authentication is disabled by default. FastAPI has
 no direct model-inference role; its native Content Understanding permission is
 separate. User MCP credentials live in Key Vault, with opaque references in Cosmos.
+
+### As-built model path (shared apps gateway)
+
+Production serves with `AI4IA_APPS_GATEWAY_ENABLED=true` (the IaC default and
+repository variable). FastAPI posts nonstreaming JSON to the gateway-owned
+apps SimpleL7Proxy route `/ai4ia/v1` with the API's managed-identity bearer
+token. Supported operations are `/chat/completions`, `/responses`
+(`store=false`), `/embeddings`, `/images/generations` and
+`/mai/images/generations`. Canonical model names come from the packaged
+`apps_gateway.json`; the gateway owns provider routing, retries and the `ai4ia`
+partition limits. The browser SSE facade is preserved over one nonstreaming
+request.
+
+The lane fails closed. Image edits, realtime/Voice Live, Code Interpreter,
+Claude, photo avatars and every model without a gateway mapping are
+unavailable rather than rerouted. Open model/operation requirements are listed
+in [`apps-gateway-requirements.json`](apps-gateway-requirements.json).
+
+Accepted exceptions that do not use the apps lane:
+
+| Path | Why |
+| --- | --- |
+| Official MCP toolbox via AI4IA APIM | Tool protocol, not model inference |
+| Content Understanding, WebIQ, Search, Cosmos, Blob, Key Vault, Monitor | Native control/data planes, not model inference |
+| Realtime/Voice Live relay -> AI4IA APIM | WebSockets are not served by the apps lane; disabled while it is on |
+
+The previous app-local SimpleL7Proxy -> APIM path described below remains
+only for the retained rollback revision until it is released.
 
 ### Compatible HTTP/SSE lifecycle
 
