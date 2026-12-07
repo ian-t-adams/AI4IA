@@ -110,8 +110,8 @@ param sharedGatewayConsumerMode string = 'legacy'
 @description('Refuse every legacy model route in thin consumer mode. Default OFF; emitted only when true.')
 param sharedGatewayStrict bool = false
 
-@description('Select the strict canonical apps gateway using the packaged gateway-issued allowlist. Default OFF.')
-param appsGatewayEnabled bool = false
+@description('Select the strict canonical apps gateway using the packaged gateway-issued allowlist (as-built default).')
+param appsGatewayEnabled bool = true
 
 @description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no variable; unlisted deployments stay on the legacy proxy.')
 param sharedGatewayDeployments string = ''

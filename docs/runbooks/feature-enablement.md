@@ -869,7 +869,7 @@ app-source cleanup only; the gateway owner deletes live APIM/Foundry objects.
 Source only, default off. This is the existing shared transport's thin consumer
 mode, not a second gateway or authorization system. No model is marked migrated
 until an operator supplies and qualifies its exact issued binding. Configuration
-shape and exceptions are in the [configuration reference](../configuration-reference.md#thin-gateway-consumer-default-off).
+shape and exceptions are in the [configuration reference](../configuration-reference.md#thin-gateway-consumer-as-built-default-on).
 
 1. Retain the current dedicated configuration and immutable serving-image
    evidence. Obtain the gateway owner's exact HTTPS base, audience/scope,
