@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,6 +72,9 @@ class Cloud:
             },
         }
         self.revisions = {MODULE.BASELINE: self.revision(MODULE.BASELINE, template)}
+        self.traffic_delay = 0
+        self.traffic_lag = 0
+        self.pending_traffic = None
         self.peer = {
             "id": MODULE.NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings/ai4ia-production-gateway",
             "remoteVirtualNetwork": {"id": MODULE.NETWORK.APPS_GATEWAY_REMOTE_VNET},
@@ -92,6 +96,11 @@ class Cloud:
 
     def get(self, path):
         if path == MODULE.APP_ID:
+            if self.pending_traffic is not None:
+                self.traffic_lag -= 1
+                if self.traffic_lag <= 0:
+                    self.app["properties"]["configuration"]["ingress"]["traffic"] = self.pending_traffic
+                    self.pending_traffic = None
             result = self.app
         elif path == MODULE.APP_ID + "/revisions":
             result = {"value": list(self.revisions.values())}
@@ -111,6 +120,10 @@ class Cloud:
             self.app["properties"]["template"] = deepcopy(props["template"])
             name = MODULE.APP + "--" + props["template"]["revisionSuffix"]
             self.revisions[name] = self.revision(name, props["template"])
+        elif self.traffic_delay:
+            # ARM accepts ingress traffic asynchronously; reads lag the 202.
+            self.pending_traffic = deepcopy(props["configuration"]["ingress"]["traffic"])
+            self.traffic_lag = self.traffic_delay
         else:
             self.app["properties"]["configuration"]["ingress"]["traffic"] = deepcopy(
                 props["configuration"]["ingress"]["traffic"],
@@ -156,6 +169,23 @@ class AppsReleaseTests(unittest.TestCase):
                          [{"revisionName": MODULE.BASELINE, "weight": 100}])
         self.assertFalse(cloud.revisions[result["revision"]]["properties"]["active"])
         self.assertTrue(cloud.revisions[MODULE.BASELINE]["properties"]["active"])
+
+    def test_async_traffic_patches_are_polled_until_confirmed(self):
+        for delay, succeeds in ((3, True), (10_000, False)):
+            cloud = Cloud()
+            cloud.traffic_delay = delay
+            ticks = iter(range(0, 10_000_000, 10))
+            with mock.patch.object(MODULE.time, "sleep"), \
+                    mock.patch.object(MODULE.time, "monotonic", lambda: next(ticks)):
+                if not succeeds:
+                    with self.assertRaisesRegex(MODULE.Refused, "stage-traffic-unconfirmed"):
+                        self.run_release(cloud)
+                    continue
+                result = self.run_release(cloud)
+                self.assertEqual(result["traffic"][1]["label"], "apps-off")
+                self.assertTrue(self.run_release(cloud, action="rollback")["rolledBack"])
+            self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"],
+                             [{"revisionName": MODULE.BASELINE, "weight": 100}])
 
     def test_gate_off_wrong_scope_and_reruns_never_dispatch(self):
         for env in (
