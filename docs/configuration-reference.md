@@ -351,9 +351,10 @@ model caller using the packaged gateway-issued
 `app/api/src/ai4ia_api/data/apps_gateway.json`. **`false` is not a rollback.**
 The hosted SimpleL7Proxy, its APIM `openai` API and the legacy model-gateway
 URL/key wiring are removed from the template, so the API refuses startup when
-the switch is off and no legacy model gateway URL is configured. Roll back by
-re-running the apps release lane with a prior known-good producer receipt; see
-the [rollback procedure](runbooks/deployment.md#shared-apps-gateway-off-staging). An
+the switch is off and no legacy model gateway URL is configured. Roll back with
+the steady apps release lane (`apps-rollback`, or a reverted main image through
+`apps-rollout`); see
+the [rollback procedure](runbooks/deployment.md#steady-apps-gateway-release-lane). An
 operator may supply `AI4IA_APPS_GATEWAY_CONFIG_PATH` pointing to an exact,
 secretless consumer JSON file with the same schema; missing, malformed,
 identity-mismatched or unsupported catalog/operation bindings refuse startup.

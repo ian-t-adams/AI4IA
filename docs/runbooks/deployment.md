@@ -2282,74 +2282,65 @@ configuration or traffic; it still uses the existing deploy job's Azure/registry
 identity. A separate reviewed web/API staging, readback and rollback procedure
 is still required before either artifact can be promoted.
 
-### Shared apps gateway OFF staging
+### Steady apps gateway release lane
 
-**As built:** the ON revision `gwon-a0034ff-47739120631` (main `a0034ff`,
-producer/activate run `47739120631`) serves 100%. The C3 and `apps-off`
-revisions are deactivated, the hosted SimpleL7Proxy and its APIM `openai` API
-are removed from source, and `apps-demote` is removed. **Flag-off
-(`AI4IA_APPS_GATEWAY_ENABLED=false`) is not a valid rollback:** the API refuses
+**As built:** the unlabeled ON revision `gwon-a0034ff-47739120631` (main
+`a0034ff`, producer run `47739120631`) serves 100% in Multiple mode. The C3 and
+`apps-off` revisions are deactivated and the hosted SimpleL7Proxy and its APIM
+`openai` API are removed from source. **Flag-off
+(`AI4IA_APPS_GATEWAY_ENABLED=false`) is not a rollback:** the API refuses
 startup with the switch off and no legacy model gateway URL configured.
 
-**Rollback** is a roll-forward to a prior known-good image: re-run `deploy.yml`
-with `operation=apps-stage`, then `apps-activate`, then `apps-promote`, each with
-`api_image_receipt=<prior known-good producer run>` (currently `47739120631`)
-and `provision=false`. The lane script still anchors its baseline on the C3
-revision name, so these actions refuse until that baseline is retargeted to the
-serving ON revision in a separately reviewed change; until then, rollback is a
-separately approved template change, never flag-off.
-
-This replacement lane uses the existing `deploy.yml` production identity and
-serialization, but never runs root provisioning, azd packaging, model calls or
-the source-pinned C3/candidate promotion. It is independently default-off under
-`AI4IA_APPS_GATEWAY_STAGE_ENABLED` and accepts manual-main operations only.
+`scripts/apps_gateway_release.py` uses the existing `deploy.yml` production
+identity and serialization, but never runs root provisioning, azd packaging,
+model calls or the private recovery packets. It is independently default-off
+under `AI4IA_APPS_GATEWAY_STAGE_ENABLED`, accepts manual-main operations only,
+and every action requires the repository variable
+`AI4IA_APPS_GATEWAY_ENABLED=true`. Every action first requires traffic to be
+exactly one unlabeled row at weight 100 naming a `gwon-` revision, and admits
+only the exact production gateway peering (read-only).
 
 1. Build/sign the current main API through `operation=private-image`,
    `provision=false`, exact `image_source_sha`, with its existing
-   `AI4IA_API_IMAGE_PRODUCER_ENABLED` gate. Retain the producer's original
-   API-image receipt and canonical SPDX fingerprint.
-2. Set the separate stage gate true and retain
-   `AI4IA_APPS_GATEWAY_ENABLED=false`. Dispatch `operation=apps-preview` with
-   the exact receipt in `api_image_receipt`; it verifies both published
+   `AI4IA_API_IMAGE_PRODUCER_ENABLED` gate. The private preflight requires a
+   single revision at 100%, so run `apps-retire` first if an earlier rollout
+   left the prior revision active. Retain the producer's API-image receipt.
+2. `operation=apps-preview` with the receipt in `api_image_receipt` verifies the
    signatures through the unchanged private-image consumer and emits only a
-   content-free plan. Unknown/extra gateway peerings, non-Multiple mode,
-   changed C3, unknown inventory, mutable images and rerun attempts refuse.
-3. Dispatch `operation=apps-stage` with the same receipt. A template-only PATCH
-   changes only the API image, deterministic `gw-<source>-<producer-run>`
-   suffix (Container Apps caps the combined app/revision name at 54 characters)
-   and explicit OFF flag, omitting only documented read-only ephemeral
-   storage. C3 stays 100%. After exact template/health readback, one separate
-   ingress-traffic PATCH labels the healthy new revision `apps-off` at 0%.
-   Secret references, identity, ingress, probes, scale and all other template
-   intent remain unchanged; secret values are never fetched.
-4. `operation=apps-rollback` with that receipt restores C3's original traffic
-   before deactivating only the exact new OFF revision, then confirms both
-   changes. Stage and rollback require the flag to be unset or `false`.
+   content-free plan (dry run of rollout).
+3. `operation=apps-rollout` with the same receipt requires the serving revision
+   active, Healthy and Provisioned and the desired template equal to it. One
+   template-only PATCH copies the serving template with the receipt image, a
+   deterministic `gwon-<source>-<run>` suffix (54-character app/revision name
+   cap), the flag row exactly `true`, read-only ephemeral storage omitted, and
+   every row in the script's explicit `LEGACY_ENV` set removed. A remaining
+   env `secretRef` to a retired gateway secret refuses; `configuration.secrets`
+   is never touched (unreferenced secrets drop at the next Bicep reconcile).
+   Multiple-mode pinned traffic gives the new revision 0%. After readiness and
+   health readback and a protected-state recheck, one traffic PATCH moves 100%
+   (unlabeled) to it. The previous revision stays active as the instant
+   rollback target.
+4. `operation=apps-rollback` (no receipt) requires exactly one other active,
+   Healthy, Provisioned `gwon-` revision, otherwise it refuses
+   `rollback-target-ambiguous` or `rollback-target-unavailable`. It moves 100%
+   to that revision and confirms both stay active. Re-running it rolls forward.
+5. `operation=apps-retire` (no receipt) requires a healthy serving revision and
+   deactivates every other active gw/gwon/c2/c3 revision of this app, with a
+   readback for each; it never touches the serving revision.
 
-The ON lane requires the repository variable `AI4IA_APPS_GATEWAY_ENABLED=true`,
-which also keeps the flag on for later ordinary deploys (durable setting). Each
-action takes the same receipt and re-verifies C3 and the exact OFF revision:
-
-5. `operation=apps-activate` requires traffic exactly C3 100% plus OFF 0%
-   `apps-off`. One template-only PATCH flips only the flag to `true` under a
-   deterministic `gwon-<source>-<run>` suffix; after health readback a traffic
-   PATCH adds the ON revision at 0% labelled `apps-on`. C3 keeps 100%.
-6. `operation=apps-promote` moves 100% to `apps-on` (OFF stays labelled at 0%).
-
-A fresh `apps-stage` (C3 100% only) also admits a desired template left by an
-earlier lane revision, but only when that latest revision is inactive and its
-template exactly equals the derivation from C3: the OFF template for `gw-`, or
-the flag-on OFF template for `gwon-` (for example after an activation refused
-readiness and both lane revisions were deactivated).
+**Rollback.** While the prior `gwon-` revision is active, use `apps-rollback`.
+After `apps-retire`, revert the change on main, produce a new private image and
+run `apps-rollout`. A prior digest cannot be reused once API inputs change: the
+private-image consumer refuses it through `unchanged_api_image_inputs`.
 
 The current raw ACA API does not return an ETag. Fresh identical raw snapshots,
 exact resource/operation scope, a deterministic unique revision and an exclusive
 dispatch receipt therefore bind the single writes, without pretending to offer
 a distributed ARM CAS. Any error after dispatch is uncertain and never
-replayed. The 30-day artifact retains only revision/image/source, payload hash,
-status and health metadata; raw templates and credentials stay in process
-memory. Offline controls exercise the actual stage/rollback path and paired
-dry-run controls in `scripts/tests/test_apps_gateway_release.py`.
+replayed. The 30-day artifact retains only revision/image/source, removed env
+names, payload hash, traffic, status and health metadata; raw templates and
+credentials stay in process memory. Offline controls exercise every action and
+its paired refusals in `scripts/tests/test_apps_gateway_release.py`.
 
 ### Hosted OIDC read qualification
 

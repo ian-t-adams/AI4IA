@@ -403,22 +403,25 @@ pyright --project scripts/evaluations
 python -m pytest -q scripts/tests/test_behavioral_evaluations.py
 ```
 
-The apps gateway release lane is a separate manual-main API-only operation:
-`apps-preview`, `apps-stage`, or `apps-rollback`, gated by
-`AI4IA_APPS_GATEWAY_STAGE_ENABLED`. It consumes the existing signed
-`private-image` producer receipt through the unchanged cryptographic verifier.
-`apps-activate` and `apps-promote` move a staged ON revision into service;
-`apps-demote` is removed because flag-off is no longer a valid state. Roll back
-by re-running `apps-stage`, `apps-activate` and `apps-promote` with
-`api_image_receipt=<prior known-good producer run>` and `provision=false`
-(current known-good: main `a0034ff`, run `47739120631`). The lane's BASELINE
-still names the retired C3 revision, so these stages refuse until a separately
-reviewed retarget. The exact production gateway peering is admitted read-only; other peers refuse.
+The apps gateway release lane is a separate manual-main API-only steady-state
+operation: `apps-preview`, `apps-rollout`, `apps-rollback` or `apps-retire`,
+gated by `AI4IA_APPS_GATEWAY_STAGE_ENABLED` and requiring
+`AI4IA_APPS_GATEWAY_ENABLED=true`. Preview/rollout consume the existing signed
+`private-image` producer receipt through the unchanged cryptographic verifier;
+rollback/retire take no receipt. Rollout derives a new `gwon-` revision from the
+single unlabeled 100% `gwon-` template, drops the explicit `LEGACY_ENV` rows,
+refuses a remaining legacy `secretRef`, and moves traffic only after health.
+Rollback swaps 100% to the single other active healthy `gwon-` revision (re-run
+rolls forward); retire deactivates every other active gw/gwon/c2/c3 revision.
+Flag-off is not a rollback: startup refuses it. After retire, roll back by
+reverting main, producing a new image and running `apps-rollout`; a prior digest
+cannot be reused once API inputs change. The exact production gateway peering is
+admitted read-only; other peers refuse.
 The raw ACA GET currently has no ETag, so identical fresh snapshots and exclusive
 dispatch receipts bind writes without claiming a distributed ARM CAS.
 Never replay an uncertain write.
 `scripts.tests.test_apps_gateway_release` runs in quality with offline ARM state
-and paired dry-run/stage/rollback controls.
+and paired rollout/rollback/retire refusal controls.
 
 `scripts/evaluations` drives real API, provider-adapter, orchestration, ownership,
 approval and receipt seams with committed synthetic fixtures, not live models.

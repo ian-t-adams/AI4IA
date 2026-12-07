@@ -26,32 +26,54 @@ RECEIPT = {
     "sourceCommit": "a" * 40, "runId": "123", "runAttempt": "1",
     "image": IMAGE, "sbomCanonicalSha256": "c" * 64,
 }
+SERVING = MODULE.APP + "--gwon-a0034ff-47739120631"
+OLDER = MODULE.APP + "--gwon-1234567-47700000000"
+NEW = MODULE.APP + "--gwon-aaaaaaa-456"
 ENV = {
     "GITHUB_REPOSITORY": "ian-t-adams/AI4IA", "GITHUB_REF": "refs/heads/main",
-    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
+    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "456",
     "AZURE_SUBSCRIPTION_ID": MODULE.SUBSCRIPTION, "AZURE_ENV_NAME": "slurmfactory",
     "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_APPS_GATEWAY_STAGE_ENABLED": "true",
-    "AI4IA_APPS_GATEWAY_ENABLED": "false", "AI4IA_APPS_RELEASE_ACTION": "stage",
+    "AI4IA_APPS_GATEWAY_ENABLED": "true", "AI4IA_APPS_RELEASE_ACTION": "rollout",
 }
+KEPT_ENV = [
+    {"name": "AI4IA_PRIVATE_RECOVERY_CANDIDATE", "value": "false"},
+    {"name": "AI4IA_PRIVATE_COSMOS_REQUIRED", "value": "true"},
+    {"name": "AI4IA_APPS_GATEWAY_ENABLED", "value": "true"},
+    {"name": "AI4IA_PHOTO_AVATAR_MAX_LIVE_MINUTES", "value": "10"},
+    {"name": "AI4IA_VOICE_PROVIDER_ALLOWLIST", "value": "azure_openai,speech_voice_live"},
+    {"name": "AI4IA_OFFICIAL_MCP_GATEWAY_URL", "value": "https://synthetic.azure-api.net/mcp"},
+    {"name": "AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY", "secretRef": "official-mcp-subscription-key"},
+    {"name": "AI4IA_WEBIQ_API_KEY", "secretRef": "webiq-api-key"},
+]
+LEGACY_ROWS = [
+    {"name": "AI4IA_MODEL_GATEWAY_URL", "value": "https://synthetic-proxy.internal"},
+    {"name": "AI4IA_MODEL_GATEWAY_API_KEY", "secretRef": "model-gateway-api-key"},
+    {"name": "AI4IA_REALTIME_GATEWAY_API_KEY", "secretRef": "realtime-gateway-api-key"},
+    {"name": "AI4IA_REALTIME_GA_GATEWAY_API_KEY", "secretRef": "realtime-ga-gateway-api-key"},
+    {"name": "AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY", "secretRef": "speech-voice-live-gateway-api-key"},
+    {"name": "AI4IA_CODE_INTERPRETER_API_KEY", "secretRef": "code-interpreter-api-key"},
+    {"name": "AI4IA_REALTIME_ENABLED", "value": "false"},
+    {"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "false"},
+]
+
+
+def template(suffix, image="d"):
+    return {
+        "revisionSuffix": suffix,
+        "containers": [{
+            "name": "api", "image": "synthetic.azurecr.io/ai4ia/api-slurmfactory@sha256:" + image * 64,
+            "resources": {"cpu": 1, "memory": "2Gi", "ephemeralStorage": "4Gi"},
+            "probes": [{"type": "Liveness", "httpGet": {"path": "/health/live", "port": 8080}}],
+            "env": deepcopy(KEPT_ENV[:3] + LEGACY_ROWS[:4] + KEPT_ENV[3:] + LEGACY_ROWS[4:]),
+        }],
+        "scale": {"minReplicas": 1, "maxReplicas": 3},
+    }
 
 
 class Cloud:
-    def __init__(self):
-        template = {
-            "revisionSuffix": "c3-d6f03ff-82642864",
-            "containers": [{
-                "name": "api", "image": "synthetic.azurecr.io/ai4ia/api-slurmfactory@sha256:" + "d" * 64,
-                "resources": {"cpu": 1, "memory": "2Gi", "ephemeralStorage": "4Gi"},
-                "probes": [{"type": "Liveness", "httpGet": {"path": "/health/live", "port": 8080}}],
-                "env": [
-                    {"name": "AI4IA_PRIVATE_RECOVERY_CANDIDATE", "value": "false"},
-                    {"name": "AI4IA_PRIVATE_COSMOS_REQUIRED", "value": "true"},
-                    {"name": "AI4IA_MODEL_GATEWAY_API_KEY", "secretRef": "gateway-key"},
-                    {"name": "AI4IA_SHARED_GATEWAY_ENABLED", "value": "true"},
-                ],
-            }],
-            "scale": {"minReplicas": 1, "maxReplicas": 3},
-        }
+    def __init__(self, *, older=False):
+        serving = template(SERVING[len(MODULE.APP) + 2:])
         self.app = {
             "id": MODULE.APP_ID, "location": "eastus2", "tags": {"owner": "synthetic"},
             "identity": {"type": "UserAssigned", "userAssignedIdentities": {
@@ -61,17 +83,20 @@ class Cloud:
                 "environmentId": MODULE.ENVIRONMENT_ID,
                 "configuration": {
                     "activeRevisionsMode": "Multiple",
-                    "secrets": [{"name": "gateway-key", "keyVaultUrl": "https://synthetic.vault.azure.net/secrets/key"}],
+                    "secrets": [{"name": "model-gateway-api-key",
+                                 "keyVaultUrl": "https://synthetic.vault.azure.net/secrets/key"}],
                     "ingress": {
                         "fqdn": MODULE.APP + ".synthetic.azurecontainerapps.io",
                         "external": True, "targetPort": 8080,
-                        "traffic": [{"revisionName": MODULE.BASELINE, "weight": 100}],
+                        "traffic": [{"revisionName": SERVING, "weight": 100}],
                     },
                 },
-                "template": template,
+                "template": serving,
             },
         }
-        self.revisions = {MODULE.BASELINE: self.revision(MODULE.BASELINE, template)}
+        self.revisions = {SERVING: self.revision(SERVING, serving)}
+        if older:
+            self.revisions[OLDER] = self.revision(OLDER, template(OLDER[len(MODULE.APP) + 2:], "e"))
         self.traffic_delay = 0
         self.traffic_lag = 0
         self.pending_traffic = None
@@ -86,13 +111,16 @@ class Cloud:
         self.writes = []
 
     @staticmethod
-    def revision(name, template):
+    def revision(name, value, *, active=True):
         return {
             "name": name, "properties": {
-                "active": True, "healthState": "Healthy", "provisioningState": "Provisioned",
-                "fqdn": name + ".synthetic.azurecontainerapps.io", "template": deepcopy(template),
+                "active": active, "healthState": "Healthy", "provisioningState": "Provisioned",
+                "fqdn": name + ".synthetic.azurecontainerapps.io", "template": deepcopy(value),
             },
         }
+
+    def traffic(self):
+        return self.app["properties"]["configuration"]["ingress"]["traffic"]
 
     def get(self, path):
         if path == MODULE.APP_ID:
@@ -130,140 +158,156 @@ class Cloud:
                 props["configuration"]["ingress"]["traffic"],
             )
 
-    def deactivate(self, name):
+    def deactivate(self, name, serving):
+        if name == serving:
+            raise AssertionError("serving revision deactivated")
         self.writes.append({"deactivate": name})
         self.revisions[name]["properties"]["active"] = False
 
 
-class AppsReleaseTests(unittest.TestCase):
-    def run_release(self, cloud, *, action="stage", dry_run=False, **env):
+HEALTH = {"/health/live": 200, "/health/ready": 200}
+
+
+class Base(unittest.TestCase):
+    def run(self, result=None):
+        with mock.patch.object(MODULE.time, "sleep"):
+            return super().run(result)
+
+    def release(self, cloud, action="rollout", *, dry_run=False, receipt=RECEIPT, **env):
         with tempfile.TemporaryDirectory() as directory:
             return MODULE.execute(
-                {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}, cloud, RECEIPT,
+                {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}, cloud,
+                receipt if action == "rollout" else None,
                 Path(directory) / "execution.json", dry_run=dry_run,
-                verifier=lambda receipt, _: {"receipt": receipt},
-                health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
+                verifier=lambda value, _: {"receipt": value}, health_read=lambda _: HEALTH,
             )
 
-    def test_stage_and_rollback_dry_runs_pair_with_real_single_send_controls(self):
+
+class RolloutTests(Base):
+    def test_rollout_drops_only_legacy_env_and_moves_traffic(self):
         cloud = Cloud()
-        self.assertTrue(self.run_release(cloud, dry_run=True)["dryRun"])
-        self.assertEqual(cloud.writes, [])
-        result = self.run_release(cloud)
+        result = self.release(cloud)
+        self.assertEqual((result["previousRevision"], result["revision"]), (SERVING, NEW))
+        self.assertEqual(result["trafficBefore"], [{"revisionName": SERVING, "weight": 100}])
+        self.assertEqual(result["trafficAfter"], [{"revisionName": NEW, "weight": 100}])
+        self.assertEqual(result["health"], HEALTH)
+        self.assertEqual(cloud.traffic(), [{"revisionName": NEW, "weight": 100}])
+        new = cloud.revisions[NEW]["properties"]["template"]["containers"][0]
+        self.assertEqual(new["image"], IMAGE)
+        self.assertEqual(new["env"], KEPT_ENV)
+        self.assertNotIn("ephemeralStorage", new["resources"])
+        self.assertEqual(result["removedEnv"], sorted(row["name"] for row in LEGACY_ROWS))
         self.assertEqual(len(cloud.writes), 2)
-        self.assertEqual(result["health"], {"/health/live": 200, "/health/ready": 200})
-        self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"], [
-            {"revisionName": MODULE.BASELINE, "weight": 100},
-            {"revisionName": result["revision"], "weight": 0, "label": "apps-off"},
-        ])
-        staged = cloud.revisions[result["revision"]]["properties"]["template"]
-        self.assertEqual(MODULE.env_rows(staged)[MODULE.FLAG], {"name": MODULE.FLAG, "value": "false"})
-        self.assertEqual(MODULE.env_rows(staged)["AI4IA_MODEL_GATEWAY_API_KEY"]["secretRef"], "gateway-key")
-        self.assertEqual(staged["containers"][0]["resources"], {"cpu": 1, "memory": "2Gi"})
-        before = len(cloud.writes)
-        self.run_release(cloud, action="rollback", dry_run=True)
-        self.assertEqual(len(cloud.writes), before)
-        rollback = self.run_release(cloud, action="rollback")
-        self.assertTrue(rollback["rolledBack"])
-        self.assertEqual(cloud.writes[-1], {"deactivate": result["revision"]})
-        self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"],
-                         [{"revisionName": MODULE.BASELINE, "weight": 100}])
-        self.assertFalse(cloud.revisions[result["revision"]]["properties"]["active"])
-        self.assertTrue(cloud.revisions[MODULE.BASELINE]["properties"]["active"])
+        self.assertEqual(set(cloud.writes[0]["properties"]), {"template"})
+        # Secrets are neither read nor rewritten; they stay unreferenced.
+        self.assertEqual(cloud.app["properties"]["configuration"]["secrets"][0]["name"],
+                         "model-gateway-api-key")
+        self.assertTrue(cloud.revisions[SERVING]["properties"]["active"])
+
+    def test_preview_writes_nothing(self):
+        cloud = Cloud()
+        result = self.release(cloud, dry_run=True)
+        self.assertTrue(result["dryRun"])
+        self.assertFalse(result["dispatched"])
+        self.assertEqual(cloud.writes, [])
 
     def test_async_traffic_patches_are_polled_until_confirmed(self):
-        for delay, succeeds in ((3, True), (10_000, False)):
-            cloud = Cloud()
-            cloud.traffic_delay = delay
-            ticks = iter(range(0, 10_000_000, 10))
-            with mock.patch.object(MODULE.time, "sleep"), \
-                    mock.patch.object(MODULE.time, "monotonic", lambda: next(ticks)):
-                if not succeeds:
-                    with self.assertRaisesRegex(MODULE.Refused, "stage-traffic-unconfirmed"):
-                        self.run_release(cloud)
-                    continue
-                result = self.run_release(cloud)
-                self.assertEqual(result["traffic"][1]["label"], "apps-off")
-                self.assertTrue(self.run_release(cloud, action="rollback")["rolledBack"])
-            self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"],
-                             [{"revisionName": MODULE.BASELINE, "weight": 100}])
+        cloud = Cloud()
+        cloud.traffic_delay = 3
+        self.assertEqual(self.release(cloud)["trafficAfter"], [{"revisionName": NEW, "weight": 100}])
+        self.assertEqual(cloud.traffic(), [{"revisionName": NEW, "weight": 100}])
 
-    def test_restage_after_tested_rollback_accepts_only_the_deactivated_gw_desired_template(self):
-        def rolled_back():
-            cloud = Cloud()
-            staged = self.run_release(cloud)["revision"]
-            self.run_release(cloud, action="rollback")
-            return cloud, staged
-
-        second = {**RECEIPT, "runId": "124"}
-
-        def restage(cloud):
-            with tempfile.TemporaryDirectory() as directory:
-                return MODULE.execute(
-                    ENV, cloud, second, Path(directory) / "execution.json",
-                    verifier=lambda receipt, _: {"receipt": receipt},
-                    health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
-                )
-
-        cloud, _ = rolled_back()
-        result = restage(cloud)
-        self.assertEqual(result["revision"], MODULE.APP + "--gw-aaaaaaa-124")
-        self.assertEqual(cloud.app["properties"]["configuration"]["ingress"]["traffic"][1]["label"], "apps-off")
-        for drift in ("active", "template"):
-            with self.subTest(drift=drift):
-                cloud, staged = rolled_back()
-                if drift == "active":
-                    cloud.revisions[staged]["properties"]["active"] = True
-                else:
-                    for template in (cloud.app["properties"]["template"],
-                                     cloud.revisions[staged]["properties"]["template"]):
-                        template["containers"][0]["probes"] = []
-                before = len(cloud.writes)
-                with self.assertRaisesRegex(MODULE.Refused, "baseline-template-mismatch"):
-                    restage(cloud)
-                self.assertEqual(len(cloud.writes), before)
+    def test_flag_off_or_absent_refuses_and_on_is_the_control(self):
+        for action in ("rollout", "rollback", "retire"):
+            for value in ("false", ""):
+                with self.subTest(action=action, value=value):
+                    cloud = Cloud(older=True)
+                    with self.assertRaisesRegex(MODULE.Refused, "release-admission"):
+                        self.release(cloud, action, AI4IA_APPS_GATEWAY_ENABLED=value)
+                    self.assertEqual(cloud.writes, [])
+            self.release(Cloud(older=True), action)
 
     def test_gate_off_wrong_scope_and_reruns_never_dispatch(self):
         for env in (
-            {"AI4IA_APPS_GATEWAY_STAGE_ENABLED": "false"},
-            {"AI4IA_APPS_GATEWAY_ENABLED": "true"}, {"GITHUB_RUN_ATTEMPT": "2"},
+            {"AI4IA_APPS_GATEWAY_STAGE_ENABLED": "false"}, {"GITHUB_RUN_ATTEMPT": "2"},
             {"AZURE_SUBSCRIPTION_ID": "wrong"}, {"GITHUB_REF": "refs/heads/feature"},
-            {"AI4IA_API_NETWORK_PHASE": "candidate"},
+            {"AI4IA_API_NETWORK_PHASE": "candidate"}, {"AI4IA_APPS_RELEASE_ACTION": "promote"},
         ):
             with self.subTest(env=env):
                 cloud = Cloud()
                 with self.assertRaises(MODULE.Refused):
-                    self.run_release(cloud, **env)
+                    self.release(cloud, **env)
                 self.assertEqual(cloud.writes, [])
-        self.assertEqual(len(self.run_release(Cloud())["traffic"]), 2)
-        self.assertEqual(len(self.run_release(Cloud(), AI4IA_APPS_GATEWAY_ENABLED="")["traffic"]), 2)
+        self.assertEqual(self.release(Cloud())["revision"], NEW)
 
-    def test_unknown_peer_and_template_drift_refuse_before_writes(self):
+    def test_labeled_or_extra_traffic_refuses(self):
+        for traffic in (
+            [{"revisionName": SERVING, "weight": 100, "label": "apps-on"}],
+            [{"revisionName": SERVING, "weight": 100}, {"revisionName": OLDER, "weight": 0, "label": "x"}],
+            [{"revisionName": SERVING, "weight": 90}, {"revisionName": OLDER, "weight": 10}],
+            [{"revisionName": MODULE.APP + "--c3-d6f03ff-82642864", "weight": 100}],
+            [{"latestRevision": True, "weight": 100}],
+        ):
+            with self.subTest(traffic=traffic):
+                cloud = Cloud(older=True)
+                cloud.app["properties"]["configuration"]["ingress"]["traffic"] = traffic
+                with self.assertRaisesRegex(MODULE.Refused, "serving-traffic-not-exact"):
+                    self.release(cloud)
+                self.assertEqual(cloud.writes, [])
+        self.assertEqual(self.release(Cloud(older=True))["previousRevision"], SERVING)
+
+    def test_desired_template_drift_refuses(self):
+        cloud = Cloud()
+        cloud.app["properties"]["template"]["containers"][0]["probes"] = []
+        with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+            self.release(cloud)
+        self.assertEqual(cloud.writes, [])
+
+    def test_remaining_legacy_secret_reference_refuses(self):
+        cloud = Cloud()
+        for value in (cloud.app["properties"]["template"],
+                      cloud.revisions[SERVING]["properties"]["template"]):
+            value["containers"][0]["env"].append({"name": "AI4IA_FOO", "secretRef": "model-gateway-api-key"})
+        with self.assertRaisesRegex(MODULE.Refused, "legacy-secret-reference"):
+            self.release(cloud)
+        self.assertEqual(cloud.writes, [])
+        control = Cloud()
+        for value in (control.app["properties"]["template"],
+                      control.revisions[SERVING]["properties"]["template"]):
+            value["containers"][0]["env"].append({"name": "AI4IA_FOO", "secretRef": "webiq-api-key"})
+        self.assertEqual(self.release(control)["revision"], NEW)
+
+    def test_serving_switch_must_be_exactly_on(self):
+        cloud = Cloud()
+        for value in (cloud.app["properties"]["template"],
+                      cloud.revisions[SERVING]["properties"]["template"]):
+            value["containers"][0]["env"][2] = {"name": MODULE.FLAG, "value": "false"}
+        with self.assertRaisesRegex(MODULE.Refused, "serving-switch-not-on"):
+            self.release(cloud)
+        self.assertEqual(cloud.writes, [])
+
+    def test_existing_revision_refuses_replay(self):
+        cloud = Cloud()
+        cloud.revisions[NEW] = Cloud.revision(NEW, template(NEW[len(MODULE.APP) + 2:]), active=False)
+        with self.assertRaisesRegex(MODULE.Refused, "revision-already-exists-no-replay"):
+            self.release(cloud)
+        self.assertEqual(cloud.writes, [])
+        self.assertEqual(self.release(Cloud())["revision"], NEW)
+
+    def test_unknown_peer_refuses_before_writes(self):
         cloud = Cloud()
         cloud.peer["remoteAddressSpace"]["addressPrefixes"] = ["10.250.0.0/21"]
         with self.assertRaisesRegex(MODULE.Refused, "peering"):
-            self.run_release(cloud)
-        self.assertEqual(cloud.writes, [])
-        cloud = Cloud()
-        cloud.app["properties"]["template"]["containers"][0]["probes"] = []
-        with self.assertRaisesRegex(MODULE.Refused, "template"):
-            self.run_release(cloud)
+            self.release(cloud)
         self.assertEqual(cloud.writes, [])
 
-    def test_existing_stage_refuses_replay(self):
-        cloud = Cloud()
-        stage = self.run_release(cloud)
-        cloud.app["properties"]["template"] = deepcopy(
-            cloud.revisions[MODULE.BASELINE]["properties"]["template"],
-        )
-        cloud.app["properties"]["configuration"]["ingress"]["traffic"] = [
-            {"revisionName": MODULE.BASELINE, "weight": 100},
-        ]
-        cloud.revisions[stage["revision"]]["properties"]["active"] = False
-        before = len(cloud.writes)
-        with self.assertRaisesRegex(MODULE.Refused, "revision-already-exists-no-replay"):
-            self.run_release(cloud)
-        self.assertEqual(len(cloud.writes), before)
+    def test_receipt_is_required_only_for_rollout(self):
+        with self.assertRaisesRegex(MODULE.Refused, "receipt-required"):
+            self.release(Cloud(), receipt=None)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(MODULE.Refused, "receipt-not-applicable"):
+                MODULE.execute({**ENV, "AI4IA_APPS_RELEASE_ACTION": "rollback"}, Cloud(older=True),
+                               RECEIPT, Path(directory) / "x.json")
 
     def test_write_failure_keeps_dispatch_receipt_without_replay(self):
         cloud = Cloud()
@@ -278,29 +322,16 @@ class AppsReleaseTests(unittest.TestCase):
             self.assertEqual(send.call_count, 1)
 
     def test_revision_name_fits_container_apps_54_character_limit(self):
-        template = Cloud().app["properties"]["template"]
-        staged = MODULE.stage_template(template, IMAGE, "gw-5520e6a-47719103109")
-        self.assertLessEqual(len(MODULE.APP + "--" + staged["revisionSuffix"]), 54)
-        for suffix in ("apps-off-5520e6a-47719103109", "gw-5520e6a-" + "9" * 15):
+        serving = Cloud().app["properties"]["template"]
+        derived = MODULE.rollout_template(serving, IMAGE, "gwon-5520e6a-47719103109")
+        self.assertLessEqual(len(MODULE.APP + "--" + derived["revisionSuffix"]), 54)
+        for suffix in ("gw-5520e6a-47719103109", "gwon-5520e6a-" + "9" * 14):
             with self.assertRaises(MODULE.Refused):
-                MODULE.stage_template(template, IMAGE, suffix)
-
-    def test_deactivate_accepts_bare_json_string_body_but_get_does_not(self):
-        azure = MODULE.Azure.__new__(MODULE.Azure)
-        azure.token = "token"
-        revision = MODULE.APP + "--gw-b8eb272-47721134319"
-
-        def http(method, url, **kwargs):
-            return 200, {}, b'"Deactivate succeeded"'
-
-        with patch.object(MODULE.transport, "http_request", http):
-            self.assertEqual(azure.deactivate(revision), ({}, None))
-            with self.assertRaisesRegex(MODULE.Refused, "arm-shape"):
-                azure.get(MODULE.APP_ID)
+                MODULE.rollout_template(serving, IMAGE, suffix)
 
     def test_health_uses_only_exact_revision_anonymous_gets(self):
         cloud = Cloud()
-        result = self.run_release(cloud)
+        self.release(cloud)
         calls = []
 
         def http(method, url, **kwargs):
@@ -308,153 +339,119 @@ class AppsReleaseTests(unittest.TestCase):
             return 200, {}, b'{"status":"ok"}'
 
         with patch.object(MODULE.transport, "http_request", http):
-            MODULE.health(cloud.revisions[result["revision"]])
+            MODULE.health(cloud.revisions[NEW])
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(method == "GET" and "headers" not in kwargs and "body" not in kwargs
                             for method, _, kwargs in calls))
-        self.assertTrue(all(result["revision"] in url for _, url, _ in calls))
+        self.assertTrue(all(NEW in url for _, url, _ in calls))
 
 
-class AppsSwitchOnTests(unittest.TestCase):
-    ON = {"AI4IA_APPS_GATEWAY_ENABLED": "true", "GITHUB_RUN_ID": "456"}
-
-    def run(self, result=None):
-        with mock.patch.object(MODULE.time, "sleep"):
-            return super().run(result)
-
-    def release(self, cloud, action, *, dry_run=False, **env):
-        with tempfile.TemporaryDirectory() as directory:
-            return MODULE.execute(
-                {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}, cloud, RECEIPT,
-                Path(directory) / "execution.json", dry_run=dry_run,
-                verifier=lambda receipt, _: {"receipt": receipt},
-                health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
-            )
-
-    def staged(self):
+class RollbackTests(Base):
+    def test_rollback_swaps_and_rerun_rolls_forward(self):
         cloud = Cloud()
-        staged = self.release(cloud, "stage")["revision"]
+        self.release(cloud)
         cloud.writes.clear()
-        return cloud, staged
+        back = self.release(cloud, "rollback")
+        self.assertEqual((back["previousRevision"], back["revision"]), (NEW, SERVING))
+        self.assertEqual(cloud.traffic(), [{"revisionName": SERVING, "weight": 100}])
+        self.assertEqual(cloud.writes, [{"properties": {"configuration": {"ingress": {
+            "traffic": [{"revisionName": SERVING, "weight": 100}]}}}}])
+        self.assertTrue(cloud.revisions[NEW]["properties"]["active"])
+        forward = self.release(cloud, "rollback")
+        self.assertEqual(forward["revision"], NEW)
+        self.assertEqual(cloud.traffic(), [{"revisionName": NEW, "weight": 100}])
 
-    def traffic(self, cloud):
-        return cloud.app["properties"]["configuration"]["ingress"]["traffic"]
-
-    def test_switch_variable_selects_the_lane(self):
-        for action, switch, admitted in (
-            ("stage", "false", True), ("stage", "true", False),
-            ("activate", "true", True), ("activate", "false", False), ("activate", "", False),
-            ("promote", "true", True), ("demote", "true", False), ("rollback", "true", False),
-        ):
-            env = {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, "AI4IA_APPS_GATEWAY_ENABLED": switch}
-            if admitted:
-                MODULE.admit_release(env)
-            else:
-                with self.assertRaisesRegex(MODULE.Refused, "release-admission"):
-                    MODULE.admit_release(env)
-
-    def test_activate_and_promote_without_a_demote_route(self):
-        cloud, off = self.staged()
-        self.assertFalse(self.release(cloud, "activate", dry_run=True, **self.ON)["dispatched"])
+    def test_ambiguous_target_refuses(self):
+        cloud = Cloud(older=True)
+        third = MODULE.APP + "--gwon-7654321-47700000001"
+        cloud.revisions[third] = Cloud.revision(third, template(third[len(MODULE.APP) + 2:]))
+        with self.assertRaisesRegex(MODULE.Refused, "rollback-target-ambiguous"):
+            self.release(cloud, "rollback")
         self.assertEqual(cloud.writes, [])
-        result = self.release(cloud, "activate", **self.ON)
-        on = MODULE.APP + "--gwon-aaaaaaa-456"
-        self.assertEqual(result["revision"], on)
-        self.assertEqual(result["health"], {"/health/live": 200, "/health/ready": 200})
-        template = cloud.revisions[on]["properties"]["template"]
-        rows = MODULE.env_rows(template)
-        self.assertEqual(rows[MODULE.FLAG], {"name": MODULE.FLAG, "value": "true"})
-        self.assertEqual(rows["AI4IA_MODEL_GATEWAY_API_KEY"]["secretRef"], "gateway-key")
-        self.assertEqual(template["containers"][0]["image"], IMAGE)
-        off_template = deepcopy(cloud.revisions[off]["properties"]["template"])
-        for row in off_template["containers"][0]["env"]:
-            if row["name"] == MODULE.FLAG:
-                row["value"] = "true"
-        off_template["revisionSuffix"] = "gwon-aaaaaaa-456"
-        self.assertTrue(MODULE.same_template(template, off_template))
-        activated = [
-            {"revisionName": MODULE.BASELINE, "weight": 100},
-            {"revisionName": off, "weight": 0, "label": "apps-off"},
-            {"revisionName": on, "weight": 0, "label": "apps-on"},
-        ]
-        self.assertEqual(self.traffic(cloud), activated)
-        promoted = [activated[1], {"revisionName": on, "weight": 100, "label": "apps-on"}]
-        self.release(cloud, "promote", **self.ON)
-        self.assertEqual(self.traffic(cloud), promoted)
-        self.assertTrue(cloud.revisions[MODULE.BASELINE]["properties"]["active"])
-        with self.assertRaisesRegex(MODULE.Refused, "promote-traffic-not-exact"):
-            self.release(cloud, "promote", **self.ON)
-        before = len(cloud.writes)
-        with self.assertRaisesRegex(MODULE.Refused, "release-action|release-admission"):
-            self.release(cloud, "demote", **self.ON)
-        self.assertEqual(len(cloud.writes), before)
-        self.assertEqual(self.traffic(cloud), promoted)
-        self.assertNotIn("deactivate", str(cloud.writes))
-        self.assertTrue(all(set(write["properties"]) <= {"template", "configuration"} for write in cloud.writes))
+        cloud.revisions[third]["properties"]["active"] = False
+        self.assertEqual(self.release(cloud, "rollback")["revision"], OLDER)
 
-    def test_activation_refuses_replay_and_unexpected_state(self):
-        cloud, _ = self.staged()
-        self.release(cloud, "activate", **self.ON)
-        with self.assertRaisesRegex(MODULE.Refused, "activation-traffic-not-exact"):
-            self.release(cloud, "activate", **self.ON)
-        cloud, _ = self.staged()
-        with self.assertRaisesRegex(MODULE.Refused, "activation-run-id"):
-            self.release(cloud, "activate", AI4IA_APPS_GATEWAY_ENABLED="true", GITHUB_RUN_ID="x")
-        cloud, _ = self.staged()
-        with self.assertRaisesRegex(MODULE.Refused, "on-revision-unavailable"):
-            self.release(cloud, "promote", **self.ON)
-        cloud, off = self.staged()
-        cloud.revisions[MODULE.BASELINE]["properties"]["healthState"] = "Unhealthy"
-        with self.assertRaisesRegex(MODULE.Refused, "baseline-not-healthy"):
-            self.release(cloud, "activate", **self.ON)
-        cloud, off = self.staged()
-        cloud.revisions[off]["properties"]["template"]["containers"][0]["image"] = IMAGE[:-1] + "e"
-        with self.assertRaisesRegex(MODULE.Refused, "staged-image"):
-            self.release(cloud, "activate", **self.ON)
+    def test_unavailable_target_refuses(self):
+        for change in ("none", "inactive", "unhealthy", "not-gwon"):
+            with self.subTest(change=change):
+                cloud = Cloud(older=change != "none")
+                if change == "inactive":
+                    cloud.revisions[OLDER]["properties"]["active"] = False
+                elif change == "unhealthy":
+                    cloud.revisions[OLDER]["properties"]["healthState"] = "Unhealthy"
+                elif change == "not-gwon":
+                    c3 = MODULE.APP + "--c3-d6f03ff-82642864"
+                    cloud.revisions = {SERVING: cloud.revisions[SERVING],
+                                       c3: Cloud.revision(c3, template("c3-d6f03ff-82642864"))}
+                with self.assertRaisesRegex(MODULE.Refused, "rollback-target-unavailable"):
+                    self.release(cloud, "rollback")
+                self.assertEqual(cloud.writes, [])
+        self.assertEqual(self.release(Cloud(older=True), "rollback")["revision"], OLDER)
+
+
+class RetireTests(Base):
+    def test_retire_deactivates_every_other_active_revision(self):
+        cloud = Cloud(older=True)
+        c3 = MODULE.APP + "--c3-d6f03ff-82642864"
+        gw = MODULE.APP + "--gw-a0034ff-47736955661"
+        cloud.revisions[c3] = Cloud.revision(c3, template("c3-d6f03ff-82642864"))
+        cloud.revisions[gw] = Cloud.revision(gw, template("gw-a0034ff-47736955661"), active=False)
+        result = self.release(cloud, "retire")
+        self.assertEqual(result["retired"], sorted([OLDER, c3]))
+        self.assertEqual(cloud.writes, [{"deactivate": c3}, {"deactivate": OLDER}])
+        self.assertTrue(cloud.revisions[SERVING]["properties"]["active"])
+        self.assertEqual(cloud.traffic(), [{"revisionName": SERVING, "weight": 100}])
+        cloud.writes.clear()
+        self.assertEqual(self.release(cloud, "retire")["retired"], [])
         self.assertEqual(cloud.writes, [])
 
-    def test_promote_refuses_a_drifted_on_revision(self):
-        cloud, _ = self.staged()
-        on = self.release(cloud, "activate", **self.ON)["revision"]
-        rows = cloud.revisions[on]["properties"]["template"]["containers"][0]["env"]
-        next(row for row in rows if row["name"] == MODULE.FLAG)["value"] = "false"
-        writes = len(cloud.writes)
-        with self.assertRaisesRegex(MODULE.Refused, "on-template"):
-            self.release(cloud, "promote", **self.ON)
-        self.assertEqual(len(cloud.writes), writes)
+    def test_retire_refuses_unhealthy_serving_or_out_of_scope_targets(self):
+        cloud = Cloud(older=True)
+        cloud.revisions[SERVING]["properties"]["healthState"] = "Unhealthy"
+        with self.assertRaisesRegex(MODULE.Refused, "serving-revision-not-healthy"):
+            self.release(cloud, "retire")
+        self.assertEqual(cloud.writes, [])
+        cloud = Cloud(older=True)
+        foreign = MODULE.APP + "--manual-1"
+        cloud.revisions[foreign] = Cloud.revision(foreign, template("manual-1"))
+        with self.assertRaisesRegex(MODULE.Refused, "retire-target-out-of-scope"):
+            self.release(cloud, "retire")
+        self.assertEqual(cloud.writes, [])
 
-    def test_restage_after_refused_activation_accepts_only_the_derived_gwon_template(self):
-        def refused_activation():
-            cloud, off = self.staged()
-            on = self.release(cloud, "activate", **self.ON)["revision"]
-            # Operator recovery after a readiness refusal: C3 only, both lane revisions inactive.
-            self.traffic(cloud)[:] = [{"revisionName": MODULE.BASELINE, "weight": 100}]
-            cloud.revisions[off]["properties"]["active"] = False
-            cloud.revisions[on]["properties"]["active"] = False
-            return cloud, on
+    def test_deactivate_scope_never_includes_the_serving_revision(self):
+        azure = MODULE.Azure.__new__(MODULE.Azure)
+        azure.token = "token"
+        sent = []
 
-        def restage(cloud):
-            with tempfile.TemporaryDirectory() as directory:
-                return MODULE.execute(
-                    {**ENV, "AI4IA_APPS_RELEASE_ACTION": "stage"}, cloud, {**RECEIPT, "runId": "789"},
-                    Path(directory) / "execution.json",
-                    verifier=lambda receipt, _: {"receipt": receipt},
-                    health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
-                )
+        def http(method, url, **kwargs):
+            sent.append(url)
+            return 200, {}, b'"Deactivate succeeded"'
 
-        cloud, on = refused_activation()
-        self.assertEqual(cloud.app["properties"]["latestRevisionName"], on)
-        self.assertEqual(restage(cloud)["revision"], MODULE.APP + "--gw-aaaaaaa-789")
-        for drift in ("active", "template"):
-            with self.subTest(drift=drift):
-                cloud, on = refused_activation()
-                if drift == "active":
-                    cloud.revisions[on]["properties"]["active"] = True
-                else:
-                    for template in (cloud.app["properties"]["template"],
-                                     cloud.revisions[on]["properties"]["template"]):
-                        template["containers"][0]["probes"] = []
-                before = len(cloud.writes)
-                with self.assertRaisesRegex(MODULE.Refused, "baseline-template-mismatch"):
-                    restage(cloud)
-                self.assertEqual(len(cloud.writes), before)
+        with patch.object(MODULE.transport, "http_request", http):
+            for name in (SERVING, MODULE.APP + "--manual-1", "ca-other--gwon-a0034ff-1"):
+                with self.subTest(name=name), self.assertRaisesRegex(MODULE.Refused, "deactivate-out-of-scope"):
+                    azure.deactivate(name, SERVING)
+            self.assertEqual(sent, [])
+            for name in (OLDER, MODULE.APP + "--gw-b8eb272-47721134319", MODULE.APP + "--c3-d6f03ff-82642864",
+                         MODULE.APP + "--c2-019c61c-53282221"):
+                self.assertEqual(azure.deactivate(name, SERVING), ({}, None))
+            self.assertEqual(len(sent), 4)
+            with self.assertRaisesRegex(MODULE.Refused, "arm-shape"):
+                azure.get(MODULE.APP_ID)
+
+
+class LegacyEnvTests(unittest.TestCase):
+    def test_legacy_env_names_left_api_bicep(self):
+        bicep = (ROOT / "infra" / "modules" / "api.bicep").read_text(encoding="utf-8")
+        emitted = {name for name in MODULE.LEGACY_ENV if f"'{name}'" in bicep}
+        # Still emitted by Bicep but inert under the apps lane (its own manifest, defaults off).
+        self.assertEqual(emitted, {"AI4IA_GATEWAY_ATTEMPTS_V1_STAGED", "AI4IA_SHARED_GATEWAY_ENABLED",
+                                   "AI4IA_SHARED_GATEWAY_DEPLOYMENTS",
+                                   "AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST"})
+        for secret in MODULE.LEGACY_SECRETS:
+            self.assertNotIn(secret, bicep)
+        self.assertNotIn(MODULE.FLAG, MODULE.LEGACY_ENV)
+
+
+if __name__ == "__main__":
+    unittest.main()
