@@ -219,6 +219,18 @@ def health(revision: dict) -> dict:
     return results
 
 
+def wait_traffic(azure, expected: list, failure: str):
+    # Ingress traffic PATCHes are accepted asynchronously (202); poll the same app read.
+    sleep, clock = time.sleep, time.monotonic
+    deadline = clock() + 300
+    while True:
+        app, _ = azure.get(APP_ID)
+        if app["properties"]["configuration"]["ingress"]["traffic"] == expected:
+            return app
+        require(clock() < deadline, failure)
+        sleep(10)
+
+
 def wait_revision(azure, name: str, template: dict, *, sleep=time.sleep, clock=time.monotonic):
     deadline = clock() + 600
     while clock() < deadline:
@@ -316,9 +328,7 @@ def execute(env: dict, azure, receipt: dict, output: Path, *, dry_run=False,
         json.dump(result, stream, sort_keys=True)
     azure.patch(plan, fresh_etag)
     if action == "rollback":
-        after, _ = azure.get(APP_ID)
-        require(after["properties"]["configuration"]["ingress"]["traffic"] == original["traffic"],
-                "rollback-traffic-unconfirmed")
+        after = wait_traffic(azure, original["traffic"], "rollback-traffic-unconfirmed")
         expected = deepcopy(protected_state(app))
         expected["configuration"]["ingress"]["traffic"] = original["traffic"]
         require(digest(protected_state(after)) == digest(expected), "rollback-protected-state-changed")
@@ -334,9 +344,7 @@ def execute(env: dict, azure, receipt: dict, output: Path, *, dry_run=False,
                 and same_template(after["properties"]["template"], template), "stage-protected-state-changed")
         labeled = [*original["traffic"], {"revisionName": name, "weight": 0, "label": LABEL}]
         azure.patch({"properties": {"configuration": {"ingress": {"traffic": labeled}}}}, label_etag)
-        final, _ = azure.get(APP_ID)
-        require(final["properties"]["configuration"]["ingress"]["traffic"] == labeled,
-                "stage-traffic-unconfirmed")
+        final = wait_traffic(azure, labeled, "stage-traffic-unconfirmed")
         expected = deepcopy(protected_state(app))
         expected["configuration"]["ingress"]["traffic"] = labeled
         require(digest(protected_state(final)) == digest(expected), "label-protected-state-changed")
