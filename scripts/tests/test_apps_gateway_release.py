@@ -249,6 +249,19 @@ class AppsReleaseTests(unittest.TestCase):
             with self.assertRaises(MODULE.Refused):
                 MODULE.stage_template(template, IMAGE, suffix)
 
+    def test_deactivate_accepts_bare_json_string_body_but_get_does_not(self):
+        azure = MODULE.Azure.__new__(MODULE.Azure)
+        azure.token = "token"
+        revision = MODULE.APP + "--gw-b8eb272-47721134319"
+
+        def http(method, url, **kwargs):
+            return 200, {}, b'"Deactivate succeeded"'
+
+        with patch.object(MODULE.transport, "http_request", http):
+            self.assertEqual(azure.deactivate(revision), ({}, None))
+            with self.assertRaisesRegex(MODULE.Refused, "arm-shape"):
+                azure.get(MODULE.APP_ID)
+
     def test_health_uses_only_exact_revision_anonymous_gets(self):
         cloud = Cloud()
         result = self.run_release(cloud)

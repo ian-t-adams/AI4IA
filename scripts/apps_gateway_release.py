@@ -187,6 +187,9 @@ class Azure:
         require(status == 200 if method == "GET" else status in (200, 201, 202, 204),
                 f"arm-{method.lower()}-status-{status}")
         value = PROVENANCE.strict_json(raw) if raw else {}
+        if method == "POST" and not isinstance(value, dict):
+            # Deactivate answers with a bare JSON string; its effect is confirmed by readback.
+            value = {}
         require(isinstance(value, dict), "arm-shape")
         return value, response_headers.get("etag") or value.get("etag")
 
