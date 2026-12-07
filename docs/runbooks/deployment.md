@@ -2588,6 +2588,11 @@ is still required before either artifact can be promoted.
 
 ### Shared apps gateway OFF staging
 
+**As built:** the ON revision `gwon-a0034ff-47739120631` serves 100%. C3 and
+the `apps-off` row are retained solely for `apps-demote` rollback. While both
+labelled rows exist, the private preflight's single-unlabelled-row check refuses
+new image builds until those rows are retired after C3 is released.
+
 This replacement lane uses the existing `deploy.yml` production identity and
 serialization, but never runs root provisioning, azd packaging, model calls or
 the source-pinned C3/candidate promotion. It is independently default-off under
