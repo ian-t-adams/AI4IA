@@ -313,3 +313,113 @@ class AppsReleaseTests(unittest.TestCase):
         self.assertTrue(all(method == "GET" and "headers" not in kwargs and "body" not in kwargs
                             for method, _, kwargs in calls))
         self.assertTrue(all(result["revision"] in url for _, url, _ in calls))
+
+
+class AppsSwitchOnTests(unittest.TestCase):
+    ON = {"AI4IA_APPS_GATEWAY_ENABLED": "true", "GITHUB_RUN_ID": "456"}
+
+    def run(self, result=None):
+        with mock.patch.object(MODULE.time, "sleep"):
+            return super().run(result)
+
+    def release(self, cloud, action, *, dry_run=False, **env):
+        with tempfile.TemporaryDirectory() as directory:
+            return MODULE.execute(
+                {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}, cloud, RECEIPT,
+                Path(directory) / "execution.json", dry_run=dry_run,
+                verifier=lambda receipt, _: {"receipt": receipt},
+                health_read=lambda _: {"/health/live": 200, "/health/ready": 200},
+            )
+
+    def staged(self):
+        cloud = Cloud()
+        staged = self.release(cloud, "stage")["revision"]
+        cloud.writes.clear()
+        return cloud, staged
+
+    def traffic(self, cloud):
+        return cloud.app["properties"]["configuration"]["ingress"]["traffic"]
+
+    def test_switch_variable_selects_the_lane(self):
+        for action, switch, admitted in (
+            ("stage", "false", True), ("stage", "true", False),
+            ("activate", "true", True), ("activate", "false", False), ("activate", "", False),
+            ("promote", "true", True), ("demote", "false", False), ("rollback", "true", False),
+        ):
+            env = {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, "AI4IA_APPS_GATEWAY_ENABLED": switch}
+            if admitted:
+                MODULE.admit_release(env)
+            else:
+                with self.assertRaisesRegex(MODULE.Refused, "release-admission"):
+                    MODULE.admit_release(env)
+
+    def test_activate_promote_demote_and_roll_forward(self):
+        cloud, off = self.staged()
+        self.assertFalse(self.release(cloud, "activate", dry_run=True, **self.ON)["dispatched"])
+        self.assertEqual(cloud.writes, [])
+        result = self.release(cloud, "activate", **self.ON)
+        on = MODULE.APP + "--gwon-aaaaaaa-456"
+        self.assertEqual(result["revision"], on)
+        self.assertEqual(result["health"], {"/health/live": 200, "/health/ready": 200})
+        template = cloud.revisions[on]["properties"]["template"]
+        rows = MODULE.env_rows(template)
+        self.assertEqual(rows[MODULE.FLAG], {"name": MODULE.FLAG, "value": "true"})
+        self.assertEqual(rows["AI4IA_MODEL_GATEWAY_API_KEY"]["secretRef"], "gateway-key")
+        self.assertEqual(template["containers"][0]["image"], IMAGE)
+        off_template = deepcopy(cloud.revisions[off]["properties"]["template"])
+        for row in off_template["containers"][0]["env"]:
+            if row["name"] == MODULE.FLAG:
+                row["value"] = "true"
+        off_template["revisionSuffix"] = "gwon-aaaaaaa-456"
+        self.assertTrue(MODULE.same_template(template, off_template))
+        activated = [
+            {"revisionName": MODULE.BASELINE, "weight": 100},
+            {"revisionName": off, "weight": 0, "label": "apps-off"},
+            {"revisionName": on, "weight": 0, "label": "apps-on"},
+        ]
+        self.assertEqual(self.traffic(cloud), activated)
+        promoted = [activated[1], {"revisionName": on, "weight": 100, "label": "apps-on"}]
+        self.release(cloud, "promote", **self.ON)
+        self.assertEqual(self.traffic(cloud), promoted)
+        self.assertTrue(cloud.revisions[MODULE.BASELINE]["properties"]["active"])
+        with self.assertRaisesRegex(MODULE.Refused, "promote-traffic-not-exact"):
+            self.release(cloud, "promote", **self.ON)
+        self.release(cloud, "demote", **self.ON)
+        self.assertEqual(self.traffic(cloud), activated)
+        with self.assertRaisesRegex(MODULE.Refused, "demote-traffic-not-exact"):
+            self.release(cloud, "demote", **self.ON)
+        self.release(cloud, "promote", **self.ON)
+        self.assertEqual(self.traffic(cloud), promoted)
+        self.assertNotIn("deactivate", str(cloud.writes))
+        self.assertTrue(all(set(write["properties"]) <= {"template", "configuration"} for write in cloud.writes))
+
+    def test_activation_refuses_replay_and_unexpected_state(self):
+        cloud, _ = self.staged()
+        self.release(cloud, "activate", **self.ON)
+        with self.assertRaisesRegex(MODULE.Refused, "activation-traffic-not-exact"):
+            self.release(cloud, "activate", **self.ON)
+        cloud, _ = self.staged()
+        with self.assertRaisesRegex(MODULE.Refused, "activation-run-id"):
+            self.release(cloud, "activate", AI4IA_APPS_GATEWAY_ENABLED="true", GITHUB_RUN_ID="x")
+        cloud, _ = self.staged()
+        with self.assertRaisesRegex(MODULE.Refused, "on-revision-unavailable"):
+            self.release(cloud, "promote", **self.ON)
+        cloud, off = self.staged()
+        cloud.revisions[MODULE.BASELINE]["properties"]["healthState"] = "Unhealthy"
+        with self.assertRaisesRegex(MODULE.Refused, "baseline-not-healthy"):
+            self.release(cloud, "activate", **self.ON)
+        cloud, off = self.staged()
+        cloud.revisions[off]["properties"]["template"]["containers"][0]["image"] = IMAGE[:-1] + "e"
+        with self.assertRaisesRegex(MODULE.Refused, "staged-image"):
+            self.release(cloud, "activate", **self.ON)
+        self.assertEqual(cloud.writes, [])
+
+    def test_promote_refuses_a_drifted_on_revision(self):
+        cloud, _ = self.staged()
+        on = self.release(cloud, "activate", **self.ON)["revision"]
+        rows = cloud.revisions[on]["properties"]["template"]["containers"][0]["env"]
+        next(row for row in rows if row["name"] == MODULE.FLAG)["value"] = "false"
+        writes = len(cloud.writes)
+        with self.assertRaisesRegex(MODULE.Refused, "on-template"):
+            self.release(cloud, "promote", **self.ON)
+        self.assertEqual(len(cloud.writes), writes)

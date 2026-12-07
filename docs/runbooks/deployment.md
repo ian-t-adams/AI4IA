@@ -2613,8 +2613,20 @@ the source-pinned C3/candidate promotion. It is independently default-off under
    intent remain unchanged; secret values are never fetched.
 4. `operation=apps-rollback` with that receipt restores C3's original traffic
    before deactivating only the exact new OFF revision, then confirms both
-   changes. The stage lane has no ON promotion or model acceptance permission;
-   those are separate owner-approved cutover work.
+   changes. Stage and rollback require the flag to be unset or `false`.
+
+The ON lane requires the repository variable `AI4IA_APPS_GATEWAY_ENABLED=true`,
+which also keeps the flag on for later ordinary deploys (durable setting). Each
+action takes the same receipt and re-verifies C3 and the exact OFF revision:
+
+5. `operation=apps-activate` requires traffic exactly C3 100% plus OFF 0%
+   `apps-off`. One template-only PATCH flips only the flag to `true` under a
+   deterministic `gwon-<source>-<run>` suffix; after health readback a traffic
+   PATCH adds the ON revision at 0% labelled `apps-on`. C3 keeps 100%.
+6. `operation=apps-promote` moves 100% to `apps-on` (OFF stays labelled at 0%).
+   C3 stays active as the rollback target.
+7. `operation=apps-demote` returns 100% to the still-active C3. Roll forward by
+   dispatching `apps-promote` again. None of these actions deactivates C3.
 
 The current raw ACA API does not return an ETag. Fresh identical raw snapshots,
 exact resource/operation scope, a deterministic unique revision and an exclusive
