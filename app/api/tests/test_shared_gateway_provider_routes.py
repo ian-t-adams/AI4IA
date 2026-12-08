@@ -736,9 +736,9 @@ async def _ingest_ocr(settings, handler, token=_token):
     from ai4ia_api.library.memory_repo import InMemoryDocumentLibraryRepository
     from ai4ia_api.library.mistral_document import MistralDocumentClient
 
-    catalog = load_catalog(
+    catalog = settings.gateway_consumer_catalog(load_catalog(
         settings.model_catalog_path, settings.data_residency, settings.claude_runtime_enabled,
-    )
+    ))
     requests: list[httpx.Request] = []
 
     def record(request):

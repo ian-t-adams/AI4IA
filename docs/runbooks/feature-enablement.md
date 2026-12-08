@@ -398,6 +398,18 @@ Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
 
+Synchronous OCR has a source-only candidate adapter, not an issued packaged
+route. A reviewed consumer manifest must explicitly map its OCR model and allow
+`/deployments/{deployment}/document/ocr`; the manifest's canonical deployment
+is used in both path and body. The API-only
+`AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults `false` (1 MiB).
+Only `true` admits up to 44,040,192 bytes for `document_ocr`; every other scope
+stays at 1 MiB. This candidate limit does not issue the operation, authorize a
+source merge or bypass existing release gates. Gateway activation precedes the
+separately approved app release and receipt verification. The 180-second timeout,
+no-retry/no-fallback posture, raw-response handling, page billing and four-way
+ingest concurrency are unchanged.
+
 For completed nonstreaming HTTP requests, the API forwards only bounded native
 gateway headers (`x-gw-request-id`, `apim-request-id`, `x-gw-partition`,
 `x-gw-model`). `x-ai4ia-gateway-status` is the actual upstream HTTP status.
