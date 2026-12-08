@@ -25,10 +25,6 @@ Realtime, Voice Live, photo avatars, Claude and Code Interpreter are not served
   execution, sessions, documents, memory, usage, metrics, and gateway calls.
 - `infra` — Bicep plus azd parameters and catalogs, including the authoritative
   `infra/models.json` model catalog.
-- `proxy` — vendored `microsoft/SimpleL7Proxy` source plus AI4IA Dockerfile/notes,
-  retained as an unhosted source snapshot: AI4IA no longer builds, deploys or
-  routes through it. The provenance-bound `proxy/CompanionApp` snapshot remains unhosted and unbuilt;
-  its former AI4IA image, deployment and operational integrations are retired.
 - `scripts` — catalog generators, validators, provisioning helpers, status
   snapshots, teardown/purge scripts, and azd hooks. `scripts/azure-cli.ps1` is a
   shared dot-sourced safety library, not a standalone entry point.
@@ -597,9 +593,7 @@ docker run --rm ai4ia-api:local python -c "import ai4ia_api.main"
 Get-Content -Raw app\api\tests\test_lazy_imports_are_declared.py | docker run --rm --interactive ai4ia-api:local python -
 ```
 
-No proxy image is built: the vendored proxy is not hosted. The job only checks
-that its two Dockerfile bases remain digest-pinned multi-platform indexes.
-The job retains SPDX SBOMs and unsigned build metadata. These load-only PR artifacts are
+No proxy image is built: the vendored proxy source has been removed. The job retains SPDX SBOMs and unsigned build metadata. These load-only PR artifacts are
 never signed or substituted for the production images built by `deploy.yml`.
 
 The `dockerignore-context` job builds throwaway probe images from each
@@ -963,7 +957,7 @@ both Windows PowerShell 5.1 and pwsh; skipped or empty execution fails that job.
 The existing Linux/pwsh operator suite remains in place.
 
 `quality` runs actionlint + shellcheck over workflows, PSScriptAnalyzer on
-`scripts`, hadolint on the three Dockerfiles, the vendored proxy .NET build/auth tests,
+`scripts`, hadolint on the two Dockerfiles,
 `python3 -m yamllint -c .yamllint .`, a docs-catalog drift gate
 (`python scripts/gen-docs-catalog.py --check`), and these contract tests:
 
@@ -987,8 +981,6 @@ python3 -m unittest scripts.tests.test_portal_contrast          # WCAG gate for 
 python3 -m unittest scripts.tests.test_brand_assets             # committed logos: coverage, palette, size
 python3 -m unittest scripts.tests.test_dependabot_config
 python3 -m unittest scripts.tests.test_lockfile_provenance      # uv.lock must resolve from public PyPI
-python3 -m unittest scripts.tests.test_proxy_provenance         # vendored hashes and AI4IA patch list
-python3 -m unittest scripts.tests.test_proxy_delivery_contracts # probe suppression and final-image evidence
 python3 -m unittest scripts.tests.test_post_deploy_verify       # capture/verify/rollback with Azure stubbed
 python3 -m unittest scripts.tests.test_azure_cli_safety         # az exit/subscription assertions, typed purge approvals
 python3 -m unittest scripts.tests.test_teardown_data_loss_gate
@@ -1010,8 +1002,7 @@ python3 -m unittest scripts.tests.test_image_provenance
 `test_custom_domain_preflight`, `test_pages_status_refresh`,
 `test_dependabot_config`, `test_post_deploy_verify`, `test_gating_workflows`,
 `test_base_image_pins`, `test_subscription_preflight`,
-`test_model_retirement`,
-`test_proxy_delivery_contracts`, and `test_immutable_image_promotion` need
+`test_model_retirement`, and `test_immutable_image_promotion` need
 `PyYAML` (pinned in the workflow); `test_immutable_image_promotion` also needs
 `bash` and skips without it. `test_capacity_evidence` and its reused
 `test_capacity_recommendations` fixtures also require
@@ -1127,46 +1118,17 @@ The observer must remain independent of API runtime/SDK dependencies.
 Dependency-free parsing lives in `scripts/http_contract.py` so the retained
 deployment and speech diagnostics need no extra HTTP runtime install.
 
-`security-scan` runs Trivy filesystem/config scans and gitleaks over the full
-proxy tree. `.trivyignore.yaml` suppresses only the untouched upstream Dockerfile
-and Kubernetes sample by exact path, and `.gitleaksignore` suppresses one
-historical upstream placeholder by exact fingerprint.
-`test_proxy_delivery_contracts` verifies those exceptions never expand onto an
-AI4IA-patched vendored file.
+`security-scan` runs Trivy filesystem/config scans and gitleaks over the
+repository. `.trivyignore.yaml` carries no suppressions. `.gitleaksignore` keeps
+one exact fingerprint for a historical upstream placeholder in the removed
+vendored proxy source, because gitleaks scans full Git history.
 
-The vendored proxy plus AI4IA auth guard tests use .NET 10:
-
-```powershell
-dotnet restore proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj --locked-mode
-dotnet build   proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj --configuration Release --no-restore
-dotnet test    proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj --configuration Release --no-build --no-restore --nologo -- --minimum-expected-tests 40
-```
-
-If public NuGet v3 is unreachable on a corporate network, the official v2
-endpoint can satisfy the same locked restore:
-`dotnet restore proxy\AI4IA.Proxy.Tests\AI4IA.Proxy.Tests.csproj --locked-mode --source https://www.nuget.org/api/v2`.
-Do not change versions, lockfiles or TLS verification to work around that network.
-
-CompanionApp is retained only as a provenance-bound source snapshot. Its upstream
-exclusions and recorded AI4IA patches stay intact; do not add an image, runtime
-roles, CI build or hosted route without a new reviewed feature decision.
-
-The existing MSTest bridge runs actual tests after locked restore/build. The
-minimum discovery floor also rejects an empty run; the isolated runner controls
-pair a passing test with an intentional failing test and zero discovery.
-No-replay tests drive public proxy sends against loopback providers. The
-offline APIM-policy harness tests were removed with the app-local gateway
-policies and their generator; the vendored proxy is not hosted, so these tests
-cover source integrity only, never a live route.
-
-When a proxy project dependency changes, refresh from the top-level test project
-with `dotnet restore ... --force-evaluate`. NuGet does not recalculate
-`AI4IA.Proxy.Tests/packages.lock.json` when only a referenced project's graph
-changes, so Dependabot's direct-project lock updates are incomplete by themselves.
-Commit all changed proxy lockfiles. Any change inside the vendored `Shared`,
-`Shared-parser`, or `SimpleL7Proxy` scopes must also be declared in
-`scripts/gen-proxy-provenance.py`, regenerated against the pinned upstream commit,
-and checked with `python scripts/gen-proxy-provenance.py --check`.
+The vendored `microsoft/SimpleL7Proxy` source (`proxy/`), its .NET tests,
+provenance generator and NuGet/Docker Dependabot entries are removed. The
+`quality` job id `proxy-dotnet` (context `proxy .NET build + auth tests`) and the
+CodeQL `Analyze (csharp)` row remain as transitional no-op reporters only because
+the live ruleset still requires those contexts; delete them after the ruleset
+stops requiring them. Do not reintroduce C#/.NET source to give them work.
 
 ### Branch protection on `main`
 
@@ -2025,8 +1987,8 @@ Two rules:
   storage/auth/prerequisites.
 - You need new Azure resources, RBAC, production secrets, custom domains, or a
   deploy/provision run.
-- You are changing `proxy/SimpleL7Proxy` without refreshing its upstream pin and
-  notices.
+- You are about to reintroduce vendored model-proxy source or an app-local
+  model gateway instead of the gateway-owned apps route.
 - You would weaken SSRF, approval, scope, entitlement, admin, or per-user ownership
   checks.
 - You need to alter existing user data, Cosmos partition keys, migrations, or

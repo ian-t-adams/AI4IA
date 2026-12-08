@@ -1,8 +1,10 @@
 name: codeql
 
-# Static analysis (SAST) for first-party code and the exact proxy source we build.
-# C# uses a locked manual build so AI4IA patches inside the vendored tree cannot
-# hide behind the upstream boundary.
+# Static analysis (SAST) for first-party code.
+# The csharp row is transitional: the vendored proxy (the only C# source) is
+# removed, but the main ruleset still requires `Analyze (csharp)`. Its steps
+# skip so the context reports without analysis; drop the row once the ruleset
+# no longer requires it.
 on:
   push:
     branches: [main]
@@ -38,14 +40,20 @@ jobs:
           - language: javascript-typescript
             build-mode: none
           - language: csharp
-            build-mode: manual
+            build-mode: none
     steps:
+      - name: Report retired C# context
+        if: matrix.language == 'csharp'
+        run: echo "No C# source remains after the vendored proxy removal; nothing to analyze."
+
       - name: Checkout
+        if: matrix.language != 'csharp'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Initialize CodeQL
+        if: matrix.language != 'csharp'
         uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           languages: ${{ matrix.language }}
@@ -55,33 +63,8 @@ jobs:
           # clear-text-logging query. See the config file for the full rationale.
           config-file: ./.github/codeql/codeql-config.yml
 
-      # Workaround for https://github.com/actions/setup-dotnet/issues/794 (dotnetorigin 409):
-      # use the runner's preinstalled .NET 10 SDK when present; revert by deleting this step and its `if`.
-      - name: Detect preinstalled .NET 10 SDK
-        if: matrix.language == 'csharp'
-        id: dotnet-preinstalled
-        shell: bash
-        run: |
-          if dotnet --list-sdks 2>/dev/null | grep -Eq '^10\.0\.[0-9]+'; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-            dotnet --list-sdks
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install .NET 10
-        if: matrix.language == 'csharp' && steps.dotnet-preinstalled.outputs.present != 'true'
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Build proxy for CodeQL
-        if: matrix.language == 'csharp'
-        run: |
-          dotnet restore proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj --locked-mode --nologo
-          dotnet build proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj \
-            --configuration Release --no-restore --nologo
-
       - name: Perform CodeQL Analysis
+        if: matrix.language != 'csharp'
         uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           category: "/language:${{ matrix.language }}"

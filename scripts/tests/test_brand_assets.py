@@ -31,8 +31,6 @@ verify Pillow's output. Its hues were cross-checked against Pillow and agree to
 
 from __future__ import annotations
 
-import hashlib
-import json
 import pathlib
 import re
 import struct
@@ -75,12 +73,7 @@ EXPECTED_ICOS = {
 # Tracked rasters that are deliberately not brand assets. Adding an image to the
 # repo should be a conscious choice between "this is brand artwork the generator
 # owns" and "this is not", which is exactly what the completeness test forces.
-NON_BRAND_RASTERS: set[str] = {
-    # Vendored upstream SimpleL7Proxy CompanionApp icon, linked by its App.razor.
-    # It is upstream's artwork, not AI4IA's, and stays byte-identical to the pin
-    # through proxy/upstream-provenance.json; see VendoredRasterTests.
-    "proxy/CompanionApp/wwwroot/favicon.png",
-}
+NON_BRAND_RASTERS: set[str] = set()
 
 # The brand is orange over near-black; the previous mark was azure at 201 degrees.
 # Measured rather than guessed: every current asset and every ICO entry scores a
@@ -171,24 +164,6 @@ class BrandAssetCoverageTests(unittest.TestCase):
                 self.assertTrue(
                     (ROOT / relative).is_file(),
                     f"{relative} is missing -- run `python scripts/gen-brand-assets.py`",
-                )
-
-
-class VendoredRasterTests(unittest.TestCase):
-    """A non-brand exemption may only cover unmodified vendored upstream bytes."""
-
-    def test_every_exemption_is_an_unmodified_vendored_file(self) -> None:
-        manifest = json.loads((ROOT / "proxy" / "upstream-provenance.json").read_text(encoding="utf-8"))
-        for relative in sorted(NON_BRAND_RASTERS):
-            with self.subTest(asset=relative):
-                self.assertTrue(relative.startswith("proxy/"), "only vendored proxy rasters are exempt")
-                entry = manifest["files"].get(relative.removeprefix("proxy/"))
-                self.assertIsNotNone(entry, "the exempt raster is not a recorded vendored file")
-                self.assertEqual(entry["disposition"], "upstream-equivalent")
-                self.assertEqual(
-                    hashlib.sha256((ROOT / relative).read_bytes()).hexdigest(),
-                    entry["upstreamRawSha256"],
-                    "the exempt raster no longer matches the pinned upstream bytes",
                 )
 
 

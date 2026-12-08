@@ -1026,7 +1026,7 @@
     },
     {
       "file": ".github/workflows/codeql.yml",
-      "sha256": "5316a7ee0974d90e0c898f3fcc3d867e417f6e0141a377ec1a311779ff5f4d40"
+      "sha256": "519baf4c0df3b9e76fa5b904c071c617f4d954d9e297e2b6da7cf2968a81d4e1"
     },
     {
       "file": ".github/workflows/deploy.yml",
@@ -1034,7 +1034,7 @@
     },
     {
       "file": ".github/workflows/docker-build.yml",
-      "sha256": "8fdd87b793ef2821194154c23b73a8630762d8212f0dd0c32b44a95f527c748f"
+      "sha256": "1b366538878459fb548f405e013b32493389c4a6e4a9f3adf952aef2f9350cd5"
     },
     {
       "file": ".github/workflows/foundry-assets.yml",
@@ -1050,7 +1050,7 @@
     },
     {
       "file": ".github/workflows/infra-validate.yml",
-      "sha256": "722a370662d9aa875a856f028165527c11992d32b9d2d87b02eef6e52284add4"
+      "sha256": "c9662da03307edc7b79810ff53f6fac3eb54decd0a45ef1bbed2ae0bbcb23bf8"
     },
     {
       "file": ".github/workflows/model-retirements.yml",
@@ -1066,7 +1066,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "6a6af9b0aca96801fa8816bd0fdaeb07c183b8b5f21b902524d2ba651609ed50"
+      "sha256": "85f6759bd2ddebdd8d2ac27a6be597bc62ff025c30343448d9ce9ee926fa0450"
     },
     {
       "file": ".github/workflows/security-scan.yml",
@@ -1090,7 +1090,7 @@
     },
     {
       "file": "scripts/_base_image_refs.py",
-      "sha256": "acff818a2eb25d530477f48d248ce5f9911a14804b53df83766de4b572683281"
+      "sha256": "0e6c7d4d5ebcb36a68a36270e73a89644d50720e5b0c37ea848afc0d2c621565"
     },
     {
       "file": "scripts/_canary_contract.py",
@@ -1251,10 +1251,6 @@
     {
       "file": "scripts/gen-model-catalog.py",
       "sha256": "031ef6bf4fd8fe90a8af004fa9e93d88fd421816436e144a66309e50853278c4"
-    },
-    {
-      "file": "scripts/gen-proxy-provenance.py",
-      "sha256": "47c9fded158913e18bef2a22010fc20393d99b3c50b8ba6113a4755f0b3e5396"
     },
     {
       "file": "scripts/gen-voice-migration-docs.py",

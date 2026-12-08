@@ -52,7 +52,6 @@ import yaml
 
 from scripts._base_image_refs import (
     PINNED_REF,
-    VENDORED_PREFIXES,
     external_references,
     tracked_dockerfiles,
 )
@@ -61,18 +60,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCKER_BUILD = ROOT / ".github/workflows/docker-build.yml"
 APP_CI = ROOT / ".github/workflows/app-ci.yml"
 
-# Vendored upstream trees. `proxy/SimpleL7Proxy/` is microsoft/SimpleL7Proxy at a
-# pinned commit and carries its own upstream Dockerfile, which AI4IA does not
-# build (the AI4IA image is `proxy/Dockerfile`, one level up) and must not edit.
-# `.yamllint` excludes the same path for the same reason.
-UNPINNED_DOCKERFILES: dict[str, str] = {
-    "proxy/Dockerfile": (
-        "The vendored proxy is no longer deployed (its Container App and image "
-        "build were removed with the shared apps gateway cutover), so docker-build "
-        "does not build it. Its two digest pins are still checked as multi-platform "
-        "indexes by docker-build and reported by check-base-image-drift."
-    ),
-}
+# Tracked Dockerfiles that docker-build deliberately does not build, each with
+# a recorded reason. Empty since the vendored proxy source was removed.
+UNPINNED_DOCKERFILES: dict[str, str] = {}
 
 # Expected (image name, tag prefix) per CI toolchain version key.
 CI_TOOLCHAIN = {
@@ -234,24 +224,10 @@ class BaseImagePinTests(unittest.TestCase):
 
         self.assertIn("app/web/Dockerfile", self.dockerfiles)
         self.assertIn("app/api/Dockerfile", self.dockerfiles)
-        self.assertIn("proxy/Dockerfile", self.dockerfiles)
+        self.assertNotIn("proxy/Dockerfile", self.dockerfiles)
         # web has three stages on the same base, api has one.
         self.assertEqual(len(_parse_froms("app/web/Dockerfile")), 3)
         self.assertEqual(len(_parse_froms("app/api/Dockerfile")), 1)
-        # proxy's two FROMs are external; the `--from=build-env` COPY is not one.
-        self.assertEqual(len(_parse_froms("proxy/Dockerfile")), 2)
-
-    def test_the_vendored_exclusion_is_narrow(self) -> None:
-        """The vendored filter must hide upstream's file and nothing of ours."""
-
-        self.assertTrue(
-            (ROOT / "proxy/SimpleL7Proxy/Dockerfile").is_file(),
-            "the vendored upstream Dockerfile this filter exists for is gone; "
-            "drop VENDORED_PREFIXES rather than leaving a blanket exclusion",
-        )
-        self.assertNotIn("proxy/SimpleL7Proxy/Dockerfile", self.dockerfiles)
-        for path in self.dockerfiles:
-            self.assertFalse(path.startswith(VENDORED_PREFIXES), path)
 
     def test_docker_build_workflow_builds_all_service_images(self) -> None:
         """The claim 'a wrong digest fails on the PR' depends on this."""
@@ -262,16 +238,6 @@ class BaseImagePinTests(unittest.TestCase):
                 "app/web/Dockerfile",
                 "app/api/Dockerfile",
             },
-        )
-
-    def test_proxy_pins_are_verified_as_multi_platform_indexes(self) -> None:
-        workflow = DOCKER_BUILD.read_text(encoding="utf-8")
-        self.assertIn("Verify proxy bases are multi-platform index digests", workflow)
-        self.assertIn("docker buildx imagetools inspect", workflow)
-        self.assertIn("application/vnd.oci.image.index.v1+json", workflow)
-        self.assertIn(
-            "application/vnd.docker.distribution.manifest.list.v2+json",
-            workflow,
         )
 
     def test_every_tracked_dockerfile_is_classified(self) -> None:

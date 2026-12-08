@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import pickle
-import re
 from pathlib import Path
 
 import httpx
@@ -17,10 +16,8 @@ from ai4ia_api.photo_avatars.provider import (
     API_PATH,
     CREATE_PROXY_TTL_SECONDS,
     CREATE_TIMEOUT_SECONDS,
-    FEATURES_TIMEOUT_SECONDS,
     PROVIDER_ID_PATTERN,
     PROVIDER_ID_RULE,
-    READ_TIMEOUT_SECONDS,
     PhotoAvatarGateway,
     PreviewLink,
     bounded_error_code,
@@ -314,25 +311,9 @@ async def test_any_classification_fault_leaves_a_sent_create_unknown(monkeypatch
     assert len(recorder.requests) == 1  # classified, never re-sent
 
 
-# ---- merge seam: the proxy's App Configuration timeout floor --------------
+# ---- create TTL ends before the API's own wait -----------------------------
 
-def test_every_proxied_photo_avatar_wait_fits_under_the_proxy_timeout_floor():
-    """#529 bounds App Configuration's request timeout below by MinTimeoutMs.
-
-    Its contract enumerates the API's gateway_*_timeout_seconds settings; these
-    adapter constants are proxied waits too, so the floor must cover them.
-    """
-    source = (REPO / "proxy" / "SimpleL7Proxy" / "Config" / "AppConfigKeyPolicy.cs").read_text(
-        encoding="utf-8",
-    )
-    match = re.search(r"internal const int MinTimeoutMs = ([\d_]+);", source)
-    assert match is not None
-    floor_ms = int(match[1].replace("_", ""))
-    waits = {
-        "create": CREATE_TIMEOUT_SECONDS, "read": READ_TIMEOUT_SECONDS,
-        "features": FEATURES_TIMEOUT_SECONDS,
-    }
-    assert 1000 * max(waits.values()) <= floor_ms, waits
-    # The create's own TTL ends the proxy's wait before the API's, so the API
-    # always hears an answer rather than timing out on a send it cannot see.
+def test_create_ttl_ends_before_the_api_create_timeout():
+    """The create's own TTL ends the gateway's wait before the API's, so the API
+    always hears an answer rather than timing out on a send it cannot see."""
     assert CREATE_PROXY_TTL_SECONDS < CREATE_TIMEOUT_SECONDS

@@ -53,7 +53,6 @@ on:
       - "scripts/tests/test_bicep_compilation.py"
       - "scripts/status-snapshot.ps1"
       - "site/data/services.js"
-      - "proxy/SimpleL7Proxy/Config/AppConfigService.cs"
       - "app/api/pyproject.toml"
       - "docs/**"
       - ".github/workflows/deploy.yml"

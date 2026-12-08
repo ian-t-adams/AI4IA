@@ -107,7 +107,6 @@ the owner's approval.
 | `app/web` | Next.js/React experience and same-origin HTTP proxy |
 | `app/api` | FastAPI application, governance, integrations, and stores |
 | `infra` | Bicep, deployable parameters, model/tool/voice catalogs |
-| `proxy` | Pinned SimpleL7Proxy source snapshot (not hosted by AI4IA) |
 | `foundry` | Active toolbox contract, reference manifest and repository-owned skills |
 | `scripts` | Generation, validation, release, inventory, and recovery tooling |
 | `docs` / `site` | Explanatory documentation, operator runbooks, and static portal |
