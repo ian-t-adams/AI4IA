@@ -1124,11 +1124,10 @@ one exact fingerprint for a historical upstream placeholder in the removed
 vendored proxy source, because gitleaks scans full Git history.
 
 The vendored `microsoft/SimpleL7Proxy` source (`proxy/`), its .NET tests,
-provenance generator and NuGet/Docker Dependabot entries are removed. The
-`quality` job id `proxy-dotnet` (context `proxy .NET build + auth tests`) and the
-CodeQL `Analyze (csharp)` row remain as transitional no-op reporters only because
-the live ruleset still requires those contexts; delete them after the ruleset
-stops requiring them. Do not reintroduce C#/.NET source to give them work.
+provenance generator and NuGet/Docker Dependabot entries are removed, as are the
+transitional `proxy .NET build + auth tests` and `Analyze (csharp)` reporters and
+their required ruleset contexts. Do not reintroduce C#/.NET source or those
+contexts.
 
 ### Branch protection on `main`
 
@@ -1157,10 +1156,9 @@ never reported blocks every PR permanently.
 
 CodeQL has a separate matrix-based guard in that file. Its unfiltered PR trigger
 must cover `main` and the default PR events; the literal include rows and job name
-must emit exactly `Analyze (python)`, `Analyze (javascript-typescript)`, and
-`Analyze (csharp)`, with no duplicates. Keep `fail-fast: false`, no matrix
-exclusions or job-level skip dependencies/conditions, and blocking analysis.
-Requiring C# must not remove the existing Python/JavaScript contexts. CodeQL's
+must emit exactly `Analyze (python)` and `Analyze (javascript-typescript)`, with
+no duplicates. Keep `fail-fast: false`, no matrix exclusions or job-level skip
+dependencies/conditions, and blocking analysis. CodeQL's
 push trigger is also unfiltered: do not add it to `GATING_WORKFLOWS`, whose
 separate push-path assertion applies only to app/infra/image builds. These guards
 preserve reporting, not live ruleset configuration; require a new context only

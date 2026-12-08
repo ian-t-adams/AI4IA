@@ -83,18 +83,6 @@ jobs:
           chmod +x hadolint
           ./hadolint app/api/Dockerfile app/web/Dockerfile
 
-  # Transitional: the vendored proxy source and its .NET tests are removed, but
-  # the main ruleset still requires this context. It reports success without
-  # building anything until the ruleset drops it; then delete this job.
-  proxy-dotnet:
-    name: proxy .NET build + auth tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Report retired proxy context
-        run: echo "The vendored SimpleL7Proxy source was removed; there is nothing to build."
-
   yamllint:
     name: yamllint
     runs-on: ubuntu-latest

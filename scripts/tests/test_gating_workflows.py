@@ -497,7 +497,7 @@ class CodeQLRequiredContextTests(unittest.TestCase):
             contexts.append(re.sub(r"\$\{\{\s*matrix\.language\s*\}\}", language, name))
         self.assertCountEqual(
             contexts,
-            ["Analyze (python)", "Analyze (javascript-typescript)", "Analyze (csharp)"],
+            ["Analyze (python)", "Analyze (javascript-typescript)"],
             "CodeQL contexts must preserve the exact required language check names.",
         )
 
@@ -555,13 +555,13 @@ class CodeQLRequiredContextTests(unittest.TestCase):
                     job["name"] = name
                 self.assert_rejected(document, "CodeQL contexts")
 
-    def test_removing_any_language_or_duplicating_csharp_is_rejected(self) -> None:
-        for language in ("python", "javascript-typescript", "csharp", None):
+    def test_removing_any_language_or_adding_a_language_is_rejected(self) -> None:
+        for language in ("python", "javascript-typescript", None):
             with self.subTest(language=language):
                 document = deepcopy(self.document)
                 rows = document["jobs"]["analyze"]["strategy"]["matrix"]["include"]
                 if language is None:
-                    rows.append({"language": "csharp", "build-mode": "manual"})
+                    rows.append({"language": "python", "build-mode": "none"})
                 else:
                     rows[:] = [row for row in rows if row["language"] != language]
                 self.assert_rejected(document, "CodeQL contexts")
@@ -569,12 +569,12 @@ class CodeQLRequiredContextTests(unittest.TestCase):
     def test_missing_language_field_is_rejected(self) -> None:
         document = deepcopy(self.document)
         rows = document["jobs"]["analyze"]["strategy"]["matrix"]["include"]
-        del next(row for row in rows if row["language"] == "csharp")["language"]
+        del next(row for row in rows if row["language"] == "python")["language"]
         self.assert_rejected(document, "CodeQL matrix rows must declare a language")
 
     def test_matrix_exclusions_or_dynamic_axes_are_rejected(self) -> None:
         for key, value in (
-            ("exclude", [{"language": "csharp"}]),
+            ("exclude", [{"language": "python"}]),
             ("language", ["python", "javascript-typescript"]),
             ("include", "${{ fromJSON(needs.changes.outputs.languages) }}"),
         ):
