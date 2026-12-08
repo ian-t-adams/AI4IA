@@ -177,9 +177,6 @@ class DockerignoreContextTests(unittest.TestCase):
             ROOT / "app" / "api" / ".dockerignore"
         )
 
-    def test_proxy_dockerignore_excludes_nested_dotenv_secrets(self) -> None:
-        self._assert_recursive_dotenv_handling(ROOT / "proxy" / ".dockerignore")
-
 
 if __name__ == "__main__":
     unittest.main()

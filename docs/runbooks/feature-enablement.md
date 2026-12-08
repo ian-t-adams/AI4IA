@@ -917,8 +917,8 @@ private-network design needs a separately reviewed implementation.
 The hosted app-local proxy itself is now removed from source; model traffic uses
 only the gateway-owned apps route. Ordinary Durable Task workflows,
 approvals/scheduling and offline behavioral evaluations are not retired.
-The vendored `proxy/CompanionApp` source and its provenance-bound patches remain
-unchanged as an unbuilt snapshot, not a supported hosted service.
+The vendored CompanionApp source snapshot and the rest of the vendored proxy
+source have been removed from the repository.
 
 **Stale input fails closed.** `scripts/validate-feature-prereqs.py` rejects these
 removed root parameters even when their values are false or empty:

@@ -9,7 +9,7 @@ the API managed identity. There is no AI4IA-owned model gateway key to rotate.
 Retained Azure resources from the retired path (the proxy Container App, its
 identity and secrets) are deleted only through a separately approved, exact
 resource cleanup; this repository no longer writes them. The vendored
-`proxy/` source keeps its dual-key accept tests for provenance only.
+proxy source and its dual-key accept tests have been removed.
 
 The remaining AI4IA APIM credential is the official MCP toolbox key
 (`AI4IA_OFFICIAL_MCP_GATEWAY_URL`, API `ai4ia-toolbox-mcp`); it is not a model

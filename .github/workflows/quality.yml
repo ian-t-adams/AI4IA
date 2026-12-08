@@ -81,46 +81,19 @@ jobs:
           curl -sSfLo hadolint \
             "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-x86_64"
           chmod +x hadolint
-          # AI4IA-owned Dockerfiles only; proxy/SimpleL7Proxy/Dockerfile is vendored upstream.
-          ./hadolint app/api/Dockerfile app/web/Dockerfile proxy/Dockerfile
+          ./hadolint app/api/Dockerfile app/web/Dockerfile
 
+  # Transitional: the vendored proxy source and its .NET tests are removed, but
+  # the main ruleset still requires this context. It reports success without
+  # building anything until the ruleset drops it; then delete this job.
   proxy-dotnet:
     name: proxy .NET build + auth tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Workaround for https://github.com/actions/setup-dotnet/issues/794 (dotnetorigin 409):
-      # use the runner's preinstalled .NET 10 SDK when present; revert by deleting this step and its `if`.
-      - name: Detect preinstalled .NET 10 SDK
-        id: dotnet-preinstalled
-        shell: bash
-        run: |
-          if dotnet --list-sdks 2>/dev/null | grep -Eq '^10\.0\.[0-9]+'; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-            dotnet --list-sdks
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install .NET 10
-        if: steps.dotnet-preinstalled.outputs.present != 'true'
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          dotnet-version: 10.0.x
-      - name: Restore, build, and test proxy in locked mode
-        run: |
-          dotnet restore proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj --locked-mode --nologo
-          dotnet build proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj \
-            --configuration Release --no-restore --nologo
-          if ! dotnet test proxy/AI4IA.Proxy.Tests/AI4IA.Proxy.Tests.csproj \
-            --configuration Release --no-build --no-restore --nologo \
-            -- --minimum-expected-tests 40; then
-            cat proxy/AI4IA.Proxy.Tests/bin/Release/net10.0/TestResults/AI4IA.Proxy.Tests_net10.0_x64.log
-            exit 1
-          fi
+      - name: Report retired proxy context
+        run: echo "The vendored SimpleL7Proxy source was removed; there is nothing to build."
 
   yamllint:
     name: yamllint
@@ -358,19 +331,6 @@ jobs:
           # app-ci went green. It was repaired two PRs later only by coincidence,
           # when a Dependabot PR regenerated the file from PyPI. stdlib-only.
           python3 -m unittest scripts.tests.test_lockfile_provenance
-
-      - name: Run proxy upstream provenance tests
-        run: |
-          set -euo pipefail
-          # The manifest records every upstream/local SHA-256 and the explicit
-          # AI4IA patch set. Any new, deleted, or changed vendored file must be
-          # classified deliberately before this gate passes.
-          python3 -m unittest scripts.tests.test_proxy_provenance
-
-      - name: Run proxy delivery contract tests
-        run: |
-          set -euo pipefail
-          python3 -m unittest scripts.tests.test_proxy_delivery_contracts
 
       - name: Run portal status publication tests
         run: |

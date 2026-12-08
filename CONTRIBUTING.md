@@ -4,7 +4,7 @@ Thanks for improving AI4IA. Start with the canonical agent/contributor guide in 
 
 ## Ground rules
 
-- Keep compatible HTTP/SSE model traffic on SimpleL7Proxy -> APIM. Realtime
+- Keep compatible HTTP/SSE model traffic on the gateway-owned shared apps route. Realtime
   WebSockets and Responses-API Code Interpreter are the two explicit exceptions
   in `AGENTS.md`; do not invent a third.
 - Keep models catalog-driven from `infra/models.json`; do not hardcode deployment names.
@@ -21,7 +21,6 @@ Thanks for improving AI4IA. Start with the canonical agent/contributor guide in 
 | Node.js | Version range in `app/web/package.json` (CI and the image use Node 22) |
 | Python | 3.12, matching API CI and the container image |
 | `uv` | Lock validation for `app/api/uv.lock` |
-| .NET SDK | 10.x for the vendored proxy build/tests |
 | Docker | Service image builds and `.dockerignore` boundary tests |
 | Azure CLI + Bicep | IaC validation; `az bicep` is acceptable locally |
 | Azure Developer CLI | 1.29.0 for the verified digest-deployment behavior |
@@ -145,7 +144,7 @@ python scripts\validate-feature-prereqs.py
 ```
 
 `AGENTS.md` is the authoritative CI inventory. It also lists the workflow-only
-schema, Docker, shell/PowerShell, proxy, documentation, security, and operator
+schema, Docker, shell/PowerShell, documentation, security, and operator
 script gates; use that list rather than assuming the short commands above are
 the whole required-check surface.
 

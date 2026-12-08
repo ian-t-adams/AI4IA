@@ -17,9 +17,6 @@ DEPLOY_WORKFLOW = (ROOT / ".github" / "workflows" / "deploy.yml").read_text(enco
 INFRA_WORKFLOW = (ROOT / ".github" / "workflows" / "infra-validate.yml").read_text(encoding="utf-8")
 SERVICES = (ROOT / "site" / "data" / "services.js").read_text(encoding="utf-8")
 STATUS_SOURCE = (ROOT / "scripts" / "status-snapshot.ps1").read_text(encoding="utf-8")
-PROXY_APPCONFIG = (
-    ROOT / "proxy" / "SimpleL7Proxy" / "Config" / "AppConfigService.cs"
-).read_text(encoding="utf-8")
 POSTPROVISION = (ROOT / "scripts" / "postprovision.ps1").read_text(encoding="utf-8")
 
 
@@ -94,10 +91,6 @@ class ActiveConfigurationTests(unittest.TestCase):
         self._assert_sentinel_contract(MAIN, KEYVAULT, POSTPROVISION)
         self.assertNotIn("resource appConfigDataOwnerAssignments ", KEYVAULT)
         self.assertNotIn("resource appConfigRoleAssignments ", KEYVAULT)
-        self.assertIn(
-            'GetConfigurationSettingAsync("Warm:Sentinel", _labelFilter',
-            PROXY_APPCONFIG,
-        )
 
     def test_contract_detects_auth_retry_and_role_guard_mutations(self) -> None:
         mutations = (
@@ -263,7 +256,6 @@ class ApiCenterCatalogTests(unittest.TestCase):
             '      - "scripts/tests/test_lean_azure_iac.py"',
             '      - "scripts/status-snapshot.ps1"',
             '      - "site/data/services.js"',
-            '      - "proxy/SimpleL7Proxy/Config/AppConfigService.cs"',
             '      - "app/api/pyproject.toml"',
             '      - "docs/**"',
             '      - ".github/workflows/deploy.yml"',

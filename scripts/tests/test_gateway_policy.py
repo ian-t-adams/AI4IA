@@ -355,17 +355,6 @@ class GatewayPolicyTests(unittest.TestCase):
         resource_types = {resource["type"].lower() for resource in all_resources if "type" in resource}
         self.assertFalse(any(resource_type.endswith("/delete") for resource_type in resource_types))
 
-    def test_proxy_pin_is_consistent(self) -> None:
-        pin = "b0066b0e53f89abb5e84cfeacda2fdcaca8b081e"
-        self.assertIn(pin, (ROOT / "proxy/README.md").read_text(encoding="utf-8"))
-        self.assertIn(pin, (ROOT / "proxy/Dockerfile").read_text(encoding="utf-8"))
-
-    def test_warm_config_changes_never_log_values(self) -> None:
-        factory = (
-            ROOT / "proxy/SimpleL7Proxy/Config/ConfigFactory.cs"
-        ).read_text(encoding="utf-8")
-        self.assertNotIn("[WARM-V2]", factory)
-
     def test_docs_posture_understands_parameter_placeholder_defaults(self) -> None:
         errors: list[str] = []
         docs_generator.check_meta_posture(errors)

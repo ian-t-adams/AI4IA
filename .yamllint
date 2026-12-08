@@ -23,4 +23,3 @@ rules:
 
 ignore: |
   node_modules/
-  proxy/SimpleL7Proxy/

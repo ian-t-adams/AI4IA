@@ -5,7 +5,6 @@ import re
 import subprocess
 from pathlib import Path
 
-VENDORED_PREFIXES = ("proxy/SimpleL7Proxy/",)
 FROM_LINE = re.compile(
     r"^\s*FROM\s+(?:--\S+\s+)*(?P<ref>\S+)(?:\s+AS\s+(?P<stage>\S+))?\s*$",
     re.IGNORECASE,
@@ -27,7 +26,7 @@ def tracked_dockerfiles(root: Path) -> list[str]:
         )
         paths = sorted(
             name for name in result.stdout.decode("utf-8").split("\0")
-            if name and not name.startswith(VENDORED_PREFIXES)
+            if name
         )
     except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
         raise BaseSourceError("source_inventory_unavailable") from exc

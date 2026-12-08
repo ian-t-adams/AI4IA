@@ -68,7 +68,7 @@ class BaseImageDriftTests(unittest.TestCase):
         self.assertEqual(set(paths), _dockerfiles_built_by_ci() | set(UNPINNED_DOCKERFILES))
         before = {path: (ROOT / path).read_bytes() for path in paths}
         pins = drift.collect_pins(ROOT)
-        self.assertEqual(len(pins), 4)
+        self.assertEqual(len(pins), 2)
         node = next(pin for pin in pins if pin.repository == "library/node")
         self.assertEqual(len(node.sources), 3)
         self.assertTrue(all(source.startswith("app/web/Dockerfile:") for source in node.sources))

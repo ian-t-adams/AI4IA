@@ -43,7 +43,6 @@ TOP_LEVEL = (
     "scripts/",
     "docs/",
     "site/",
-    "proxy/",
     "foundry/",
     ".github/",
 )

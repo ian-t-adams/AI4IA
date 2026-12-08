@@ -12,8 +12,6 @@ name: docker-build
 #
 # API and web scans bind their exact loaded image IDs, reject HIGH/CRITICAL
 # findings without exclusions, and retain reports/SPDX even on scan failure.
-# The vendored proxy is no longer deployed, so no proxy image is built; its
-# pinned base references are still verified as multi-platform index digests.
 #
 # The dockerignore-context job below builds separate, throwaway probe
 # images (not the real app images) to prove app/web/.dockerignore and
@@ -32,7 +30,6 @@ on:
     paths:
       - "app/web/**"
       - "app/api/**"
-      - "proxy/**"
       - "scripts/tests/test_dockerignore_context.py"
       - "scripts/tests/test_base_image_pins.py"
       - ".github/workflows/docker-build.yml"
@@ -127,33 +124,6 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Verify proxy bases are multi-platform index digests
-        run: |
-          set -euo pipefail
-          mapfile -t refs < <(
-            sed -nE \
-              's/^FROM (mcr\.microsoft\.com\/dotnet\/[^ ]+@sha256:[0-9a-f]{64})( AS [^ ]+)?$/\1/p' \
-              proxy/Dockerfile
-          )
-          if [[ "${#refs[@]}" -ne 2 ]]; then
-            echo "::error::Expected exactly two pinned external proxy bases, found ${#refs[@]}."
-            exit 1
-          fi
-          for ref in "${refs[@]}"; do
-            media_type="$(
-              docker buildx imagetools inspect "${ref}" \
-                --format '{{.Manifest.MediaType}}'
-            )"
-            case "${media_type}" in
-              application/vnd.oci.image.index.v1+json|\
-              application/vnd.docker.distribution.manifest.list.v2+json)
-                ;;
-              *)
-                echo "::error::${ref} resolves to ${media_type}, not a multi-platform index."
-                exit 1
-                ;;
-            esac
-          done
       - name: Build api image (app/api/Dockerfile)
         id: api-build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

@@ -137,7 +137,7 @@ class DeployableSurfaceTests(unittest.TestCase):
         self.assertIn("python -m scripts.evaluations run", app_ci)
         self.assertIn("scripts/tests/test_behavioral_evaluations.py", app_ci)
         self.assertNotIn("AI4IA_LIVE_EVAL_TOKEN", app_ci)
-        self.assertTrue((ROOT / "proxy" / "CompanionApp" / "Program.cs").is_file())
+        self.assertFalse((ROOT / "proxy").exists())
         for marker in ("canaryActor", "evaluationActor", "realtimeCanaryActor"):
             self.assertIn(marker, read("app/api/src/ai4ia_api/policy/models.py"))
 

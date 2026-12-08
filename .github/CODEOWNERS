@@ -16,7 +16,3 @@
 # CI/CD, automation, and supply-chain config
 /.github/               @ian-t-adams
 /scripts/               @ian-t-adams
-
-# Vendored upstream (microsoft/SimpleL7Proxy) — change deliberately and keep
-# the pinned upstream commit reference in proxy/Dockerfile in sync.
-/proxy/                 @ian-t-adams

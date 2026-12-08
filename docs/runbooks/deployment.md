@@ -34,8 +34,8 @@ Before Azure login, the deployment job classifies the **complete push range**
 (`before` to the exact checked-out push SHA), not just the last commit or GitHub's
 path-filter sample. Only a nonempty diff whose every changed path is under
 `app/` skips root infrastructure provisioning. All other known changes retain
-reconciliation, including mixed app/docs changes, `infra/`, `foundry/`, any
-`proxy/` change, `azure.yaml`, workflow changes and release scripts. Renames
+reconciliation, including mixed app/docs changes, `infra/`, `foundry/`,
+`azure.yaml`, workflow changes and release scripts. Renames
 include both old and new paths; deletions participate too.
 
 | Release scope | Root provision before | Root provision now |
@@ -43,7 +43,7 @@ include both old and new paths; deletions participate too.
 | Push: only `app/**` (web, API, or both) | Yes | No |
 | Push: `app/**` plus any non-app path | Yes | Yes |
 | Push: `infra/**` or `foundry/**` | Yes | Yes |
-| Push: `proxy/**`, release workflow/scripts, or `azure.yaml` | Yes | Yes |
+| Push: release workflow/scripts or `azure.yaml` | Yes | Yes |
 | Push: missing/invalid endpoints, unavailable history, non-ancestor range, failed/empty diff | Yes if otherwise admitted | Refuse release before Azure login |
 | Manual dispatch: `provision=false` / `true` | No / Yes | No / Yes |
 
@@ -158,7 +158,7 @@ preserve old inbound links while keeping setup instructions in one place:
 ## 1. Exact-digest release flow
 
 ```text
-push to main (app/infra/proxy/azure.yaml)       manual dispatch on main
+push to main (app/infra/azure.yaml)             manual dispatch on main
                     |                                   |
                     +----------------+------------------+
                                      v

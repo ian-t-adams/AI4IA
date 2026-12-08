@@ -15,10 +15,8 @@ Gateway-specific modules:
   its system identity, diagnostic setting, and MCP product/subscription.
 - `mcpgateway.bicep` references that service as existing and owns the feature-gated
   official MCP backends, APIs, policies, and associations with that product.
-- `gateway.bicep` references that service as existing and owns the public
-  SimpleL7Proxy app plus model/realtime API children, scoped subscriptions, generated
-  fragments, and Foundry role assignments. It creates no APIM service of its own.
+- The former `gateway.bicep` app-local SimpleL7Proxy app and its model/realtime
+  APIM children are removed; model traffic uses the gateway-owned shared apps route.
 
-The synchronous priority queue remains in-memory per proxy replica. The unrelated
-proxy async, Event Hub export, hosted console and private-network modules have
+The retired proxy async, Event Hub export, hosted console and private-network modules have
 been retired; ordinary durable workflows still use `durabletask.bicep`.
