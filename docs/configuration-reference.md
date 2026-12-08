@@ -416,8 +416,10 @@ unavailable; there is no direct or legacy fallback.
 Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
-FLUX, MAI Thinking, Mistral document OCR, Cohere embeddings, audio, transcription
-and TTS have no eligible model route. Saved choices are refused, not aliased.
+FLUX, MAI Thinking, Cohere embeddings, audio, transcription and TTS have no
+eligible model route. Saved choices are refused, not aliased. The two Mistral
+document OCR models are the exception described above: source-mapped to their
+issued canonical names, with acceptance and release still held.
 Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/
 Cosmos services and toolbox MCP through APIM are not inference routing.
