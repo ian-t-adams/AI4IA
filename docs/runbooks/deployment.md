@@ -491,21 +491,11 @@ azd provision
 azd deploy
 ```
 
-The App Configuration sentinel is owned by the OIDC deployment identity. A local
-`azd provision` therefore leaves an existing sentinel unchanged when
-`AZURE_PRINCIPAL_ID` is absent; it does not wait on or fabricate a data-plane role
-for the signed-in human. Use the workflow for greenfield setup or any repair that
-must reconcile the sentinel.
-
-The hook writes the sentinel with a `PUT /kv/Warm:Sentinel` to the store's
-data-plane REST API. Each attempt first mints a Microsoft Entra token with
-`azd auth token` for App Configuration's documented global-cloud audience,
-`https://appconfig.azure.com`. In the workflow that token comes from azd's GitHub
-federated credential, which fetches a fresh OIDC assertion for every token, so the
-gate does not depend on how long `azd provision` ran. The Azure CLI
-(`az account get-access-token`) is only a fallback for local runs where azd has no
-credential. See [§7.17](#717-app-configuration-sentinel-fails-after-a-long-provision-aadsts700024)
-for the failure this replaced.
+App Configuration and its postprovision sentinel writer are removed from source;
+the API and web have no readers. Deployment is incremental, so removing these
+declarations does **not** delete the live `appcs-ai4ia-slurmfactory-vypvgrncoed2o`
+store, its diagnostics or its grants. Live deletion remains a separate, held step
+requiring gateway and user approval, not part of this source-only cleanup.
 
 This local path rebuilds and has no automatic post-deploy rollback. Prefer the
 workflow when the goal is a production release with recorded digest evidence.
@@ -1803,59 +1793,15 @@ keeps the content in the app's control.
 
 ### 7.17 `App Configuration sentinel` fails after a long provision (`AADSTS700024`)
 
-Symptom — **Provision infrastructure** finishes the ARM deployment, then the
-postprovision smoke gate reports:
-
-```text
-[FAIL] App Configuration sentinel - Entra-authenticated set failed within the 900-second budget after 29 attempt(s)
-```
-
-Every other gate passes, and the workflow rolls back to the captured revisions.
-The deploy identity's Microsoft Entra sign-in log shows every token request for
-**Azure App Configuration** failing with
-`AADSTS700024: Client assertion is not within its valid time range`, while
-Azure Resource Manager and Cognitive Services tokens are still issued.
-
-Cause — the gate used to write the key with the Azure CLI (`--auth-mode login`).
-`azure/login` hands the CLI one GitHub OIDC assertion at login, and the CLI keeps
-presenting it whenever it needs a token for a resource it has not cached yet. The
-assertion is short-lived. The model-deployment and Content Understanding gates ask
-`azd auth token` for their ARM and Cognitive Services tokens, so they kept working;
-App Configuration was the only data plane the CLI was asked for. Once a slow
-provision pushed that first request past the assertion's lifetime, every retry
-failed the same way. In the failed release the first request came about
-14.4 minutes after login; the previous release passed after about 5.5 minutes,
-which is why the path looked healthy.
-
-Fix — the gate now mints a token with
-`azd auth token --scope https://appconfig.azure.com/.default` on every attempt and
-sets the key through the data-plane REST API. azd's GitHub federated credential
-fetches a new OIDC assertion for each token, so provisioning time no longer
-matters, and no workflow, identity, role or secret changed. If the gate still
-fails:
-
-1. Read the App Configuration token requests in the sign-in log.
-   - `AADSTS700024` again means the token came from the Azure CLI fallback, so
-     `azd auth token` failed. Confirm the job still runs
-     `azd auth login --federated-credential-provider github` with
-     `id-token: write`.
-   - Issued tokens mean the write itself failed. Confirm the deploy principal
-     still holds **App Configuration Data Owner** on the store, since a new
-     assignment can take up to 15 minutes to propagate, and that `Warm:Sentinel`
-     is not locked.
-2. Rerun the workflow:
-
-   ```powershell
-   gh workflow run deploy.yml -f provision=true --ref main
-   ```
-
-The gate reports only an attempt count on purpose. It never prints the token, the
-`Authorization` header, a response body or exception text, so the sign-in log is
-where the cause shows up.
+**Historical incident; the sentinel gate is retired.** Its Azure CLI token request
+failed after a long provision because `azure/login` supplied a single short-lived
+OIDC assertion. The former fix used a fresh azd token per attempt. The store,
+sentinel writer and token helper are now removed from source; do not restore or
+repair them. The retained store and grants require separate approved live cleanup.
 
 #### The same expiry later in the job: `Preflight the post-deploy canary token` fails
 
-Symptom — provisioning and every postprovision gate pass, including the sentinel,
+Historical symptom — provisioning and every then-active postprovision gate passed,
 but **Preflight the post-deploy canary token** fails with its error
 `The deploy identity could not obtain an access token for the API audience`,
 although nothing about the API app registration changed. Nothing rolls back,
@@ -1872,7 +1818,7 @@ the job's single `azure/login`:
 | +8.6 | Canary token (previous run) | Issued |
 | +8.6 | `az acr login` in the image build | Issued |
 | +11.1 | Canary preflight | `AADSTS700024` |
-| +14.4 | App Configuration sentinel (the failure above) | `AADSTS700024` |
+| +14.4 | App Configuration sentinel (now retired) | `AADSTS700024` |
 
 So the CLI's assertion lasts about 10 minutes. After that, every CLI token for a
 resource it has not cached fails. Azure Resource Manager calls keep working only

@@ -768,7 +768,7 @@
       "file": "infra/modules/keyvault.bicep",
       "symbol": "keyVault",
       "type": "Microsoft.KeyVault/vaults",
-      "line": 43,
+      "line": 32,
       "existing": false,
       "scope": null,
       "nameExpression": "keyVaultName",
@@ -776,19 +776,9 @@
     },
     {
       "file": "infra/modules/keyvault.bicep",
-      "symbol": "appConfig",
-      "type": "Microsoft.AppConfiguration/configurationStores",
-      "line": 61,
-      "existing": false,
-      "scope": null,
-      "nameExpression": "take('appcs-${workload}-${environmentName}-${uniqueSuffix}', 50)",
-      "owner": "app"
-    },
-    {
-      "file": "infra/modules/keyvault.bicep",
       "symbol": "kvRoleAssignments",
       "type": "Microsoft.Authorization/roleAssignments",
-      "line": 78,
+      "line": 54,
       "existing": false,
       "scope": "keyVault",
       "nameExpression": "guid(keyVault.id, pid, kvSecretsUserRoleId)",
@@ -798,7 +788,7 @@
       "file": "infra/modules/keyvault.bicep",
       "symbol": "kvSecretsOfficerAssignments",
       "type": "Microsoft.Authorization/roleAssignments",
-      "line": 88,
+      "line": 64,
       "existing": false,
       "scope": "keyVault",
       "nameExpression": "guid(keyVault.id, pid, kvSecretsOfficerRoleId)",
@@ -808,19 +798,9 @@
       "file": "infra/modules/keyvault.bicep",
       "symbol": "keyVaultDiagnostics",
       "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 102,
+      "line": 78,
       "existing": false,
       "scope": "keyVault",
-      "nameExpression": "'to-log-analytics'",
-      "owner": "app"
-    },
-    {
-      "file": "infra/modules/keyvault.bicep",
-      "symbol": "appConfigDiagnostics",
-      "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 117,
-      "existing": false,
-      "scope": "appConfig",
       "nameExpression": "'to-log-analytics'",
       "owner": "app"
     },
@@ -1066,7 +1046,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "85f6759bd2ddebdd8d2ac27a6be597bc62ff025c30343448d9ce9ee926fa0450"
+      "sha256": "840da132064351fad88a9f198b57f94ec508acdd1480c02481a187a8053ae150"
     },
     {
       "file": ".github/workflows/security-scan.yml",
@@ -1302,7 +1282,7 @@
     },
     {
       "file": "scripts/postprovision.ps1",
-      "sha256": "ca976c7e19fb8b183a37bd5fdc66609333e18efdc1ad330c595dd9b741b648a4"
+      "sha256": "5d8a4861e42d8d12b86657aa59e1bc8ca3e3d4f2d8cc1f414ed7c67446f49b8c"
     },
     {
       "file": "scripts/preview-api-private.py",
@@ -1318,7 +1298,7 @@
     },
     {
       "file": "scripts/public_status.py",
-      "sha256": "8e1f8141f889b349c3a6921da1fec3c9daf421da617bf85d3ffc20bb4d75111a"
+      "sha256": "83da1b6f6b97959d291191b826c8b4bdd3575e7f6b0e44bdc35cc04dca5d77f1"
     },
     {
       "file": "scripts/purge-soft-deleted.ps1",
@@ -1350,7 +1330,7 @@
     },
     {
       "file": "scripts/status-snapshot.ps1",
-      "sha256": "eed0784ea55512137419579e04e28df796b2b6ebc5194649c1fd967f166e7407"
+      "sha256": "c4333b099ce1665b091e399c071f5d713af4e7ccb1886cd7fbf736002dc81e0f"
     },
     {
       "file": "scripts/sync-model-capacity.py",
@@ -1425,16 +1405,7 @@
       "operation": "PATCH primary AIServices account Content Understanding model defaults.",
       "followUp": "Transfer default reconciliation to gateway; retain app readiness read.",
       "status": "pending gateway adoption",
-      "line": 918
-    },
-    {
-      "name": "Proxy App Configuration sentinel",
-      "file": "scripts/postprovision.ps1",
-      "marker": "The documented data-plane \"Set key\" operation",
-      "operation": "PUT the legacy proxy hot-reload sentinel in App Configuration (shared app configuration store); inert since the hosted proxy is retired.",
-      "followUp": "Retire the sentinel write with the App Configuration store after the retained proxy resources are deleted.",
-      "status": "pending gateway adoption",
-      "line": 761
+      "line": 744
     },
     {
       "name": "Model capacity catalog recorder",

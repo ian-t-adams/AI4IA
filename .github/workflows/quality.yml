@@ -208,10 +208,9 @@ jobs:
         run: |
           set -euo pipefail
           # Executes the real PowerShell functions with azd, az, and HTTP stubbed:
-          # App Configuration reconciliation plus enabled CU/model/topology gates.
+          # Enabled Content Understanding defaults and model gates.
           # No Azure resources or credentials are used.
           python3 -m unittest \
-            scripts.tests.test_postprovision_appconfig_sentinel \
             scripts.tests.test_postprovision_cu_defaults \
             scripts.tests.test_postprovision_hard_gates
 

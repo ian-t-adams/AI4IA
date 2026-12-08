@@ -24,7 +24,7 @@ the official MCP APIM plane, and optional feature resources.
 | `identity.bicep` | User-assigned managed identities |
 | `monitoring.bicep` | Log Analytics and workspace-based Application Insights |
 | `monitoring-reader-sub.bicep` | Subscription-scoped Monitoring Reader assignment for the API |
-| `keyvault.bicep` | Key Vault and App Configuration RBAC; postprovision reconciles the label-aware warm sentinel with the deployment identity |
+| `keyvault.bicep` | RBAC-mode Key Vault and its audit diagnostics |
 | `foundry.bicep` / `models.bicep` | Foundry account/project references and `existing` (non-writing) catalog deployment references |
 | `data.bicep` | Cosmos (canonical state) plus document/media/blob containers; PostgreSQL was retired and deleted |
 | `search.bicep` | Azure AI Search service and RBAC |
@@ -92,7 +92,7 @@ logged into the same `AZURE_SUBSCRIPTION_ID`; an absent or mismatched credential
 fails precisely rather than allowing a partial paid/shared-resource deployment.
 Lifecycle checks inventory the target Foundry deployments: an exact existing
 `Succeeded` deployment warns and reconciles, while greenfield/absent/drifted records block.
-Postprovision then hard-gates model state, gateway topology, App Configuration, and
+Postprovision then hard-gates model state and
 enabled Content Understanding defaults.
 
 The first release must use the repository deploy workflow after its GitHub

@@ -485,12 +485,11 @@ gh workflow run deploy.yml -f provision=true --ref main
 This is required, not merely preferred. The workflow resolves the deployment
 identity's **principal/object id** from `AZURE_CLIENT_ID` (never treating the
 client id as an object id), exports it as azd's native
-`AZURE_PRINCIPAL_ID`, and Bicep grants that service principal narrow roles:
-**App Configuration Data Owner** on the configuration store and
-**Cognitive Services Content Understanding Contributor** on the primary Foundry
-account. The postprovision hook runs under the same OIDC identity, reconciles the label-aware
-`Warm:Sentinel` with Entra authentication, and PATCHes the Content Understanding
-model defaults. Web and API receive no App Configuration data role.
+`AZURE_PRINCIPAL_ID`. The postprovision hook runs under the same OIDC identity
+and PATCHes the Content Understanding model defaults; its narrow
+**Cognitive Services Content Understanding Contributor** grant on the primary
+Foundry account requires separately approved gateway adoption. App Configuration
+and its sentinel writer are removed from source, not a greenfield prerequisite.
 
 A local human operator is neither the API managed identity nor that service
 principal. The current role-assignment template declares
@@ -647,16 +646,12 @@ listing matched. A different count means the toolbox composition or tool-search
 behavior changed; compare it with `foundry/toolbox.manifest.json` before
 accepting. A ping or `initialize` alone is not acceptance.
 
-In the workflow's **Provision infrastructure** log, require both postprovision
-results:
+In the workflow's **Provision infrastructure** log, require the enabled
+Content Understanding postprovision result:
 
-- `App Configuration sentinel | PASS`
 - `Content Understanding defaults | PASS`
 
-A sentinel `FAIL` also fails the provision. Diagnose it with
-[deployment §7.17](./deployment.md#717-app-configuration-sentinel-fails-after-a-long-provision-aadsts700024),
-which separates a token that could not be issued from a data-plane write that was
-refused.
+A Content Understanding `FAIL` fails the provision; there is no sentinel check.
 
 When Content Understanding is enabled, a missing primary output or token and a
 PATCH that still fails after the bounded RBAC-propagation retries is recorded as

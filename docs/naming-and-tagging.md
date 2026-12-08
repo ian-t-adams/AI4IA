@@ -43,7 +43,6 @@ migration plan, not silently recreating resources under new names.
 | APIM | **yes** | `apim-mcp-<workload>-<env>-<suffix>` (≤50) | `apim-mcp-ai4ia-dev-3k7x` |
 | API Center | **yes** | `apic-<workload>-<env>-<suffix>` | `apic-ai4ia-dev-3k7x` |
 | Event Hubs namespace (when proxy telemetry is enabled) | **yes** | `evhns-<workload>-<env>-<suffix>` | `evhns-ai4ia-dev-3k7x` |
-| App Configuration | **yes** | `appcs-<workload>-<env>-<suffix>` | `appcs-ai4ia-dev-3k7x` |
 | Log Analytics | no | `log-<workload>-<env>` | `log-ai4ia-dev` |
 | App Insights | no | `appi-<workload>-<env>` | `appi-ai4ia-dev` |
 | User-assigned identity | no | `id-<service>-<env>` | `id-api-dev` |

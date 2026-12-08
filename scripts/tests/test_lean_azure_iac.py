@@ -49,79 +49,42 @@ class RetiredOperationalPlanesTests(unittest.TestCase):
         self.assertIn("workflowSchedulingEnabled", MAIN_PARAMETERS)
 
 
-class ActiveConfigurationTests(unittest.TestCase):
+class RetiredAppConfigurationTests(unittest.TestCase):
     @staticmethod
-    def _assert_sentinel_contract(main: str, keyvault: str, postprovision: str) -> None:
-        # ARM keyValue children require pass-through auth when local auth is off.
-        # The hook intentionally avoids that same-deployment RBAC propagation race.
-        assert "Microsoft.AppConfiguration/configurationStores/keyValues@" not in keyvault
-        assert "param appConfigDataOwnerPrincipalIds array = []" in keyvault
-        assert "resource appConfigDataOwnerAssignments " not in keyvault
-        assert "resource appConfigRoleAssignments " not in keyvault
-        assert (
-            "appConfigDataOwnerPrincipalIds: empty(deploymentPrincipalId) "
-            "? [] : [deploymentPrincipalId]"
-        ) in main
-        assert "appConfigReaderPrincipalIds: []" in main
-        assert "proxyAppConfigLabel" not in main
-        assert "function Register-AppConfigurationSentinel" in postprovision
-        assert "Get-EnvValue 'AZURE_PRINCIPAL_ID'" in postprovision
-        assert "workflow-owned sentinel left unchanged" in postprovision
-        # A fresh azd-minted token for the documented audience on every attempt,
-        # never the Azure CLI's one-time OIDC assertion or an access key.
-        assert (
-            "'auth', 'token', '--scope', 'https://appconfig.azure.com/.default'"
-            in postprovision
-        )
-        assert "$token = Get-AppConfigurationToken -TimeoutSec $tokenTimeout" in postprovision
-        assert (
-            "Invoke-AppConfigKeyValuePut -Uri $uri -Token $token -Body $body "
-            "-TimeoutSec $requestTimeout"
-        ) in postprovision
-        assert "'appconfig', 'kv'" not in postprovision
-        assert "$budgetSeconds = 900" in postprovision
-        assert "$retrySeconds = 30" in postprovision
-        assert "Get-MonotonicTime" in postprovision
-        assert (
-            "Add-Result -Name 'App Configuration sentinel' -Status 'FAIL'"
-            in postprovision
-        )
+    def _assert_removed(sources: list[str]) -> None:
+        for source in sources:
+            assert not re.search(
+                r"appconfig|app_config|appcs-|App Configuration|Warm:Sentinel",
+                source,
+                re.IGNORECASE,
+            )
 
-    def test_sentinel_uses_postprovision_entra_auth_and_narrow_roles(self) -> None:
-        self._assert_sentinel_contract(MAIN, KEYVAULT, POSTPROVISION)
-        self.assertNotIn("resource appConfigDataOwnerAssignments ", KEYVAULT)
-        self.assertNotIn("resource appConfigRoleAssignments ", KEYVAULT)
+    def test_no_store_wiring_or_sentinel_writer_remains(self) -> None:
+        sources = [
+            path.read_text(encoding="utf-8")
+            for path in (ROOT / "infra").rglob("*")
+            if path.suffix in (".bicep", ".bicepparam")
+        ] + [MAIN_PARAMETERS, POSTPROVISION, DEPLOY_WORKFLOW]
+        self._assert_removed(sources)
+        self.assertIn("resource keyVault 'Microsoft.KeyVault/vaults@", KEYVAULT)
+        self.assertIn("resource keyVaultDiagnostics ", KEYVAULT)
+        self.assertIn("Register-ContentUnderstandingDefault", POSTPROVISION)
 
-    def test_contract_detects_auth_retry_and_role_guard_mutations(self) -> None:
-        mutations = (
-            (MAIN.replace(
-                "appConfigDataOwnerPrincipalIds: empty(deploymentPrincipalId) "
-                "? [] : [deploymentPrincipalId]",
-                "appConfigDataOwnerPrincipalIds: [deploymentPrincipalId]",
-            ), KEYVAULT, POSTPROVISION),
-            (MAIN, KEYVAULT, POSTPROVISION.replace(
-                "https://appconfig.azure.com/.default",
-                "https://management.azure.com/.default",
-            )),
-            (MAIN, KEYVAULT, POSTPROVISION.replace(
-                "$token = Get-AppConfigurationToken -TimeoutSec $tokenTimeout",
-                "$token = $cachedToken",
-            )),
-            (MAIN, KEYVAULT, POSTPROVISION + "\n$legacy = @('appconfig', 'kv', 'set')\n"),
-            (MAIN, KEYVAULT, POSTPROVISION.replace("$budgetSeconds = 900", "$budgetSeconds = 90")),
-            (
-                MAIN,
-                KEYVAULT,
-                POSTPROVISION.replace(
-                    "Add-Result -Name 'App Configuration sentinel' -Status 'FAIL'",
-                    "Add-Result -Name 'App Configuration sentinel' -Status 'WARN'",
-                ),
-            ),
+    def test_retirement_guard_rejects_restored_store_inputs_outputs_and_writer(self) -> None:
+        retired_fragments = (
+            "resource appConfig 'Microsoft.AppConfiguration/configurationStores@2024-05-01' = {}",
+            "param appConfigReaderPrincipalIds array = []",
+            "param appConfigDataOwnerPrincipalIds array = []",
+            "output AZURE_APP_CONFIG_ENDPOINT string = keyvault.outputs.appConfigEndpoint",
+            "Register-AppConfigurationSentinel",
+            "'appconfig', 'kv', 'set'",
         )
-        for mutated in mutations:
-            with self.subTest(mutation=mutated):
+        sources = [MAIN, KEYVAULT, POSTPROVISION]
+        self._assert_removed(sources)
+        for fragment in retired_fragments:
+            with self.subTest(fragment=fragment):
                 with self.assertRaises(AssertionError):
-                    self._assert_sentinel_contract(*mutated)
+                    self._assert_removed([*sources, fragment])
 
 
 class LeanMonitoringTests(unittest.TestCase):
