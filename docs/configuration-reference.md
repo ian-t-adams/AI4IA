@@ -1061,9 +1061,16 @@ update it only with approved traffic cutover.
 The former general private-network scaffold, multi-application proxy profiles, proxy async,
 Event Hub export and the hosted CompanionApp console are removed, not
 enableable configuration. Shared-key ingress is still not a verified application
-identity boundary. The proxy explicitly disables those runtime paths; its
-authentication, header stripping, App Insights, reviewed App Configuration
-limits and synchronous priority reservations remain.
+identity boundary. The hosted proxy is removed. Its App Configuration store,
+module inputs/outputs and postprovision sentinel writer are also removed from
+source; the API and web have no readers. `AZURE_APP_CONFIG_ENDPOINT`,
+`AZURE_APP_CONFIG_LABEL` and `AI4IA_PROXY_APPCONFIG_LABEL` are no longer consumed
+and cannot restore the retired plane.
+
+Deployment is incremental: removing declarations does not delete the live
+`appcs-ai4ia-slurmfactory-vypvgrncoed2o` store, its diagnostics or its grants.
+Live deletion is a separate, held step requiring gateway and user approval;
+this source cleanup performs no cloud mutation.
 
 The preprovision validator refuses stale retired parameters or populated
 unsupported configuration instead of silently applying another posture.

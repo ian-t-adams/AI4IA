@@ -33,14 +33,7 @@
        confirm the hostname resolves. DNS lives
        outside Azure (external registrar, propagation lag) so a miss is a WARN.
 
-    4. App Configuration sentinel (HARD GATE). Reconciles Warm:Sentinel through
-       the signed-in deployment identity after ARM role creation, with bounded
-       retries for data-plane RBAC propagation. Each attempt PUTs the key through
-       the data-plane REST API with a freshly minted Entra token from
-       `azd auth token` (falls back to `az account get-access-token`); the store
-       has local authentication disabled, so no access key is ever involved.
-
-    5. Content Understanding defaults (HARD GATE WHEN ENABLED). Consumes explicit
+    4. Content Understanding defaults (HARD GATE WHEN ENABLED). Consumes explicit
        primary account/region/endpoint/deployment outputs from Bicep and PATCHes
        the documented resource defaults. Missing outputs/token or exhausted RBAC
        retries fail the provision. Disabled CU remains an explicit SKIP.
@@ -48,7 +41,7 @@
   Cross-platform: uses .NET (HttpClient, System.Net.Dns) instead of Windows-only
   cmdlets so the same script runs under Windows PowerShell 5.1 and pwsh 7 on the
   Linux CI runner. Idempotent and safe to re-run; its only writes are the documented
-  App Configuration sentinel and Content Understanding defaults reconciliation.
+  Content Understanding defaults reconciliation.
 #>
 [CmdletBinding()]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RequireApiHealth',
@@ -218,80 +211,6 @@ function Get-CognitiveServicesToken {
     return $result.Output.Trim()
   }
   return $null
-}
-
-function Get-AppConfigurationToken {
-  param([Parameter(Mandatory)][ValidateRange(1, 300)][int]$TimeoutSec)
-
-  # https://appconfig.azure.com is App Configuration's documented Microsoft Entra
-  # audience for the global Azure cloud. Prefer azd: its GitHub federated
-  # credential fetches a new OIDC assertion for every token it mints. The Azure
-  # CLI holds the single assertion `azure/login` handed it, so once that expires
-  # it cannot mint a token for a resource it has not already cached, and every
-  # request fails with AADSTS700024. The CLI stays as the local fallback. Both
-  # commands share one timeout budget.
-  $startedAt = Get-MonotonicTime
-  $result = Invoke-NativeWithTimeout -Command 'azd' -Arguments @(
-    'auth', 'token', '--scope', 'https://appconfig.azure.com/.default'
-  ) -TimeoutSec $TimeoutSec
-  if ($result.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($result.Output)) {
-    return $result.Output.Trim()
-  }
-
-  $remaining = $TimeoutSec - ((Get-MonotonicTime) - $startedAt)
-  if ($remaining -lt 1) { return $null }
-  $fallbackTimeout = [Math]::Max(1, [Math]::Floor($remaining))
-  $result = Invoke-NativeWithTimeout -Command 'az' -Arguments @(
-    'account', 'get-access-token',
-    '--resource', 'https://appconfig.azure.com',
-    '--query', 'accessToken',
-    '--output', 'tsv'
-  ) -TimeoutSec $fallbackTimeout
-  if ($result.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($result.Output)) {
-    return $result.Output.Trim()
-  }
-  return $null
-}
-
-function Invoke-AppConfigKeyValuePut {
-  param(
-    [Parameter(Mandatory)][uri]$Uri,
-    [Parameter(Mandatory)][string]$Token,
-    [Parameter(Mandatory)][string]$Body,
-    [Parameter(Mandatory)][ValidateRange(1, 300)][int]$TimeoutSec
-  )
-
-  # One bounded PUT that returns only the HTTP status code, or 0 when no response
-  # arrived. Redirects are not followed and the response body is never read, so
-  # neither the token nor anything the service sends back can reach the log.
-  try { Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue } catch { Write-Verbose 'System.Net.Http already available.' }
-  $handler = [System.Net.Http.HttpClientHandler]::new()
-  $handler.AllowAutoRedirect = $false
-  $client = [System.Net.Http.HttpClient]::new($handler)
-  $request = $null
-  $response = $null
-  try {
-    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
-    $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Put, $Uri)
-    $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Token)
-    $request.Headers.Accept.ParseAdd('application/vnd.microsoft.appconfig.kv+json')
-    $request.Headers.Accept.ParseAdd('application/problem+json')
-    $request.Content = [System.Net.Http.StringContent]::new($Body)
-    $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new(
-      'application/vnd.microsoft.appconfig.kv+json'
-    )
-    $response = $client.SendAsync(
-      $request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead
-    ).GetAwaiter().GetResult()
-    return [int]$response.StatusCode
-  } catch {
-    Write-Verbose 'App Configuration data-plane request did not complete.'
-    return 0
-  } finally {
-    if ($null -ne $response) { $response.Dispose() }
-    if ($null -ne $request) { $request.Dispose() }
-    $client.Dispose()
-  }
 }
 
 function Invoke-HttpProbe {
@@ -718,99 +637,6 @@ function Test-CustomDomainDns {
 Write-Host '== AI4IA postprovision smoke tests ==' -ForegroundColor Cyan
 $script:AzdEnv = Get-AzdEnvMap
 
-function Register-AppConfigurationSentinel {
-  # Do not deploy keyValues as ARM children: a store with local authentication
-  # disabled requires ARM pass-through mode, and a role created in that same
-  # deployment may not have propagated to the data plane yet. Reconcile after
-  # provision through the already signed-in deployment identity instead.
-  $endpoint = Get-EnvValue 'AZURE_APP_CONFIG_ENDPOINT'
-  if ([string]::IsNullOrWhiteSpace($endpoint)) {
-    Add-Result -Name 'App Configuration sentinel' -Status 'FAIL' -Detail 'required output AZURE_APP_CONFIG_ENDPOINT not set'
-    return
-  }
-
-  # The bearer token only ever travels to the store's own https origin.
-  $store = $null
-  $isStoreOrigin = [uri]::TryCreate($endpoint.Trim(), [UriKind]::Absolute, [ref]$store) -and
-    $store.Scheme -eq 'https' -and
-    [string]::IsNullOrEmpty($store.UserInfo) -and
-    $store.PathAndQuery -eq '/' -and
-    [string]::IsNullOrEmpty($store.Fragment)
-  if (-not $isStoreOrigin) {
-    Add-Result -Name 'App Configuration sentinel' -Status 'FAIL' -Detail 'AZURE_APP_CONFIG_ENDPOINT must be an https origin without a path, query, fragment or credentials'
-    return
-  }
-
-  # The narrow Data Owner role is granted to the OIDC deployment principal.
-  # A workstation user running a break-glass local provision is a different
-  # identity; do not wait 15 minutes on a role it was never granted. Greenfield
-  # setup is workflow-only, and an existing sentinel survives local provisions.
-  $provisionerPrincipalId = Get-EnvValue 'AZURE_PRINCIPAL_ID'
-  if ([string]::IsNullOrWhiteSpace($provisionerPrincipalId)) {
-    Add-Result -Name 'App Configuration sentinel' -Status 'SKIP' -Detail 'AZURE_PRINCIPAL_ID not set; workflow-owned sentinel left unchanged'
-    return
-  }
-
-  $label = Get-EnvValue 'AZURE_APP_CONFIG_LABEL'
-  if ([string]::IsNullOrWhiteSpace($label)) {
-    # Backward-compatible fallback for an existing azd environment that predates
-    # the explicit Bicep output. Keep an empty value truly unlabeled.
-    $label = Get-EnvValue 'AI4IA_PROXY_APPCONFIG_LABEL'
-  }
-
-  # The documented data-plane "Set key" operation: PUT /kv/{key}, where omitting
-  # `label` targets the unlabeled key-value. 2023-11-01 is a GA version of it.
-  $query = 'api-version=2023-11-01'
-  if (-not [string]::IsNullOrWhiteSpace($label)) {
-    $query = "label=$([uri]::EscapeDataString($label))&$query"
-  }
-  $uri = '{0}/kv/{1}?{2}' -f $store.GetLeftPart([UriPartial]::Authority), [uri]::EscapeDataString('Warm:Sentinel'), $query
-  $body = '{"value":"ready"}'
-
-  # Azure documents that a new data-plane role assignment can take up to
-  # 15 minutes to propagate. Ordinary deploys complete on the first attempt;
-  # greenfield and role-repair deploys must wait out the documented window
-  # rather than publishing an empty store as a healthy warm-refresh plane.
-  $budgetSeconds = 900
-  $startedAt = Get-MonotonicTime
-  $attempt = 0
-  $retrySeconds = 30
-  while ($true) {
-    $remaining = $budgetSeconds - ((Get-MonotonicTime) - $startedAt)
-    if ($remaining -lt 1) { break }
-    $attempt++
-    try {
-      # A fresh token on every attempt, so neither a slow provision nor the RBAC
-      # wait can leave this gate holding a credential that has since expired.
-      $tokenTimeout = [Math]::Max(1, [Math]::Min(60, [Math]::Floor($remaining)))
-      $token = Get-AppConfigurationToken -TimeoutSec $tokenTimeout
-      $remaining = $budgetSeconds - ((Get-MonotonicTime) - $startedAt)
-      if (-not [string]::IsNullOrWhiteSpace($token) -and $remaining -ge 1) {
-        $requestTimeout = [Math]::Max(1, [Math]::Min(60, [Math]::Floor($remaining)))
-        $status = [int](Invoke-AppConfigKeyValuePut -Uri $uri -Token $token -Body $body -TimeoutSec $requestTimeout)
-        if ($status -ge 200 -and $status -le 299) {
-          $scope = if ([string]::IsNullOrWhiteSpace($label)) { 'unlabeled' } else { 'configured label' }
-          Add-Result -Name 'App Configuration sentinel' -Status 'PASS' -Detail "Warm:Sentinel=ready ($scope)"
-          return
-        }
-      }
-    } catch {
-      # Retry below. Deliberately do not echo the exception, token or response.
-      Write-Verbose 'App Configuration data-plane set attempt failed; retrying without emitting request details.'
-    }
-    $remaining = $budgetSeconds - ((Get-MonotonicTime) - $startedAt)
-    if ($remaining -lt 1) { break }
-    $sleepSeconds = [Math]::Min($retrySeconds, [Math]::Floor($remaining))
-    if ($sleepSeconds -gt 0) { Start-Sleep -Seconds $sleepSeconds }
-  }
-
-  # Unlike optional context, this store is always wired into the proxy. Failing
-  # after the full RBAC window means the deployed configuration plane is not the
-  # one the template claims, so fail the provision instead of shipping a false
-  # healthy state.
-  Add-Result -Name 'App Configuration sentinel' -Status 'FAIL' -Detail "Entra-authenticated set failed within the ${budgetSeconds}-second budget after $attempt attempt(s)"
-}
-
 function Register-ContentUnderstandingDefault {
   # Content Understanding will not run an analyzer until the resource has a
   # `modelDeployments` default mapping. Without it every analyze job returns
@@ -965,7 +791,6 @@ $checks = @(
   @{ Label = 'Model deployments (hard gate)'; Fn = { Test-ModelDeployment } }
   @{ Label = 'API health'; Fn = { Test-ApiHealth } }
   @{ Label = 'Custom-domain DNS'; Fn = { Test-CustomDomainDns } }
-  @{ Label = 'App Configuration sentinel'; Fn = { Register-AppConfigurationSentinel } }
   @{ Label = 'Content Understanding defaults'; Fn = { Register-ContentUnderstandingDefault } }
 )
 foreach ($check in $checks) {

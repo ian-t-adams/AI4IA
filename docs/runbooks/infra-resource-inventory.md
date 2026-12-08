@@ -130,14 +130,14 @@ Existing references are reads, not ownership or proof of live adoption.
 | infra/modules/gateway.bicep (file removed) | `speechVoiceLiveAudienceValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 886 / write | removed |
 | infra/modules/gateway.bicep (file removed) | `speechVoiceLiveWssEndpointValue` | `Microsoft.ApiManagement/service/namedValues` | gateway | 876 / write | removed |
 | `infra/modules/identity.bicep` | `identities` | `Microsoft.ManagedIdentity/userAssignedIdentities` | app | 18 / write (mixed app + gateway proxy loop) | 17 / write |
-| `infra/modules/keyvault.bicep` | `appConfig` | `Microsoft.AppConfiguration/configurationStores` | app | 59 / write | 61 / write |
+| `infra/modules/keyvault.bicep` | `appConfig` | `Microsoft.AppConfiguration/configurationStores` | app | 59 / write | removed |
 | `infra/modules/keyvault.bicep` | `appConfigDataOwnerAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 108 / write | removed |
-| `infra/modules/keyvault.bicep` | `appConfigDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 137 / write | 117 / write |
+| `infra/modules/keyvault.bicep` | `appConfigDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 137 / write | removed |
 | `infra/modules/keyvault.bicep` | `appConfigRoleAssignments` | `Microsoft.Authorization/roleAssignments` | gateway | 98 / write | removed |
-| `infra/modules/keyvault.bicep` | `keyVault` | `Microsoft.KeyVault/vaults` | app | 41 / write | 43 / write |
-| `infra/modules/keyvault.bicep` | `keyVaultDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 122 / write | 102 / write |
-| `infra/modules/keyvault.bicep` | `kvRoleAssignments` | `Microsoft.Authorization/roleAssignments` | app | 78 / write | 78 / write |
-| `infra/modules/keyvault.bicep` | `kvSecretsOfficerAssignments` | `Microsoft.Authorization/roleAssignments` | app | 88 / write | 88 / write |
+| `infra/modules/keyvault.bicep` | `keyVault` | `Microsoft.KeyVault/vaults` | app | 41 / write | 32 / write |
+| `infra/modules/keyvault.bicep` | `keyVaultDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 122 / write | 78 / write |
+| `infra/modules/keyvault.bicep` | `kvRoleAssignments` | `Microsoft.Authorization/roleAssignments` | app | 78 / write | 54 / write |
+| `infra/modules/keyvault.bicep` | `kvSecretsOfficerAssignments` | `Microsoft.Authorization/roleAssignments` | app | 88 / write | 64 / write |
 | `infra/modules/mcpgateway.bicep` | `apim` | `Microsoft.ApiManagement/service` | gateway | 16 / existing | 15 / existing |
 | `infra/modules/mcpgateway.bicep` | `mcpApis` | `Microsoft.ApiManagement/service/apis` | app | 41 / write | 40 / write |
 | `infra/modules/mcpgateway.bicep` | `mcpBackends` | `Microsoft.ApiManagement/service/backends` | app | 23 / write | 22 / write |
@@ -171,8 +171,7 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
 | Release custom-domain binding | `.github/workflows/deploy.yml:913` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
 | Root reconciliation | `.github/workflows/deploy.yml:953` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
-| Content Understanding defaults | `scripts/postprovision.ps1:918` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
-| Proxy App Configuration sentinel | `scripts/postprovision.ps1:761` | PUT the legacy proxy hot-reload sentinel in App Configuration (shared app configuration store); inert since the hosted proxy is retired. | Retire the sentinel write with the App Configuration store after the retained proxy resources are deleted. |
+| Content Understanding defaults | `scripts/postprovision.ps1:744` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
 | Serving revision restoration | `scripts/post-deploy-verify.py:1045` | Restore selected serving Container App revision/traffic for the app-owned web and API services; the retired gateway proxy is no longer in the inventory. | Keep restoration app-only; never re-add a gateway-owned app. |
 | Resource group teardown | `scripts/teardown.ps1:104` | Delete selected workload resource groups, potentially containing retained gateway resources. | Require exact app-only inventory/gate before group deletion after gateway adoption. |

@@ -213,7 +213,6 @@ function python {{
 function Test-ModelDeployment {{ $script:Executed += 'models' }}
 function Test-ApiHealth {{ $script:Executed += 'api' }}
 function Test-CustomDomainDns {{ $script:Executed += 'dns' }}
-function Register-AppConfigurationSentinel {{ $script:Executed += 'sentinel' }}
 function Register-ContentUnderstandingDefault {{ $script:Executed += 'content' }}
 function az {{ throw 'Azure CLI must not execute in an offline dispatcher test' }}
 function azd {{ throw 'azd must not execute in an offline dispatcher test' }}
@@ -235,7 +234,7 @@ class RetiredGatewayChecksDispatcherTests(unittest.TestCase):
         self.assertEqual(payload["exitCode"], 0, payload["results"])
         self.assertEqual(payload["pythonCalls"], [])
         self.assertEqual(payload["results"], [])
-        self.assertEqual(payload["executed"], ["models", "api", "dns", "sentinel", "content"])
+        self.assertEqual(payload["executed"], ["models", "api", "dns", "content"])
 
 
 class TokenAcquisitionTests(unittest.TestCase):

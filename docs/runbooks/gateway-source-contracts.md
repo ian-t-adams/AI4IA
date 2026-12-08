@@ -222,14 +222,17 @@ declarations contain no assignment properties.
 | Removed direct OpenAI account grant loop | Historical `pid in dataPlanePrincipalIds`; the input and `nativeFoundryPrincipalIds` are now removed | Historical `guid(account.id, pid, openAiUserRoleId)`; OpenAI User role | Historical account scope `68aabaca:infra/modules/foundry.bicep:126`–`132` |
 | Removed CU grant loop and compatibility input | Historical `pid in contentUnderstandingPrincipalIds`; input and intent now removed | CU Contributor `59a2dba3-6303-4fd8-9a2e-8cbb4bdda972`; historical `guid(account.id, pid, contentUnderstandingRoleId)` | Historical account scope `68aabaca:infra/modules/foundry.bicep:123`, `136`–`142` |
 | Removed project asset/toolbox grant loop | APIM principal when official MCP + toolbox enabled; deployment principal when toolbox enabled and nonempty | Foundry User; historical `guid(project.id, pid, foundryUserRoleId)` | Historical project scope `68aabaca:infra/modules/foundry.bicep:151`–`157`; current principal union `infra/main.bicep:887`–`889`, `1221` |
-| Removed proxy App Configuration reader grant | Retained `[proxyIdentity.principalId]` | Data Reader `516239f1-63e1-4d78-a4de-a74fb236a071`; historical `guid(appConfig.id, pid, appConfigDataReaderRoleId)` | `appConfig`; `68aabaca:infra/modules/keyvault.bicep:75`, `98`–`104`; current input `infra/main.bicep:605`, `infra/modules/keyvault.bicep:22` |
-| Removed App Configuration deployment-owner grant | Retained nonempty `[deploymentPrincipalId]` | Data Owner `5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b`; historical `guid(appConfig.id, pid, appConfigDataOwnerRoleId)` | `appConfig`; `68aabaca:infra/modules/keyvault.bicep:76`, `108`–`114`; current input `infra/main.bicep:608`, `infra/modules/keyvault.bicep:26` |
+| Removed proxy App Configuration reader grant and compatibility input | Historical `[proxyIdentity.principalId]`; no current input | Data Reader `516239f1-63e1-4d78-a4de-a74fb236a071`; historical `guid(appConfig.id, pid, appConfigDataReaderRoleId)` | Historical `appConfig`; `68aabaca:infra/modules/keyvault.bicep:75`, `98`–`104` |
+| Removed App Configuration deployment-owner grant and compatibility input | Historical nonempty `[deploymentPrincipalId]`; no current input | Data Owner `5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b`; historical `guid(appConfig.id, pid, appConfigDataOwnerRoleId)` | Historical `appConfig`; `68aabaca:infra/modules/keyvault.bicep:76`, `108`–`114` |
 
 The shared identity loop is now app-only (`s != 'proxy'`), with a distinct
 existing `proxyIdentity`; ACR pull principals also filter out proxy
 (`infra/modules/identity.bicep:24`; `infra/main.bicep:555`).
-App Configuration store/diagnostics and monitoring resources stay app-owned;
-there are no App Configuration key resources in `infra/modules/monitoring.bicep`.
+App Configuration store/diagnostics, compatibility inputs/outputs and the sentinel
+writer are removed from source. Incremental deployment does not delete the live
+`appcs-ai4ia-slurmfactory-vypvgrncoed2o` store or its grants/diagnostics. Deletion
+is a separate, held, gateway- and user-approved live step. Monitoring resources
+remain app-owned.
 
 ### Current app-owned Bicep role writers
 
@@ -259,7 +262,7 @@ For Azure Authorization assignments, the role definition expression is
 | CU defaults operation | Deployment principal requires the separately adopted narrow CU Contributor grant on the **primary account**; request uses the Cognitive Services token and selected endpoint | Retained model-binding writer, not a role writer: `scripts/postprovision.ps1:943`–`974`; no role creation |
 | Foundry asset/toolbox reconciliation | Deployment principal needs project-scoped Foundry User; APIM needs it for toolbox invocation; compatibility principal union described above | App-owned asset writer, no role creation: `scripts/provision-foundry-toolbox.py:880`; `.github/workflows/deploy.yml:1148`; `.github/workflows/foundry-assets.yml:166` |
 | Legacy API inference-grant refusal | `api_principal` is read from the API UAMI; literal assignment inventory at each account scope checks prohibited legacy inference roles | Read/refuse and print a manual deletion command only; no grant/revoke dispatch: `.github/workflows/deploy.yml:1176`–`1218` |
-| App Configuration sentinel operation | Uses exported `AZURE_PRINCIPAL_ID`; requires separately adopted writer permission, never grants runtime identities write access | Retained operational sentinel writer, no role creation: `scripts/postprovision.ps1:806`–`828` |
+| Retired App Configuration sentinel operation | No current token, endpoint or label consumer | Removed from postprovision; no live deletion or grant revocation |
 | Dedicated retirement-reader RG grant | Observed dedicated identity `identity["properties"]["principalId"]`; source symbol `READER` is built-in Reader `acdd72a7-3385-48ef-bd42-f606fba81ae7`; assignment UUID from `uuid5(NAMESPACE_URL, key + identity + "/group_reader")` | Separate default-read-only operator plan; explicit approved apply only. Scope `target.group`; `scripts/setup-retirement-reader.py:41`, `274`–`288`, `525`–`526`; see correction below |
 | Dedicated retirement-reader subscription grant | Same dedicated principal; custom `target.role_id = subscription_scope + ... + uuid5(NAMESPACE_URL, key + "/models")`; role name derived from workload/environment/role ID | Custom role permits only `Microsoft.CognitiveServices/locations/models/read`; no data actions. Scope `target.subscription_scope`; assignment suffix `/model_reader`; `scripts/setup-retirement-reader.py:226`–`265`, `274`–`288` |
 | Retirement-reader pipeline trust | Identity FIC `github-main`; issuer/audience constants and subject `repo:{repository}:ref:refs/heads/main` | Separate approved setup operation, not deployment identity reuse; `scripts/setup-retirement-reader.py:267`–`272`; no workflow activation implied |

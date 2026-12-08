@@ -619,4 +619,4 @@ not a new schema-only placeholder.
   change.
 - `scripts/tests/test_lean_azure_iac.py` pins the API Center ARM graph: every curated server is
   passed from `main.bicep`, registered as MCP, versioned, and deployed through its **APIM consumer
-  URL**; it also guards the default-off Event Hubs and active App Configuration sentinel.
+  URL**; it also guards removal of the retired Event Hubs and App Configuration planes.

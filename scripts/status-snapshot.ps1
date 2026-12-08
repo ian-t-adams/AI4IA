@@ -142,7 +142,7 @@ $TypeMap = @{
     'microsoft.app/containerapps'                           = @{ label = 'Container App';                 group = 'Compute' }
     'microsoft.app/managedenvironments'                     = @{ label = 'Container Apps Environment';    group = 'Compute' }
     'microsoft.app/managedenvironments/managedcertificates' = @{ label = 'Managed TLS Certificate';       group = 'Compute' }
-    'microsoft.appconfiguration/configurationstores'        = @{ label = 'App Configuration';             group = 'Config' }
+    'microsoft.appconfiguration/configurationstores'        = @{ label = 'Retained App Configuration (not in IaC)'; group = 'Config' }
     'microsoft.cognitiveservices/accounts'                  = @{ label = 'Azure AI Foundry account';      group = 'AI' }
     'microsoft.cognitiveservices/accounts/projects'         = @{ label = 'Foundry project';               group = 'AI' }
     'microsoft.containerregistry/registries'                = @{ label = 'Container Registry';            group = 'Compute' }

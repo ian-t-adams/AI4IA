@@ -177,8 +177,8 @@ for one resource kind never applies to a same-named resource of the other kind.
 Deleting the resource group returns the environment to greenfield state. Rebuild
 through [greenfield standup §6](./greenfield-standup.md#6-provision-in-two-phases)
 and its data-plane/validation steps; do not substitute a local `azd up`. The
-GitHub release workflow reconciles the App Configuration sentinel, Content
-Understanding defaults, immutable images, post-deploy canary, and rollback
+GitHub release workflow reconciles Content Understanding defaults,
+immutable images, post-deploy canary, and rollback
 capture that a standalone provision cannot complete safely.
 
 Then verify external DNS records for custom domains and run the runbook's smoke

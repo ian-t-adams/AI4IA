@@ -846,7 +846,6 @@ class DeploymentAttestationTests(unittest.TestCase):
         for filename, prefix in (
             ("data.bicep", "cosmos-"),
             ("apimcore.bicep", "apim-mcp-"),
-            ("keyvault.bicep", "appcs-"),
         ):
             source = (ROOT / "infra" / "modules" / filename).read_text(encoding="utf-8")
             shape = re.search(rf"take\('({prefix}[^']+)', (\d+)\)", source)

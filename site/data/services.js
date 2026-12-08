@@ -96,11 +96,11 @@ window.AI4IA_SERVICES = [
     docs: [["Azure Key Vault", "https://learn.microsoft.com/azure/key-vault/general/overview"]],
   },
   {
-    key: "appconfig", name: "App Configuration", azureType: "Microsoft.AppConfiguration/configurationStores",
-    group: "Config", icon: "🎛️", module: "keyvault.bicep", resourcePattern: "appcs-ai4ia-*",
-    summary: "Postprovision reconciles a label-aware Warm:Sentinel through the OIDC deployment identity with Entra auth, making " +
-      "with no behavior-changing settings. No current workload reads it after the proxy retirement.",
-    identity: "deployment identity has narrow Data Owner for reconciliation; web/API have no data role",
+    key: "appconfig", name: "Retained App Configuration (not in IaC)", azureType: "Microsoft.AppConfiguration/configurationStores",
+    group: "Config", icon: "🎛️", module: "—", resourcePattern: "appcs-ai4ia-*",
+    summary: "No current workload reads this retained store. Its IaC and sentinel writer are removed; " +
+      "incremental deployment does not delete the live store, diagnostics or grants.",
+    identity: "no app reader or writer; live cleanup is held for separate gateway and user approval",
     docs: [["Azure App Configuration", "https://learn.microsoft.com/azure/azure-app-configuration/overview"]],
   },
   {

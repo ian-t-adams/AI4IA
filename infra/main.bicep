@@ -65,7 +65,7 @@ param claudeCountryCode string = ''
 @description('Lowercase Anthropic Marketplace industry value sent in modelProviderData (for example technology). Must describe the organization using Claude.')
 param claudeIndustry string = ''
 
-@description('Object/principal id of the OIDC deployment identity. When set, it receives provisioning-only App Configuration Data Owner, Content Understanding Contributor on the primary account, Foundry User on the enabled primary toolbox project, and API Center Data Reader on the enabled private catalog. This is a principalId, never the managed identity clientId.')
+@description('Object/principal id of the OIDC deployment identity. Selects API Center Data Reader on the enabled private catalog; Content Understanding Contributor and Foundry User require separately adopted gateway grants. This is a principalId, never the managed identity clientId.')
 param deploymentPrincipalId string = ''
 
 @description('Accountable owner tag value. Override per deployment; do not rely on a personal repo default.')
@@ -427,7 +427,7 @@ module monitoring 'modules/monitoring.bicep' = {
 }
 
 // All app identities pull images; runtime data-plane access is split below by
-// demonstrated need. Never reuse this array for Key Vault or App Configuration.
+// demonstrated need. Never reuse this array for Key Vault.
 var allPrincipalIds = map(identity.outputs.identities, x => x.principalId)
 // The api identity owns the canonical data store (Cosmos).
 var apiIdentity = filter(identity.outputs.identities, x => x.service == 'api')[0]
@@ -455,18 +455,12 @@ module keyvault 'modules/keyvault.bicep' = {
     location: location
     tags: tags
     workload: workload
-    environmentName: environmentName
     uniqueSuffix: uniqueSuffix
     // Container App secretRefs are resolved by ARM at deploy time; the web
     // workload does not need Key Vault data-plane access. The API's only
     // runtime vault path is the optional per-user MCP secret store, and Secrets
     // Officer already includes read/write when that feature is enabled.
     keyVaultReaderPrincipalIds: []
-    // No runtime identity reads App Configuration.
-    appConfigReaderPrincipalIds: []
-    // The deployment identity reconciles Warm:Sentinel after ARM completes. Never
-    // grant this write role to web or api runtime identities.
-    appConfigDataOwnerPrincipalIds: empty(deploymentPrincipalId) ? [] : [deploymentPrincipalId]
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
     enablePurgeProtection: keyVaultPurgeProtection
     // Custom tools / BYO MCP: the api MI writes per-user MCP
@@ -899,7 +893,6 @@ output AZURE_LOCATION string = location
 output AZURE_TAGS object = tags
 output AZURE_KEY_VAULT_NAME string = keyvault.outputs.keyVaultName
 output AZURE_KEY_VAULT_URI string = keyvault.outputs.keyVaultUri
-output AZURE_APP_CONFIG_ENDPOINT string = keyvault.outputs.appConfigEndpoint
 output AZURE_COSMOS_ENDPOINT string = data.outputs.cosmosEndpoint
 output AZURE_COSMOS_DATABASE string = data.outputs.cosmosDatabaseName
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = platform.outputs.acrLoginServer

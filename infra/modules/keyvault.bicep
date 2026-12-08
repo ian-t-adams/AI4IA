@@ -1,4 +1,4 @@
-// Secrets + configuration baseline: Key Vault (RBAC) + App Configuration.
+// Secrets baseline: Key Vault (RBAC).
 @description('Location for the resources.')
 param location string
 
@@ -8,22 +8,11 @@ param tags object
 @description('Workload token (e.g. ai4ia).')
 param workload string
 
-@description('Environment name (e.g. ai4ia-dev).')
-param environmentName string
-
 @description('Deterministic alphanumeric suffix for globally-unique names.')
 param uniqueSuffix string
 
 @description('Principal IDs granted Key Vault Secrets User. Keep empty unless a workload has a demonstrated runtime secret-read path.')
 param keyVaultReaderPrincipalIds array = []
-
-@description('Principal IDs granted App Configuration Data Reader. The SimpleL7Proxy identity consumes this plane; web and api do not.')
-#disable-next-line no-unused-params
-param appConfigReaderPrincipalIds array = []
-
-@description('Principal IDs granted App Configuration Data Owner for provisioning-only data reconciliation. Keep application identities out of this list.')
-#disable-next-line no-unused-params
-param appConfigDataOwnerPrincipalIds array = []
 
 @description('''Principal IDs granted Key Vault Secrets Officer (read/write secrets).
 The api managed identity gets this only when custom tools / BYO MCP is enabled, so
@@ -34,7 +23,7 @@ param secretsOfficerPrincipalIds array = []
 workflow can purge + recreate the vault with the same name. Set true for production.''')
 param enablePurgeProtection bool = false
 
-@description('Central Log Analytics workspace resource id. Diagnostic settings stream the vault + app config logs/metrics there for the admin observability plane.')
+@description('Central Log Analytics workspace resource id. Diagnostic settings stream vault logs/metrics there for the admin observability plane.')
 param logAnalyticsWorkspaceId string
 
 var keyVaultPrefix = toLower('kv${replace(workload, '-', '')}')
@@ -54,19 +43,6 @@ resource keyVault 'Microsoft.KeyVault/vaults@2024-11-01' = {
     enableSoftDelete: true
     softDeleteRetentionInDays: 7
     enablePurgeProtection: enablePurgeProtection ? true : null
-    publicNetworkAccess: 'Enabled'
-  }
-}
-
-resource appConfig 'Microsoft.AppConfiguration/configurationStores@2024-05-01' = {
-  name: take('appcs-${workload}-${environmentName}-${uniqueSuffix}', 50)
-  location: location
-  tags: tags
-  sku: {
-    name: 'standard'
-  }
-  properties: {
-    disableLocalAuth: true
     publicNetworkAccess: 'Enabled'
   }
 }
@@ -113,24 +89,6 @@ resource keyVaultDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-p
   }
 }
 
-// App Configuration HTTP request log (control-plane access audit) + all metrics.
-resource appConfigDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
-  name: 'to-log-analytics'
-  scope: appConfig
-  properties: {
-    workspaceId: logAnalyticsWorkspaceId
-    logs: [
-      { category: 'HttpRequest', enabled: true }
-    ]
-    metrics: [
-      { category: 'AllMetrics', enabled: true }
-    ]
-  }
-}
-
 output keyVaultName string = keyVault.name
 output keyVaultId string = keyVault.id
 output keyVaultUri string = keyVault.properties.vaultUri
-output appConfigName string = appConfig.name
-output appConfigId string = appConfig.id
-output appConfigEndpoint string = appConfig.properties.endpoint

@@ -47,7 +47,7 @@ its SVG; rendering does not send the architecture to an external drawing service
 | Azure AI Search | Hybrid keyword/vector document retrieval and semantic reranking | An index can be rebuilt; authorization must still filter every query |
 | Durable Task Scheduler | Persistent orchestration state for opted-in workflows | Work can survive an API restart; scheduling does not make external effects exactly-once |
 | Entra ID, managed identities, and Key Vault | User authentication, service permissions, durable MCP secrets | End-user identity and application identity are distinct; RBAC does not replace user-level ownership checks |
-| App Configuration | Retained store with its sentinel; no hosted consumer since the app-local proxy was removed | Not a second authority for application features |
+| App Configuration (retained, not in IaC) | No readers or sentinel writer since the app-local proxy retirement | Live store/grants are not deleted; cleanup requires separate gateway and user approval |
 | Application Insights, Log Analytics, Azure Monitor | Correlation, operational signals, fixed admin queries | Metadata-only telemetry is distinct from owner-visible execution receipts |
 
 WebIQ is a separate, feature-gated grounding service. Content Understanding is a

@@ -16,7 +16,7 @@ TYPES = {
     "microsoft.app/containerapps": ("Container App", "Compute"),
     "microsoft.app/managedenvironments": ("Container Apps Environment", "Compute"),
     "microsoft.app/managedenvironments/managedcertificates": ("Managed TLS Certificate", "Compute"),
-    "microsoft.appconfiguration/configurationstores": ("App Configuration", "Config"),
+    "microsoft.appconfiguration/configurationstores": ("Retained App Configuration (not in IaC)", "Config"),
     "microsoft.cognitiveservices/accounts": ("Azure AI Foundry account", "AI"),
     "microsoft.cognitiveservices/accounts/projects": ("Foundry project", "AI"),
     "microsoft.containerregistry/registries": ("Container Registry", "Compute"),

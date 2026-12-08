@@ -10,17 +10,14 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class RuntimeRbacTests(unittest.TestCase):
-    def test_key_vault_and_app_config_do_not_share_one_principal_list(self) -> None:
+    def test_key_vault_reader_list_excludes_runtime_identities(self) -> None:
         module = (REPO / "infra" / "modules" / "keyvault.bicep").read_text(encoding="utf-8")
         main = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
         self.assertNotIn("readerPrincipalIds", module)
         self.assertIn("keyVaultReaderPrincipalIds array", module)
-        self.assertIn("appConfigReaderPrincipalIds array", module)
         self.assertRegex(main, r"keyVaultReaderPrincipalIds:\s*\[\]")
-        # The retired model proxy was the only App Configuration reader.
-        self.assertRegex(main, r"appConfigReaderPrincipalIds:\s*\[\]")
         self.assertNotIn("proxyIdentity", main)
-        # The public web identity must not be threaded into either data plane.
+        # The public web identity must not be threaded into the vault data plane.
         keyvault_call = re.search(
             r"module keyvault .*?\n\}", main, re.S
         )
