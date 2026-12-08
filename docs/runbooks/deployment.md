@@ -113,9 +113,9 @@ live GitHub environment/security settings.
 ### Repository policy is configured separately
 
 Configure and read back the live controls independently of a source PR. The
-`main` ruleset should require `Analyze (csharp)` alongside the existing
-`Analyze (python)` and `Analyze (javascript-typescript)` contexts, but only after
-a PR without C# changes proves the C# check reports. Keep required approving
+`main` ruleset requires the `Analyze (python)` and
+`Analyze (javascript-typescript)` CodeQL contexts; there is no C# source or
+`Analyze (csharp)` context. Keep required approving
 reviews at **0**, no bypass actors, and the existing allowed merge methods.
 `scripts/tests/test_gating_workflows.py` separately guards CodeQL's PR events,
 matrix-derived context names, and non-skipping/non-cancelling job configuration;

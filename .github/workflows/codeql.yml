@@ -1,10 +1,6 @@
 name: codeql
 
 # Static analysis (SAST) for first-party code.
-# The csharp row is transitional: the vendored proxy (the only C# source) is
-# removed, but the main ruleset still requires `Analyze (csharp)`. Its steps
-# skip so the context reports without analysis; drop the row once the ruleset
-# no longer requires it.
 on:
   push:
     branches: [main]
@@ -39,21 +35,13 @@ jobs:
             build-mode: none
           - language: javascript-typescript
             build-mode: none
-          - language: csharp
-            build-mode: none
     steps:
-      - name: Report retired C# context
-        if: matrix.language == 'csharp'
-        run: echo "No C# source remains after the vendored proxy removal; nothing to analyze."
-
       - name: Checkout
-        if: matrix.language != 'csharp'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        if: matrix.language != 'csharp'
         uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           languages: ${{ matrix.language }}
@@ -64,7 +52,6 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis
-        if: matrix.language != 'csharp'
         uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           category: "/language:${{ matrix.language }}"
