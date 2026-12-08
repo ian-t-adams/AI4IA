@@ -1006,7 +1006,7 @@
     },
     {
       "file": ".github/workflows/codeql.yml",
-      "sha256": "519baf4c0df3b9e76fa5b904c071c617f4d954d9e297e2b6da7cf2968a81d4e1"
+      "sha256": "a2f41b05871ef44db0c0750e8e029c372740804b2704e1c03c707c488938d911"
     },
     {
       "file": ".github/workflows/deploy.yml",
@@ -1046,7 +1046,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "840da132064351fad88a9f198b57f94ec508acdd1480c02481a187a8053ae150"
+      "sha256": "889e47f4f126edbaf46d88c9ff4451ad174fb7c4bdf7ea84b2a17e56ca60998b"
     },
     {
       "file": ".github/workflows/security-scan.yml",
