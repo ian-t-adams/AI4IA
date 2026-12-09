@@ -413,6 +413,15 @@ Flag-off is not a rollback: startup refuses it. After retire, roll back by
 reverting main, producing a new image and running `apps-rollout`; a prior digest
 cannot be reused once API inputs change. The exact production gateway peering is
 admitted read-only; other peers refuse.
+`apps-stage` (receipt plus owner OID, retired lane, background workers off)
+creates the revision at 0% with one weight-0 `proof` label and records a
+stage-time baseline digest. It never shifts traffic, and every other operation
+refuses while that label exists. The explicit `apps-promote` names the exact
+staged revision, image and baseline; `apps-discard` restores that baseline and
+deactivates the proof. Revision/label hosts admit only health checks, session
+creation and chat for the stage-injected `AI4IA_PROOF_OWNER_OID`
+(`proof_host.py`). The label FQDN is public ingress, unreachable through the web
+proxy or browser CORS; see the runbook's staged-proof reachability note.
 The raw ACA GET currently has no ETag, so identical fresh snapshots and exclusive
 dispatch receipts bind writes without claiming a distributed ARM CAS.
 Never replay an uncertain write.

@@ -74,7 +74,7 @@ on:
       operation:
         description: "auto preserves completed releases; pending migration is preview-only"
         type: choice
-        options: [auto, preview, deploy, image, private-image, private-pair, apps-preview, apps-rollout, apps-rollback, apps-retire]
+        options: [auto, preview, deploy, image, private-image, private-pair, apps-preview, apps-rollout, apps-rollback, apps-retire, apps-stage, apps-promote, apps-discard]
         default: auto
       preview_binding:
         description: "Exact fresh binding from the reviewed private-phase preview; required for deploy"
@@ -97,6 +97,22 @@ on:
         description: "Run azd provision (reconcile infrastructure) before deploy"
         type: boolean
         default: true
+      proof_owner_oid:
+        description: "apps-stage only: Entra object ID of the single owner admitted on the proof label"
+        type: string
+        default: ""
+      staged_revision:
+        description: "apps-promote/apps-discard only: exact staged revision from the apps-stage receipt"
+        type: string
+        default: ""
+      staged_baseline:
+        description: "apps-promote/apps-discard only: baselineSha256 from the apps-stage receipt"
+        type: string
+        default: ""
+      staged_image:
+        description: "apps-promote only: exact staged image digest reference from the apps-stage receipt"
+        type: string
+        default: ""
 
 # Only the deploy job may request OIDC, after ref/configuration admission.
 permissions: {}
@@ -113,7 +129,9 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       (inputs.operation == 'apps-preview' || inputs.operation == 'apps-rollout' ||
-      inputs.operation == 'apps-rollback' || inputs.operation == 'apps-retire') &&
+      inputs.operation == 'apps-rollback' || inputs.operation == 'apps-retire' ||
+      inputs.operation == 'apps-stage' || inputs.operation == 'apps-promote' ||
+      inputs.operation == 'apps-discard') &&
       vars.AI4IA_APPS_GATEWAY_STAGE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -131,7 +149,10 @@ jobs:
       AI4IA_APPS_GATEWAY_ENABLED: ${{ vars.AI4IA_APPS_GATEWAY_ENABLED }}
       AI4IA_APPS_RELEASE_ACTION: >-
         ${{ inputs.operation == 'apps-rollback' && 'rollback' ||
-        inputs.operation == 'apps-retire' && 'retire' || 'rollout' }}
+        inputs.operation == 'apps-retire' && 'retire' ||
+        inputs.operation == 'apps-stage' && 'stage' ||
+        inputs.operation == 'apps-promote' && 'promote' ||
+        inputs.operation == 'apps-discard' && 'discard' || 'rollout' }}
       AI4IA_RELEASE_KIND: deploy
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -165,16 +186,20 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-      - name: Verify signed producer (rollout only) and run the exact API release action
+      - name: Verify signed producer (rollout/stage only) and run the exact API release action
         env:
           API_IMAGE_RECEIPT: ${{ inputs.api_image_receipt }}
           APPS_DRY_RUN: ${{ inputs.operation == 'apps-preview' && 'true' || 'false' }}
+          AI4IA_APPS_PROOF_OWNER_OID: ${{ inputs.proof_owner_oid }}
+          AI4IA_APPS_STAGED_REVISION: ${{ inputs.staged_revision }}
+          AI4IA_APPS_STAGED_BASELINE: ${{ inputs.staged_baseline }}
+          AI4IA_APPS_STAGED_IMAGE: ${{ inputs.staged_image }}
         run: |
           set -euo pipefail
           directory="$RUNNER_TEMP/apps-gateway-release"
           mkdir -p "$directory"
           args=()
-          if [ "$AI4IA_APPS_RELEASE_ACTION" = "rollout" ]; then
+          if [ "$AI4IA_APPS_RELEASE_ACTION" = "rollout" ] || [ "$AI4IA_APPS_RELEASE_ACTION" = "stage" ]; then
             printf '%s' "$API_IMAGE_RECEIPT" > "$directory/producer.json"
             args+=(--receipt "$directory/producer.json")
           fi

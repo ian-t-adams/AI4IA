@@ -177,7 +177,7 @@ class Base(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             return MODULE.execute(
                 {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}, cloud,
-                receipt if action == "rollout" else None,
+                receipt if action in ("rollout", "stage") else None,
                 Path(directory) / "execution.json", dry_run=dry_run,
                 verifier=lambda value, _: {"receipt": value}, health_read=lambda _: HEALTH,
             )
@@ -231,7 +231,7 @@ class RolloutTests(Base):
         for env in (
             {"AI4IA_APPS_GATEWAY_STAGE_ENABLED": "false"}, {"GITHUB_RUN_ATTEMPT": "2"},
             {"AZURE_SUBSCRIPTION_ID": "wrong"}, {"GITHUB_REF": "refs/heads/feature"},
-            {"AI4IA_API_NETWORK_PHASE": "candidate"}, {"AI4IA_APPS_RELEASE_ACTION": "promote"},
+            {"AI4IA_API_NETWORK_PHASE": "candidate"}, {"AI4IA_APPS_RELEASE_ACTION": "bogus"},
         ):
             with self.subTest(env=env):
                 cloud = Cloud()
@@ -438,6 +438,179 @@ class RetireTests(Base):
             self.assertEqual(len(sent), 4)
             with self.assertRaisesRegex(MODULE.Refused, "arm-shape"):
                 azure.get(MODULE.APP_ID)
+
+
+OWNER = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
+STAGED = [{"revisionName": SERVING, "weight": 100},
+          {"revisionName": NEW, "weight": 0, "label": "proof"}]
+
+
+class StageTests(Base):
+    def stage(self, cloud, **env):
+        return self.release(cloud, "stage", AI4IA_APPS_PROOF_OWNER_OID=OWNER, **env)
+
+    def staged(self):
+        cloud = Cloud()
+        result = self.stage(cloud)
+        cloud.writes.clear()
+        return cloud, result
+
+    def decide(self, cloud, action, result, **env):
+        values = {"AI4IA_APPS_STAGED_REVISION": NEW,
+                  "AI4IA_APPS_STAGED_BASELINE": result["baselineSha256"]}
+        if action == "promote":
+            values["AI4IA_APPS_STAGED_IMAGE"] = IMAGE
+        return self.release(cloud, action, **{**values, **env})
+
+    def test_stage_adds_only_a_zero_weight_label_and_records_the_baseline(self):
+        cloud = Cloud()
+        before = deepcopy(cloud.revisions[SERVING])
+        result = self.stage(cloud)
+        self.assertEqual(cloud.traffic(), STAGED)
+        self.assertEqual(result["trafficBefore"], [{"revisionName": SERVING, "weight": 100}])
+        self.assertEqual(result["trafficAfter"], STAGED)
+        self.assertEqual((result["action"], result["revision"], result["image"], result["label"]),
+                         ("stage", NEW, IMAGE, "proof"))
+        self.assertEqual(result["labelFqdn"], MODULE.APP + "---proof.synthetic.azurecontainerapps.io")
+        self.assertEqual(result["baseline"], {
+            "traffic": [{"revisionName": SERVING, "weight": 100}],
+            "activeRevisions": [{"name": SERVING, "image": before["properties"]["template"]["containers"][0]["image"]}],
+        })
+        self.assertEqual(cloud.revisions[SERVING], before)
+        env = cloud.revisions[NEW]["properties"]["template"]["containers"][0]["env"]
+        self.assertIn({"name": "AI4IA_PROOF_OWNER_OID", "value": OWNER}, env)
+        # One template write, one traffic write; weight never leaves the serving revision.
+        self.assertEqual(len(cloud.writes), 2)
+        self.assertEqual(cloud.writes[1]["properties"]["configuration"]["ingress"]["traffic"], STAGED)
+        self.assertTrue(all(row["weight"] in (0, 100) for row in cloud.traffic()))
+
+    def test_stage_dry_run_writes_nothing(self):
+        cloud = Cloud()
+        result = self.stage(cloud, dry_run=True)
+        self.assertFalse(result["dispatched"])
+        self.assertEqual(cloud.writes, [])
+        self.assertEqual(cloud.traffic(), [{"revisionName": SERVING, "weight": 100}])
+
+    def test_stage_refusals_never_write(self):
+        cases = {
+            "proof-owner-required": dict(AI4IA_APPS_PROOF_OWNER_OID="not-a-guid"),
+            "stage-requires-retired-lane": dict(older=True),
+            "background-worker-enabled": dict(worker=True),
+            "revision-already-exists-no-replay": dict(replay=True),
+        }
+        for reason, case in cases.items():
+            with self.subTest(reason=reason):
+                cloud = Cloud(older=case.pop("older", False))
+                if case.pop("worker", False):
+                    for row in (cloud.app["properties"]["template"],
+                                cloud.revisions[SERVING]["properties"]["template"]):
+                        row["containers"][0]["env"].append(
+                            {"name": "AI4IA_DURABLE_WORKFLOWS_ENABLED", "value": "true"})
+                if case.pop("replay", False):
+                    cloud.revisions[NEW] = Cloud.revision(NEW, template(NEW[len(MODULE.APP) + 2:]), active=False)
+                with self.assertRaisesRegex(MODULE.Refused, reason):
+                    self.release(cloud, "stage", **{"AI4IA_APPS_PROOF_OWNER_OID": OWNER, **case})
+                self.assertEqual(cloud.writes, [])
+        # Control: the same fixture stages once the condition is absent, and
+        # explicitly false worker flags are accepted.
+        cloud = Cloud()
+        for row in (cloud.app["properties"]["template"], cloud.revisions[SERVING]["properties"]["template"]):
+            row["containers"][0]["env"].append({"name": "AI4IA_DURABLE_WORKFLOWS_ENABLED", "value": "false"})
+        self.assertEqual(self.stage(cloud)["revision"], NEW)
+
+    def test_pending_proof_blocks_rollout_retire_rollback_and_restage(self):
+        cloud, _ = self.staged()
+        for action in ("rollout", "retire", "rollback", "stage"):
+            with self.subTest(action=action), self.assertRaisesRegex(MODULE.Refused, "staged-proof-pending"):
+                self.release(cloud, action, **({"AI4IA_APPS_PROOF_OWNER_OID": OWNER} if action == "stage" else {}))
+        self.assertEqual(cloud.writes, [])
+        self.assertEqual(cloud.traffic(), STAGED)
+
+    def test_staged_inputs_are_refused_for_other_actions(self):
+        for action, env in (("rollout", {"AI4IA_APPS_STAGED_REVISION": NEW}),
+                            ("discard", {"AI4IA_APPS_STAGED_IMAGE": IMAGE}),
+                            ("rollback", {"AI4IA_APPS_PROOF_OWNER_OID": OWNER})):
+            with self.subTest(action=action):
+                cloud = Cloud(older=True)
+                with self.assertRaisesRegex(MODULE.Refused, "staged-input-not-applicable"):
+                    self.release(cloud, action, **env)
+                self.assertEqual(cloud.writes, [])
+
+    def test_promote_shifts_exact_revision_and_retains_previous(self):
+        cloud, staged = self.staged()
+        result = self.decide(cloud, "promote", staged)
+        self.assertEqual(cloud.traffic(), [{"revisionName": NEW, "weight": 100}])
+        self.assertEqual(cloud.writes, [{"properties": {"configuration": {"ingress": {
+            "traffic": [{"revisionName": NEW, "weight": 100}]}}}}])
+        self.assertEqual((result["previousRevision"], result["revision"], result["image"]), (SERVING, NEW, IMAGE))
+        self.assertTrue(cloud.revisions[SERVING]["properties"]["active"])
+        # Rollback after promotion returns to the stage-time serving revision.
+        back = self.release(cloud, "rollback")
+        self.assertEqual(back["revision"], SERVING)
+        self.assertEqual(cloud.traffic(), staged["baseline"]["traffic"])
+
+    def test_promote_refusals_never_write(self):
+        other = MODULE.APP + "--gwon-bbbbbbb-457"
+        cases = (
+            ("staged-revision-mismatch", {"AI4IA_APPS_STAGED_REVISION": other}, None),
+            ("staged-image-mismatch", {"AI4IA_APPS_STAGED_IMAGE": IMAGE[:-1] + "c"}, None),
+            ("staged-image-required", {"AI4IA_APPS_STAGED_IMAGE": "latest"}, None),
+            ("staged-baseline-changed", {"AI4IA_APPS_STAGED_BASELINE": "f" * 64}, None),
+            ("staged-revision-not-healthy", {}, "unhealthy"),
+            ("staged-label-missing", {}, "unlabeled"),
+            ("staged-baseline-changed", {}, "serving-image"),
+        )
+        for reason, env, change in cases:
+            with self.subTest(reason=reason, change=change):
+                cloud, staged = self.staged()
+                if change == "unhealthy":
+                    cloud.revisions[NEW]["properties"]["healthState"] = "Unhealthy"
+                elif change == "unlabeled":
+                    cloud.app["properties"]["configuration"]["ingress"]["traffic"] = STAGED[:1]
+                elif change == "serving-image":
+                    cloud.revisions[SERVING]["properties"]["template"]["containers"][0]["image"] = IMAGE
+                with self.assertRaisesRegex(MODULE.Refused, reason):
+                    self.decide(cloud, "promote", staged, **env)
+                self.assertEqual(cloud.writes, [])
+        cloud, staged = self.staged()
+        self.assertEqual(self.decide(cloud, "promote", staged)["revision"], NEW)
+
+    def test_discard_restores_the_stage_time_state(self):
+        cloud, staged = self.staged()
+        serving_before = deepcopy(cloud.revisions[SERVING])
+        result = self.decide(cloud, "discard", staged)
+        self.assertEqual(cloud.traffic(), [{"revisionName": SERVING, "weight": 100}])
+        self.assertEqual(cloud.writes, [
+            {"properties": {"configuration": {"ingress": {"traffic": [{"revisionName": SERVING, "weight": 100}]}}}},
+            {"deactivate": NEW},
+        ])
+        self.assertFalse(cloud.revisions[NEW]["properties"]["active"])
+        self.assertEqual(cloud.revisions[SERVING], serving_before)
+        self.assertEqual((result["revision"], result["discarded"]), (SERVING, NEW))
+        rows = list(cloud.revisions.values())
+        self.assertEqual(MODULE.digest(MODULE.lane_baseline(cloud.app, rows, None)), staged["baselineSha256"])
+        # Rollback over the discarded proof selects nothing rather than the proof.
+        with self.assertRaisesRegex(MODULE.Refused, "rollback-target-unavailable"):
+            self.release(cloud, "rollback")
+        # A fresh stage after discard is admitted (desired template is the discarded proof's).
+        self.assertEqual(self.stage(cloud, GITHUB_RUN_ID="789")["revision"], MODULE.APP + "--gwon-aaaaaaa-789")
+
+    def test_discard_refuses_wrong_or_missing_proof(self):
+        for reason, env, unlabeled in (
+            ("staged-revision-mismatch", {"AI4IA_APPS_STAGED_REVISION": MODULE.APP + "--gwon-bbbbbbb-457"}, False),
+            ("staged-label-missing", {}, True),
+        ):
+            with self.subTest(reason=reason):
+                cloud, staged = self.staged()
+                if unlabeled:
+                    cloud.app["properties"]["configuration"]["ingress"]["traffic"] = STAGED[:1]
+                with self.assertRaisesRegex(MODULE.Refused, reason):
+                    self.decide(cloud, "discard", staged, **env)
+                self.assertEqual(cloud.writes, [])
+
+    def test_rollback_without_staged_row_is_unchanged(self):
+        cloud = Cloud(older=True)
+        self.assertEqual(self.release(cloud, "rollback")["revision"], OLDER)
 
 
 class LegacyEnvTests(unittest.TestCase):
