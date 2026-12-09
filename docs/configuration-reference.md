@@ -244,6 +244,14 @@ the container — those names are *outputs*, not knobs you set.
 | Memory / semantic recall | `AI4IA_MEMORY_STORE` | `memoryStore` (default `cosmos`) | `AI4IA_MEMORY_STORE` | Use `disabled` for the migration freeze and `cosmos` after verification. Cosmos requires its endpoint/database, `EnableNoSQLVectorSearch`, the `/userId`-partitioned `memories` container, and catalog entries for the embedding and extraction models. |
 | Rolling conversation summarization | `AI4IA_AUTO_SUMMARIZATION_ENABLED` | `autoSummarizationEnabled` | `AI4IA_AUTO_SUMMARIZATION_ENABLED` | Profile default `true`. Off sends the full transcript and leaves manual `/summarize` working; on folds the oldest turns into a running summary once the transcript passes the model-derived threshold. |
 
+The IaC-only `foundryToolboxUseRegionalHost` Boolean defaults to `true` (no
+runtime setting or azd environment token). Toolbox MCP dials the existing
+Foundry account's actual regional Cognitive Services host with its account
+`Host` header, preserving MI authentication and TLS validation. An approved
+Bicep parameter override of `false` restores the account project URL and original
+catalog headers. See [regional dial host and rollback](foundry-toolbox.md#regional-dial-host-for-apim-v2);
+this does not remove the gateway-owned private endpoint or enable model egress.
+
 **Not served (refused under apps-lane strict mode).** Realtime and Voice Live
 (both providers), staged GA Realtime, Claude, photo avatars, Code Interpreter
 library/inline/raw-file compute, the attempts-v1 staging API and the hosted

@@ -13,9 +13,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 from scripts._json_transport import TRANSPORTS
-from scripts._private_metadata import Expression
+from scripts._private_metadata import Expression, MetadataEvaluator
 from scripts.tests._production_fixture import production_document
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -140,6 +141,108 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         actual = sorted(self.template["parameters"]["location"]["allowedValues"])
         self.assertEqual(actual, expected)
         self.assertIn("swedencentral", actual)
+
+    def test_toolbox_regional_dial_host_and_account_host_reach_mcp_policy(self) -> None:
+        template = self.template
+        self.assertIs(template["parameters"]["foundryToolboxUseRegionalHost"]["defaultValue"], True)
+        foundry = template["resources"]["foundry"]["properties"]["template"]
+        self.assertEqual(
+            foundry["outputs"]["accountLocation"]["value"],
+            "[reference(resourceId('Microsoft.CognitiveServices/accounts', parameters('accountName')), "
+            "'2025-04-01-preview', 'full').location]",
+        )
+        resources = foundry["resources"]
+        rows = resources.values() if isinstance(resources, dict) else resources
+        self.assertFalse(any(not row.get("existing") for row in rows))
+        module = template["resources"]["mcpgateway"]["properties"]
+        self.assertEqual(
+            template["resources"]["apicenter"]["properties"]["parameters"]["servers"],
+            module["parameters"]["servers"],
+        )
+        test = self
+
+        class ToolboxEvaluator(MetadataEvaluator):
+            def evaluate(self, node, mode, scope):
+                if node[0] == "call":
+                    name, args = node[1:]
+                    if name in ("bool", "tolower", "reference", "copyindex", "items", "join", "replace"):
+                        values = [self.evaluate(arg, mode, scope) for arg in args]
+                        if name == "reference":
+                            test.assertEqual(values, ["foundry[0]"])
+                            return {"outputs": {"accountLocation": {"value": "swedencentral"}}}
+                        if name == "copyindex":
+                            test.assertEqual(values, ["serverInboundPolicies"])
+                            return 0
+                        if name == "bool":
+                            test.assertIs(type(values[0]), bool)
+                            return values[0]
+                        if name == "tolower":
+                            return values[0].lower()
+                        if name == "items":
+                            return [{"key": key, "value": value} for key, value in values[0].items()]
+                        if name == "join":
+                            return values[1].join(values[0])
+                        return values[0].replace(values[1], values[2])
+                return super().evaluate(node, mode, scope)
+
+        catalog = json.loads((ROOT / "infra" / "mcp-servers.json").read_text(encoding="utf-8"))["servers"]
+        self.assertEqual(len(catalog), 1)
+        self.assertIs(catalog[0]["foundryToolbox"], True)
+        catalog[0]["upstreamHeaders"].update({"X-Static-Control": "retained", "Host": "old.example"})
+        ordinary = {
+            "name": "ordinary", "foundryToolbox": False,
+            "upstreamUrl": "https://ordinary.example/mcp",
+            "upstreamHeaders": {"X-Static-Control": "ordinary"},
+        }
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                evaluator = ToolboxEvaluator(
+                    template, {"foundryToolboxUseRegionalHost": {"value": enabled},
+                               "location": {"value": "eastus2"}}, "", "", {},
+                )
+                evaluator.cache.update({
+                    ("primaryFoundryIndex", "plain"): 0,
+                    ("foundryAccountNames", "plain"): ["MiXeD-Account"],
+                    ("foundryProjectNames", "plain"): ["project-control"],
+                    ("rawMcpServers", "plain"): [*catalog, ordinary],
+                })
+                servers = evaluator.value(module["parameters"]["servers"]["value"])
+                self.assertEqual(servers[1], ordinary)
+                expected_host = "mixed-account.services.ai.azure.com"
+                dial_host = "swedencentral.api.cognitive.microsoft.com" if enabled else expected_host
+                self.assertEqual(
+                    servers[0]["upstreamUrl"],
+                    f"https://{dial_host}/api/projects/project-control/toolboxes/{catalog[0]['name']}/mcp",
+                )
+                self.assertEqual(
+                    servers[0]["upstreamHeaders"],
+                    {**catalog[0]["upstreamHeaders"], **({"Host": expected_host} if enabled else {})},
+                )
+                gateway = module["template"]
+                policy_evaluator = ToolboxEvaluator(gateway, {"servers": {"value": servers}}, "", "", {})
+                [inbound] = [row for row in gateway["variables"]["copy"]
+                             if row["name"] == "serverInboundPolicies"]
+                policy = ElementTree.fromstring(f"<inbound>{policy_evaluator.value(inbound['input'])}</inbound>")
+                host = policy.find("set-header[@name='Host']")
+                self.assertIsNotNone(host)
+                self.assertEqual(host.get("exists-action"), "override")
+                self.assertEqual(host.findtext("value"), expected_host if enabled else "old.example")
+                children = list(policy)
+                self.assertLess(children.index(host), children.index(policy.find("set-backend-service")))
+                self.assertEqual(
+                    policy.find("authentication-managed-identity").get("resource"), "https://ai.azure.com",
+                )
+                self.assertEqual(
+                    policy.findtext("set-header[@name='Foundry-Features']/value"),
+                    catalog[0]["upstreamHeaders"]["Foundry-Features"],
+                )
+                self.assertEqual(policy.findtext("set-query-parameter[@name='api-version']/value"), "v1")
+                resources = gateway["resources"]
+                rows = resources.values() if isinstance(resources, dict) else resources
+                [backend] = [row["properties"] for row in rows
+                             if row["type"] == "Microsoft.ApiManagement/service/backends"]
+                self.assertEqual(backend["url"], "[parameters('servers')[copyIndex()].upstreamUrl]")
+                self.assertEqual(backend["tls"], {"validateCertificateChain": True, "validateCertificateName": True})
 
     def test_web_explicit_probe_list_preserves_backend_health_probes(self) -> None:
         def container(module: str) -> dict:
