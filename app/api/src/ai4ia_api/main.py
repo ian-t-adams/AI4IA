@@ -83,6 +83,7 @@ from .routers import images as images_router
 from .routers import inspector as inspector_router
 from .routers import library as library_router
 from .routers import mcp_servers as mcp_servers_router
+from .routers import ocr_parity as ocr_parity_router
 from .routers import memories as memories_router
 from .routers import official_mcp_servers as official_mcp_servers_router
 from .routers import photo_avatars as photo_avatars_router
@@ -728,6 +729,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(policy_router.router)
     app.include_router(admin_usage_router.whoami_router)
     app.include_router(admin_usage_router.router)
+    if settings.ocr_parity_receipt_enabled:
+        app.include_router(ocr_parity_router.router)
     from .request_telemetry import instrument_app
 
     instrument_app(app, settings.applicationinsights_connection_string)

@@ -35,9 +35,26 @@ def test_every_gateway_post_and_stream_uses_the_guarded_transport_seams():
             ):
                 sites.add((method.name, node.func.attr))
     assert sites == {
-        ("_post", "post"), ("_post", "stream"),
+        ("_post", "post"), ("_post", "stream"), ("_post", "send"),
         ("_stream_request", "stream"), ("decide", "stream"),
+        ("_probe_send", "send"),
     }
+    # The no-model OCR parity probes bypass admission, so they must refuse
+    # whenever hard quota is enforced, and only the probe entry may reach them.
+    probe = next(method for method in client.body if getattr(method, "name", None) == "ocr_parity_probe")
+    assert any(
+        isinstance(node, ast.Attribute) and node.attr == "_hard_quota_enabled"
+        for node in ast.walk(probe)
+    )
+    callers = {
+        method.name for method in client.body
+        if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(
+            isinstance(node, ast.Attribute) and node.attr == "_probe_send"
+            for node in ast.walk(method)
+        )
+    }
+    assert callers == {"ocr_parity_probe"}
     for name in ("_post", "_stream_request", "decide"):
         method = next(method for method in client.body if getattr(method, "name", None) == name)
         assert any(

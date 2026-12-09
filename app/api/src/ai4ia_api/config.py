@@ -200,6 +200,8 @@ class Settings(BaseSettings):
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
     apps_gateway_document_ocr_large_body_enabled: bool = False
+    # Preview-only GR-1 OCR parity receipt route; unregistered when false.
+    ocr_parity_receipt_enabled: bool = False
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
     shared_gateway_activation_manifest: str | None = None
@@ -1706,6 +1708,15 @@ class Settings(BaseSettings):
 
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""
+        if self.ocr_parity_receipt_enabled and (
+            not self.apps_gateway_enabled
+            or self.auth_provider_is_spoofable
+            or not (self.api_identity_client_id or "").strip()
+        ):
+            raise RuntimeError(
+                "AI4IA_OCR_PARITY_RECEIPT_ENABLED requires the apps gateway, a configured "
+                "AZURE_CLIENT_ID and a non-spoofable auth provider."
+            )
         self.validate_chat_pilot_isolation()
         self.validate_shared_gateway()
         if self.claude_external_enabled and self.claude_gateway_enabled:

@@ -23,6 +23,7 @@ from urllib.parse import quote
 import httpx
 
 from .response_metadata import gateway_dispatch_started, gateway_response_received
+from .transport_recorder import TransportRecorder, read_recorded
 from ..config import (
     SHARED_GATEWAY_SCOPES,
     GatewayAuthMode,
@@ -70,6 +71,48 @@ from ..thin_gateway_contract import (
 
 if TYPE_CHECKING:
     from ..catalog import ModelCatalog, ModelEntry
+
+# GR-1 OCR parity probes (planetexpress-gateway#48). Fixed, server-owned
+# targets only; nothing here is caller-selectable.
+OCR_PARITY_OPERATION = "/deployments/{deployment}/document/ocr"
+OCR_PARITY_CANONICAL_MODELS = frozenset({"mistral-document-ai-2512", "mistral-ocr-4-0"})
+OCR_PARITY_UNKNOWN_DEPLOYMENT = "ai4ia-gr1-unknown-ocr-model"
+OCR_PARITY_REQUEST_BYTES = 44_040_192
+OCR_PARITY_PROBE_KINDS = frozenset({
+    "unknown_model_404", "valid_model_413", "slow_upload", "client_abort", "g4_metered", "g4_skipped",
+})
+OCR_PARITY_PROBE_DEADLINE_SECONDS = 120.0
+OCR_PARITY_SLOW_CHUNK_BYTES = 1024 * 1024
+OCR_PARITY_SLOW_CAP_SECONDS = 60.0
+OCR_PARITY_ABORT_BYTES = 1024 * 1024
+OCR_PARITY_ABORT_SECONDS = 5.0
+
+
+def _synthetic_ocr_body(model: str, size: int) -> bytes:
+    """Server-generated JSON padding of exactly ``size`` bytes; never user content."""
+    head = json.dumps({"model": model, "padding": ""}, separators=(",", ":")).encode()[:-2]
+    pad = size - len(head) - 2
+    if pad < 0:
+        raise ValueError("synthetic probe body is too small")
+    return head + b"A" * pad + b'"}'
+
+
+def _chunks(body: bytes, size: int) -> list[bytes]:
+    return [body[i:i + size] for i in range(0, len(body), size)]
+
+
+async def _paced(
+    chunks: list[bytes], delay: float, recorder: TransportRecorder, *, hold: bool,
+) -> AsyncIterator[bytes]:
+    for index, chunk in enumerate(chunks):
+        if index and delay:
+            await asyncio.sleep(delay)
+        recorder.request_chunk(chunk)
+        yield chunk
+    if hold:
+        # The abort probe never completes its declared body; the caller's
+        # deadline cancels the upload.
+        await asyncio.Event().wait()
 
 # Azure OpenAI reasoning models (the GPT-5 family and the o-series) reject the
 # classic Chat Completions sampling/limit parameters. The predicate lives in
@@ -1284,8 +1327,11 @@ class ModelGatewayClient:
         gateway_url: str | None = None,
         scope: str | None = None,
         usage_verified: bool = True,
+        recorder: TransportRecorder | None = None,
         **kwargs: Any,
     ) -> httpx.Response:
+        if recorder is not None and gateway_url is None:
+            raise ModelGatewayError(400, "Receipts require the shared gateway path.", shared_gateway=True)
         if self._strict and gateway_url is None:
             raise ModelGatewayError(400, "Strict mode forbids legacy routing.", shared_gateway=True)
         if no_replay_selected() and set(kwargs) - {"headers", "json"}:
@@ -1339,14 +1385,32 @@ class ModelGatewayClient:
                                 attempt.body if attempt is not None else admission.payload,
                                 deployment,
                             )
-                        response = await stack.enter_async_context(
-                            client.stream("POST", url, **kwargs)
-                        )
+                        if recorder is None:
+                            response = await stack.enter_async_context(
+                                client.stream("POST", url, **kwargs)
+                            )
+                        else:
+                            send_kwargs = dict(kwargs)
+                            follow = send_kwargs.pop("follow_redirects", client.follow_redirects)
+                            request = client.build_request("POST", url, **send_kwargs)
+                            recorder.request_sent(request.content)
+                            response = await client.send(
+                                request, stream=True, follow_redirects=follow,
+                            )
+                            stack.push_async_callback(response.aclose)
+                            recorder.headers_received(
+                                response.status_code, response.headers.get("content-encoding"),
+                            )
                         if self._apps_gateway:
                             gateway_response_received(response.status_code, response.headers)
                         if 300 <= response.status_code < 400:
+                            if recorder is not None:
+                                await read_recorded(response, recorder)
                             raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
-                        await response.aread()
+                        if recorder is None:
+                            await response.aread()
+                        else:
+                            response = await read_recorded(response, recorder)
                     else:
                         if self._chat_pilot_isolation and surface == "chat" and api == "chat":
                             self._require_chat_pilot_dispatch_output_tokens(
@@ -1953,6 +2017,7 @@ class ModelGatewayClient:
         data: bytes,
         content_type: str,
         correlation_id: str | None = None,
+        recorder: TransportRecorder | None = None,
     ) -> dict[str, Any]:
         req = self.build_document_ocr_request(
             deployment=deployment,
@@ -1963,6 +2028,9 @@ class ModelGatewayClient:
         req, shared_gateway_url = await self._shared_provider_request(
             req, deployment=deployment, scope="document_ocr",
         )
+        if recorder is not None and shared_gateway_url is None:
+            raise ModelGatewayError(400, "Receipts require the shared gateway path.", shared_gateway=True)
+        receipt_kwargs: dict[str, Any] = {"recorder": recorder} if recorder is not None else {}
         if self._http is not None:
             client, owned = self._http, False
         else:
@@ -1975,6 +2043,7 @@ class ModelGatewayClient:
                         payload=req.json, gateway_url=shared_gateway_url,
                         scope="document_ocr",
                         headers=req.headers, json=req.json, timeout=self._image_timeout,
+                        **receipt_kwargs,
                     )
                 except (httpx.HTTPError, TimeoutError):
                     raise ModelGatewayError(
@@ -2017,6 +2086,118 @@ class ModelGatewayClient:
                     shared_gateway=True, provider_responded=True,
                 )
             return parsed
+        finally:
+            if owned:
+                await client.aclose()
+
+    def ocr_parity_route_ready(self, canonical: str) -> bool:
+        """Whether ``canonical`` would dispatch on the thin apps-lane OCR route."""
+        if canonical not in OCR_PARITY_CANONICAL_MODELS:
+            return False
+        if not (self._thin_mode and self._apps_gateway) or self._thin_manifest is None:
+            return False
+        try:
+            if not self._thin_selected(canonical):
+                return False
+            self._require_thin_path(canonical, OCR_PARITY_OPERATION)
+        except ModelGatewayError:
+            return False
+        return True
+
+    async def ocr_parity_probe(
+        self, *, kind: str, canonical: str | None, recorder: TransportRecorder,
+    ) -> httpx.Response | None:
+        """Run one fixed, no-model GR-1 gateway probe on the thin OCR route.
+
+        Only the server-side kinds in ``OCR_PARITY_PROBE_KINDS`` exist. Targets
+        derive from the issued manifest base URL plus fixed paths; the canonical
+        name, when used, must be an issued OCR model. Bodies are server-generated
+        padding, never caller content. There is no retry, redirect or fallback.
+        Returns the recorded response, or ``None`` when the probe deliberately
+        abandons the request (``slow_upload`` cap or ``client_abort``).
+        """
+        if kind not in OCR_PARITY_PROBE_KINDS:
+            raise ModelGatewayError(400, "Unknown OCR parity probe.", shared_gateway=True)
+        manifest = self._thin_manifest
+        if not (self._thin_mode and self._apps_gateway) or manifest is None:
+            raise ModelGatewayError(400, "Probes require the shared gateway path.", shared_gateway=True)
+        if no_replay_selected():
+            raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
+        if self._hard_quota_enabled:
+            # Probes bypass owner admission, so they are unpriced egress.
+            raise QuotaError("OCR parity probes are unavailable under hard quota.")
+        needs_model = kind in {"valid_model_413", "g4_metered", "g4_skipped"}
+        if needs_model:
+            if canonical not in OCR_PARITY_CANONICAL_MODELS or not self._thin_selected(canonical):
+                raise ModelGatewayError(400, "Probe model is unavailable.", shared_gateway=True)
+            self._require_thin_path(canonical, OCR_PARITY_OPERATION)
+        elif canonical is not None:
+            raise ModelGatewayError(400, "This probe takes no model.", shared_gateway=True)
+        token = await self._shared_token(manifest)
+        base = manifest.base_url
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        if kind in {"g4_metered", "g4_skipped"}:
+            assert canonical is not None
+            op = "document-ocr-fixture-metered" if kind == "g4_metered" else "document-ocr-fixture-skipped"
+            url = f"{base}/gr1-ocr-trial/{op}/{quote(canonical, safe='')}"
+            return await self._probe_send(
+                "GET", url, {**headers, "Content-Length": "0", "Accept-Encoding": "identity"},
+                body=b"", recorder=recorder, deadline=OCR_PARITY_PROBE_DEADLINE_SECONDS,
+            )
+        target: str = OCR_PARITY_UNKNOWN_DEPLOYMENT
+        if kind == "valid_model_413":
+            assert canonical is not None
+            target = canonical
+        url = f"{base}{OCR_PARITY_OPERATION.replace('{deployment}', quote(target, safe=''))}"
+        size = OCR_PARITY_REQUEST_BYTES + (1 if kind == "valid_model_413" else 0)
+        if kind in {"unknown_model_404", "valid_model_413"}:
+            return await self._probe_send(
+                "POST", url, headers, body=_synthetic_ocr_body(target, size),
+                recorder=recorder, deadline=OCR_PARITY_PROBE_DEADLINE_SECONDS,
+            )
+        body = _synthetic_ocr_body(target, size)
+        if kind == "slow_upload":
+            chunks, delay, deadline = _chunks(body, OCR_PARITY_SLOW_CHUNK_BYTES), 1.0, OCR_PARITY_SLOW_CAP_SECONDS
+        else:
+            chunks, delay, deadline = _chunks(body[:OCR_PARITY_ABORT_BYTES], 64 * 1024), 0.0, OCR_PARITY_ABORT_SECONDS
+        return await self._probe_send(
+            "POST", url, {**headers, "Content-Length": str(size)},
+            body=_paced(chunks, delay, recorder, hold=kind == "client_abort"),
+            recorder=recorder, deadline=deadline, abandon_ok=True,
+        )
+
+    async def _probe_send(
+        self, method: str, url: str, headers: dict[str, str], *, body: bytes | AsyncIterator[bytes],
+        recorder: TransportRecorder, deadline: float, abandon_ok: bool = False,
+    ) -> httpx.Response | None:
+        if self._http is not None:
+            client, owned = self._http, False
+        else:
+            client, owned = self._new_client(timeout=deadline), True
+        try:
+            async with AsyncExitStack() as stack:
+                request = client.build_request(
+                    method, url, headers=headers, content=body,
+                    timeout=httpx.Timeout(deadline),
+                )
+                if isinstance(body, bytes):
+                    recorder.request_sent(body)
+                else:
+                    recorder.request_stream_started()
+                gateway_dispatch_started()
+                try:
+                    async with asyncio.timeout(deadline):
+                        response = await client.send(request, stream=True, follow_redirects=False)
+                        stack.push_async_callback(response.aclose)
+                        recorder.headers_received(
+                            response.status_code, response.headers.get("content-encoding"),
+                        )
+                        gateway_response_received(response.status_code, response.headers)
+                        return await read_recorded(response, recorder)
+                except (TimeoutError, httpx.HTTPError):
+                    if abandon_ok:
+                        return None
+                    raise
         finally:
             if owned:
                 await client.aclose()

@@ -77,6 +77,7 @@ ADMIN_ROUTE_OPERATIONS: dict[str, tuple[PolicyOperation, ...]] = {
     "get_user_entitlement": ("admin.entitlements.read",),
     "set_user_entitlement": ("admin.entitlements.write",),
     "clear_user_entitlement": ("admin.entitlements.write",),
+    "ocr_parity_receipt": ("admin.ocr_parity.run",),
 }
 
 
@@ -90,7 +91,7 @@ def route_identity(request: Request) -> tuple[str, str]:
 
 def admin_operations(request: Request) -> tuple[PolicyOperation, ...]:
     module, name = route_identity(request)
-    if module not in {"admin_usage", "entitlements"} or name not in ADMIN_ROUTE_OPERATIONS:
+    if module not in {"admin_usage", "entitlements", "ocr_parity"} or name not in ADMIN_ROUTE_OPERATIONS:
         raise PolicyError(PolicyDecision("deny", "policy_surface_unsupported"))
     operations = list(ADMIN_ROUTE_OPERATIONS[name])
     if _query_boolean(request, "identify"):

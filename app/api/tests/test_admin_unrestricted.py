@@ -225,11 +225,14 @@ ADMIN_CALLS = (
     ("clear_user_entitlement", "DELETE", "/api/admin/entitlements/{target}"),
 )
 OPTION_OPERATIONS = {"identify=true": "admin.directory.read", "refresh=true": "admin.mcp.refresh"}
+# Registered only under AI4IA_OCR_PARITY_RECEIPT_ENABLED; its admin, refusal
+# and receipt behavior is covered in test_ocr_parity_receipt.py.
+FLAG_GATED_CALLS = {"ocr_parity_receipt": "POST /api/admin/ocr-parity/receipt"}
 
 
 def test_the_admin_calls_cover_every_admin_route_and_operation():
-    assert {name for name, _, _ in ADMIN_CALLS} == set(ADMIN_ROUTE_OPERATIONS)
-    covered: set[str] = set()
+    assert {name for name, _, _ in ADMIN_CALLS} | set(FLAG_GATED_CALLS) == set(ADMIN_ROUTE_OPERATIONS)
+    covered: set[str] = {op for name in FLAG_GATED_CALLS for op in ADMIN_ROUTE_OPERATIONS[name]}
     for name, _, path in ADMIN_CALLS:
         covered.update(ADMIN_ROUTE_OPERATIONS[name])
         covered.update(operation for flag, operation in OPTION_OPERATIONS.items() if flag in path)

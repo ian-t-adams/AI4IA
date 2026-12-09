@@ -46,6 +46,7 @@ ADMIN_OPERATIONS: frozenset[PolicyOperation] = frozenset({
     "admin.entitlements.write", "admin.metrics.resources.read",
     "admin.metrics.operations.read", "admin.metrics.security.read",
     "admin.metrics.websearch.read", "admin.mcp.inspect", "admin.mcp.refresh",
+    "admin.ocr_parity.run",
 })
 PolicyOperation = Literal[
     "model.invoke", "tool.invoke",
@@ -58,6 +59,7 @@ PolicyOperation = Literal[
     "admin.entitlements.write", "admin.metrics.resources.read",
     "admin.metrics.operations.read", "admin.metrics.security.read",
     "admin.metrics.websearch.read", "admin.mcp.inspect", "admin.mcp.refresh",
+    "admin.ocr_parity.run",
 ]
 LIMIT_FIELDS = (
     "requestsPerMinute", "tokensPerDay", "costPerDayMicroUsd",

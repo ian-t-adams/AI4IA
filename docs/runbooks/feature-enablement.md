@@ -410,6 +410,16 @@ separately approved app release and receipt verification. The 180-second timeout
 no-retry/no-fallback posture, raw-response handling, page billing and four-way
 ingest concurrency are unchanged.
 
+The default-off, API-only `AI4IA_OCR_PARITY_RECEIPT_ENABLED` registers the
+admin-only `POST /api/admin/ocr-parity/receipt` for the gateway OCR parity
+trial. Enable it only on a separately approved, single-replica, 0%-traffic
+labeled preview revision, with
+`AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED=true`, after the gateway
+operation is issued. Its guards are per process: each fixed case runs at most
+once and model dispatches are capped at eight, with no reruns. Upload only
+private, owner-approved fixtures. Disable the flag (or retire the revision)
+after the trial; receipts are metadata-only evidence, not release approval.
+
 For completed nonstreaming HTTP requests, the API forwards only bounded native
 gateway headers (`x-gw-request-id`, `apim-request-id`, `x-gw-partition`,
 `x-gw-model`). `x-ai4ia-gateway-status` is the actual upstream HTTP status.

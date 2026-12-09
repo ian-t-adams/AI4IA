@@ -388,6 +388,21 @@ the gateway GR-1 apply and no-model probes pass, followed by a separate AI4IA
 maintainer release step and receipt verification. Source mapping is not live
 gateway acceptance evidence.
 
+The API-only `AI4IA_OCR_PARITY_RECEIPT_ENABLED` setting defaults to `false`,
+which leaves `POST /api/admin/ocr-parity/receipt` unregistered (404). It is
+for a single-replica, 0%-traffic preview revision during the gateway OCR
+parity trial only. Startup refuses `true` without the apps lane, a
+non-spoofable auth provider and a configured caller client ID. The route
+requires an admin, accepts only fixed server-side case labels with private
+fixture uploads verified by ID, SHA-256, media type, size and pages, and
+calls the real document OCR transport once per case. Fixed negative probes and
+G4 GET cases take no URL, model or destination from the caller. Each response
+and its `ocr_parity_receipt` log line carry only metadata: hashes, byte counts,
+gateway IDs and timings, never content. Per-process guards run each case once
+and cap the process at eight model dispatches. The setting is not an azd/CI
+variable and grants no gateway route; see
+[the runbook](runbooks/feature-enablement.md#thin-gateway-consumer).
+
 The apps lane supports only nonstreaming JSON chat completions, stateless
 Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
 image generation and explicitly issued document OCR in the packaged manifest.
