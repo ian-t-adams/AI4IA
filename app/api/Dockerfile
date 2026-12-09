@@ -62,22 +62,22 @@
 # Production warning reports prompted the review, but the audit did not
 # establish that Python 3.14 caused those warnings.
 # ---------------------------------------------------------------------------
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS base
+FROM python:3.12-alpine@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612 AS base
 
 # Preserve native C++ wheel dependencies and the system TZif workflow contract.
 # Upgrade the base's fixable krb5-libs findings without deleting its APK inventory.
-# libcrypto3/libssl3 repair CVE-2026-124709 (HIGH, OpenSSL): Alpine v3.24 main
+# libcrypto3/libssl3 repair CVE-2026-124709 (HIGH, OpenSSL): Alpine v3.25 main
 # publishes 3.5.10-r0, fixing the base's installed 3.5.9-r0.
-# busybox/busybox-binsh/ssl_client repair CVE-2026-140044 (HIGH): Alpine v3.24
-# main publishes 1.37.0-r32, fixing the base's installed 1.37.0-r31.
+# busybox/busybox-binsh/ssl_client repair CVE-2026-140044 (HIGH): Alpine v3.25
+# main publishes 1.38.0-r9, newer than the 1.37.0-r31 fixed on v3.24.
 RUN apk add --no-cache \
-    busybox=1.37.0-r32 \
-    busybox-binsh=1.37.0-r32 \
+    busybox=1.38.0-r9 \
+    busybox-binsh=1.38.0-r9 \
     krb5-libs=1.22.3-r0 \
     libcrypto3=3.5.10-r0 \
     libssl3=3.5.10-r0 \
-    libstdc++=15.2.0-r5 \
-    ssl_client=1.37.0-r32 \
+    libstdc++=15.2.0-r9 \
+    ssl_client=1.38.0-r9 \
     tzdata=2026f-r0
 
 ENV PYTHONUNBUFFERED=1 \
