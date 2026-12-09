@@ -22,7 +22,9 @@ from urllib.parse import quote
 
 import httpx
 
-from .response_metadata import gateway_dispatch_started, gateway_response_received
+from .response_metadata import (
+    gateway_buffered_nonstreaming, gateway_dispatch_started, gateway_response_received,
+)
 from ..config import (
     SHARED_GATEWAY_SCOPES,
     GatewayAuthMode,
@@ -796,9 +798,9 @@ class ModelGatewayClient:
     def _require_thin_operation(self, deployment: str, api: str) -> None:
         profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog is not None else None
         expected = "embedding" if profile is not None and profile.category == "embedding" else (
-            profile.api if profile is not None else None
+            profile.api if profile is not None and profile.conversational else None
         )
-        if api not in {"chat", "responses", "embedding"} or api != expected:
+        if api not in {"chat", "responses", "embedding", MAI_API} or api != expected:
             raise ModelGatewayError(
                 400, "Thin gateway model or operation is unavailable.", shared_gateway=True,
             )
@@ -822,6 +824,11 @@ class ModelGatewayClient:
     ) -> None:
         if self._thin_selected(deployment):
             self._require_thin_operation(deployment, api)
+            if api == MAI_API and params is not None and set(params) - {"max_tokens"}:
+                raise ModelGatewayError(
+                    400, "Thin MAI chat supports only text messages and max_tokens; tools are unavailable.",
+                    shared_gateway=True,
+                )
             if api == "responses" and params is not None and (
                 any(key in params for key in ("previous_response_id", "background", "conversation"))
                 or "store" in params and params["store"] is not False
@@ -890,14 +897,37 @@ class ModelGatewayClient:
                 raise ModelGatewayError(
                     400, "Thin gateway only supports stateless Responses.", shared_gateway=True,
                 )
-            if self._apps_gateway and req.json.get("stream") is True:
+            if (self._apps_gateway or api == MAI_API) and req.json.get("stream") is True:
                 raise ModelGatewayError(
                     400, "Apps gateway streaming is not qualified.", shared_gateway=True,
                 )
             if no_replay_selected():
                 raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
-            path = {"chat": "/chat/completions", "responses": "/responses", "embedding": "/embeddings"}[api]
+            path = {
+                "chat": "/chat/completions", "responses": "/responses",
+                "embedding": "/embeddings", MAI_API: "/mai/chat/completions",
+            }[api]
             body = {**req.json, "model": deployment}
+            if api == "embedding":
+                body["encoding_format"] = "float"
+            if api == MAI_API:
+                if (
+                    set(body) - {"model", "messages", "max_tokens", "stream"}
+                    or "max_tokens" in body and (
+                        type(body["max_tokens"]) is not int or body["max_tokens"] < 1
+                    )
+                    or any(
+                        set(message) - {"role", "content"}
+                        or message.get("role") not in {"system", "user", "assistant"}
+                        or not isinstance(message.get("content"), str)
+                        for message in body.get("messages", [])
+                    )
+                ):
+                    raise ModelGatewayError(
+                        400, "Thin MAI chat supports only text messages and max_tokens; tools are unavailable.",
+                        shared_gateway=True,
+                    )
+                body["stream"] = False
             token = await self._shared_token(manifest)
             return GatewayRequest(
                 url=f"{manifest.base_url}{path}",
@@ -1014,9 +1044,10 @@ class ModelGatewayClient:
         if self._thin_selected(deployment):
             profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog else None
             path = thin_gateway_operation(profile) if profile else None
-            if scope == "images" and not edit and not streaming and path in {
-                "/images/generations", "/mai/images/generations",
-            }:
+            if not edit and not streaming and (
+                scope == "images" and path in {"/images/generations", "/mai/images/generations"}
+                or scope == "speech" and path == "/audio/speech"
+            ):
                 self._require_thin_path(deployment, path)
                 if no_replay_selected():
                     raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
@@ -1503,7 +1534,10 @@ class ModelGatewayClient:
             raise ValueError("Decision deployments cannot serve chat.")
         if profile is not None and profile.conversational and not profile.supportsTools:
             require_text_only(messages, body, profile="catalog")
-        _normalize_params_for_deployment(body, deployment, profile)
+        # Thin MAI keeps its qualified native max_tokens, not the legacy
+        # reasoning-family max_completion_tokens adaptation.
+        if not (self._thin_mode and profile is not None and profile.api == MAI_API):
+            _normalize_params_for_deployment(body, deployment, profile)
         if self._chat_pilot_isolation:
             _cap_chat_pilot_output_tokens(body, profile)
             self._require_chat_pilot_dispatch_output_tokens(body, deployment)
@@ -1664,7 +1698,12 @@ class ModelGatewayClient:
         """
         path = self._images_path.format(deployment=deployment)
         url = f"{self._base}{path if path.startswith('/') else '/' + path}"
-        if api == BFL_API:
+        if api == BFL_API and self._thin_selected(deployment):
+            # The gateway owns BFL translation and its fixed safety posture.
+            body = {"model": deployment, "prompt": prompt, "n": n}
+            if size:
+                body["size"] = size
+        elif api == BFL_API:
             body = {
                 "model": deployment.lower(),
                 "prompt": prompt,
@@ -2217,7 +2256,7 @@ class ModelGatewayClient:
                 stream=False,
                 correlation_id=correlation_id,
             )
-        if resolved_api == MAI_API:
+        if resolved_api == MAI_API and not self._thin_selected(deployment):
             # Only a caller that resolved its own surface's eligibility may move
             # MAI; the ``mai_chat`` scope alone never opts a surface in.
             shared_gateway_url = None
@@ -2290,7 +2329,10 @@ class ModelGatewayClient:
                 and not self._shared_manifest.terminal_usage_verified
             ):
                 data.pop("usage", None)
-            if not tools_allowed() and contains_tool_output(data):
+            if (
+                not tools_allowed()
+                or resolved_api == MAI_API and self._thin_selected(deployment)
+            ) and contains_tool_output(data):
                 raise ModelGatewayError(502, "Provider returned a tool on a tool-free request.")
             if resolved_api == "responses":
                 if data.get("status") == "failed":
@@ -2371,13 +2413,18 @@ class ModelGatewayClient:
         shared_gateway_eligible: bool = False,
         shared_gateway_sku: str | None = None,
     ) -> AsyncGenerator[ChatChunk, None]:
-        if self._apps_gateway:
+        if self._apps_gateway or (
+            self._thin_mode and _resolved_api(api, deployment) == MAI_API and self._thin_selected(deployment)
+        ):
+            # Buffered non-streaming adaptation, not provider streaming qualification.
+            # complete() owns telemetry and records the actual non-streaming request.
             data = await self.complete(
                 deployment=deployment, messages=messages, params=params,
                 correlation_id=correlation_id, api=api,
                 shared_gateway_eligible=shared_gateway_eligible,
                 shared_gateway_sku=shared_gateway_sku,
             )
+            gateway_buffered_nonstreaming()
             choices = data.get("choices") or []
             for choice in choices:
                 message = choice.get("message") or {}

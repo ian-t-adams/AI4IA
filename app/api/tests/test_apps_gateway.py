@@ -31,11 +31,17 @@ def _apps_settings(tmp_path, **changes):
             "gpt-5.4": "gpt-5-4", "gpt-6-astra": "gpt-6-astra",
             "gpt-image-2": "gpt-image-2", "MAI-Image-2.6": "mai-image-2-6",
             "text-embedding-3-large": "text-embedding-3-large",
+            "MAI-Thinking-1": "mai-thinking-1",
+            "FLUX.2-pro": "flux-2-pro", "FLUX.2-flex": "flux-2-flex",
+            "gpt-4o-mini-tts": "gpt-4o-mini-tts", "embed-v-4-0": "embed-v-4-0",
         },
         modelOperations={
             "gpt-5.4": ["/chat/completions"], "gpt-6-astra": ["/responses"],
             "gpt-image-2": ["/images/generations"], "MAI-Image-2.6": ["/mai/images/generations"],
             "text-embedding-3-large": ["/embeddings"],
+            "MAI-Thinking-1": ["/mai/chat/completions"],
+            "FLUX.2-pro": ["/images/generations"], "FLUX.2-flex": ["/images/generations"],
+            "gpt-4o-mini-tts": ["/audio/speech"], "embed-v-4-0": ["/embeddings"],
         },
     )
     path = tmp_path / "apps.json"
@@ -229,7 +235,7 @@ async def test_switch_disables_unsupported_capabilities_and_dispatches(tmp_path)
     assert not settings.image_editing_enabled
     catalog = settings.gateway_consumer_catalog(load_catalog())
     assert catalog.get("gpt-realtime") is None
-    assert catalog.get("FLUX.2-pro") is None
+    assert catalog.get("gpt-audio-1.5") is None
     assert not catalog.get("gpt-image-2").imageEditing
     gateway = ModelGatewayClient(settings, shared_gateway_token_provider=_token)
     with pytest.raises(ModelGatewayError):
@@ -404,6 +410,11 @@ def test_open_requirements_are_unmapped_and_fail_closed(tmp_path):
     doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
     ids = [entry["catalogId"] for entry in doc["requirements"]]
     assert len(ids) == len(set(ids)) == 15
+    ready = {
+        entry["catalogId"] for entry in doc["requirements"]
+        if entry.get("status") == "source-ready-awaiting-app-qualification"
+    }
+    assert len(ready) == 5
     full = load_catalog()
     catalog = _apps_settings(tmp_path).gateway_consumer_catalog(full)
     mapped = json.dumps(json.loads(
@@ -411,8 +422,12 @@ def test_open_requirements_are_unmapped_and_fail_closed(tmp_path):
     ))
     for model in ids:
         assert full.get(model) is not None, model
-        assert catalog.get(model) is None, model
-        assert f'"{model}"' not in mapped, model
+        if model in ready:
+            assert catalog.get(model) is not None, model
+            assert f'"{model}"' in mapped, model
+        else:
+            assert catalog.get(model) is None, model
+            assert f'"{model}"' not in mapped, model
 
 
 def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):
@@ -430,3 +445,201 @@ def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):
 
     with pytest.raises(CodeInterpreterError):
         CodeInterpreterClient(settings)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("apps", [False, True])
+async def test_mai_text_uses_exact_native_path_and_buffered_nonstreaming_delivery(tmp_path, stream, apps):
+    settings = _apps_settings(tmp_path) if apps else _settings(
+        shared_gateway_activation_manifest=json.dumps(_manifest(
+            models={"MAI-Thinking-1": "mai-thinking-1"},
+            modelOperations={"MAI-Thinking-1": ["/mai/chat/completions"]},
+        )),
+    )
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={
+            "model": "MAI-Thinking-1",
+            "choices": [{"message": {"role": "assistant", "content": "synthetic answer"}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        }, headers=_RESPONSE_HEADERS)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        assert gateway.shared_gateway_options(
+            "mai-thinking-1", "mai", scope="mai_chat", streaming=stream,
+        ) == {"shared_gateway_eligible": True}
+        with capture_gateway_response_metadata() as metadata:
+            kwargs = dict(
+                deployment="mai-thinking-1", api="mai",
+                messages=[{"role": "user", "content": "synthetic prompt"}],
+                params={"max_tokens": 256},
+            )
+            if stream:
+                chunks = [chunk async for chunk in gateway.stream(**kwargs)]
+                assert len(chunks) == 2
+                assert chunks[0].delta == "synthetic answer"
+                assert chunks[-1].done and chunks[-1].usage["total_tokens"] == 5
+            else:
+                result = await gateway.complete(**kwargs)
+                assert result["choices"][0]["message"]["content"] == "synthetic answer"
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith("/v1/mai/chat/completions")
+    assert not requests[0].url.query
+    assert requests[0].headers["authorization"] == "Bearer synthetic-bearer"
+    assert "S7P-KEY" not in requests[0].headers
+    assert json.loads(requests[0].content) == {
+        "model": "mai-thinking-1", "messages": kwargs["messages"],
+        "max_tokens": 256, "stream": False,
+    }
+    if apps:
+        assert metadata.response_headers().get("x-ai4ia-gateway-delivery") == (
+            "buffered-nonstreaming" if stream else None
+        )
+
+
+@pytest.mark.parametrize("params,messages", [
+    ({"tools": [{"type": "function", "function": {"name": "synthetic"}}]}, []),
+    ({"tool_choice": "auto"}, []),
+    ({"temperature": 0.5}, []),
+    ({"response_format": {"type": "json_object"}}, []),
+    ({}, [{"role": "tool", "content": "synthetic"}]),
+    ({}, [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "synthetic"}}]}]),
+])
+async def test_mai_unqualified_shapes_refuse_before_auth_or_dispatch(tmp_path, params, messages):
+    gateway = ModelGatewayClient(
+        _apps_settings(tmp_path),
+        shared_gateway_token_provider=lambda _: pytest.fail("Must not acquire a token"),
+    )
+    with pytest.raises((ModelGatewayError, ValueError), match="text|tools"):
+        await gateway.complete(
+            deployment="mai-thinking-1", api="mai", messages=messages, params=params,
+        )
+
+
+@pytest.mark.parametrize("api", ["chat", "responses", "embedding"])
+def test_mai_cannot_use_another_thin_operation(tmp_path, api):
+    gateway = ModelGatewayClient(
+        _apps_settings(tmp_path),
+        shared_gateway_token_provider=lambda _: pytest.fail("Must not acquire a token"),
+    )
+    with pytest.raises(ModelGatewayError, match="operation"):
+        gateway._require_thin_operation("mai-thinking-1", api)
+
+
+@pytest.mark.parametrize("status", [403, 429, 503, 307, "timeout"])
+async def test_mai_buffered_facade_never_retries_or_falls_back(tmp_path, status):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if status == "timeout":
+            raise httpx.ReadTimeout("synthetic", request=request)
+        return httpx.Response(status, headers={"Location": "https://unused.invalid", "Retry-After": "9"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as http:
+        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        with pytest.raises(ModelGatewayError) as error:
+            _ = [chunk async for chunk in gateway.stream(
+                deployment="mai-thinking-1", api="mai", messages=[], params={"max_tokens": 256},
+            )]
+        assert error.value.shared_gateway
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("with_tools", [False, True])
+async def test_final_mai_request_guard_pairs_tool_refusal_with_text_dispatch(tmp_path, with_tools):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"choices": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        body = {"messages": [{"role": "user", "content": "synthetic"}], "max_tokens": 256}
+        if with_tools:
+            body["tools"] = [{"type": "function", "function": {"name": "synthetic"}}]
+
+        async def dispatch():
+            request, base = await gateway._shared_request(
+                GatewayRequest("https://unused.invalid", {}, body),
+                deployment="mai-thinking-1", api="mai", eligible=True, sku=None,
+            )
+            await gateway._post(
+                http, request.url, surface="chat", deployment="mai-thinking-1",
+                payload=request.json, api="mai", gateway_url=base,
+                headers=request.headers, json=request.json,
+            )
+
+        if with_tools:
+            with pytest.raises(ModelGatewayError, match="tools"):
+                await dispatch()
+        else:
+            await dispatch()
+    assert len(requests) == (0 if with_tools else 1)
+
+
+@pytest.mark.parametrize("model", ["flux-2-pro", "flux-2-flex"])
+async def test_flux_thin_lane_sends_gateway_owned_openai_shape(tmp_path, model):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": "synthetic"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        await gateway.generate_image(deployment=model, api="bfl", prompt="synthetic", size="1024x1024")
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith("/v1/images/generations")
+    assert not requests[0].url.query
+    assert json.loads(requests[0].content) == {
+        "model": model, "prompt": "synthetic", "n": 1, "size": "1024x1024",
+    }
+
+
+async def test_speech_thin_lane_preserves_binary_and_audio_timeout(tmp_path):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, content=b"ID3synthetic", headers={"Content-Type": "audio/mpeg"})
+
+    settings = _apps_settings(tmp_path, gateway_audio_timeout_seconds=37)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        result = await gateway.synthesize_speech(
+            deployment="gpt-4o-mini-tts", text="synthetic", voice="alloy", response_format="mp3",
+        )
+    assert result == b"ID3synthetic"
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith("/v1/audio/speech")
+    assert not requests[0].url.query
+    assert requests[0].extensions["timeout"]["read"] == 37
+    assert json.loads(requests[0].content) == {
+        "model": "gpt-4o-mini-tts", "input": "synthetic", "voice": "alloy", "response_format": "mp3",
+    }
+
+
+async def test_configurable_cohere_embedding_uses_float_gateway_response(tmp_path):
+    from ai4ia_api.memory.embedder import GatewayEmbedder
+
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1, 0.2]}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        embedder = GatewayEmbedder(gateway=gateway, deployment="embed-v-4-0")
+        assert await embedder.embed(["synthetic"]) == [[0.1, 0.2]]
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith("/v1/embeddings")
+    assert not requests[0].url.query
+    assert json.loads(requests[0].content) == {
+        "model": "embed-v-4-0", "input": ["synthetic"], "encoding_format": "float",
+    }

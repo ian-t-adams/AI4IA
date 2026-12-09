@@ -32,12 +32,18 @@ class ThinGatewayManifest:
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
     if entry.category == "embedding":
         return "/embeddings"
+    if entry.category == "tts" and entry.api == "chat":
+        return "/audio/speech"
     if entry.category == "image":
         return {
-            "chat": "/images/generations", "mai": "/mai/images/generations",
+            "chat": "/images/generations", "bfl": "/images/generations",
+            "mai": "/mai/images/generations",
         }.get(entry.api)
     if entry.conversational:
-        return {"chat": "/chat/completions", "responses": "/responses"}.get(entry.api)
+        return {
+            "chat": "/chat/completions", "responses": "/responses",
+            "mai": "/mai/chat/completions",
+        }.get(entry.api)
     return None
 
 
@@ -107,6 +113,8 @@ def load_thin_gateway_manifest(
         allowed = {
             "/chat/completions", "/responses", "/embeddings",
             "/images/generations", "/mai/images/generations",
+            "/mai/chat/completions",
+            "/audio/speech",
         }
         if (
             not isinstance(operations, dict) or set(operations) != set(models)

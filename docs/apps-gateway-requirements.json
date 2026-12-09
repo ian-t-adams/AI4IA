@@ -6,10 +6,11 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "While AI4IA_APPS_GATEWAY_ENABLED=true these models have no canonical name or operation in apps_gateway.json, so the API refuses them (fail closed). No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing are disabled by the strict lane at startup.",
+  "currentState": "Entries marked source-ready-awaiting-app-qualification have app-side mappings and offline tests, not release or real-app qualification. Unmarked entries remain unmapped and fail closed while AI4IA_APPS_GATEWAY_ENABLED=true. No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing remain disabled by the strict lane at startup.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Black Forest Labs",
         "name": "FLUX.2-pro",
@@ -57,6 +58,7 @@
     },
     {
       "catalogId": "FLUX.2-flex",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Black Forest Labs",
         "name": "FLUX.2-flex",
@@ -210,6 +212,7 @@
     },
     {
       "catalogId": "embed-v-4-0",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Cohere",
         "name": "embed-v-4-0",
@@ -369,6 +372,7 @@
     },
     {
       "catalogId": "gpt-4o-mini-tts",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "OpenAI",
         "name": "gpt-4o-mini-tts",
@@ -382,7 +386,7 @@
         }
       ],
       "operation": "audio/speech",
-      "gatewayPath": "/audio/speech (new)",
+      "gatewayPath": "/audio/speech",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -447,6 +451,7 @@
     },
     {
       "catalogId": "MAI-Thinking-1",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Microsoft",
         "name": "MAI-Thinking-1",
@@ -465,7 +470,7 @@
         }
       ],
       "operation": "MAI chat completions",
-      "gatewayPath": "/mai/chat/completions (new; legacy APIM mai/v1/chat/completions)",
+      "gatewayPath": "/mai/chat/completions",
       "streaming": false,
       "request": {
         "model": "<canonical>",

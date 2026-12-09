@@ -57,6 +57,78 @@ Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 app-local SimpleL7Proxy and its APIM `openai`, realtime, Voice Live,
 Code Interpreter, photo-avatar and Claude APIs are removed from source.
 
+### Source-ready receipt pairs
+
+The app mappings below follow gateway commit
+[`6f68a14`](https://github.com/ian-t-adams/planetexpress-gateway/commit/6f68a145122d127ceacdf538ef26d0eb38683a37),
+its generated fleet operations,
+[combined receipt script](https://github.com/ian-t-adams/planetexpress-gateway/blob/6f68a145122d127ceacdf538ef26d0eb38683a37/scripts/ai4ia_combined_receipts.py)
+and [fleet routing contract](https://github.com/ian-t-adams/planetexpress-gateway/blob/6f68a145122d127ceacdf538ef26d0eb38683a37/docs/fleet-routing-and-budgets.md).
+The gateway's workload-origin receipt is
+not qualification of an AI4IA user feature. These changes have **offline
+unit/integration evidence only**; no release, flag change or live call is implied.
+The entries remain open in the requirements inventory with explicit
+`source-ready-awaiting-app-qualification` status.
+
+| Catalog model -> canonical name | Existing app feature | Before | Source-ready behavior / evidence |
+| --- | --- | --- | --- |
+| `MAI-Thinking-1` -> `mai-thinking-1` | `POST /api/chat` (`routers/chat.py`) | Unmapped; strict routing refused it. | `/mai/chat/completions`, text-only JSON; actual chat router and gateway tests. |
+| `gpt-4o-mini-tts` -> `gpt-4o-mini-tts` | Read message aloud, `POST /api/voice/speech` (`routers/voice.py`) | Unmapped; no thin speech operation. | `/audio/speech`, unchanged binary audio; actual speech router and gateway tests. |
+| `FLUX.2-pro` -> `flux-2-pro` | Image generation, `POST /api/images/generations` (`images/service.py`) | Unmapped; no thin BFL operation. | `/images/generations`, gateway-owned BFL translation; actual image router and gateway tests. |
+| `FLUX.2-flex` -> `flux-2-flex` | Same image feature | Same refusal | Same path and evidence as pro; tested independently. |
+| `embed-v-4-0` -> `embed-v-4-0` | Configurable memory/library embedding backend (`memory/factory.py`, `library/ingest_factory.py`) | Unmapped despite an existing configurable consumer. | `/embeddings`, float vectors; embedder/gateway tests. Default selection remains `text-embedding-3-large`. |
+| `gpt-audio-1.5` (gateway `gpt-audio-1-5`) | No audio-chat user feature: neither conversational chat nor speech synthesis/transcription admits this category. | Unmapped and refused | Intentionally unsupported; no dead mapping, audio modalities or new feature added. Catalog/route refusal controls remain. |
+
+MAI supports string-content `system`, `user` and `assistant` messages plus
+optional positive-integer `max_tokens`; the native body carries
+`model: "mai-thinking-1"` and **`stream: false`**. Tools, tool history,
+multimodal content, sampling/effort controls, structured output and native SSE
+are unsupported and rejected at the thin dispatch boundary. The projected
+catalog advertises no MAI tools or sampling. A browser stream request uses
+**buffered non-streaming adaptation**: exactly one gateway call, then one
+complete text delta and done. It is not provider streaming qualification.
+The actual model span records `gen_ai.request.stream=false`; request-local
+response metadata records `x-ai4ia-gateway-delivery: buffered-nonstreaming`
+when available after dispatch. SSE headers may already have been sent, so a
+missing header does not prove native streaming.
+
+FLUX uses the gateway's OpenAI-shaped `model`, `prompt`, `n`, `size` body,
+not the retired BFL-native width/height/safety fields; translation and the fixed
+safety posture belong to the gateway. Speech retains `input`, `voice`,
+`response_format` and its configured audio timeout. Embeddings explicitly ask for
+`encoding_format: "float"`; changing the configured embedding model/dimension
+would require separate review of existing vectors/indexes and is not part of
+this source change.
+
+The shared **1 MiB request limit** and existing HTTPX timeout profiles remain:
+chat 120 seconds, image 180 seconds, audio 120 seconds by default. These phase/read
+timeouts are not a total wall-clock deadline; the gateway's published 240-second
+backend timeout is per attempt, not an app SLA. No app retry, redirect following,
+model substitution, physical deployment selection or legacy/direct fallback is
+introduced. HTTP status plus `apim-request-id` still classifies gateway errors.
+
+Remaining consumer-contract requirements are real-app qualification of these
+shapes, application-owner acceptance and rollback evidence; native MAI streaming,
+MAI tools/other shapes, audio-chat, exhausted-quota enforcement and complete
+monetary accounting are not qualified. The gateway's live MAI price remains
+unknown; preserve native usage and mismatched totals as unknown cost rather
+than treating them as free.
+
+After separate release approval, the minimal MAI qualification is **one bounded,
+owner-authenticated AI4IA `/api/chat` call on a 0%-traffic preview** (browser
+`stream=true`, text, `max_tokens=256`, tools and automatic memory denied).
+Bind the exact image/head and preview to gateway correlation and native usage
+plus central `MissingCostAccounting`/unpriced evidence, then obtain app-owner
+acceptance and retain the prior producer receipt/rollback disposition. The
+gateway workload receipt alone does not satisfy this. Separately approve one
+real speech feature call and one image feature call per FLUX model. An
+`embed-v-4-0` feature call is needed only if selecting that backend is approved
+with compatible dimensions and data handling. `gpt-audio-1.5` first needs a
+separately designed feature, not a qualification call against nonexistent UI.
+Keep gateway issue
+[`ian-t-adams/planetexpress-gateway#43`](https://github.com/ian-t-adams/planetexpress-gateway/issues/43)
+open until its rollout, owner acceptance and rollback criteria are evidenced.
+
 | Surface | Source route | Infrastructure future owner / AI4IA responsibility |
 | --- | --- | --- |
 | HTTP chat, Responses, agents, embeddings, image generation | FastAPI -> gateway-owned apps SimpleL7Proxy `/ai4ia/v1` -> gateway APIM -> Foundry | Gateway owns proxy, APIM routing and model accounts/deployments; AI4IA adapts requests and enforces user policy. |

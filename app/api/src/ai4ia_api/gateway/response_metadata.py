@@ -16,11 +16,13 @@ class GatewayResponseMetadata:
     dispatches: int = 0
     status: int | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    buffered_nonstreaming: bool = False
 
     def dispatched(self) -> None:
         self.dispatches = min(2, self.dispatches + 1)
         self.status = None
         self.headers.clear()
+        self.buffered_nonstreaming = False
 
     def received(self, status: int, headers: Mapping[str, str]) -> None:
         if self.dispatches != 1:
@@ -48,6 +50,8 @@ class GatewayResponseMetadata:
         }
         if self.status is not None:
             result["x-ai4ia-gateway-status"] = str(self.status)
+        if self.buffered_nonstreaming:
+            result["x-ai4ia-gateway-delivery"] = "buffered-nonstreaming"
         return result
 
 
@@ -76,3 +80,9 @@ def gateway_response_received(status: int, headers: Mapping[str, str]) -> None:
     metadata = _current.get()
     if metadata is not None:
         metadata.received(status, headers)
+
+
+def gateway_buffered_nonstreaming() -> None:
+    metadata = _current.get()
+    if metadata is not None and metadata.dispatches == 1:
+        metadata.buffered_nonstreaming = True
