@@ -29,7 +29,18 @@ class ThinGatewayManifest:
     model_operations: dict[str, frozenset[str]] | None = None
 
 
+# Draft gateway audio contract (planetexpress-gateway b9c026d1). The deployment is
+# fixed in the path, so only the exact ``whisper`` key/canonical name may use it,
+# and only when AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED admits it.
+WHISPER_TRANSCRIPTION_KEY = "whisper"
+WHISPER_TRANSCRIPTION_PATH = "/deployments/whisper/audio/transcriptions"
+TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
+TRANSCRIPTION_MAX_BODY_BYTES = 25_016_384
+
+
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
+    if entry.category == "transcription" and entry.id == WHISPER_TRANSCRIPTION_KEY:
+        return WHISPER_TRANSCRIPTION_PATH
     if entry.category == "embedding":
         return "/embeddings"
     if entry.category == "tts" and entry.api == "chat":
@@ -49,6 +60,7 @@ def thin_gateway_operation(entry: ModelEntry) -> str | None:
 
 def load_thin_gateway_manifest(
     raw: str | None, *, api_identity_client_id: str | None, require_api_identity: bool = True,
+    allow_transcription: bool = False,
 ) -> ThinGatewayManifest:
     """Read issued consumer configuration, never provider targets or SKU bindings."""
     if not raw or len(raw.encode("utf-8")) > _MAX_MANIFEST_BYTES:
@@ -115,7 +127,7 @@ def load_thin_gateway_manifest(
             "/images/generations", "/mai/images/generations",
             "/mai/chat/completions",
             "/audio/speech",
-        }
+        } | ({WHISPER_TRANSCRIPTION_PATH} if allow_transcription else set())
         if (
             not isinstance(operations, dict) or set(operations) != set(models)
             or any(
@@ -127,4 +139,18 @@ def load_thin_gateway_manifest(
         ):
             raise SharedGatewayManifestError("Thin gateway model operation allowlist is invalid.")
         parsed_operations = {key: frozenset(paths) for key, paths in operations.items()}
+        if any(
+            WHISPER_TRANSCRIPTION_PATH in paths and (
+                key != WHISPER_TRANSCRIPTION_KEY or models[key] != WHISPER_TRANSCRIPTION_KEY
+                or len(paths) != 1
+            )
+            for key, paths in parsed_operations.items()
+        ):
+            raise SharedGatewayManifestError(
+                "Thin gateway transcription is fixed to the exact whisper deployment path."
+            )
+    elif allow_transcription:
+        raise SharedGatewayManifestError(
+            "Thin gateway transcription requires an explicit per-model operation allowlist."
+        )
     return ThinGatewayManifest(base, caller, value["scope"], dict(models), parsed_operations)

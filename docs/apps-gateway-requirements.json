@@ -345,14 +345,14 @@
         }
       ],
       "operation": "audio/transcriptions",
-      "gatewayPath": "/audio/transcriptions (new)",
+      "gatewayPath": "/deployments/whisper/audio/transcriptions (draft, unqualified)",
       "streaming": false,
       "request": {
         "contentType": "multipart/form-data",
         "fields": {
-          "model": "<canonical>",
           "file": "audio bytes",
-          "response_format": "json"
+          "response_format": "json",
+          "language": "optional, at most 8 characters"
         }
       },
       "response": {
@@ -368,7 +368,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Multipart, forwarded unparsed by AI4IA. Standard SKU in both regions."
+      "notes": "Multipart with no model field (fixed in the path). Draft gateway audio candidate b9c026d (policy SHA-256 6161feeafaad63017c997599f0ecb512d7f991e5a75b84852ef2d2ba8e3143b9) is disabled and returns 503. AI4IA has a default-off API-only adapter behind AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED; the packaged manifest stays unmapped and fails closed. Standard SKU in both regions."
     },
     {
       "catalogId": "gpt-4o-mini-tts",
