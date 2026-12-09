@@ -2330,15 +2330,28 @@ gate, admission, producer receipt, protected-state and no-replay checks as
    One traffic PATCH then moves 100%, unlabeled, to the proof revision, which
    removes the label. The stage-time serving revision stays active, so
    `apps-rollback` returns to exactly that revision.
-4. `operation=apps-discard` takes the same three inputs. It restores the
-   stage-time traffic, which removes the label, then deactivates the proof
-   revision. It confirms the restored state hashes to `staged_baseline`
-   (`discard-baseline-not-restored`). No rollback is needed afterward because
-   the stage-time state is already serving, and `apps-rollback` then refuses
-   `rollback-target-unavailable`.
+4. `operation=apps-discard` takes the same three inputs, including
+   `staged_image`. It requires the exact pinned revision to appear once in the
+   revision inventory and direct read, with the same image and proof-owner
+   identity. It removes only the single traffic row whose revision, `proof`
+   label and zero weight all match the stage receipt.
 
-   After a discard, the app's desired template is still the discarded proof's.
-   A later `apps-stage` tolerates this; a plain `apps-rollout` refuses
+   If removing that row yields the stage-time `staged_baseline`, discard removes
+   the label, deactivates the proof revision under a fresh ETag, and verifies
+   full restoration (`baselineDrift: false`, `baselineRestored: true`).
+   Otherwise it does not overwrite intervening traffic or revision state:
+   it patches only the traffic map with that exact proof row removed, preserves
+   every other current row, then re-reads traffic and ETag before deactivating
+   only the pinned proof revision. It refuses if the proof row is missing,
+   duplicated, retargeted or nonzero-weight, the image/identity is ambiguous,
+   or the revision serves positive traffic. The receipt retains
+   `baselineSha256`, records the current `observedBaselineSha256`, and reports
+   `baselineDrift: true`, `baselineRestored: false`; this is proof-only cleanup,
+   not a rollback. The current traffic/revisions remain the owner's disposition
+   target.
+
+   After either discard path, the app's desired template is still the discarded
+   proof's. A later `apps-stage` tolerates this; a plain `apps-rollout` refuses
    `desired-template-drift`, as for any other template drift.
 
 Staged inputs are refused (`staged-input-not-applicable`) for any other
@@ -2411,8 +2424,11 @@ it needs separate approval.
    - **Keep it:** dispatch `operation=apps-promote` with `staged_revision`,
      `staged_image` and `staged_baseline` from the stage receipt. To roll back,
      run `apps-rollback`, which returns 100% to the stage-time revision.
-   - **Drop it:** dispatch `operation=apps-discard` with the same inputs. The
-     stage-time state is restored and nothing else needs rolling back.
+   - **Drop it:** dispatch `operation=apps-discard` with the same three inputs.
+     With no drift, the stage-time state is restored. With drift, only the exact
+     proof row/revision is removed and the receipt flags that the baseline was
+     not restored; disposition of intervening traffic remains a separate
+     operator decision.
 
    Run `apps-retire` only after the promoted revision is accepted.
 

@@ -24,8 +24,10 @@ def is_revision_host(host: str | None) -> bool:
     if not host:
         return False
     name = host.split(":", 1)[0].strip().lower()
+    if name.endswith("."):
+        name = name[:-1]
     first = name.split(".", 1)[0]
-    return "--" in first and name.endswith(".azurecontainerapps.io")
+    return "--" in first
 
 
 def _host(scope: Scope) -> str | None:

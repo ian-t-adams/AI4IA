@@ -110,7 +110,7 @@ on:
         type: string
         default: ""
       staged_image:
-        description: "apps-promote only: exact staged image digest reference from the apps-stage receipt"
+        description: "apps-promote/apps-discard only: exact staged image digest reference from the apps-stage receipt"
         type: string
         default: ""
 
