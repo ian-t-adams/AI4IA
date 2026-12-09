@@ -340,9 +340,12 @@ class ModelCatalog(BaseModel):
             if strict and entry.id not in models:
                 continue
             if entry.id in models:
-                entry = entry.model_copy(update={"imageEditing": False, "options": [DeploymentOption(
-                    deploymentName=models[entry.id], sku="gateway", region="gateway",
-                )]})
+                entry = entry.model_copy(update={
+                    "imageEditing": False, "imageEditingDefault": False,
+                    "options": [DeploymentOption(
+                        deploymentName=models[entry.id], sku="gateway", region="gateway",
+                    )],
+                })
             entries.append(entry)
         return self.model_copy(update={"models": entries})
 
