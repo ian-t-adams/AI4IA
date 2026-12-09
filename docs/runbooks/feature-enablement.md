@@ -419,6 +419,14 @@ operation is issued. Its guards are per process: each fixed case runs at most
 once and model dispatches are capped at eight, with no reruns. Upload only
 private, owner-approved fixtures. Disable the flag (or retire the revision)
 after the trial; receipts are metadata-only evidence, not release approval.
+An early `valid_model_413` rejection during the streamed upload is recorded as
+`gateway_error` with status 413 whenever its status line reaches the API:
+httpcore's HTTP/1.1 connection suppresses the resulting body write error and
+reads the response, and a status line followed by a truncated body keeps the
+status with a null response hash. `request_bytes`/`request_sha256` describe the
+exact body handed to the transport, not wire progress. A reset that discards the
+status line before it is read stays `unknown_outcome`: a stop, never guessed or
+retried.
 
 For completed nonstreaming HTTP requests, the API forwards only bounded native
 gateway headers (`x-gw-request-id`, `apim-request-id`, `x-gw-partition`,

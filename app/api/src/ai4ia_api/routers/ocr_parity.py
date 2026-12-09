@@ -277,6 +277,11 @@ async def _probe(
                 outcome = "gateway_error"
         except Exception as exc:  # noqa: BLE001 - classified into a metadata-only outcome
             outcome = _classify(exc, recorder)
+            # An early gateway rejection whose status line was read but whose body
+            # then broke (e.g. a close during a 42 MiB upload) is still that status;
+            # the missing response hash stays null. No status line stays unknown.
+            if outcome == "unknown_outcome" and (recorder.response_status or 0) >= 400:
+                outcome = "gateway_error"
         t_end = recorder.body_end_at if recorder.body_end_at is not None else time.monotonic()
         receipt.update(_transport(recorder, metadata))
     if expected is None:

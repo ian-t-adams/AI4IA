@@ -8,6 +8,7 @@ import io
 import json
 import logging
 
+import httpcore
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -547,6 +548,82 @@ def test_the_real_probe_boundary_is_one_over_the_apps_lane_limit():
     assert gateway_client.OCR_PARITY_REQUEST_BYTES == 44_040_192
     body = gateway_client._synthetic_ocr_body(GA, 44_040_193)
     assert len(body) == 44_040_193 and json.loads(body)["model"] == GA
+
+
+class _EarlyRejectStream(httpcore.AsyncNetworkStream):
+    """A scripted socket: the peer stops accepting the upload, then replies (or not)."""
+
+    def __init__(self, reply: bytes | None, accept: int) -> None:
+        self.reply, self.accept, self.written, self.reads = reply, accept, 0, 0
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        if self.written + len(buffer) > self.accept:
+            raise httpcore.WriteError("broken pipe")
+        self.written += len(buffer)
+
+    async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        self.reads += 1
+        if self.reply is None:
+            raise httpcore.ReadError("connection reset")
+        return self.reply if self.reads == 1 else b""
+
+    async def aclose(self) -> None:
+        return None
+
+    def get_extra_info(self, info: str):
+        return None
+
+
+def _early_reject_transport(stream: _EarlyRejectStream) -> httpx.AsyncHTTPTransport:
+    """httpx's real transport over httpcore's real HTTP/1.1 connection and this stream."""
+    transport = httpx.AsyncHTTPTransport(retries=0)
+    base = httpx.URL(BASE)
+    connection = httpcore.AsyncHTTP11Connection(
+        origin=httpcore.Origin(base.raw_scheme, base.raw_host, base.port or 443), stream=stream,
+    )
+    transport._pool = connection  # type: ignore[assignment]
+    return transport
+
+
+_EARLY_413 = (
+    b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 7\r\nConnection: close\r\n"
+    b"x-gw-request-id: aaaa-1\r\napim-request-id: aaaa-1\r\nx-gw-partition: ai4ia\r\n\r\n"
+)
+
+
+@pytest.mark.parametrize(("reply", "outcome", "status", "body"), [
+    (_EARLY_413 + b"refused", "gateway_error", 413, b"refused"),
+    # Status line read, then the close truncates the body: still the gateway's 413.
+    (_EARLY_413 + b"ref", "gateway_error", 413, None),
+    # A reset with no status line is never guessed.
+    (None, "unknown_outcome", None, None),
+])
+def test_an_early_413_during_the_upload_is_recorded_once(
+    rig, monkeypatch, reply, outcome, status, body,
+):
+    monkeypatch.setattr(gateway_client, "OCR_PARITY_REQUEST_BYTES", 256 * 1024)
+    env = rig()
+    stream = _EarlyRejectStream(reply, accept=64 * 1024)
+    env.app.state.gateway = ModelGatewayClient(
+        env.app.state.settings,
+        httpx.AsyncClient(transport=_early_reject_transport(stream)),
+        shared_gateway_token_provider=_token,
+    )
+    response = env.post(_probe("valid_model_413", model=GA))
+    assert response.status_code == 200, response.text
+    (receipt,) = response.json()["receipts"]
+    assert 0 < stream.written < 256 * 1024 + 1  # the upload really was cut short
+    assert stream.reads >= 1  # exactly one dispatch; nothing was resent
+    assert receipt["outcome"] == outcome
+    assert receipt["response_status"] == status
+    assert receipt["expectation_met"] is (status == 413)
+    assert receipt["abandoned"] is False
+    assert receipt["attempts"] == 1
+    # request_* describe the exact body handed to the transport, not wire progress.
+    assert receipt["request_bytes"] == 256 * 1024 + 1
+    assert receipt["response_sha256"] == (_sha(body) if body is not None else None)
+    second = env.post(_probe("valid_model_413", model=GA))
+    assert second.status_code == 409
 
 
 @pytest.mark.parametrize("case", ["slow_upload", "client_abort"])
