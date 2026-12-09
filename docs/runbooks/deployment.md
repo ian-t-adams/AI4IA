@@ -2337,12 +2337,15 @@ gate, admission, producer receipt, protected-state and no-replay checks as
    label and zero weight all match the stage receipt.
 
    If removing that row yields the stage-time `staged_baseline`, discard removes
-   the label, deactivates the proof revision under a fresh ETag, and verifies
-   full restoration (`baselineDrift: false`, `baselineRestored: true`).
+   the label, re-reads the app state, confirms that traffic, the protected
+   state and the template are unchanged and the proof revision has no weight,
+   then deactivates only the pinned proof revision and verifies full
+   restoration (`baselineDrift: false`, `baselineRestored: true`).
    Otherwise it does not overwrite intervening traffic or revision state:
    it patches only the traffic map with that exact proof row removed, preserves
-   every other current row, then re-reads traffic and ETag before deactivating
-   only the pinned proof revision. It refuses if the proof row is missing,
+   every other current row, then performs the same app-state re-read and
+   confirmation before deactivating only the pinned proof revision (the
+   deactivate request carries no `If-Match`). It refuses if the proof row is missing,
    duplicated, retargeted or nonzero-weight, the image/identity is ambiguous,
    or the revision serves positive traffic. The receipt retains
    `baselineSha256`, records the current `observedBaselineSha256`, and reports
