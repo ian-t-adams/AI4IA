@@ -178,7 +178,7 @@
       "file": "infra/main.bicep",
       "symbol": "rg",
       "type": "Microsoft.Resources/resourceGroups",
-      "line": 401,
+      "line": 404,
       "existing": false,
       "scope": null,
       "nameExpression": "resourceGroupName",

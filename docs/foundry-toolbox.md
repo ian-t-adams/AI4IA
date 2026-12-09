@@ -133,6 +133,35 @@ The app never sees the Foundry endpoint, the AAD token, or the preview header â€
 three. From the app's perspective this is the official MCP server catalogued as
 `ai4ia-toolbox`.
 
+### Regional dial host for APIM v2
+
+`infra/main.parameters.json` explicitly sets `foundryToolboxUseRegionalHost` to the
+literal Boolean `true` (no azd token), so production provisioning does not rely on
+the matching `infra/main.bicep` default. For toolbox
+entries only, APIM dials
+`https://<account-location>.api.cognitive.microsoft.com/api/projects/<project>/toolboxes/<name>/mcp`
+and overrides `Host` with the account's lowercase
+`<account>.services.ai.azure.com` hostname. The region is read from the existing
+gateway-owned Foundry account, not inferred from the resource group's location.
+Existing static headers and query parameters remain intact, as does the managed
+identity audience `https://ai.azure.com`. TLS certificate chain and name validation
+remain enabled.
+
+This default preserves the working public MCP path when the gateway's private
+endpoint makes the account's public names CNAME through private-link DNS. The
+non-VNet APIM Basic v2 service can then fail account-host resolution with NXDOMAIN
+(`11001`, "No such host is known"). The regional dial hostname avoids that lookup;
+the account Host header still selects the correct project. It is not a private
+network path or a change to model routing, authentication, or tool authorization.
+The gateway private endpoint stays in place.
+
+To roll back this routing change, change `foundryToolboxUseRegionalHost` to the
+literal `false` in `infra/main.parameters.json`, merge that change, and then
+reprovision through the approved deployment path. Off restores
+`<project_endpoint>/toolboxes/<name>/mcp` and the catalog's original headers;
+it does not repair public DNS, remove the private endpoint, or trigger automatic
+fallback/replay. Source compilation and offline tests do not prove live rollout.
+
 ## The one seam gap and its fix (shipped: `upstreamHeaders` / `upstreamQueryParams`)
 
 The original official-MCP policy could inject the MI bearer and the subscription key, but not a

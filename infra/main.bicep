@@ -95,6 +95,9 @@ param enableOfficialMcp bool = false
 @description('Opt-in: enable the Foundry Agent Service toolbox bridge. Grants the shared active APIM system-assigned identity the "Foundry User" role on the primary Foundry project so it can mint the AAD bearer the toolbox MCP endpoint requires, and emits AZURE_FOUNDRY_PROJECT_ENDPOINT for the provisioning scripts. Requires enableOfficialMcp=true to have any effect (the toolbox is consumed as an official MCP server fronted by that APIM). Default OFF; no toolbox is created by the deploy itself (provisioning is a documented, opt-in script step).')
 param enableFoundryToolbox bool = false
 
+@description('Dial the primary Foundry account regional Cognitive Services host for toolbox MCP, retaining its services.ai.azure.com Host header and ai.azure.com MI audience. Default true avoids private-endpoint public-DNS failures from non-VNet APIM v2. Set false to restore the account project URL; does not remove the gateway private endpoint.')
+param foundryToolboxUseRegionalHost bool = true
+
 @description('Opt-in: provision an Azure API Center private catalog with one MCP asset and APIM deployment per official MCP server. Requires enableOfficialMcp. Default OFF.')
 param enablePrivateToolCatalog bool = false
 
@@ -580,14 +583,13 @@ module apimcore 'modules/apimcore.bicep' = {
 //
 // Portability: an entry flagged `foundryToolbox: true` deliberately omits its
 // upstreamUrl in the JSON so the catalog is not pinned to one project/tenant. We
-// compute it here from the PRIMARY project endpoint
-// (`<projectEndpoint>/toolboxes/<name>/mcp`), so `azd up` in a fresh
+// compute it here from the PRIMARY project endpoint (or its regional dial host
+// with the account Host header), so `azd up` in a fresh
 // subscription/environment targets that environment's own toolbox.
 //
-// The endpoint is built from the SAME start-computable naming the foundry module
-// uses (foundryToken + environmentName + primary region), NOT from foundry's module
-// output -- that avoids a cycle, since the foundry module already depends on the MCP
-// shared APIM identity for the toolbox role grant.
+// The account host uses the SAME naming the foundry module uses (foundryToken +
+// environmentName + primary region). Only the regional dial host reads the
+// existing account's actual location through the foundry module.
 //
 // The account names are computed ONCE here and indexed both by the foundry module
 // loop below and by the primary-project endpoint, so the two cannot drift. They
@@ -600,13 +602,20 @@ var foundryAccountNames = [for r in regionList: foundryAccountNameOverrides[?r.n
 var foundryProjectNames = [for r in regionList: take('proj-default-${foundryToken}-${environmentName}-${r.name}', 60)]
 var primaryFoundryAccountNameComputed = foundryAccountNames[primaryFoundryIndex]
 var primaryFoundryProjectNameComputed = foundryProjectNames[primaryFoundryIndex]
-var primaryFoundryProjectEndpoint = 'https://${toLower(primaryFoundryAccountNameComputed)}.services.ai.azure.com/api/projects/${primaryFoundryProjectNameComputed}'
+var primaryFoundryProjectHost = '${toLower(primaryFoundryAccountNameComputed)}.services.ai.azure.com'
+var primaryFoundryProjectEndpoint = 'https://${primaryFoundryProjectHost}/api/projects/${primaryFoundryProjectNameComputed}'
+
+var foundryToolboxProjectEndpoint = foundryToolboxUseRegionalHost
+  ? 'https://${foundry[primaryFoundryIndex].outputs.accountLocation}.api.cognitive.microsoft.com/api/projects/${primaryFoundryProjectNameComputed}'
+  : primaryFoundryProjectEndpoint
 var rawMcpServers = loadJsonContent('mcp-servers.json').servers
-var officialMcpServers = [
-  for s in rawMcpServers: (contains(s, 'foundryToolbox') && bool(s.foundryToolbox))
-    ? union(s, { upstreamUrl: '${primaryFoundryProjectEndpoint}/toolboxes/${s.name}/mcp' })
+var officialMcpServers = map(rawMcpServers, s => (contains(s, 'foundryToolbox') && bool(s.foundryToolbox))
+    ? union(s, {
+        upstreamUrl: '${foundryToolboxProjectEndpoint}/toolboxes/${s.name}/mcp'
+        upstreamHeaders: union(s.?upstreamHeaders ?? {}, foundryToolboxUseRegionalHost ? { Host: primaryFoundryProjectHost } : {})
+      })
     : s
-]
+)
 module mcpgateway 'modules/mcpgateway.bicep' = if (enableOfficialMcp) {
   name: 'mcpgateway'
   scope: resourceGroup(gatewayResourceGroupName)

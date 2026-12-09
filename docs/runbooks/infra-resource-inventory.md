@@ -13,7 +13,7 @@ Existing references are reads, not ownership or proof of live adoption.
 | infra/claude-access.bicep (file removed) | `inferenceRole` | `Microsoft.Authorization/roleDefinitions` | gateway | 24 / write | removed |
 | infra/claude-identity.bicep (file removed) | `identity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | 12 / write | removed |
 | infra/claude-target.bicep (file removed) | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 40 / write | removed |
-| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 401 / write |
+| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 404 / write |
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
