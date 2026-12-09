@@ -165,12 +165,10 @@ class Cloud:
             )
         self.etag_version += 1
 
-    def deactivate(self, name, serving, etag=None):
+    def deactivate(self, name, serving):
         serving_names = {serving} if isinstance(serving, str) else serving
         if name in serving_names:
             raise AssertionError("serving revision deactivated")
-        if etag is not None and etag != self.etag():
-            raise MODULE.Refused("etag-precondition")
         self.writes.append({"deactivate": name})
         self.revisions[name]["properties"]["active"] = False
         self.etag_version += 1
@@ -435,7 +433,7 @@ class RetireTests(Base):
         sent = []
 
         def http(method, url, **kwargs):
-            sent.append(url)
+            sent.append((url, kwargs))
             return 200, {}, b'"Deactivate succeeded"'
 
         with patch.object(MODULE.transport, "http_request", http):
@@ -447,8 +445,27 @@ class RetireTests(Base):
                          MODULE.APP + "--c2-019c61c-53282221"):
                 self.assertEqual(azure.deactivate(name, SERVING), ({}, None))
             self.assertEqual(len(sent), 4)
+            self.assertTrue(all("If-Match" not in request["headers"] for _, request in sent))
             with self.assertRaisesRegex(MODULE.Refused, "arm-shape"):
                 azure.get(MODULE.APP_ID)
+
+    def test_deactivate_post_omits_if_match_and_surfaces_http_failure(self):
+        azure = MODULE.Azure.__new__(MODULE.Azure)
+        azure.token = "token"
+        sent = []
+
+        def http(method, url, **kwargs):
+            sent.append((method, url, kwargs))
+            return 412, {}, b'{"error":{"code":"PreconditionFailed"}}'
+
+        with patch.object(MODULE.transport, "http_request", http):
+            with self.assertRaisesRegex(MODULE.Refused, "arm-post-status-412"):
+                azure.deactivate(NEW, {SERVING})
+        self.assertEqual(len(sent), 1)
+        method, url, request = sent[0]
+        self.assertEqual(method, "POST")
+        self.assertTrue(url.endswith("/revisions/" + NEW + "/deactivate?api-version=" + MODULE.API))
+        self.assertNotIn("If-Match", request["headers"])
 
 
 OWNER = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
@@ -708,19 +725,6 @@ class StageTests(Base):
         self.assertEqual(result["discarded"], NEW)
         self.assertTrue(cloud.revisions[OLDER]["properties"]["active"])
         self.assertFalse(cloud.revisions[NEW]["properties"]["active"])
-
-    def test_discard_deactivation_uses_fresh_etag(self):
-        cloud, staged = self.staged()
-        original_deactivate = cloud.deactivate
-
-        def race_before_deactivate(name, serving_names, etag):
-            cloud.etag_version += 1
-            return original_deactivate(name, serving_names, etag)
-
-        cloud.deactivate = race_before_deactivate
-        with self.assertRaisesRegex(MODULE.Refused, "etag-precondition"):
-            self.decide(cloud, "discard", staged)
-        self.assertTrue(cloud.revisions[NEW]["properties"]["active"])
 
     def test_discard_refuses_if_proof_receives_traffic_before_deactivation(self):
         cloud, staged = self.staged()

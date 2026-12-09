@@ -122,17 +122,17 @@
       "name": "AI4IA steady apps-lane API revision and traffic",
       "file": "scripts/apps_gateway_release.py",
       "marker": "azure.patch(plan, fresh_etag)",
-      "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows, then move 100% unlabeled traffic to it, or hold it at weight 0 behind one proof label (stage) until an explicit exact-revision/image/baseline promote moves 100% unlabeled traffic to it or discard restores the stage-time traffic, or swap 100% traffic to the single other active healthy gwon revision, only on ca-api-private-slurmfactory. The gateway peering is read-only; no gateway resource writes.",
+      "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 505
+      "line": 516
     },
     {
       "name": "AI4IA retired API revision deactivation",
       "file": "scripts/apps_gateway_release.py",
       "marker": "azure.deactivate(name, current)",
-      "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the discarded weight-0 proof revision after stage-time traffic is restored; never the serving revision.",
+      "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration.",
       "status": "app-owned",
-      "line": 603
+      "line": 799
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -1010,7 +1010,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "96fceed37852c330bf6b5c4acd2086c5c069626ce2f2ed3cc908e480b2854a21"
+      "sha256": "a5839a1a86ddae2e57ff33f064dd9dd328c07b90a8c3591b483eebee97d318b5"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1142,7 +1142,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "96015c177e0357fee26a1fed6c2731283691a623cf7d1032a36f59014f5c390a"
+      "sha256": "947774df8b3e08f1685734d74b38bc562d62bc8761e4874ffb29f65ffd485d83"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",

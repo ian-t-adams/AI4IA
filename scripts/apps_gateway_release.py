@@ -198,11 +198,11 @@ class Azure:
     def patch(self, body: dict, etag: str | None):
         return self.call("PATCH", APP_ID, body, etag)
 
-    def deactivate(self, revision: str, serving: str | set[str], etag: str | None = None):
+    def deactivate(self, revision: str, serving: str | set[str]):
         serving_names = {serving} if isinstance(serving, str) else serving
         require(re.fullmatch(RETIRABLE, revision) is not None and revision not in serving_names,
                 "deactivate-out-of-scope")
-        return self.call("POST", APP_ID + "/revisions/" + revision + "/deactivate", etag=etag)
+        return self.call("POST", APP_ID + "/revisions/" + revision + "/deactivate")
 
 
 def health(revision: dict) -> dict:
@@ -702,9 +702,8 @@ def discard(env: dict, azure, output: Path, *, dry_run: bool) -> dict:
     require(digest(protected_state(final)) == with_traffic(app, target), "discard-protected-state-changed")
     require(digest(final["properties"]["template"]) == digest(app["properties"]["template"]),
             "discard-template-changed")
-    fresh, deactivate_etag = azure.get(APP_ID)
+    fresh, _ = azure.get(APP_ID)
     check_app(fresh)
-    require(isinstance(deactivate_etag, str) and bool(deactivate_etag), "discard-etag-required")
     live_traffic = fresh["properties"]["configuration"]["ingress"].get("traffic")
     require(isinstance(live_traffic, list) and all(isinstance(row, dict) for row in live_traffic),
             "discard-state-changed-before-deactivation")
@@ -715,7 +714,7 @@ def discard(env: dict, azure, output: Path, *, dry_run: bool) -> dict:
             and digest(protected_state(fresh)) == with_traffic(app, target)
             and digest(fresh["properties"]["template"]) == digest(app["properties"]["template"]),
             "discard-state-changed-before-deactivation")
-    azure.deactivate(name, serving_revisions, deactivate_etag)
+    azure.deactivate(name, serving_revisions)
     inactive, _ = azure.get(APP_ID + "/revisions/" + name)
     require(inactive.get("name") == name and inactive.get("properties", {}).get("active") is False
             and container_image(inactive) == image,
