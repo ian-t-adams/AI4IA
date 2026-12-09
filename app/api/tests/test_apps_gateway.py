@@ -14,6 +14,8 @@ from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.gateway.client import GatewayRequest
 from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 from ai4ia_api.config import Settings
+from ai4ia_api import gateway_discovery
+from ai4ia_api.gateway_discovery import RELEASE_HOLDS, load_gateway_consumer_catalog
 from tests.test_thin_gateway_consumer import _settings, _token, _manifest
 
 
@@ -430,3 +432,178 @@ def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):
 
     with pytest.raises(CodeInterpreterError):
         CodeInterpreterClient(settings)
+
+
+
+_SNAPSHOT_SHA256 = "1d41f2d86347e32c2257dffbef8f81d972aa0f1867cd47aca21345185ff4f8e0"
+
+
+def _packaged_settings():
+    return Settings(
+        _env_file=None, env="dev", auth_provider="entra",
+        AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+        apps_gateway_enabled=True,
+    )
+
+
+def _discovery(settings=None):
+    projected = (settings or _packaged_settings()).gateway_consumer_catalog(load_catalog())
+    return projected, {item.id: item for item in projected.gatewayDiscovery}
+
+
+def test_vendored_consumer_catalog_is_reduced_and_opaque():
+    snapshot = load_gateway_consumer_catalog()
+    assert snapshot["source"]["sha256"] == _SNAPSHOT_SHA256
+    assert snapshot["source"]["contractVersion"] == "2"
+    assert len(snapshot["models"]) == 110
+    text = json.dumps(snapshot)
+    for forbidden in ("baseUrl", "deploymentName", "region", "eastus", "swedencentral", "retry"):
+        assert forbidden not in text, forbidden
+
+
+def test_every_snapshot_model_and_catalog_model_is_annotated():
+    full = load_catalog()
+    projected, discovery = _discovery()
+    snapshot = load_gateway_consumer_catalog()
+    assert len(projected.gatewayDiscovery) == len(discovery) == 115
+    # Existing display ids are preserved: every catalog row keeps its id.
+    assert {entry.id for entry in full.models} <= set(discovery)
+    represented = {item.id for item in discovery.values() if item.state != "not-issued"}
+    assert len(represented) == len(snapshot["models"])
+    assert {item.id for item in discovery.values() if item.state == "not-issued"} == {
+        entry.id for entry in full.models if entry.id.startswith("claude-")
+    }
+    for item in discovery.values():
+        assert item.callable is (item.state == "callable")
+        assert item.reason
+
+
+def test_packaged_mappings_are_listed_in_the_consumer_catalog():
+    manifest = load_thin_gateway_manifest(
+        _packaged_settings().shared_gateway_activation_manifest,
+        api_identity_client_id="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+    )
+    listed = {model["name"] for model in load_gateway_consumer_catalog()["models"]}
+    assert set(manifest.models.values()) <= listed
+
+
+def test_callable_is_exactly_the_projected_allowlist():
+    projected, discovery = _discovery()
+    callable_ids = {item.id for item in discovery.values() if item.callable}
+    assert callable_ids == {entry.id for entry in projected.models}
+    assert len(callable_ids) == 29
+    counts = {}
+    for item in discovery.values():
+        counts[item.state] = counts.get(item.state, 0) + 1
+    assert counts == {
+        "callable": 29, "release-held": 8, "not-granted": 4, "operation-not-enabled": 60,
+        "not-integrated": 8, "unsupported-operation": 1, "not-issued": 5,
+    }
+
+
+def test_release_holds_stay_non_callable_even_when_gateway_enabled():
+    projected, discovery = _discovery()
+    by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
+    held = [item for item in discovery.values() if item.state == "release-held"]
+    assert len(held) == len(RELEASE_HOLDS) == 8
+    assert any(by_name[name]["ai4ia"]["enabledOperations"] for name in RELEASE_HOLDS)
+    for item in held:
+        assert item.releaseHolds and not item.callable
+        assert not any(op.callable for op in item.operations)
+        assert projected.get(item.id) is None
+        assert projected.resolve_deployment(item.id) is None
+
+
+def test_name_grant_alone_or_unsupported_operation_is_never_callable():
+    projected, discovery = _discovery()
+    for item in discovery.values():
+        if item.state in {"operation-not-enabled", "not-granted", "not-integrated",
+                          "unsupported-operation", "not-issued"}:
+            assert projected.resolve_deployment(item.id) is None, item.id
+    audio = discovery["gpt-audio-1.5"]
+    assert audio.state == "unsupported-operation"
+    assert [(op.operation, op.enabled, op.appSupported) for op in audio.operations
+            if op.enabled] == [("chat/completions", True, False)]
+    # Secondary gateway-enabled operations are recorded, not used.
+    newer = {op.operation: op for op in discovery["gpt-5.5"].operations}
+    assert newer["chat/completions"].enabled and not newer["chat/completions"].appSupported
+    assert not newer["chat/completions"].callable and newer["responses"].callable
+    assert discovery["gpt-5.1"].state == "not-integrated"
+    assert discovery["gpt-5.1"].operations[0].enabled
+
+
+def test_gpt_6_2_is_discovery_only_with_version_matched_capabilities():
+    projected, discovery = _discovery()
+    for model_id in ("gpt-6.2-astra", "gpt-6.2-sol"):
+        item = discovery[model_id]
+        assert item.state == "not-granted" and not item.modelNameGranted and not item.operations
+        assert projected.resolve_deployment(model_id) is None
+        caps = item.providerCapabilities
+        assert caps is not None
+        assert (caps["contextWindow"], caps["maxOutputTokens"]) == (1050000, 128000)
+        assert caps["inputModalities"] == "text,image" and caps["outputModalities"] == "text"
+        assert caps["reasoningEfforts"] is None
+
+
+def test_unmatched_or_existing_capabilities_are_never_copied():
+    _, discovery = _discovery()
+    by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
+    mismatched = [model for model in by_name.values() if not model["capabilitiesVersionMatched"]]
+    assert mismatched and all(model["providerCapabilities"] is None for model in mismatched)
+    for item in discovery.values():
+        if item.category is not None:
+            assert item.providerCapabilities is None, item.id
+
+
+def test_runtime_and_default_annotations():
+    projected, discovery = _discovery()
+    mistral = discovery["Mistral-Large-3"]
+    assert mistral.callable and mistral.runtimeQualified is False and mistral.runtimeNote
+    router = discovery["model-router"]
+    assert router.callable and router.pickerDefault is False
+    first_chat = next(entry for entry in projected.models if entry.conversational and entry.category == "chat")
+    assert first_chat.id != "model-router"
+
+
+@pytest.mark.parametrize("change", ["control", "disable-operation", "hold"])
+def test_snapshot_intersection_controls_invocation(monkeypatch, change):
+    snapshot = json.loads(json.dumps(load_gateway_consumer_catalog()))
+    model = next(item for item in snapshot["models"] if item["name"] == "gpt-5-4")
+    if change == "disable-operation":
+        model["ai4ia"]["enabledOperations"] = []
+        model["ai4ia"]["availability"] = "operation-not-enabled"
+    elif change == "hold":
+        monkeypatch.setitem(RELEASE_HOLDS, "gpt-5-4", ("#synthetic",))
+    monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
+    projected, discovery = _discovery()
+    reachable = projected.resolve_deployment("gpt-5.4") is not None
+    assert reachable is (change == "control")
+    assert discovery["gpt-5.4"].callable is (change == "control")
+    assert discovery["gpt-5.4"].state == {
+        "control": "callable", "disable-operation": "operation-not-enabled", "hold": "release-held",
+    }[change]
+
+
+def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.main import create_app
+
+    app = create_app(_settings(
+        apps_gateway_enabled=True, AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+    ))
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    with TestClient(app) as client:
+        body = client.get("/api/models").json()
+    listed = {entry["id"] for entry in body["models"]}
+    discovery = {item["id"]: item for item in body["gatewayDiscovery"]}
+    # The app loads no Claude rows without the Claude runtime, so only the
+    # 110 snapshot models are annotated here.
+    assert len(discovery) == len(load_gateway_consumer_catalog()["models"])
+    assert {key for key, item in discovery.items() if item["callable"]} == listed
+    assert discovery["whisper"]["state"] == "release-held" and "whisper" not in listed
