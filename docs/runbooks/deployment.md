@@ -2351,8 +2351,13 @@ gate, admission, producer receipt, protected-state and no-replay checks as
    the proof revision (failing with `discard-deactivation-unconfirmed` unless it
    is inactive with the pinned image) and then the app and revision inventory
    (failing with `discard-unrelated-state-changed` if anything else moved),
-   rather than claiming success. A refused discard writes no discard receipt;
-   the operator reviews the stage receipt and the live state. It refuses if the proof row is missing,
+   rather than claiming success. A refusal before dispatch writes no dispatch
+   receipt. Just before its traffic PATCH, discard records an intent receipt
+   (`dispatched: true`, `baselineRestored: false`). A refusal or uncertain
+   result after that point leaves this intent receipt in place, and it is not
+   a success receipt. The failure signal is the refusal itself: a successful
+   drift cleanup also records `baselineRestored: false`. The operator then
+   inspects that receipt and the live state and does not blindly retry. It refuses if the proof row is missing,
    duplicated, retargeted or nonzero-weight, the image/identity is ambiguous,
    or the revision serves positive traffic. The receipt retains
    `baselineSha256`, records the current `observedBaselineSha256`, and reports
