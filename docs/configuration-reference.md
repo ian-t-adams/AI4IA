@@ -171,6 +171,14 @@ SKU, positive integer capacity, Succeeded state and `NoAutoUpgrade` policy.
 Unknown resources, duplicate identities, failed/continued inventories and missing
 or mismatched evidence fail closed.
 
+> **Gateway upgrade policy mismatch (2026-12-09).** AI4IA only references model
+> deployments as `existing`; the gateway owns and writes them. The gateway owner
+> chose `versionUpgradeOption=OnceNewDefaultVersionAvailable` for every
+> deployment, and live rows currently report `OnceCurrentVersionExpired`. Neither
+> matches this gate's `NoAutoUpgrade` or, after an automatic upgrade, its exact
+> catalog version, so a root reconciliation fails here until the gate is
+> realigned. AI4IA never writes the upgrade policy or rolls a version back.
+
 The separate checked-in `scripts/external-model-deployments.json` declares only
 fleet-owned live rows outside that catalog. Its exact account ARM ID, deployment
 name, model format/name/version and SKU must match the complete live inventory;

@@ -205,7 +205,7 @@ valid.
 | --- | --- |
 | `name` | Toolbox name; also the `{toolbox_name}` path segment and the mcp-servers.json entry name. |
 | `description` | Human-readable scope (helps agents and operators). |
-| `raiPolicyName` | Optional Responsible AI policy already on the project (`foundry.bicep` provisions `ai4ia-annotate-only`). |
+| `raiPolicyName` | Optional Responsible AI policy already on the project (`foundry.bicep` references the existing gateway-owned `ai4ia-annotate-only`; its live filters may be blocking, see the [RAI decision record](rai-decision-record.md)). |
 | `connections` | Project connections referenced by name (credentials live in the connection, never here). |
 | `tools` | Built-in and MCP tools (see per-tool table below). At most one tool may be unnamed across the entire toolbox, regardless of `type`. |
 | `skills` | Foundry skill references. Unpinned active references must have a repository-owned `foundry/skills/<name>/SKILL.md`; reconciliation creates or reuses an immutable version and advances its default before reconciling the toolbox. |
