@@ -2345,7 +2345,14 @@ gate, admission, producer receipt, protected-state and no-replay checks as
    it patches only the traffic map with that exact proof row removed, preserves
    every other current row, then performs the same app-state re-read and
    confirmation before deactivating only the pinned proof revision (the
-   deactivate request carries no `If-Match`). It refuses if the proof row is missing,
+   deactivate request carries no `If-Match`). That re-read is a check before
+   deactivation, not an atomic guard: a traffic or revision change between the
+   re-read and the deactivate POST is not prevented. Afterwards discard re-reads
+   the proof revision (failing with `discard-deactivation-unconfirmed` unless it
+   is inactive with the pinned image) and then the app and revision inventory
+   (failing with `discard-unrelated-state-changed` if anything else moved),
+   rather than claiming success. A refused discard writes no discard receipt;
+   the operator reviews the stage receipt and the live state. It refuses if the proof row is missing,
    duplicated, retargeted or nonzero-weight, the image/identity is ambiguous,
    or the revision serves positive traffic. The receipt retains
    `baselineSha256`, records the current `observedBaselineSha256`, and reports
