@@ -194,10 +194,16 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             "upstreamUrl": "https://ordinary.example/mcp",
             "upstreamHeaders": {"X-Static-Control": "ordinary"},
         }
-        for enabled in (True, False):
-            with self.subTest(enabled=enabled):
+        production = json.loads(
+            (ROOT / "infra" / "main.parameters.json").read_text(encoding="utf-8")
+        )["parameters"]["foundryToolboxUseRegionalHost"]
+        self.assertEqual(production, {"value": True})
+        self.assertIs(production["value"], True)
+        for label, selection in (("production", production), ("on", {"value": True}), ("off", {"value": False})):
+            enabled = selection["value"]
+            with self.subTest(selection=label):
                 evaluator = ToolboxEvaluator(
-                    template, {"foundryToolboxUseRegionalHost": {"value": enabled},
+                    template, {"foundryToolboxUseRegionalHost": selection,
                                "location": {"value": "eastus2"}}, "", "", {},
                 )
                 evaluator.cache.update({

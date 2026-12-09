@@ -135,7 +135,9 @@ three. From the app's perspective this is the official MCP server catalogued as
 
 ### Regional dial host for APIM v2
 
-`infra/main.bicep` defaults `foundryToolboxUseRegionalHost` to `true`. For toolbox
+`infra/main.parameters.json` explicitly sets `foundryToolboxUseRegionalHost` to the
+literal Boolean `true` (no azd token), so production provisioning does not rely on
+the matching `infra/main.bicep` default. For toolbox
 entries only, APIM dials
 `https://<account-location>.api.cognitive.microsoft.com/api/projects/<project>/toolboxes/<name>/mcp`
 and overrides `Host` with the account's lowercase
@@ -153,10 +155,9 @@ the account Host header still selects the correct project. It is not a private
 network path or a change to model routing, authentication, or tool authorization.
 The gateway private endpoint stays in place.
 
-To roll back this routing change, set the Bicep parameter
-`foundryToolboxUseRegionalHost=false` in the approved deployment's parameter
-overrides (or add that Boolean value to `infra/main.parameters.json`) and reconcile
-the MCP children through the approved infrastructure process. Off restores
+To roll back this routing change, change `foundryToolboxUseRegionalHost` to the
+literal `false` in `infra/main.parameters.json`, merge that change, and then
+reprovision through the approved deployment path. Off restores
 `<project_endpoint>/toolboxes/<name>/mcp` and the catalog's original headers;
 it does not repair public DNS, remove the private endpoint, or trigger automatic
 fallback/replay. Source compilation and offline tests do not prove live rollout.
