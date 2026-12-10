@@ -403,3 +403,49 @@ def test_effective_params_leaves_absent_reasoning_effort_absent():
     assert entry is not None
     out = _effective_params({"max_tokens": 100}, entry)
     assert "reasoning_effort" not in out
+
+
+def _stored(role: str, content: str, status: str = "complete", **extra):
+    from ai4ia_api.sessions.models import Message
+
+    return Message(sessionId="s", userId="u", role=role, content=content, status=status, **extra)
+
+
+@pytest.mark.parametrize(
+    ("content", "status"),
+    [("", "error"), ("partial", "error"), ("partial", "cancelled"), ("", "complete"), ("  \n", "complete")],
+)
+def test_history_never_replays_failed_or_empty_assistant_rows(content, status):
+    from ai4ia_api.routers.chat import _history
+
+    prior = [
+        _stored("user", "first question"),
+        _stored("assistant", content, status),
+    ]
+
+    assert _history(prior, "sys") == [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "first question"},
+    ]
+    # The next turn therefore reaches the model as user -> user, which providers accept,
+    # instead of an assistant message with neither content nor tool_calls.
+    assert [m["role"] for m in _history(prior, None) + [{"role": "user"}]] == ["user", "user"]
+
+
+def test_history_keeps_a_normal_transcript_unchanged():
+    from ai4ia_api.routers.chat import _history
+
+    prior = [
+        _stored("user", "q1"),
+        _stored("assistant", "a1"),
+        _stored("user", "/clear", fromCommand=True),
+        _stored("user", "q2"),
+        _stored("assistant", "a2"),
+    ]
+
+    assert _history(prior, None) == [
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "q2"},
+        {"role": "assistant", "content": "a2"},
+    ]
