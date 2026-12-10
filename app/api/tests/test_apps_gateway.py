@@ -57,7 +57,7 @@ def gateway_issues_ocr(monkeypatch):
         if model["name"] in ("mistral-ocr-4-0", "mistral-document-ai-2512"):
             model["ai4ia"]["enabledOperations"] = ["deployments/{deployment}/document/ocr"]
             model["ai4ia"]["availability"] = "enabled"
-            monkeypatch.delitem(RELEASE_HOLDS, model["name"])
+            monkeypatch.delitem(RELEASE_HOLDS, model["name"], raising=False)
     monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
 
 
