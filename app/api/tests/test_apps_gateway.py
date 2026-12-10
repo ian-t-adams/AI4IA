@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
 import httpx
 import pytest
@@ -46,6 +47,274 @@ def _apps_settings(tmp_path, **changes):
         "apps_gateway_enabled": True, "apps_gateway_config_path": str(path),
         "realtime_enabled": True, "image_editing_enabled": True, **changes,
     })
+
+
+def _ocr_settings(tmp_path, model="mistral-ocr-4-0", **changes):
+    manifest = _manifest(
+        models={model: model},
+        modelOperations={model: ["/deployments/{deployment}/document/ocr"]},
+    )
+    path = tmp_path / "ocr.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return _settings(**{
+        "apps_gateway_enabled": True, "apps_gateway_config_path": str(path), **changes,
+    })
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("scope", [None, "chat", "images", "embeddings", "document_processing", "document_ocr"])
+@pytest.mark.parametrize("size", [1_048_576, 1_048_577, 44_040_192, 44_040_193])
+def test_ocr_body_size_exact_boundaries_without_large_allocations(tmp_path, enabled, scope, size):
+    gateway = ModelGatewayClient(_ocr_settings(
+        tmp_path, apps_gateway_document_ocr_large_body_enabled=enabled,
+    ), shared_gateway_token_provider=_token)
+    limit = 44_040_192 if enabled and scope == "document_ocr" else 1_048_576
+    if size <= limit:
+        gateway._validate_apps_gateway_body_size(size, scope=scope)
+    else:
+        with pytest.raises(ModelGatewayError) as error:
+            gateway._validate_apps_gateway_body_size(size, scope=scope)
+        assert error.value.status_code == 413
+        assert error.value.shared_gateway
+        assert not error.value.provider_responded
+        assert error.value.detail == (
+            f"Apps gateway request exceeds the {'42' if limit == 44_040_192 else '1'} MiB limit."
+        )
+
+
+def test_ocr_large_body_setting_defaults_off_and_reads_environment(tmp_path, monkeypatch):
+    assert not _ocr_settings(tmp_path).apps_gateway_document_ocr_large_body_enabled
+    monkeypatch.setenv("AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED", "true")
+    assert _ocr_settings(tmp_path).apps_gateway_document_ocr_large_body_enabled
+
+
+@pytest.mark.parametrize("model", ["mistral-document-ai-2512", "mistral-ocr-4-0"])
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_issued_ocr_uses_canonical_path_and_body_with_existing_timeout(tmp_path, model, enabled):
+    requests = []
+    sizes = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"pages": [{"markdown": "# Synthetic"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        settings = _ocr_settings(tmp_path, model, apps_gateway_document_ocr_large_body_enabled=enabled)
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        validate = gateway._validate_apps_gateway_body_size
+
+        def capture(size, *, scope):
+            sizes.append((size, scope))
+            validate(size, scope=scope)
+
+        gateway._validate_apps_gateway_body_size = capture
+        option = settings.gateway_consumer_catalog(load_catalog()).resolve_deployment(model)
+        assert option is not None
+        assert option.deploymentName == model
+        result = await gateway.analyze_document(
+            deployment=option.deploymentName, data=b"%PDF", content_type="application/pdf",
+        )
+    assert result == {"pages": [{"markdown": "# Synthetic"}]}
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith(f"/deployments/{model}/document/ocr")
+    assert not requests[0].url.query
+    assert json.loads(requests[0].content)["model"] == model
+    assert requests[0].headers["authorization"] == "Bearer synthetic-bearer"
+    assert set(requests[0].extensions["timeout"].values()) == {180.0}
+    assert sizes == [(len(requests[0].content), "document_ocr")]
+
+
+@pytest.mark.parametrize("missing", ["model", "operation", "allowlist", "legacy_name"])
+async def test_ocr_large_body_setting_cannot_admit_an_unissued_route(tmp_path, missing):
+    requests = []
+    settings = _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)
+    if missing == "model":
+        settings = _apps_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)
+    elif missing in {"operation", "allowlist"}:
+        path = tmp_path / "ocr.json"
+        manifest = json.loads(path.read_text())
+        if missing == "operation":
+            manifest["modelOperations"]["mistral-ocr-4-0"] = ["/chat/completions"]
+        else:
+            del manifest["modelOperations"]
+        settings = settings.model_copy(update={
+            "shared_gateway_activation_manifest": json.dumps(manifest),
+        })
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: requests.append(request) or httpx.Response(200, json={"pages": []}),
+    )) as http:
+        with pytest.raises((ModelGatewayError, RuntimeError)):
+            gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+            await gateway.analyze_document(
+                deployment=(
+                    "mistral-ocr-4-0-slurmfactory-eastus2-glbl" if missing == "legacy_name"
+                    else "mistral-ocr-4-0"
+                ),
+                data=b"%PDF", content_type="application/pdf",
+            )
+    assert requests == []
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_ocr_large_body_gate_is_enforced_at_actual_dispatch(tmp_path, enabled):
+    requests = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: requests.append(request) or httpx.Response(200, json={"pages": []}),
+    )) as http:
+        gateway = ModelGatewayClient(_ocr_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=enabled,
+        ), http, shared_gateway_token_provider=_token)
+        call = gateway.analyze_document(
+            deployment="mistral-ocr-4-0", data=b"x" * (768 * 1024),
+            content_type="application/pdf",
+        )
+        if enabled:
+            await call
+            assert len(requests) == 1
+            assert len(requests[0].content) > 1024 * 1024
+        else:
+            with pytest.raises(ModelGatewayError) as error:
+                await call
+            assert error.value.status_code == 413
+            assert not error.value.provider_responded
+            assert requests == []
+
+
+async def test_ocr_full_30_mib_source_reaches_offline_transport(tmp_path, record_property):
+    sizes = []
+
+    def handler(request):
+        sizes.append(len(request.content))
+        return httpx.Response(200, json={"pages": [{"markdown": "# Synthetic"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_ocr_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=True,
+        ), http, shared_gateway_token_provider=_token)
+        await gateway.analyze_document(
+            deployment="mistral-ocr-4-0", data=b"x" * (30 * 1024 * 1024),
+            content_type="application/pdf",
+        )
+    assert len(sizes) == 1
+    assert sizes == [41_943_203]
+    record_property("encoded_request_bytes", sizes[0])
+    print(f"30 MiB source: transport received {sizes[0]} JSON bytes")
+
+
+@pytest.mark.parametrize("enabled,size,accepted", [
+    (True, 44_040_192, True),
+    (True, 44_040_193, False),
+    (False, 44_040_192, False),
+])
+async def test_ocr_serialized_post_exact_large_boundary(tmp_path, enabled, size, accepted):
+    payload = {"model": "mistral-ocr-4-0", "document": {"document_url": ""}}
+    overhead = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+    payload["document"]["document_url"] = "x" * (size - overhead)
+    sizes = []
+
+    def handler(request):
+        sizes.append(len(request.content))
+        return httpx.Response(200, json={"pages": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_ocr_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=enabled,
+        ), http, shared_gateway_token_provider=_token)
+        call = gateway._post(
+            http, "https://gateway.example.invalid/issued/v1/deployments/mistral-ocr-4-0/document/ocr",
+            surface="document", deployment="mistral-ocr-4-0", payload=payload,
+            gateway_url="https://gateway.example.invalid/issued/v1",
+            scope="document_ocr", json=payload,
+        )
+        if accepted:
+            await call
+            assert sizes == [44_040_192]
+        else:
+            with pytest.raises(ModelGatewayError) as error:
+                await call
+            assert error.value.status_code == 413
+            assert not error.value.provider_responded
+            assert error.value.detail == (
+                f"Apps gateway request exceeds the {'42' if enabled else '1'} MiB limit."
+            )
+            assert sizes == []
+
+
+@pytest.mark.parametrize("case,completed", [
+    ("timeout", False), ("redirect", False), ("unavailable", False), ("malformed", True),
+])
+async def test_apps_ocr_terminal_errors_preserve_completion_without_replay(tmp_path, case, completed):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if case == "timeout":
+            raise httpx.ReadTimeout("Synthetic timeout", request=request)
+        if case == "malformed":
+            return httpx.Response(200, content=b"<html>Synthetic</html>")
+        return httpx.Response(
+            307 if case == "redirect" else 503,
+            headers={"Location": "https://legacy.example.invalid/replay"},
+            text="Synthetic provider detail",
+        )
+
+    from ai4ia_api.library.mistral_document import MistralDocumentClient, MistralDocumentError
+
+    settings = _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=True,
+    ) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        client = MistralDocumentClient(gateway, settings.gateway_consumer_catalog(load_catalog()))
+        with pytest.raises(MistralDocumentError) as error:
+            await client.analyze("mistral-ocr-4-0", b"%PDF", "application/pdf")
+    assert error.value.provider_completed is completed
+    assert "Synthetic" not in str(error.value)
+    assert len(requests) == 1
+    assert requests[0].url.host != "legacy.example.invalid"
+
+
+async def test_apps_ocr_ingest_keeps_page_billing(tmp_path):
+    from tests.test_shared_gateway_provider_routes import _ingest_ocr
+
+    requests, call = await _ingest_ocr(
+        _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True),
+        lambda request: httpx.Response(200, json={
+            "pages": [{"index": 0, "markdown": "# First"}, {"index": 1, "markdown": "# Second"}],
+        }),
+        _token,
+    )
+    assert len(requests) == 1
+    assert call["status"] == "complete"
+    assert call["provider_completed"] is True
+    assert call["billable_units"] == 2
+    assert call["billing_unit"] == "page"
+
+
+async def test_apps_ocr_raw_result_and_parsing_match_legacy_byte_for_byte(tmp_path):
+    from ai4ia_api.library.mistral_document import MistralDocumentClient
+
+    raw = {"pages": [
+        {"index": 0, "markdown": "  # First  ", "images": [{"id": "retained"}]},
+        {"index": 1, "markdown": "# Second"},
+    ], "usage_info": {"pages_processed": 2}, "native_extra": {"retained": True}}
+    serialized = []
+    for settings in (_settings(shared_gateway_enabled=False, shared_gateway_consumer_mode="legacy"),
+                     _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)):
+        catalog = settings.gateway_consumer_catalog(load_catalog())
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=raw),
+        )) as http:
+            gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+            result, _ = await MistralDocumentClient(gateway, catalog).analyze(
+                "mistral-ocr-4-0", b"%PDF", "application/pdf",
+            )
+        assert result.raw == raw
+        assert result.contents == raw["pages"]
+        assert result.markdown == "# First\n\n# Second"
+        assert result.page_count == 2
+        serialized.append(json.dumps(asdict(result), ensure_ascii=False).encode())
+    assert serialized[0] == serialized[1]
 
 
 @pytest.mark.parametrize("operation", ["chat", "responses", "embedding", "image", "mai"])
@@ -372,7 +641,8 @@ def test_incorrect_operation_allowlist_refuses_before_dispatch(tmp_path):
 
 
 @pytest.mark.parametrize("overflow", [False, True])
-async def test_exact_gateway_body_limit(tmp_path, overflow):
+@pytest.mark.parametrize("ocr_enabled", [False, True])
+async def test_exact_gateway_body_limit(tmp_path, overflow, ocr_enabled):
     payload = {"model": "gpt-5-4", "messages": [{"role": "user", "content": ""}]}
     overhead = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
     payload["messages"][0]["content"] = "x" * (1024 * 1024 - overhead + int(overflow))
@@ -383,7 +653,9 @@ async def test_exact_gateway_body_limit(tmp_path, overflow):
         return httpx.Response(200, json={"choices": []})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        gateway = ModelGatewayClient(_apps_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=ocr_enabled,
+        ), http, shared_gateway_token_provider=_token)
         call = gateway._post(
             http, "https://gateway.example.invalid/issued/v1/chat/completions",
             surface="chat", deployment="gpt-5-4", payload=payload,

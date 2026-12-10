@@ -83,6 +83,13 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    owns retries. Stateful/background Responses, realtime/Voice Live, Agent Service,
    CU/Search, multipart/binary media, Claude, video and other endpoints stay
    on their current paths.
+   The apps lane can admit synchronous document OCR only through an explicitly
+   issued per-model `/deployments/{deployment}/document/ocr` operation and
+   manifest-owned canonical name in both path and body. The API-only
+   `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults false (1 MiB);
+   true raises only that scope to the candidate 44,040,192-byte inclusive limit.
+   It neither issues a route nor authorizes activation; all other scopes remain
+   at 1 MiB and the packaged manifest stays unchanged until reviewed issuance.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent

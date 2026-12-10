@@ -406,9 +406,32 @@ The allowlist contains `baseUrl`, `audience`, `scope`, `callerClientId`, `models
 and mandatory per-catalog-ID `modelOperations`. Canonical names are opaque;
 never derive a deployment name or infer another operation.
 
+The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
+defaults to `false`: every apps-lane JSON body, including OCR, is limited to
+1 MiB. Setting it to `true` raises **only** the `document_ocr` request limit to
+44,040,192 bytes (42 MiB), inclusive; 44,040,193 bytes is rejected locally with
+413 before dispatch. All other scopes retain exactly 1 MiB, with no configurable
+increase. The larger limit fits a 30 MiB source document after base64 encoding plus its
+JSON envelope; the existing 30-page limit and ingest concurrency of four remain.
+This is the **candidate contract limit**, not evidence of a live-issued route.
+The setting is not an azd/CI variable and does not issue or activate OCR.
+The gateway-issued consumer manifest must separately map the catalog OCR model
+to its canonical name and explicitly allow
+`/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
+Missing model/operation bindings refuse startup or dispatch; the packaged
+manifest remains unchanged and OCR stays unavailable until issuance.
+For the candidate, the issued canonical names are `mistral-document-ai-2512`
+and `mistral-ocr-4-0`: both URL deployment and body `model` use that manifest-owned
+name, never a legacy regional catalog deployment. Legacy non-shared routing is
+unchanged. OCR keeps the 180-second image timeout, page-based billing, existing
+raw-response storage/parsing, and no retry, failover or legacy fallback.
+No source merge is authorized by this contract: gateway operation activation
+must precede the separately gated AI4IA release, followed by receipt verification.
+
 The apps lane supports only nonstreaming JSON chat completions, stateless
 Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
-image generation. Browser SSE remains an application delivery facade: one
+image generation in the packaged manifest, plus explicitly issued document OCR
+when supplied by a reviewed consumer manifest. Browser SSE remains an application delivery facade: one
 nonstreaming model response is translated to the existing chunks, including
 tool calls, private stateless continuation, usage and incomplete state.
 There is no application retry, redirect following or cross-model fallback.
