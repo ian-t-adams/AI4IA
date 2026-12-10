@@ -77,7 +77,7 @@ def deployed(**changes):
         "version": DESIRED["version"],
         "sku": DESIRED["sku"],
         "capacity": DESIRED["capacity"],
-        "versionUpgradeOption": "NoAutoUpgrade",
+        "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
         "provisioningState": "Succeeded",
         **changes,
     }
@@ -236,16 +236,17 @@ class AdmissionPolicyTests(unittest.TestCase):
             self.assertEqual(added.decision, "block-addition-or-change")
             self.assertFalse(exact.drift)
             summary = RETIREMENT.observation_summary(exact)
-            for text in ("expired", "NoAutoUpgrade", "example-model@1", "deployed=", "observed="):
+            for text in ("expired", "OnceNewDefaultVersionAvailable", "example-model@1", "deployed=", "observed="):
                 self.assertIn(text, summary)
 
     def test_every_unsafe_change_loses_the_exact_reconcile_exception(self):
         rows = [offered(instant(7))]
         self.assertEqual(observation(rows, actual=deployed()).decision, "reconcile-warning")
         for change in (
-            {"modelName": "another-model"}, {"format": "Anthropic"}, {"version": "2"},
+            {"modelName": "another-model"}, {"format": "Anthropic"},
             {"sku": "Standard"}, {"capacity": 51},
             {"versionUpgradeOption": "OnceCurrentVersionExpired"},
+            {"versionUpgradeOption": "NoAutoUpgrade"},
             {"provisioningState": "Failed"},
         ):
             with self.subTest(change=change):
@@ -254,6 +255,10 @@ class AdmissionPolicyTests(unittest.TestCase):
                 self.assertTrue(changed.drift)
                 safe = observation([offered(instant(91))], actual=deployed(**change))
                 self.assertEqual(safe.decision, "no-authoritative-block")
+        # A rolled deployment keeps its identity: a newer version is not drift.
+        rolled = observation(rows, actual=deployed(version="2"))
+        self.assertEqual(rolled.drift, ())
+        self.assertEqual(rolled.decision, "reconcile-warning")
 
     def test_malformed_capacity_cannot_gain_an_exact_reconcile_exception(self):
         rows = [offered(instant(7))]
@@ -274,10 +279,14 @@ class AdmissionPolicyTests(unittest.TestCase):
         self.assertEqual(safe.decision, "no-authoritative-block")
         self.assertTrue(any(e.unsafe for e in safe.deployed_evidence))
         self.assertFalse(any(e.unsafe for e in safe.catalog_evidence))
-        self.assertEqual(safe.drift, ("version",))
+        self.assertEqual(safe.drift, ())  # Rolling versions: the baseline is not an exact pin.
         rows[1] = offered(instant(7), version="2")
         self.assertEqual(
             observation(rows, target=target, actual=deployed()).decision,
+            "reconcile-warning",
+        )
+        self.assertEqual(
+            observation(rows, target=target, actual=deployed(modelName="another-model")).decision,
             "block-addition-or-change",
         )
 
@@ -462,7 +471,7 @@ class ReportRenderingTests(unittest.TestCase):
                 "private.endpoint", "private.offering", "PRIVATE_TAG", "PRIVATE_OFFERING_KEY",
             ):
                 self.assertNotIn(secret, text)
-            for value in (instant(), "NoAutoUpgrade", "example-model", "GlobalStandard"):
+            for value in (instant(), "OnceNewDefaultVersionAvailable", "example-model", "GlobalStandard"):
                 self.assertIn(value, text)
         self.assertEqual(len(rendered["catalog_sha256"]), 64)
 
@@ -964,7 +973,7 @@ class RetirementCliTests(unittest.TestCase):
                 self.assertEqual(code, expected)
                 self.assertTrue(any(call[:3] == ("cognitiveservices", "usage", "list") for call in fake.calls))
                 self.assertIn("model.skus[].deprecationDate", output)
-                self.assertIn("NoAutoUpgrade", output)
+                self.assertIn("OnceNewDefaultVersionAvailable", output)
                 if actual:
                     self.assertIn("WARNING:", output)
                     self.assertIn("reconcile-warning", output)
@@ -980,8 +989,11 @@ class RetirementCliTests(unittest.TestCase):
         self.assertIn("deployed=example-model@1", output)
         self.assertIn("expired", output)
         rows[1] = offered(instant(7), version="2")
+        code, _, output = self.run_main(FakeAzure(rows, allow_quota=True), report_mode=False, models=models)
+        self.assertEqual(code, 0)  # Existing rolling deployment: reconcile warning, not version drift.
+        self.assertIn("reconcile-warning", output)
         self.assertEqual(
-            self.run_main(FakeAzure(rows, allow_quota=True), report_mode=False, models=models)[0], 1
+            self.run_main(FakeAzure(rows, actual={}, allow_quota=True), report_mode=False, models=models)[0], 1
         )
 
     def test_unknown_dates_are_warnings_in_preflight_and_incomplete_in_reports(self):

@@ -451,7 +451,7 @@ class ExistingStateAwareLifecycleTests(unittest.TestCase):
         "sku": "GlobalStandard",
         "version": "2025-04-14",
         "capacity": 50,
-        "versionUpgradeOption": "NoAutoUpgrade",
+        "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
         "region": "eastus2",
     }
     OFFERED = {"gpt-4.1-mini": {"GlobalStandard": {"2025-04-14"}}}
@@ -468,7 +468,7 @@ class ExistingStateAwareLifecycleTests(unittest.TestCase):
                 "version": cls.DESIRED["version"],
                 "sku": cls.DESIRED["sku"],
                 "capacity": cls.DESIRED["capacity"],
-                "versionUpgradeOption": "NoAutoUpgrade",
+                "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
                 "provisioningState": "Succeeded",
             }
         }
@@ -532,19 +532,74 @@ class ExistingStateAwareLifecycleTests(unittest.TestCase):
         self.assertIn("SKU GlobalStandard is no longer listed", warnings[0])
         self.assertIn("routine reconcile", warnings[0])
 
-    def test_same_name_with_version_drift_remains_blocking(self) -> None:
+    def evaluate_with(self, desired=None, **actual_changes):
         existing = self.exact_existing()
-        existing[("eastus2", self.DESIRED["deploymentName"].casefold())][
-            "version"
-        ] = "2024-01-01"
-        errors, _ = AVAILABILITY.evaluate(
-            [self.DESIRED],
+        existing[("eastus2", self.DESIRED["deploymentName"].casefold())].update(actual_changes)
+        return AVAILABILITY.evaluate(
+            [desired or self.DESIRED],
             self.OFFERED,
             {"gpt-4.1-mini": {"2025-04-14": "Deprecating"}},
             existing,
         )
+
+    def test_rolled_version_within_the_same_identity_passes(self) -> None:
+        errors, warnings = self.evaluate_with(version="2026-02-01")
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Routine reconcile is allowed", warnings[0])
+        self.assertEqual(
+            AVAILABILITY.existing_deployment_drift(
+                self.DESIRED,
+                {key: {**row, "version": "2026-02-01"} for key, row in self.exact_existing().items()},
+            ),
+            [],
+        )
+
+    def test_missing_observed_version_is_drift(self) -> None:
+        errors, _ = self.evaluate_with(version=None)
         self.assertEqual(len(errors), 1)
-        self.assertIn("version is 2024-01-01, wants 2025-04-14", errors[0])
+        self.assertIn("version is <missing>", errors[0])
+
+    def test_wrong_model_name_or_format_remains_blocking(self) -> None:
+        for change, text in (
+            ({"modelName": "gpt-4.1"}, "model is gpt-4.1, wants gpt-4.1-mini"),
+            ({"modelName": "gpt-4o-mini"}, "model is gpt-4o-mini, wants gpt-4.1-mini"),
+            ({"format": "Anthropic"}, "format is Anthropic, wants OpenAI"),
+        ):
+            with self.subTest(change=change):
+                errors, _ = self.evaluate_with(**change)
+                self.assertEqual(len(errors), 1)
+                self.assertIn(text, errors[0])
+
+    def test_pinned_or_unknown_desired_policy_is_rejected(self) -> None:
+        for policy in ("NoAutoUpgrade", "OnceCurrentVersionExpired", None, "Other"):
+            with self.subTest(policy=policy):
+                desired = {**self.DESIRED, "versionUpgradeOption": policy}
+                errors, _ = self.evaluate_with(desired=desired, versionUpgradeOption=policy)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("as the desired target", errors[0])
+                self.assertIn("wants OnceNewDefaultVersionAvailable", errors[0])
+
+    def test_legacy_observed_policy_is_drift_not_target(self) -> None:
+        for policy, label in (
+            ("OnceCurrentVersionExpired", "legacy"),
+            (None, "legacy"),
+            ("NoAutoUpgrade", "unexpected"),
+        ):
+            with self.subTest(policy=policy):
+                errors, _ = self.evaluate_with(versionUpgradeOption=policy)
+                self.assertEqual(len(errors), 1)
+                self.assertIn(f"({label}), wants OnceNewDefaultVersionAvailable", errors[0])
+
+    def test_catalog_requirements_target_the_rolling_policy(self) -> None:
+        models = json.loads((ROOT / "infra" / "models.json").read_text(encoding="utf-8"))
+        required = AVAILABILITY.catalog_requirements(models)
+        records = [record for rows in required.values() for record in rows]
+        self.assertTrue(records)
+        self.assertEqual(
+            {record["versionUpgradeOption"] for record in records},
+            {"OnceNewDefaultVersionAvailable"},
+        )
 
 
 class ExistingDeploymentInventoryTests(unittest.TestCase):
@@ -599,7 +654,7 @@ class ExistingDeploymentInventoryTests(unittest.TestCase):
                                     "format": "OpenAI",
                                     "version": "2025-04-14",
                                 },
-                                "versionUpgradeOption": "NoAutoUpgrade",
+                                "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
                                 "provisioningState": "Succeeded",
                             },
                         }
@@ -787,7 +842,7 @@ class QuotaEvaluationTests(unittest.TestCase):
             "sku": "GlobalStandard",
             "version": "1",
             "capacity": 10,
-            "versionUpgradeOption": "NoAutoUpgrade",
+            "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
             "region": "eastus2",
         }
         existing = {
@@ -800,7 +855,7 @@ class QuotaEvaluationTests(unittest.TestCase):
                 "version": "1",
                 "sku": "GlobalStandard",
                 "capacity": 10,
-                "versionUpgradeOption": "NoAutoUpgrade",
+                "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
                 "provisioningState": "Succeeded",
             }
         }
@@ -819,7 +874,7 @@ class QuotaEvaluationTests(unittest.TestCase):
             "sku": "GlobalStandard",
             "version": "1",
             "capacity": 2,
-            "versionUpgradeOption": "NoAutoUpgrade",
+            "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
             "region": "eastus2",
         }
         new_item = dict(
@@ -837,7 +892,7 @@ class QuotaEvaluationTests(unittest.TestCase):
                 "version": "1",
                 "sku": "GlobalStandard",
                 "capacity": 2,
-                "versionUpgradeOption": "NoAutoUpgrade",
+                "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
                 "provisioningState": "Succeeded",
             }
         }
@@ -972,7 +1027,7 @@ class SharedQuotaTests(unittest.TestCase):
                 "sku": "GlobalStandard",
                 "version": "1",
                 "capacity": 2,
-                "versionUpgradeOption": "NoAutoUpgrade",
+                "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
                 "region": region,
             }
 
@@ -1009,7 +1064,7 @@ class SharedQuotaTests(unittest.TestCase):
             "sku": "GlobalStandard",
             "version": "1",
             "capacity": 2,
-            "versionUpgradeOption": "NoAutoUpgrade",
+            "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
             "region": "eastus2",
         }
         sweden = dict(east, deploymentName="mai-sweden", region="swedencentral")
@@ -1023,7 +1078,7 @@ class SharedQuotaTests(unittest.TestCase):
                 "version": "1",
                 "sku": "GlobalStandard",
                 "capacity": 2,
-                "versionUpgradeOption": "NoAutoUpgrade",
+                "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
                 "provisioningState": "Succeeded",
             }
         }

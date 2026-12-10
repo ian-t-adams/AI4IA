@@ -122,8 +122,19 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    malformed peer flag. The separate default-off Claude target validates both
    flags too, while only provisioning controls its deployment selection.
    The source postprovision output retains legacy names
-   and adds versioned exact-identity/capacity evidence: only dual-disabled rows
-   may be absent after complete inventory; retained rows still verify exactly.
+   and adds versioned identity/capacity evidence: only dual-disabled rows
+   may be absent after complete inventory; retained rows still verify their
+   account/ID, model format/name, SKU, capacity and state exactly.
+   Model versions roll: per the owner's 2026-12-09 decision the gateway writes
+   every deployment with `versionUpgradeOption=OnceNewDefaultVersionAvailable`
+   and AI4IA issues no deployment PUT/PATCH. Catalog versions are creation
+   baselines, so an upgraded version of the same format/name is current, never
+   drift, and checks must not substitute another model family or name. The shared
+   `scripts/_model_upgrade_policy.py` accepts only that policy as the target;
+   observed `OnceCurrentVersionExpired`/null is legacy drift, and `NoAutoUpgrade`
+   or any other value is refused. Exact-version exceptions stay deliberate: the
+   model-router routing subset, external fleet rows below and production pools'
+   operator-reviewed version lists.
    `scripts/external-model-deployments.json` is a separate, exact-identity
    declaration for fleet-owned deployments only. The postprovision hard gate
    and `sync-model-capacity.py` require the full account ARM ID, literal
@@ -1039,7 +1050,8 @@ Model retirement uses the typed observations in `scripts/_model_retirement.py`,
 not a second model catalog. The full preprovision path always checks the
 authoritative desired target: inclusive UTC 90/30/7-day warnings, expired at
 `date <= observed_at`, and a seven-day admission block for additions/changes.
-Exact Succeeded reconciles still warn, including expired deployments; a safe
+Succeeded reconciles of the same model identity (including a rolled version)
+still warn, including expired deployments; a safe
 target is not blocked by an old deployed version. Date-only means 00:00 UTC;
 offset-free/malformed/missing evidence is unknown, not healthy or a guessed date.
 Keep SKU, model-inference and advisory public evidence distinct.

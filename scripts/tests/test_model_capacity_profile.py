@@ -1545,7 +1545,7 @@ class RetainedProductionPreflightTests(unittest.TestCase):
                 "accountName": account, "region": d.region, "deploymentName": d.name,
                 "format": d.model.format, "modelName": d.model.name, "version": d.model.version,
                 "sku": d.model.sku, "capacity": 50, "provisioningState": "Succeeded",
-                "versionUpgradeOption": "NoAutoUpgrade",
+                "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
             }
         quotas = {
             region: [{
@@ -1704,16 +1704,20 @@ class RetainedProductionPreflightTests(unittest.TestCase):
                 for field, value in (
                     (None, None), ("id", inventory[key]["id"].upper()),
                     ("modelName", "different-model"), ("format", "different-format"),
-                    ("version", "99"), ("sku", "Standard"), ("provisioningState", "Failed"),
-                    ("versionUpgradeOption", "OnceNewDefaultVersionAvailable"),
+                    ("version", "99"), ("version", ""), ("sku", "Standard"),
+                    ("provisioningState", "Failed"), ("versionUpgradeOption", "NoAutoUpgrade"),
                     ("id", inventory[key]["id"].replace(inventory[key]["accountName"], "foreign-account")),
                 ):
-                    with self.subTest(profile=profile, runtime=runtime, field=field):
+                    with self.subTest(profile=profile, runtime=runtime, field=field, value=value):
                         actual_inventory = copy.deepcopy(inventory)
                         row = actual_inventory[key]
                         if field is not None:
                             row[field] = value
-                        valid = field is None or value == inventory[key]["id"].upper()
+                        # A rolled version within the same model identity is the desired state.
+                        valid = (
+                            field is None or value == inventory[key]["id"].upper()
+                            or (field == "version" and value == "99")
+                        )
                         target = {
                             "region": region, "accountName": row["accountName"],
                             "accountId": policy.scope.account_path(row["accountName"]),
@@ -1740,8 +1744,13 @@ class RetainedProductionPreflightTests(unittest.TestCase):
                         code, text, _, offers, quota_reads = self.run_main(
                             models, actual_inventory, profile=profile,
                         )
-                        self.assertEqual(code, 0 if valid else 1, text)
-                        if not valid:
+                        # Production pool membership stays an operator-reviewed version list:
+                        # a rolled version is refused until that review admits it.
+                        unreviewed = profile == "production" and field == "version" and value == "99"
+                        self.assertEqual(code, 0 if valid and not unreviewed else 1, text)
+                        if unreviewed:
+                            self.assertIn("unsettled_or_unreviewed_pool_deployment", text)
+                        elif not valid:
                             self.assertIn("retained_deployment_", text)
                             self.assertFalse(offers or quota_reads)
 
@@ -1756,7 +1765,7 @@ class RetainedProductionPreflightTests(unittest.TestCase):
                     else:
                         models["catalog"][0]["runtimeEnabled"] = runtime
                     for row in inventory.values():
-                        row.update(provisioningState="Failed", versionUpgradeOption="OnceNewDefaultVersionAvailable")
+                        row.update(provisioningState="Failed", versionUpgradeOption="NoAutoUpgrade")
                     code, text, _, _, _ = self.run_main(models, inventory, profile=profile)
                     self.assertEqual(code, 0, text)
 
@@ -1954,7 +1963,7 @@ class RetainedProductionPreflightTests(unittest.TestCase):
             "version": ("unreviewed", 1, None),
             "sku": ("Standard", None),
             "provisioningState": ("Failed", None),
-            "versionUpgradeOption": ("OnceNewDefaultVersionAvailable", None),
+            "versionUpgradeOption": ("NoAutoUpgrade", None),
             "capacity": (None, True, 0, -1, 50.0, "50", 101, 29),
         }
         for field, values in mutations.items():
@@ -2286,7 +2295,7 @@ class ProductionProfileTests(unittest.TestCase):
                 "name": d.name, "sku": {"name": d.model.sku, "capacity": 50},
                 "properties": {
                     "model": {"name": d.model.name, "format": d.model.format, "version": d.model.version},
-                    "provisioningState": "Succeeded", "versionUpgradeOption": "NoAutoUpgrade",
+                    "provisioningState": "Succeeded", "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
                 },
             }]
 

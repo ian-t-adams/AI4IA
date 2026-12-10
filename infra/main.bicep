@@ -396,7 +396,8 @@ var modelEvidenceByRegion = [for r in regionList: flatten(map(filter(catalog, m 
   model: { format: m.format, name: m.name, version: d.version }
   sku: d.sku
   capacity: verificationCapacity(d, modelCapacityProfile, contains([deploymentProvisioningEnabled(m), deploymentRuntimeEnabled(m)], true))
-  versionUpgradeOption: 'NoAutoUpgrade'
+  // Gateway-owned deployments roll to new default versions; model.version is the baseline.
+  versionUpgradeOption: 'OnceNewDefaultVersionAvailable'
 })))]
 
 var uniqueSuffix = uniqueString(subscription().id, environmentName)

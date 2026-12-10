@@ -39,17 +39,21 @@ class ModelVersionPinTests(unittest.TestCase):
             "maxCapacityPool": "global",
         }])
 
-    def test_deployments_never_auto_upgrade_away_from_the_catalog(self) -> None:
+    def test_deployments_roll_to_new_defaults_and_ai4ia_never_writes_them(self) -> None:
         module = (REPO / "infra" / "modules" / "models.bicep").read_text(encoding="utf-8")
         main = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
+        # The catalog version is the creation baseline recorded as evidence.
         self.assertIn("version: d.version", main)
-        self.assertIn("versionUpgradeOption: 'NoAutoUpgrade'", main)
+        self.assertIn("versionUpgradeOption: 'OnceNewDefaultVersionAvailable'", main)
+        for retired in ("NoAutoUpgrade", "OnceCurrentVersionExpired"):
+            self.assertNotIn(f"versionUpgradeOption: '{retired}'", main)
+        # The gateway is the sole writer: AI4IA only references existing deployments.
         self.assertIn(
             "'Microsoft.CognitiveServices/accounts/deployments@2025-10-01-preview' existing =",
             module,
         )
         self.assertNotIn("properties:", module)
-        self.assertNotIn("OnceNewDefaultVersionAvailable", module)
+        self.assertNotIn("versionUpgradeOption", module)
 
 
 if __name__ == "__main__":

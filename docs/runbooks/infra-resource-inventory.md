@@ -13,7 +13,7 @@ Existing references are reads, not ownership or proof of live adoption.
 | infra/claude-access.bicep (file removed) | `inferenceRole` | `Microsoft.Authorization/roleDefinitions` | gateway | 24 / write | removed |
 | infra/claude-identity.bicep (file removed) | `identity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | 12 / write | removed |
 | infra/claude-target.bicep (file removed) | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 40 / write | removed |
-| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 404 / write |
+| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 405 / write |
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
@@ -171,7 +171,7 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
 | Release custom-domain binding | `.github/workflows/deploy.yml:913` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
 | Root reconciliation | `.github/workflows/deploy.yml:953` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
-| Content Understanding defaults | `scripts/postprovision.ps1:744` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
+| Content Understanding defaults | `scripts/postprovision.ps1:755` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
 | Serving revision restoration | `scripts/post-deploy-verify.py:1045` | Restore selected serving Container App revision/traffic for the app-owned web and API services; the retired gateway proxy is no longer in the inventory. | Keep restoration app-only; never re-add a gateway-owned app. |
 | Resource group teardown | `scripts/teardown.ps1:104` | Delete selected workload resource groups, potentially containing retained gateway resources. | Require exact app-only inventory/gate before group deletion after gateway adoption. |

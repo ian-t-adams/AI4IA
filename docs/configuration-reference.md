@@ -137,8 +137,11 @@ catalog regions before excluding an absent dual-disabled source candidate.
 An absent candidate may lack production metadata and causes no offering or quota
 request of its own. Runtime-on/provisioning-off deployments remain required.
 Present provisioning-disabled rows require reviewed production capacity/bounds,
-exact scoped deployment ID, canonical account name, model/version/SKU, Succeeded
-state and `NoAutoUpgrade` (plus an exact router subset when applicable). Missing,
+exact scoped deployment ID, canonical account name, model format/name/SKU, an
+observed version admitted by the pool's operator-reviewed version list, Succeeded
+state and `OnceNewDefaultVersionAvailable` (plus an exact router subset when
+applicable). A version Azure rolled to stays unreviewed until the operator adds
+it to that pool's reviewed versions. Missing,
 duplicate, continued, failed or mismatched evidence refuses admission.
 The pool calculation preserves each such deployment's proven **actual** positive
 integer allocation within its reviewed bounds; it never substitutes a smaller
@@ -166,10 +169,28 @@ versioned evidence cannot fall back to it. Only dual-disabled source rows are
 optional. Runtime-on/provisioning-off rows remain required, as do
 provisioning-on/runtime-off rows. A successful complete inventory can establish
 optional absence for that observation, never deletion or freed quota. Every
-present row must match its exact account/resource ID, model format/name/version,
-SKU, positive integer capacity, Succeeded state and `NoAutoUpgrade` policy.
+present row must match its exact account/resource ID, model format/name, SKU,
+positive integer capacity and Succeeded state, report a non-blank observed
+version, and use the `OnceNewDefaultVersionAvailable` policy. The evidence's
+catalog version is a creation baseline, not a pin: an upgraded version within
+the same format/name passes. Evidence naming any other desired policy fails. An
+observed legacy `OnceCurrentVersionExpired`, null or absent policy is reported as
+a WARN drift (gateway-owned, not repaired by AI4IA), never accepted as the
+target; any other observed policy, such as `NoAutoUpgrade`, fails.
 Unknown resources, duplicate identities, failed/continued inventories and missing
 or mismatched evidence fail closed.
+
+> **Rolling model versions (owner decision 2026-12-09).** The gateway owns and
+> writes every model deployment with
+> `versionUpgradeOption=OnceNewDefaultVersionAvailable` and omits
+> `model.version` from its writes; AI4IA only references them as `existing` and
+> issues no deployment PUT/PATCH. Exact-version reproducibility is deliberately
+> given up. `infra/models.json` versions are creation baselines and identity
+> metadata; the preflight and postprovision gates validate format/name,
+> capabilities, dimensions, SKU/capacity and the policy instead. Exceptions stay
+> exact: the model-router routing subset, `scripts/external-model-deployments.json`
+> fleet rows and production pools' reviewed version lists. Auto-upgrade is
+> neither a retirement extension nor a guarantee that a newer version exists.
 
 The separate checked-in `scripts/external-model-deployments.json` declares only
 fleet-owned live rows outside that catalog. Its exact account ARM ID, deployment
