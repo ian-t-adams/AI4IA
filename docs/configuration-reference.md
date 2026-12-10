@@ -389,6 +389,19 @@ the [rollback procedure](runbooks/deployment.md#steady-apps-gateway-release-lane
 operator may supply `AI4IA_APPS_GATEWAY_CONFIG_PATH` pointing to an exact,
 secretless consumer JSON file with the same schema; missing, malformed,
 identity-mismatched or unsupported catalog/operation bindings refuse startup.
+Model discovery is annotated, not filtered. `/api/models` adds a
+`gatewayDiscovery` list covering every model in the vendored, reduced gateway
+consumer catalog snapshot (`app/api/src/ai4ia_api/data/gateway_consumer_catalog.json`,
+contract version 2) plus every app catalog row. Each entry records the
+per-operation grant and gateway enablement separately from `callable` and an
+availability `state`/`reason`: `callable`, `release-held`,
+`not-granted`, `operation-not-enabled`, `unsupported-operation`,
+`not-integrated` or `not-issued`. Callable is the explicit intersection of
+the snapshot's enabled operations, an operation the released app supports for
+that category and the absence of an app release hold; a model-name grant alone
+never makes a model callable. Only callable entries are invocable, and startup
+refuses a packaged mapping that the snapshot marks non-callable. Discovery adds
+no names, regions, retries or routes.
 The allowlist contains `baseUrl`, `audience`, `scope`, `callerClientId`, `models`
 and mandatory per-catalog-ID `modelOperations`. Canonical names are opaque;
 never derive a deployment name or infer another operation.

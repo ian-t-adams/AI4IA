@@ -1,0 +1,1947 @@
+{
+  "_comment": "Reduced, vendored copy of the gateway-owned consumer catalog (ai4ia consumer only). Discovery evidence, not routing: names are opaque issued names; enabled is configuration eligibility, not release or runtime qualification. Regenerate only from a verified gateway snapshot; never hand-edit availability or capabilities.",
+  "source": {
+    "sha256": "1d41f2d86347e32c2257dffbef8f81d972aa0f1867cd47aca21345185ff4f8e0",
+    "schemaVersion": "1.0.0",
+    "contractVersion": "2",
+    "gatewaySourceCommit": "6f68a145122d127ceacdf538ef26d0eb38683a37",
+    "deploymentObservedUtc": "2026-12-09T22:08:04.5120281Z",
+    "providerMetadataObservedUtc": "2026-12-09T22:22:10.4161065Z",
+    "consumer": "ai4ia"
+  },
+  "constraints": [
+    "Names are opaque; applications must not infer physical deployments, routing or fallback.",
+    "enabled is configuration eligibility, not application integration, release or runtime qualification.",
+    "Unknown capability values are null, never inferred from model families.",
+    "No video, OCR, transcription, realtime, stateful/background Responses or Claude operation is issued here.",
+    "Responses requires store:false; no previous_response_id or background mode.",
+    "Preserve existing app release holds, embedding dimensions and approved direct-service exceptions.",
+    "GPT-6.2 Astra/Sol are deployed DataZoneStandard but omitted by current fleet routing and not granted.",
+    "Mistral-Large-3 has an unresolved AI4IA-origin backend 429 then 400; do not label it runtime-qualified.",
+    "model-router is a routing promise, not a fixed model, and should not be a normal model picker default."
+  ],
+  "models": [
+    {
+      "name": "cohere-command-a",
+      "displayModel": "cohere-command-a",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "cohere-embed-v5-fast",
+      "displayModel": "Cohere-Embed-V5-Fast",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "cohere-embed-v5-pro",
+      "displayModel": "Cohere-Embed-V5-Pro",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "cohere-rerank-v4-0-fast",
+      "displayModel": "Cohere-rerank-v4.0-fast",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "cohere-rerank-v4-0-pro",
+      "displayModel": "Cohere-rerank-v4.0-pro",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "cohere-rerank-v5-fast",
+      "displayModel": "Cohere-rerank-v5-fast",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "cohere-rerank-v5-pro",
+      "displayModel": "Cohere-rerank-v5-pro",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "decision-1-1",
+      "displayModel": "Microsoft-Decision-1.1",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [
+          "systemone"
+        ],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "deepseek-v3-2",
+      "displayModel": "DeepSeek-V3.2",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text",
+        "outputModalities": "text",
+        "contextWindow": 128000,
+        "maxOutputTokens": 128000,
+        "features": "streaming,tool-calling",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "11/02/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "deepseek-v3-2-speciale",
+      "displayModel": "DeepSeek-V3.2-Speciale",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "deepseek-v4-1-flash",
+      "displayModel": "DeepSeek-V4.1-Flash",
+      "modelVersion": "2026-09-10",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "deepseek-v4-1-flash-1017",
+      "displayModel": "DeepSeek-V4.1-Flash-1017",
+      "modelVersion": "2026-10-17",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text",
+        "outputModalities": "text",
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "features": "streaming,tool-calling,reasoning,agentsV2",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Preview",
+        "inferenceDeprecationDate": "03/06/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "deepseek-v4-flash",
+      "displayModel": "DeepSeek-V4-Flash",
+      "modelVersion": "2026-04-23",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text",
+        "outputModalities": "text",
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "features": "streaming,tool-calling,agentsV2",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "02/22/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "deepseek-v4-flash-0731",
+      "displayModel": "DeepSeek-V4-Flash-0731",
+      "modelVersion": "2026-07-31",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "deepseek-v4-pro",
+      "displayModel": "DeepSeek-V4-Pro",
+      "modelVersion": "2026-04-23",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "embed-v-4-0",
+      "displayModel": "embed-v-4-0",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "embeddings"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "fal-kling-v3-pro",
+      "displayModel": "Fal-Kling-V3-Pro",
+      "modelVersion": "2026-11-02",
+      "ai4ia": {
+        "modelNameGranted": false,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "not-granted"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "fal-ltx-2-5-fast",
+      "displayModel": "Fal-LTX-2.5-Fast",
+      "modelVersion": "2026-11-02",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "fal-ltx-2-5-pro",
+      "displayModel": "Fal-LTX-2.5-Pro",
+      "modelVersion": "2026-11-02",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "fal-minimax-h3-max",
+      "displayModel": "Fal-MiniMax-H3-Max",
+      "modelVersion": "2026-11-02",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "fal-minimax-h3-max-turbo",
+      "displayModel": "Fal-MiniMax-H3-Max-Turbo",
+      "modelVersion": "2026-11-02",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "flux-1-1-pro",
+      "displayModel": "FLUX-1.1-pro",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "flux-1-kontext-pro",
+      "displayModel": "FLUX.1-Kontext-pro",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "flux-2-flex",
+      "displayModel": "FLUX.2-flex",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "flux-2-pro",
+      "displayModel": "FLUX.2-pro",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-4-1",
+      "displayModel": "gpt-4.1",
+      "modelVersion": "2025-04-14",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-4-1-mini",
+      "displayModel": "gpt-4.1-mini",
+      "modelVersion": "2025-04-14",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-4-1-nano",
+      "displayModel": "gpt-4.1-nano",
+      "modelVersion": "2025-04-14",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-4o",
+      "displayModel": "gpt-4o",
+      "modelVersion": "2024-11-20",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-4o-mini-transcribe",
+      "displayModel": "gpt-4o-mini-transcribe",
+      "modelVersion": "2025-12-15",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-4o-mini-tts",
+      "displayModel": "gpt-4o-mini-tts",
+      "modelVersion": "2025-12-15",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "audio/speech"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,audio",
+        "outputModalities": "text,audio",
+        "contextWindow": 2000,
+        "maxOutputTokens": 2000,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "06/15/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-4o-transcribe",
+      "displayModel": "gpt-4o-transcribe",
+      "modelVersion": "2025-03-20",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-4o-transcribe-diarize",
+      "displayModel": "gpt-4o-transcribe-diarize",
+      "modelVersion": "2025-10-15",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5",
+      "displayModel": "gpt-5",
+      "modelVersion": "2025-08-07",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-1",
+      "displayModel": "gpt-5.1",
+      "modelVersion": "2025-11-13",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-1-codex",
+      "displayModel": "gpt-5.1-codex",
+      "modelVersion": "2025-11-13",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-1-codex-max",
+      "displayModel": "gpt-5.1-codex-max",
+      "modelVersion": "2025-12-04",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-1-codex-mini",
+      "displayModel": "gpt-5.1-codex-mini",
+      "modelVersion": "2025-11-13",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-2",
+      "displayModel": "gpt-5.2",
+      "modelVersion": "2025-12-11",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-2-codex",
+      "displayModel": "gpt-5.2-codex",
+      "modelVersion": "2026-01-14",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-3-codex",
+      "displayModel": "gpt-5.3-codex",
+      "modelVersion": "2026-02-24",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "08/24/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-4",
+      "displayModel": "gpt-5.4",
+      "modelVersion": "2026-03-05",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-4-mini",
+      "displayModel": "gpt-5.4-mini",
+      "modelVersion": "2026-03-17",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,fine-tuning,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "09/21/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-4-nano",
+      "displayModel": "gpt-5.4-nano",
+      "modelVersion": "2026-03-17",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "09/21/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-4-pro",
+      "displayModel": "gpt-5.4-pro",
+      "modelVersion": "2026-03-05",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "09/07/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-5",
+      "displayModel": "gpt-5.5",
+      "modelVersion": "2026-04-24",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "10/26/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-6-luna",
+      "displayModel": "gpt-5.6-luna",
+      "modelVersion": "2026-07-09",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "01/11/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-6-sol",
+      "displayModel": "gpt-5.6-sol",
+      "modelVersion": "2026-07-09",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "01/11/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-6-terra",
+      "displayModel": "gpt-5.6-terra",
+      "modelVersion": "2026-07-09",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "01/11/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-codex",
+      "displayModel": "gpt-5-codex",
+      "modelVersion": "2025-09-15",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-mini",
+      "displayModel": "gpt-5-mini",
+      "modelVersion": "2025-08-07",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "features": "agents,agentsV2,reasoning,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "07/13/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-5-nano",
+      "displayModel": "gpt-5-nano",
+      "modelVersion": "2025-08-07",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-5-pro",
+      "displayModel": "gpt-5-pro",
+      "modelVersion": "2025-10-06",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming,background-mode",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "04/07/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-1-sol",
+      "displayModel": "gpt-6.1-sol",
+      "modelVersion": "2026-09-29",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "03/11/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-1-terra",
+      "displayModel": "gpt-6.1-terra",
+      "modelVersion": "2026-10-26",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-6-2-astra",
+      "displayModel": "gpt-6.2-astra",
+      "modelVersion": "2026-11-17",
+      "ai4ia": {
+        "modelNameGranted": false,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "not-granted"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "11/17/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-2-sol",
+      "displayModel": "gpt-6.2-sol",
+      "modelVersion": "2026-11-17",
+      "ai4ia": {
+        "modelNameGranted": false,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "not-granted"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "11/17/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-astra",
+      "displayModel": "gpt-6-astra",
+      "modelVersion": "2026-09-03",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "01/11/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-luna",
+      "displayModel": "gpt-6-luna",
+      "modelVersion": "2026-09-22",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "03/11/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-sol",
+      "displayModel": "gpt-6-sol",
+      "modelVersion": "2026-09-22",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "03/11/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-audio",
+      "displayModel": "gpt-audio",
+      "modelVersion": "2025-08-28",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-audio-1-5",
+      "displayModel": "gpt-audio-1.5",
+      "modelVersion": "2026-02-23",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "audio,text,image",
+        "outputModalities": "audio,text",
+        "contextWindow": 128000,
+        "maxOutputTokens": 16384,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "08/24/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-audio-mini",
+      "displayModel": "gpt-audio-mini",
+      "modelVersion": "2025-12-15",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-chat-latest",
+      "displayModel": "gpt-chat-latest",
+      "modelVersion": "2026-08-06",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-image-1-5",
+      "displayModel": "gpt-image-1.5",
+      "modelVersion": "2025-12-16",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": null,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "06/16/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-image-1-mini",
+      "displayModel": "gpt-image-1-mini",
+      "modelVersion": "2025-10-06",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": null,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "04/07/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-image-2",
+      "displayModel": "gpt-image-2",
+      "modelVersion": "2026-04-21",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": null,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "10/21/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-image-2-5-flare",
+      "displayModel": "gpt-image-2.5-flare",
+      "modelVersion": "2026-09-08",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": null,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "09/08/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-image-2-5-sunburst",
+      "displayModel": "gpt-image-2.5-sunburst",
+      "modelVersion": "2026-09-08",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": null,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "09/08/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-live-1",
+      "displayModel": "gpt-live-1",
+      "modelVersion": "2026-09-10",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-live-transcribe",
+      "displayModel": "gpt-live-transcribe",
+      "modelVersion": "2026-07-28",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-oss-120b",
+      "displayModel": "gpt-oss-120b",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime",
+      "displayModel": "gpt-realtime",
+      "modelVersion": "2025-08-28",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime-1-5",
+      "displayModel": "gpt-realtime-1.5",
+      "modelVersion": "2026-02-23",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime-2",
+      "displayModel": "gpt-realtime-2",
+      "modelVersion": "2026-05-06",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime-2-1",
+      "displayModel": "gpt-realtime-2.1",
+      "modelVersion": "2026-07-07",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime-2-1-mini",
+      "displayModel": "gpt-realtime-2.1-mini",
+      "modelVersion": "2026-07-07",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime-mini",
+      "displayModel": "gpt-realtime-mini",
+      "modelVersion": "2025-12-15",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime-translate",
+      "displayModel": "gpt-realtime-translate",
+      "modelVersion": "2026-05-06",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-realtime-whisper",
+      "displayModel": "gpt-realtime-whisper",
+      "modelVersion": "2026-05-06",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "gpt-transcribe",
+      "displayModel": "gpt-transcribe",
+      "modelVersion": "2026-07-28",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "grok-4-1-fast-non-reasoning",
+      "displayModel": "grok-4-1-fast-non-reasoning",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "grok-4-1-fast-reasoning",
+      "displayModel": "grok-4-1-fast-reasoning",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 128000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,streaming,tool-calling",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "06/03/2099 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "grok-4-20-non-reasoning",
+      "displayModel": "grok-4-20-non-reasoning",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "grok-4-20-reasoning",
+      "displayModel": "grok-4-20-reasoning",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "grok-4-3",
+      "displayModel": "grok-4.3",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "features": "agentsV2,streaming,tool-calling",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Preview",
+        "inferenceDeprecationDate": "05/12/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "grok-4-6",
+      "displayModel": "grok-4.6",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 200000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,streaming,tool-calling",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Preview",
+        "inferenceDeprecationDate": "08/24/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "grok-4-7",
+      "displayModel": "grok-4.7",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 500000,
+        "maxOutputTokens": 500000,
+        "features": "agentsV2,streaming,tool-calling",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "10/05/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "kimi-k2-6",
+      "displayModel": "Kimi-K2.6",
+      "modelVersion": "2026-04-20",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "kimi-k2-7-code",
+      "displayModel": "Kimi-K2.7-Code",
+      "modelVersion": "2026-06-12",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "kimi-k3-1-pro",
+      "displayModel": "Kimi-K3.1-Pro",
+      "modelVersion": "2026-11-04",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "llama-3-3-70b-instruct",
+      "displayModel": "Llama-3.3-70B-Instruct",
+      "modelVersion": "9",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "llama-4-maverick-17b-128e-instruct-fp8",
+      "displayModel": "Llama-4-Maverick-17B-128E-Instruct-FP8",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "mai-image-2-6",
+      "displayModel": "MAI-Image-2.6",
+      "modelVersion": "2026-07-31",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "mai/images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": 32000,
+        "maxOutputTokens": 4096,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "05/01/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "mai-image-2-6-flash",
+      "displayModel": "MAI-Image-2.6-Flash",
+      "modelVersion": "2026-07-31",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "mai/images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": 32000,
+        "maxOutputTokens": 4096,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "05/01/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "mai-image-2-7",
+      "displayModel": "MAI-Image-2.7",
+      "modelVersion": "2026-11-02",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "mai/images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": 32000,
+        "maxOutputTokens": 4096,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Preview",
+        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "mai-image-2-7-flash",
+      "displayModel": "MAI-Image-2.7-Flash",
+      "modelVersion": "2026-11-02",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "mai/images/generations"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "image",
+        "contextWindow": 32000,
+        "maxOutputTokens": 4096,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Preview",
+        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "mai-thinking-1",
+      "displayModel": "MAI-Thinking-1",
+      "modelVersion": "2026-06-01",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "mai/chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text",
+        "outputModalities": "text",
+        "contextWindow": 256000,
+        "maxOutputTokens": 64000,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Preview",
+        "inferenceDeprecationDate": "03/02/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "mai-transcribe-2-streaming",
+      "displayModel": "MAI-Transcribe-2-Streaming",
+      "modelVersion": "2026-08-06",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "mistral-document-ai-2512",
+      "displayModel": "mistral-document-ai-2512",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "mistral-large-3",
+      "displayModel": "Mistral-Large-3",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 128000,
+        "maxOutputTokens": 4096,
+        "features": "streaming,tool-calling",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "06/03/2099 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "mistral-large-4-latest",
+      "displayModel": "mistral-large-4-latest",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "mistral-medium-3-5",
+      "displayModel": "mistral-medium-3-5",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "mistral-ocr-4-0",
+      "displayModel": "mistral-ocr-4-0",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "operation-not-enabled"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "model-router",
+      "displayModel": "model-router",
+      "modelVersion": "2025-11-18",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768,
+        "features": "agents,agentsV2,streaming,tool-calling,fine-tuning",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "05/20/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "text-embedding-3-large",
+      "displayModel": "text-embedding-3-large",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "embeddings"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text",
+        "outputModalities": "embeddings",
+        "contextWindow": 8191,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "02/09/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "text-embedding-3-small",
+      "displayModel": "text-embedding-3-small",
+      "modelVersion": "1",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "embeddings"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text",
+        "outputModalities": "embeddings",
+        "contextWindow": 8191,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "02/09/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "text-embedding-ada-002",
+      "displayModel": "text-embedding-ada-002",
+      "modelVersion": "2",
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "embeddings"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": null,
+        "outputModalities": null,
+        "contextWindow": null,
+        "maxOutputTokens": null,
+        "features": null,
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "02/09/2028 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "tts-hd",
+      "displayModel": "tts-hd",
+      "modelVersion": "001",
+      "ai4ia": {
+        "modelNameGranted": false,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "not-granted"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    },
+    {
+      "name": "whisper",
+      "displayModel": "whisper",
+      "modelVersion": "001",
+      "ai4ia": {
+        "modelNameGranted": false,
+        "enabledOperations": [],
+        "configuredButUnavailableOperations": [],
+        "availability": "not-granted"
+      },
+      "capabilitiesVersionMatched": false,
+      "providerCapabilities": null
+    }
+  ]
+}
