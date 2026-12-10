@@ -49,6 +49,18 @@ def _apps_settings(tmp_path, **changes):
     })
 
 
+@pytest.fixture
+def gateway_issues_ocr(monkeypatch):
+    """Simulate gateway OCR issuance; the packaged snapshot and holds keep OCR non-callable."""
+    snapshot = json.loads(json.dumps(load_gateway_consumer_catalog()))
+    for model in snapshot["models"]:
+        if model["name"] in ("mistral-ocr-4-0", "mistral-document-ai-2512"):
+            model["ai4ia"]["enabledOperations"] = ["deployments/{deployment}/document/ocr"]
+            model["ai4ia"]["availability"] = "enabled"
+            monkeypatch.delitem(RELEASE_HOLDS, model["name"])
+    monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
+
+
 def _ocr_settings(tmp_path, model="mistral-ocr-4-0", **changes):
     manifest = _manifest(
         models={model: model},
@@ -88,6 +100,7 @@ def test_ocr_large_body_setting_defaults_off_and_reads_environment(tmp_path, mon
     assert _ocr_settings(tmp_path).apps_gateway_document_ocr_large_body_enabled
 
 
+@pytest.mark.usefixtures("gateway_issues_ocr")
 @pytest.mark.parametrize("model", ["mistral-document-ai-2512", "mistral-ocr-4-0"])
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_issued_ocr_uses_canonical_path_and_body_with_existing_timeout(tmp_path, model, enabled):
@@ -155,6 +168,7 @@ async def test_ocr_large_body_setting_cannot_admit_an_unissued_route(tmp_path, m
     assert requests == []
 
 
+@pytest.mark.usefixtures("gateway_issues_ocr")
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_ocr_large_body_gate_is_enforced_at_actual_dispatch(tmp_path, enabled):
     requests = []
@@ -180,6 +194,7 @@ async def test_ocr_large_body_gate_is_enforced_at_actual_dispatch(tmp_path, enab
             assert requests == []
 
 
+@pytest.mark.usefixtures("gateway_issues_ocr")
 async def test_ocr_full_30_mib_source_reaches_offline_transport(tmp_path, record_property):
     sizes = []
 
@@ -243,6 +258,7 @@ async def test_ocr_serialized_post_exact_large_boundary(tmp_path, enabled, size,
 @pytest.mark.parametrize("case,completed", [
     ("timeout", False), ("redirect", False), ("unavailable", False), ("malformed", True),
 ])
+@pytest.mark.usefixtures("gateway_issues_ocr")
 async def test_apps_ocr_terminal_errors_preserve_completion_without_replay(tmp_path, case, completed):
     requests = []
 
@@ -274,6 +290,7 @@ async def test_apps_ocr_terminal_errors_preserve_completion_without_replay(tmp_p
     assert requests[0].url.host != "legacy.example.invalid"
 
 
+@pytest.mark.usefixtures("gateway_issues_ocr")
 async def test_apps_ocr_ingest_keeps_page_billing(tmp_path):
     from tests.test_shared_gateway_provider_routes import _ingest_ocr
 
@@ -291,6 +308,7 @@ async def test_apps_ocr_ingest_keeps_page_billing(tmp_path):
     assert call["billing_unit"] == "page"
 
 
+@pytest.mark.usefixtures("gateway_issues_ocr")
 async def test_apps_ocr_raw_result_and_parsing_match_legacy_byte_for_byte(tmp_path):
     from ai4ia_api.library.mistral_document import MistralDocumentClient
 
