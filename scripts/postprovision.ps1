@@ -356,7 +356,7 @@ function Test-ModelDeployment {
               $item.model.version -isnot [string] -or [string]::IsNullOrWhiteSpace($item.model.version) -or
               $item.sku -isnot [string] -or [string]::IsNullOrWhiteSpace($item.sku) -or
               $item.versionUpgradeOption -isnot [string] -or
-              $item.versionUpgradeOption -cne 'NoAutoUpgrade' -or
+              $item.versionUpgradeOption -cne 'OnceNewDefaultVersionAvailable' -or
               $null -eq $item.PSObject.Properties['capacity'] -or
               ($null -ne $item.capacity -and
                 (($item.capacity -isnot [int] -and $item.capacity -isnot [long]) -or $item.capacity -le 0)) -or
@@ -435,6 +435,7 @@ function Test-ModelDeployment {
       $failed = $false
       $catalogMatched = 0
       $externalFailureDetail = $null
+      $legacyNames = @()
       foreach ($name in $byName.Keys) {
         $actual = $byName[$name]
         if ($evidence.ContainsKey($name)) {
@@ -464,24 +465,31 @@ function Test-ModelDeployment {
           $externalFailureDetail = 'unexpected undeclared deployment'
           break
         }
+        # Gateway-owned deployments roll to each new default version (the catalog
+        # version is the creation baseline), so only format/name identity is exact.
+        $actualPolicy = $actual.properties.versionUpgradeOption
+        $legacyPolicy = ($null -eq $actualPolicy -or
+          ($actualPolicy -is [string] -and ($actualPolicy -ceq '' -or $actualPolicy -ceq 'OnceCurrentVersionExpired')))
         if ($null -eq $item.capacity -or
             $actual.name -cne $item.name -or
             $actual.id -isnot [string] -or $actual.id -ine "$accountId/deployments/$($item.name)" -or
             $actual.properties.model.format -isnot [string] -or
             $actual.properties.model.name -isnot [string] -or
             $actual.properties.model.version -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($actual.properties.model.version) -or
             $actual.properties.model.format -cne $item.model.format -or
             $actual.properties.model.name -cne $item.model.name -or
-            $actual.properties.model.version -cne $item.model.version -or
             $actual.sku.name -isnot [string] -or
             $actual.sku.name -cne $item.sku -or
             ($actual.sku.capacity -isnot [int] -and $actual.sku.capacity -isnot [long]) -or
             $actual.sku.capacity -ne $item.capacity -or
             $actual.properties.provisioningState -isnot [string] -or
             $actual.properties.provisioningState -cne 'Succeeded' -or
-            $actual.properties.versionUpgradeOption -isnot [string] -or
-            $actual.properties.versionUpgradeOption -cne $item.versionUpgradeOption) {
+            (-not $legacyPolicy -and ($actualPolicy -isnot [string] -or $actualPolicy -cne $item.versionUpgradeOption))) {
           $failed = $true; break
+        }
+        if ($legacyPolicy) {
+          $legacyNames += $item.name
         }
       }
       foreach ($item in $evidence.Values) {
@@ -497,6 +505,9 @@ function Test-ModelDeployment {
         $detail = 'missing, unexpected or mismatched exact deployment evidence (unknown capacity cannot authorize retained allocation)'
         if ($externalFailureDetail) { $detail = "$detail; $externalFailureDetail" }
         Add-Result -Name "model-deployments/$account" -Status 'FAIL' -Detail $detail
+      } elseif ($legacyNames.Count -gt 0) {
+        $legacyList = ($legacyNames | Sort-Object) -join ', '
+        Add-Result -Name "model-deployments/$account" -Status 'WARN' -Detail "$catalogMatched catalog deployment(s) verified; versionUpgradeOption drift (legacy OnceCurrentVersionExpired/unset, wants OnceNewDefaultVersionAvailable; gateway-owned): $legacyList"
       } else {
         Add-Result -Name "model-deployments/$account" -Status 'PASS' -Detail "$catalogMatched catalog deployment(s) verified; omission is not deletion or freed quota"
       }

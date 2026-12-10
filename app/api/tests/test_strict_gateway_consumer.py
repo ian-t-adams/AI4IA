@@ -1,6 +1,7 @@
 """Strict thin consumers cannot dispatch to retained legacy model transports."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -9,15 +10,18 @@ from fastapi.testclient import TestClient
 
 from ai4ia_api.auth.base import AuthenticatedUser
 from ai4ia_api.auth.dependencies import get_current_user
-from ai4ia_api.catalog import load_catalog
+from ai4ia_api.catalog import ModelCatalog, load_catalog
 from ai4ia_api.code_interpreter.client import CodeInterpreterClient, CodeInterpreterError
+from ai4ia_api.config import shared_gateway_edit_route
 from ai4ia_api.decisions import DecisionExecution, DecisionRequest
 from ai4ia_api.gateway.client import GatewayRequest, ModelGatewayClient, ModelGatewayError
+from ai4ia_api.images.availability import available_image_edit_model_ids, default_image_edit_model_id
 from ai4ia_api.main import create_app
 from ai4ia_api.photo_avatars.provider import PhotoAvatarGateway
 from ai4ia_api.routers.realtime import LiveVoiceProviderError, _resolve_live_voice_provider
 from tests.decision_fixture import write_decision_catalog
-from tests.test_thin_gateway_consumer import BASE, MODELS, _no_resolution, _settings, _token
+from tests.conftest import make_settings
+from tests.test_thin_gateway_consumer import BASE, MODELS, _manifest, _no_resolution, _settings, _token
 
 
 class LegacySend(Exception):
@@ -87,6 +91,49 @@ def test_actual_model_and_feature_options_use_strict_catalog(strict, tmp_path):
         response = client.get("/api/decisions/options")
         assert response.status_code == 200
         assert bool(response.json()["models"]) is not strict
+
+
+@pytest.mark.parametrize("mode", ["legacy", "thin", "strict"])
+def test_image_edit_default_stays_valid_in_model_listing(mode):
+    original = load_catalog()
+    preferred = next(entry for entry in original.models if entry.imageEditingDefault)
+    assert preferred.id.startswith("gpt-image-")
+    assert preferred.imageEditing
+    editing_ids = available_image_edit_model_ids(original)
+    assert preferred.id in editing_ids
+    assert default_image_edit_model_id(original) == preferred.id
+    assert shared_gateway_edit_route(preferred) is not None
+    models = {**MODELS, **{
+        model_id: f"issued-image-{index}" for index, model_id in enumerate(editing_ids)
+    }}
+    settings = make_settings() if mode == "legacy" else _settings(
+        shared_gateway_strict=mode == "strict",
+        shared_gateway_activation_manifest=json.dumps(_manifest(models=models)),
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    with TestClient(app) as client:
+        response = client.get("/api/models")
+        assert response.status_code == 200, response.text
+        catalog = app.state.catalog
+        rebuilt = ModelCatalog(residencyPolicy=catalog.residencyPolicy, models=catalog.models)
+        for checked in (rebuilt, ModelCatalog.model_validate(response.json())):
+            entry = checked.get(preferred.id)
+            assert entry is not None
+            assert entry.imageEditing is (mode == "legacy")
+            assert entry.imageEditingDefault is (mode == "legacy")
+            assert (shared_gateway_edit_route(entry) is not None) is (mode == "legacy")
+            assert available_image_edit_model_ids(checked) == (
+                editing_ids if mode == "legacy" else []
+            )
+            assert default_image_edit_model_id(checked) == (
+                preferred.id if mode == "legacy" else None
+            )
+            if mode != "legacy":
+                assert [option.deploymentName for option in entry.options] == [models[entry.id]]
 
 
 @pytest.mark.parametrize("strict", [False, True])

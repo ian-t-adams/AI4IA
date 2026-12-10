@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "While AI4IA_APPS_GATEWAY_ENABLED=true these models have no canonical name or operation in apps_gateway.json, so the API refuses them (fail closed). No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing are disabled by the strict lane at startup.",
+  "currentState": "While AI4IA_APPS_GATEWAY_ENABLED=true these models have no canonical name or operation in apps_gateway.json, so the API refuses them (fail closed). No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing are disabled by the strict lane at startup. /api/models still lists every model in the vendored gateway consumer catalog snapshot (gateway_consumer_catalog.json) and every app catalog row as annotated, non-callable discovery entries with an availability state and reason; annotation never makes a model invocable.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",

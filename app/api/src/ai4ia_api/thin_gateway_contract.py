@@ -30,6 +30,8 @@ class ThinGatewayManifest:
 
 
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
+    if entry.category == "document-ocr" and entry.api == "mistral_ocr":
+        return "/deployments/{deployment}/document/ocr"
     if entry.category == "embedding":
         return "/embeddings"
     if entry.category == "image":
@@ -107,6 +109,7 @@ def load_thin_gateway_manifest(
         allowed = {
             "/chat/completions", "/responses", "/embeddings",
             "/images/generations", "/mai/images/generations",
+            "/deployments/{deployment}/document/ocr",
         }
         if (
             not isinstance(operations, dict) or set(operations) != set(models)

@@ -15,7 +15,7 @@ from functools import lru_cache
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -204,6 +204,7 @@ class Settings(BaseSettings):
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
+    apps_gateway_document_ocr_large_body_enabled: bool = False
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
     shared_gateway_activation_manifest: str | None = None
@@ -1342,7 +1343,38 @@ class Settings(BaseSettings):
                     path = thin_gateway_operation(entry)
                     if path not in manifest.model_operations[entry.id]:
                         raise RuntimeError("Apps gateway does not enable the catalog model's operation.")
+        if self.apps_gateway_enabled:
+            projected = self._annotate_apps_gateway_catalog(catalog, projected, manifest)
         return projected
+
+    @staticmethod
+    def _annotate_apps_gateway_catalog(
+        catalog: ModelCatalog, projected: ModelCatalog, manifest: Any,
+    ) -> ModelCatalog:
+        """Keep only the explicit gateway/app/release intersection callable.
+
+        A mapped model whose issued name the gateway consumer catalog lists but
+        does not enable for the app's operation, or that is under a release
+        hold, is removed from the callable projection (fail closed per model).
+        Every other model is retained as a non-callable discovery annotation.
+        """
+        from .gateway_discovery import build_discovery, load_gateway_consumer_catalog
+
+        snapshot = load_gateway_consumer_catalog()
+        listed = {model["name"] for model in snapshot["models"]}
+        preliminary = build_discovery(catalog, projected, manifest, snapshot)
+        refused = {
+            item.id for item in preliminary
+            if not item.callable and item.id in manifest.models
+            and manifest.models[item.id] in listed
+        }
+        if refused:
+            projected = projected.model_copy(update={
+                "models": [entry for entry in projected.models if entry.id not in refused],
+            })
+        return projected.model_copy(update={
+            "gatewayDiscovery": build_discovery(catalog, projected, manifest, snapshot),
+        })
 
     def _validate_model_gateway_posture(self) -> None:
         """Require the deployed HTTP/SSE path to terminate at SimpleL7Proxy."""

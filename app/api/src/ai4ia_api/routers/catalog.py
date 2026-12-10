@@ -51,4 +51,11 @@ async def list_models(
             ]
         if options:
             models.append(entry.model_copy(update={"options": options}))
-    return ModelCatalog(residencyPolicy=catalog.residencyPolicy, models=models)
+    listed = {entry.id for entry in models}
+    discovery = catalog.gatewayDiscovery
+    if discovery is not None:
+        # Never advertise a callable model this caller's policy/residency removed.
+        discovery = [item for item in discovery if not item.callable or item.id in listed]
+    return ModelCatalog(
+        residencyPolicy=catalog.residencyPolicy, models=models, gatewayDiscovery=discovery,
+    )

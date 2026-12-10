@@ -51,6 +51,7 @@ resource annotateOnlyRaiPolicy 'Microsoft.CognitiveServices/accounts/raiPolicies
 
 output accountId string = account.id
 output accountName string = account.name
+output accountLocation string = account.location
 output endpoint string = account.properties.endpoint
 output projectName string = project.name
 // Foundry Agent Service project (data-plane) endpoint. The Agent Service host is

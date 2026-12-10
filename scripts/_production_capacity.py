@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import _capacity_evidence as evidence
+import _model_upgrade_policy as upgrade_policy
 from _model_naming import PATTERN, deployment_name
 from _model_routing import routing_configuration, routing_matches
 from _model_targets import model_target, provisioning_enabled, runtime_enabled
@@ -350,11 +351,15 @@ def retained_identity(
         raise evidence.EvidenceError("retained_deployment_identity_mismatch")
     if (
         row.get("region"), row.get("deploymentName"), row.get("format"), row.get("modelName"),
-        row.get("version"), row.get("sku"), row.get("provisioningState"), row.get("versionUpgradeOption"),
+        row.get("sku"), row.get("provisioningState"),
     ) != (
         deployment.region, deployment.name, deployment.model.format, deployment.model.name,
-        deployment.model.version, deployment.model.sku, "Succeeded", "NoAutoUpgrade",
+        deployment.model.sku, "Succeeded",
+    ) or not upgrade_policy.rolling_version_observed(row.get("version")) or (
+        upgrade_policy.upgrade_policy_state(row.get("versionUpgradeOption")) != "desired"
     ):
+        # Versions roll under the gateway's OnceNewDefaultVersionAvailable policy;
+        # legacy or pinned policies are still a mismatch, not an accepted target.
         raise evidence.EvidenceError("retained_deployment_mismatch")
     if routing is not None and not routing_matches(row.get("routing"), routing):
         raise evidence.EvidenceError("retained_deployment_routing_mismatch")
@@ -471,11 +476,11 @@ def check_live_pools(
                 continue
             row = inventory.get((deployment.region, deployment.name.casefold()))
             if row is None or (
-                row["deploymentName"], row["format"], row["modelName"], row["version"], row["sku"], row["provisioningState"]
+                row["deploymentName"], row["format"], row["modelName"], row["sku"], row["provisioningState"]
             ) != (
                 deployment.name, deployment.model.format, deployment.model.name,
-                deployment.model.version, deployment.model.sku, "Succeeded",
-            ):
+                deployment.model.sku, "Succeeded",
+            ) or not upgrade_policy.rolling_version_observed(row["version"]):
                 raise evidence.EvidenceError("production_inventory_incomplete")
             if not evidence.owned_account_name(policy.scope, deployment.region, row["accountName"]):
                 raise evidence.EvidenceError("production_account_mismatch")

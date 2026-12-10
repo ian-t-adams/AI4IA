@@ -137,8 +137,11 @@ catalog regions before excluding an absent dual-disabled source candidate.
 An absent candidate may lack production metadata and causes no offering or quota
 request of its own. Runtime-on/provisioning-off deployments remain required.
 Present provisioning-disabled rows require reviewed production capacity/bounds,
-exact scoped deployment ID, canonical account name, model/version/SKU, Succeeded
-state and `NoAutoUpgrade` (plus an exact router subset when applicable). Missing,
+exact scoped deployment ID, canonical account name, model format/name/SKU, an
+observed version admitted by the pool's operator-reviewed version list, Succeeded
+state and `OnceNewDefaultVersionAvailable` (plus an exact router subset when
+applicable). A version Azure rolled to stays unreviewed until the operator adds
+it to that pool's reviewed versions. Missing,
 duplicate, continued, failed or mismatched evidence refuses admission.
 The pool calculation preserves each such deployment's proven **actual** positive
 integer allocation within its reviewed bounds; it never substitutes a smaller
@@ -166,10 +169,28 @@ versioned evidence cannot fall back to it. Only dual-disabled source rows are
 optional. Runtime-on/provisioning-off rows remain required, as do
 provisioning-on/runtime-off rows. A successful complete inventory can establish
 optional absence for that observation, never deletion or freed quota. Every
-present row must match its exact account/resource ID, model format/name/version,
-SKU, positive integer capacity, Succeeded state and `NoAutoUpgrade` policy.
+present row must match its exact account/resource ID, model format/name, SKU,
+positive integer capacity and Succeeded state, report a non-blank observed
+version, and use the `OnceNewDefaultVersionAvailable` policy. The evidence's
+catalog version is a creation baseline, not a pin: an upgraded version within
+the same format/name passes. Evidence naming any other desired policy fails. An
+observed legacy `OnceCurrentVersionExpired`, null or absent policy is reported as
+a WARN drift (gateway-owned, not repaired by AI4IA), never accepted as the
+target; any other observed policy, such as `NoAutoUpgrade`, fails.
 Unknown resources, duplicate identities, failed/continued inventories and missing
 or mismatched evidence fail closed.
+
+> **Rolling model versions (owner decision 2026-12-09).** The gateway owns and
+> writes every model deployment with
+> `versionUpgradeOption=OnceNewDefaultVersionAvailable` and omits
+> `model.version` from its writes; AI4IA only references them as `existing` and
+> issues no deployment PUT/PATCH. Exact-version reproducibility is deliberately
+> given up. `infra/models.json` versions are creation baselines and identity
+> metadata; the preflight and postprovision gates validate format/name,
+> capabilities, dimensions, SKU/capacity and the policy instead. Exceptions stay
+> exact: the model-router routing subset, `scripts/external-model-deployments.json`
+> fleet rows and production pools' reviewed version lists. Auto-upgrade is
+> neither a retirement extension nor a guarantee that a newer version exists.
 
 The separate checked-in `scripts/external-model-deployments.json` declares only
 fleet-owned live rows outside that catalog. Its exact account ARM ID, deployment
@@ -243,6 +264,16 @@ the container — those names are *outputs*, not knobs you set.
 | WebIQ output limits | `AI4IA_WEB_SEARCH_MAX_RESULTS`, `AI4IA_WEB_SEARCH_MAX_CONTENT_CHARS` | `webSearchMaxResults`, `webSearchMaxContentChars` | Same names, emitted only when WebIQ is enabled | Defaults 5 results per collection and 6000 characters per content field; ranges 1-50 and 1-500000, further clamped by provider and shared output limits. Five calls per turn; each complete WebIQ response is bounded to 8192 bytes, including JSON escaping and nonce fences. The additional 100000-character turn ceiling cannot widen those limits. Safe search stays strict; no automatic retries or crawl polling. |
 | Memory / semantic recall | `AI4IA_MEMORY_STORE` | `memoryStore` (default `cosmos`) | `AI4IA_MEMORY_STORE` | Use `disabled` for the migration freeze and `cosmos` after verification. Cosmos requires its endpoint/database, `EnableNoSQLVectorSearch`, the `/userId`-partitioned `memories` container, and catalog entries for the embedding and extraction models. |
 | Rolling conversation summarization | `AI4IA_AUTO_SUMMARIZATION_ENABLED` | `autoSummarizationEnabled` | `AI4IA_AUTO_SUMMARIZATION_ENABLED` | Profile default `true`. Off sends the full transcript and leaves manual `/summarize` working; on folds the oldest turns into a running summary once the transcript passes the model-derived threshold. |
+
+The IaC-only `foundryToolboxUseRegionalHost` Boolean is set to the literal `true`
+in `infra/main.parameters.json` (no runtime setting or azd environment token;
+the Bicep default is also `true`). Toolbox MCP dials the existing
+Foundry account's actual regional Cognitive Services host with its account
+`Host` header, preserving MI authentication and TLS validation. To roll back,
+change that value in `infra/main.parameters.json` to `false`, then reprovision
+through the approved deployment path; off restores the account project URL and
+original catalog headers. See [regional dial host and rollback](foundry-toolbox.md#regional-dial-host-for-apim-v2);
+this does not remove the gateway-owned private endpoint or enable model egress.
 
 **Not served (refused under apps-lane strict mode).** Realtime and Voice Live
 (both providers), staged GA Realtime, Claude, photo avatars, Code Interpreter
@@ -358,6 +389,19 @@ the [rollback procedure](runbooks/deployment.md#steady-apps-gateway-release-lane
 operator may supply `AI4IA_APPS_GATEWAY_CONFIG_PATH` pointing to an exact,
 secretless consumer JSON file with the same schema; missing, malformed,
 identity-mismatched or unsupported catalog/operation bindings refuse startup.
+Model discovery is annotated, not filtered. `/api/models` adds a
+`gatewayDiscovery` list covering every model in the vendored, reduced gateway
+consumer catalog snapshot (`app/api/src/ai4ia_api/data/gateway_consumer_catalog.json`,
+contract version 2) plus every app catalog row. Each entry records the
+per-operation grant and gateway enablement separately from `callable` and an
+availability `state`/`reason`: `callable`, `release-held`,
+`not-granted`, `operation-not-enabled`, `unsupported-operation`,
+`not-integrated` or `not-issued`. Callable is the explicit intersection of
+the snapshot's enabled operations, an operation the released app supports for
+that category and the absence of an app release hold; a model-name grant alone
+never makes a model callable. Only callable entries are invocable, and startup
+refuses a packaged mapping that the snapshot marks non-callable. Discovery adds
+no names, regions, retries or routes.
 The allowlist contains `baseUrl`, `audience`, `scope`, `callerClientId`, `models`
 and mandatory per-catalog-ID `modelOperations`. Canonical names are opaque;
 never derive a deployment name or infer another operation.
@@ -370,9 +414,32 @@ admits only that Entra object ID, and only for health checks,
 main FQDN and custom domain ignore it; see the
 [staged proof procedure](runbooks/deployment.md#staged-proof-apps-stage-apps-promote-apps-discard).
 
+The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
+defaults to `false`: every apps-lane JSON body, including OCR, is limited to
+1 MiB. Setting it to `true` raises **only** the `document_ocr` request limit to
+44,040,192 bytes (42 MiB), inclusive; 44,040,193 bytes is rejected locally with
+413 before dispatch. All other scopes retain exactly 1 MiB, with no configurable
+increase. The larger limit fits a 30 MiB source document after base64 encoding plus its
+JSON envelope; the existing 30-page limit and ingest concurrency of four remain.
+This is the **candidate contract limit**, not evidence of a live-issued route.
+The setting is not an azd/CI variable and does not issue or activate OCR.
+The gateway-issued consumer manifest must separately map the catalog OCR model
+to its canonical name and explicitly allow
+`/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
+Missing model/operation bindings refuse startup or dispatch; the packaged
+manifest remains unchanged and OCR stays unavailable until issuance.
+For the candidate, the issued canonical names are `mistral-document-ai-2512`
+and `mistral-ocr-4-0`: both URL deployment and body `model` use that manifest-owned
+name, never a legacy regional catalog deployment. Legacy non-shared routing is
+unchanged. OCR keeps the 180-second image timeout, page-based billing, existing
+raw-response storage/parsing, and no retry, failover or legacy fallback.
+No source merge is authorized by this contract: gateway operation activation
+must precede the separately gated AI4IA release, followed by receipt verification.
+
 The apps lane supports only nonstreaming JSON chat completions, stateless
 Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
-image generation. Browser SSE remains an application delivery facade: one
+image generation in the packaged manifest, plus explicitly issued document OCR
+when supplied by a reviewed consumer manifest. Browser SSE remains an application delivery facade: one
 nonstreaming model response is translated to the existing chunks, including
 tool calls, private stateless continuation, usage and incomplete state.
 There is no application retry, redirect following or cross-model fallback.

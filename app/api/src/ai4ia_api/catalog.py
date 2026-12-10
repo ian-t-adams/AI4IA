@@ -16,6 +16,7 @@ from pydantic import (
     model_serializer, model_validator,
 )
 
+from .gateway_discovery import GatewayDiscoveryEntry
 from .model_traits import reasoning_effort_options, supports_sampling
 
 _PACKAGED = Path(__file__).resolve().parent / "data" / "model_catalog.json"
@@ -321,6 +322,9 @@ class ModelCatalog(BaseModel):
     # call site, which is what "server-authoritative" has to mean for a
     # sovereignty control.
     residencyPolicy: str = GLOBAL_RESIDENCY
+    # Apps-lane discovery annotations for every gateway-issued and unissued
+    # model. Informational only: ``models`` remains the sole callable set.
+    gatewayDiscovery: list[GatewayDiscoveryEntry] | None = None
 
     def with_gateway_models(self, models: dict[str, str], *, strict: bool = False) -> ModelCatalog:
         """Replace selected physical options with logical, non-geographic targets."""
@@ -333,6 +337,7 @@ class ModelCatalog(BaseModel):
                 entry is None or not entry.runtimeEnabled
                 or not (entry.conversational and entry.api in {"chat", "responses"}
                         or entry.category == "embedding"
+                        or entry.category == "document-ocr" and entry.api == "mistral_ocr"
                         or entry.category == "image" and entry.api in {"chat", "mai"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
@@ -340,9 +345,12 @@ class ModelCatalog(BaseModel):
             if strict and entry.id not in models:
                 continue
             if entry.id in models:
-                entry = entry.model_copy(update={"imageEditing": False, "options": [DeploymentOption(
-                    deploymentName=models[entry.id], sku="gateway", region="gateway",
-                )]})
+                entry = entry.model_copy(update={
+                    "imageEditing": False, "imageEditingDefault": False,
+                    "options": [DeploymentOption(
+                        deploymentName=models[entry.id], sku="gateway", region="gateway",
+                    )],
+                })
             entries.append(entry)
         return self.model_copy(update={"models": entries})
 

@@ -91,11 +91,20 @@ modality-specific assessment, monitoring, or escalation evidence.
 | Next scheduled review | **2027-09-03**, or immediately on any review trigger below |
 | Invalidated immediately by | Any trigger in "Review triggers" below — these do not wait for the annual date |
 
-**What the deployed policy proves.** The template declares 12 enabled
-prompt/completion filter entries, all non-blocking, including indirect attack.
-A read-only control-plane observation on 2026-09-06 found that shape on the
-primary account's `ai4ia-annotate-only` policy, based on `Microsoft.DefaultV2`.
+**What the deployed policy proves.** The policy was originally declared with 12
+enabled prompt/completion filter entries, all non-blocking, including indirect
+attack. A read-only control-plane observation on 2026-09-06 found that shape on
+the primary account's `ai4ia-annotate-only` policy, based on `Microsoft.DefaultV2`.
 Recheck the applied policy when deploying to another subscription.
+
+> **Live posture is not annotate-only (observed 2026-12-09).** AI4IA source now
+> only references the gateway-owned `ai4ia-annotate-only` policy and never writes
+> RAI policies. Tenant governance automation (MCAPSGovernance) rewrites the live
+> filters to blocking daily: a read-only observation found 1 blocking filter in
+> eastus2 and 9 in westus. The policy name and this decision describe the intended
+> posture, not the applied one; provider refusals caused by those filters are
+> reported as provider-native outcomes. Do not cite this record as evidence that
+> live deployments are non-blocking.
 
 Accepted configuration is evidence of the applied posture, not a substitute
 for retaining the Azure modification approval, its applicable scope, or the

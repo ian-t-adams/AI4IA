@@ -223,6 +223,9 @@
     },
     "webSearchMaxContentChars": {
       "value": "${AI4IA_WEB_SEARCH_MAX_CONTENT_CHARS=6000}"
+    },
+    "foundryToolboxUseRegionalHost": {
+      "value": true
     }
   }
 }
