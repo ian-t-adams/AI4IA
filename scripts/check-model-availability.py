@@ -68,6 +68,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 import _capacity_evidence as capacity_evidence
 import _model_retirement as retirement
+import _model_upgrade_policy as upgrade_policy
 from _model_naming import deployment_name
 from _model_routing import (
     offered_routing_models,
@@ -208,7 +209,7 @@ def catalog_requirements(
                         if capacity_profile == "maximum"
                         else None
                     ),
-                    "versionUpgradeOption": "NoAutoUpgrade",
+                    "versionUpgradeOption": upgrade_policy.DESIRED_VERSION_UPGRADE_OPTION,
                     "region": region,
                     "provisioningEnabled": provisioning,
                     "required": provisioning or runtime,
@@ -493,27 +494,32 @@ def existing_deployment_drift(
 
     differences: list[str] = []
     comparisons = (
-        ("model", required.get("name"), existing.get("modelName"), True),
-        ("format", required.get("format"), existing.get("format"), True),
-        ("version", str(required.get("version") or ""), existing.get("version"), False),
-        ("SKU", required.get("sku"), existing.get("sku"), True),
-        (
-            "versionUpgradeOption",
-            required.get("versionUpgradeOption"),
-            existing.get("versionUpgradeOption"),
-            True,
-        ),
+        ("model", required.get("name"), existing.get("modelName")),
+        ("format", required.get("format"), existing.get("format")),
+        ("SKU", required.get("sku"), existing.get("sku")),
     )
-    for label, desired, actual, case_insensitive in comparisons:
+    for label, desired, actual in comparisons:
         desired_text = str(desired or "")
         actual_text = str(actual or "")
-        equal = (
-            desired_text.casefold() == actual_text.casefold()
-            if case_insensitive
-            else desired_text == actual_text
-        )
-        if not equal:
+        if desired_text.casefold() != actual_text.casefold():
             differences.append(f"{label} is {actual_text or '<missing>'}, wants {desired_text}")
+    # Rolling deployments: the catalog version is the creation baseline, so an
+    # upgraded version of the same format/name is current rather than drift.
+    if not upgrade_policy.rolling_version_observed(existing.get("version")):
+        differences.append("version is <missing>, wants an observed model version")
+    actual_policy = existing.get("versionUpgradeOption")
+    policy_state = upgrade_policy.upgrade_policy_state(actual_policy)
+    if required.get("versionUpgradeOption") != upgrade_policy.DESIRED_VERSION_UPGRADE_OPTION:
+        differences.append(
+            "versionUpgradeOption is "
+            f"{required.get('versionUpgradeOption') or '<missing>'} as the desired target, "
+            f"wants {upgrade_policy.DESIRED_VERSION_UPGRADE_OPTION}"
+        )
+    elif policy_state != "desired":
+        differences.append(
+            f"versionUpgradeOption is {actual_policy or '<missing>'} ({policy_state}), "
+            f"wants {upgrade_policy.DESIRED_VERSION_UPGRADE_OPTION}"
+        )
     actual_capacity = existing.get("capacity")
     if type(actual_capacity) is not int or actual_capacity < 0:
         actual_capacity = -1

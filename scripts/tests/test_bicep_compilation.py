@@ -1070,7 +1070,7 @@ var regionList = map(items(models.regions), r => { name: r.key })
         rows = resources.values() if isinstance(resources, dict) else resources
         self.assertFalse(any(not row.get("existing") for row in rows))
         actual = self.selections(production_document())
-        self.assertEqual(actual["evidence"][0][0]["versionUpgradeOption"], "NoAutoUpgrade")
+        self.assertEqual(actual["evidence"][0][0]["versionUpgradeOption"], "OnceNewDefaultVersionAvailable")
 
     def test_present_malformed_flags_fail_actual_evaluation(self) -> None:
         for field in ("runtimeEnabled", "provisioningEnabled"):

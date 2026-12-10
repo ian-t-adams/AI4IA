@@ -332,9 +332,11 @@ Policy **`retirement-admission-v1`** uses inclusive 90/30/7-day UTC warning
 windows and marks a date at or before the observation instant **expired**.
 New/changed desired targets are blocked when an applicable authoritative SKU or
 inference date is within seven days, including expired dates. The date of an old
-deployed version does not block an otherwise safe replacement target. Exact
-`Succeeded` reconciles remain warning-only even when expired: ARM state is not
-evidence of working inference, and `NoAutoUpgrade` is not a retirement extension.
+deployed version does not block an otherwise safe replacement target. Succeeded
+reconciles of the same model identity remain warning-only even when expired,
+including a version Azure rolled to: ARM state is not evidence of working
+inference, and `OnceNewDefaultVersionAvailable` is neither a retirement extension
+nor a guarantee that a successor version exists.
 
 Date-only `YYYY-MM-DD` evidence means **00:00 UTC** on that day, an explicit
 conservative comparison policy, not an inferred end-of-day guarantee. Timestamps
