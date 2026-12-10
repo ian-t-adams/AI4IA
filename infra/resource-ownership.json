@@ -178,7 +178,7 @@
       "file": "infra/main.bicep",
       "symbol": "rg",
       "type": "Microsoft.Resources/resourceGroups",
-      "line": 404,
+      "line": 405,
       "existing": false,
       "scope": null,
       "nameExpression": "resourceGroupName",
@@ -1129,6 +1129,10 @@
       "sha256": "15355cb960fd1d897d144d35610ba903474d51cf6ef89278969ae670036fc4f9"
     },
     {
+      "file": "scripts/_model_upgrade_policy.py",
+      "sha256": "8a41ead3c1ad3ea800f17f147be8928c9e5c6a83eee8ab25093776b4ae8a35c7"
+    },
+    {
       "file": "scripts/_private_metadata.py",
       "sha256": "00881d21ab83f70a917259a2b7946e9471f5c6f58589bfbb0cd0f996bccfb665"
     },
@@ -1138,7 +1142,7 @@
     },
     {
       "file": "scripts/_production_capacity.py",
-      "sha256": "0249adcba466cd13e9d2742d7aeecd2c9135e1967e34c6fcad1ef5973152656b"
+      "sha256": "adfa231c5f7c2cd8970eeea338a0d5568908c164ab42ccebdb68e31651a016d3"
     },
     {
       "file": "scripts/apps_gateway_release.py",
@@ -1170,7 +1174,7 @@
     },
     {
       "file": "scripts/check-model-availability.py",
-      "sha256": "800553576237501bc23b33d5c26e46f337d35a4e58004b832543adcdb0730f10"
+      "sha256": "883a8a8a44c40bee4267d7fff0b2ad1c843d518a28bec99445b666577d832d17"
     },
     {
       "file": "scripts/check-resource-providers.py",
@@ -1282,7 +1286,7 @@
     },
     {
       "file": "scripts/postprovision.ps1",
-      "sha256": "5d8a4861e42d8d12b86657aa59e1bc8ca3e3d4f2d8cc1f414ed7c67446f49b8c"
+      "sha256": "c4dc0ef08f03951a63cca5cbf4d0ec3eb883b08929531e14bd4fd7deb509d2de"
     },
     {
       "file": "scripts/preview-api-private.py",
@@ -1405,7 +1409,7 @@
       "operation": "PATCH primary AIServices account Content Understanding model defaults.",
       "followUp": "Transfer default reconciliation to gateway; retain app readiness read.",
       "status": "pending gateway adoption",
-      "line": 744
+      "line": 755
     },
     {
       "name": "Model capacity catalog recorder",
