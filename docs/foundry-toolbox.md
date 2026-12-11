@@ -145,7 +145,9 @@ The app never sees the upstream Foundry endpoint, its Foundry-scoped token, or t
 three. From the app's perspective this is the official MCP server catalogued as
 `ai4ia-toolbox`.
 
-### Legacy official-MCP APIM (outside the apps lane)
+### Regional dial host for APIM v2
+
+This section describes the legacy official-MCP APIM outside the apps lane.
 
 `infra/main.parameters.json` explicitly sets `foundryToolboxUseRegionalHost` to the
 literal Boolean `true` (no azd token), so production provisioning does not rely on
