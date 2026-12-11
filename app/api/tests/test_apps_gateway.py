@@ -438,7 +438,8 @@ def test_ocr_body_size_exact_boundaries_without_large_allocations(tmp_path, enab
 @pytest.mark.parametrize("issued", [False, True])
 def test_ocr_large_body_setting_follows_issuance_with_explicit_override(tmp_path, configured, issued):
     settings_factory = _ocr_settings if issued else _apps_settings
-    settings = settings_factory(tmp_path, apps_gateway_document_ocr_large_body_enabled=configured)
+    overrides = {} if configured is None else {"apps_gateway_document_ocr_large_body_enabled": configured}
+    settings = settings_factory(tmp_path, **overrides)
     assert settings.apps_gateway_document_ocr_large_body_enabled is (
         issued if configured is None else configured
     )
@@ -468,7 +469,8 @@ async def test_packaged_ocr_uses_canonical_path_and_body_with_existing_timeout(
         return httpx.Response(200, json={"pages": [{"markdown": "# Synthetic"}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        settings = _packaged_settings(apps_gateway_document_ocr_large_body_enabled=enabled)
+        overrides = {} if enabled is None else {"apps_gateway_document_ocr_large_body_enabled": enabled}
+        settings = _packaged_settings(**overrides)
         gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_packaged_ocr_token)
         validate = gateway._validate_apps_gateway_body_size
 
@@ -537,9 +539,10 @@ async def test_ocr_large_body_gate_is_enforced_at_actual_dispatch(enabled):
     async with httpx.AsyncClient(transport=httpx.MockTransport(
         lambda request: requests.append(request) or httpx.Response(200, json={"pages": []}),
     )) as http:
-        gateway = ModelGatewayClient(_packaged_settings(
-            apps_gateway_document_ocr_large_body_enabled=enabled,
-        ), http, shared_gateway_token_provider=_packaged_ocr_token)
+        overrides = {} if enabled is None else {"apps_gateway_document_ocr_large_body_enabled": enabled}
+        gateway = ModelGatewayClient(
+            _packaged_settings(**overrides), http, shared_gateway_token_provider=_packaged_ocr_token,
+        )
         call = gateway.analyze_document(
             deployment="mistral-ocr-4-0", data=b"x" * (768 * 1024),
             content_type="application/pdf",
