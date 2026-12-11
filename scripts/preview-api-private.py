@@ -572,7 +572,8 @@ def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
         require("SecurityControl" not in after.get("tags", {}), "Blob packet cannot add a policy exemption.")
         # Compare the declared writable body; response-only metadata must not mask
         # extra connections, subnet attachments or DNS configurations.
-        observed = deepcopy(after.get("properties"))
+        empty_zone_create = kind == "Create" and rid == zone.casefold() and "properties" not in after
+        observed = {} if empty_zone_create else deepcopy(after.get("properties"))
         require(isinstance(observed, dict), "Blob resource properties are missing.")
         observed.pop("provisioningState", None)
         require(observed == properties, "Blob endpoint or DNS configuration changed.")

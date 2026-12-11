@@ -287,12 +287,16 @@ class PreviewTests(unittest.TestCase):
     def test_blob_preview_is_exactly_four_adds_and_refuses_network_or_account_changes(self):
         bound, raw, params = self.blob_fixture()
         self.assertEqual(len(PREVIEW.scope_preview(raw, bound, params)["changes"]), 4)
+        omitted_zone = deepcopy(raw)
+        del omitted_zone["changes"][0]["after"]["properties"]
+        self.assertEqual(len(PREVIEW.scope_preview(omitted_zone, bound, params)["changes"]), 4)
         mutations = [
             lambda r: r["changes"].pop(),
             lambda r: r["changes"][0].update(changeType="Modify"),
             lambda r: r["changes"][0].update(changeType="Delete"),
             lambda r: r["changes"][0].update(changeType="Ignore"),
             lambda r: r["changes"][0]["after"].update(location="eastus2"),
+            lambda r: r["changes"][0]["after"].update(properties=None),
             lambda r: r["changes"][1]["after"]["properties"].update(registrationEnabled=True),
             lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(id="foreign/subnet"),
             lambda r: r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"][0]["properties"].update(groupIds=["file"]),
