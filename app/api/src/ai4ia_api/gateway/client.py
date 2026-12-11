@@ -851,6 +851,17 @@ class ModelGatewayClient:
         self._claude_enabled = settings.claude_runtime_enabled
         self._data_residency = settings.data_residency
 
+    def apps_toolbox_token_provider(self) -> Callable[[], Awaitable[str]]:
+        manifest = self._thin_manifest
+        if not self._apps_gateway or manifest is None or not manifest.foundry_toolbox_mcp_path:
+            raise RuntimeError("Apps gateway toolbox authentication is unavailable.")
+        if self._shared_credential is not None:
+            from azure.identity.aio import get_bearer_token_provider
+
+            # Reuse the lane's credential; the bearer policy refreshes before expiry.
+            return get_bearer_token_provider(self._shared_credential, manifest.scope)
+        return lambda: self._shared_token(manifest)
+
     def shared_gateway_options(
         self, deployment: str, api: str, *, scope: str, streaming: bool = False,
     ) -> dict[str, Any]:

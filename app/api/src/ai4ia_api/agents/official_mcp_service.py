@@ -1,12 +1,11 @@
-"""Curated "official" MCP plane — servers reached through the MCP APIM front door.
+"""Curated official MCP servers reached through a governed app gateway.
 
 This is the official-server analogue of :class:`~ai4ia_api.agents.mcp_service.
 McpServerService`. Where that service owns a *per-user* registry of BYO remote
 MCP servers (called directly behind the SSRF guard, with per-user Key Vault
-secrets), this one owns a small, *admin-curated* set of servers reached
-**through the shared active APIM gateway** (service: ``apimcore.bicep``;
-MCP children: ``mcpgateway.bicep``)
-and gated on a single app-global APIM subscription key.
+secrets), this one owns a small, *admin-curated* set of servers. On the apps lane,
+the Foundry toolbox uses a manifest-issued route and the app's managed identity.
+Only the legacy lane uses an app-global APIM subscription key.
 
 It deliberately exposes the **same execution seam** the per-turn tool builders
 consume — ``connector``, ``resolver``, ``secret_for`` (a
@@ -18,10 +17,9 @@ no special-casing in the hot path.
 Design notes:
 
 * **Projection.** Each catalog entry becomes a :class:`UserMcpServer` with
-  ``userId="__official__"``, ``authMode=apim_subscription``, ``trusted=True``
-  (curated for discovery/attachment, not invocation approval), ``host`` = the
-  APIM gateway host (so the projected tools' egress allowlist is scoped to APIM),
-  and ``endpoint`` = ``<gateway_url>/<path>``. Interactive external/destructive
+  ``userId="__official__"``, ``trusted=True`` (curated for discovery/attachment,
+  not invocation approval), and egress scoped to its configured gateway host.
+  Interactive external/destructive
   invocations still pass through the exact-argument approval policy used by BYO
   tools. No per-server secret is stored — the subscription key is app-global and
   supplied by :meth:`secret_for`.
@@ -47,13 +45,13 @@ from urllib.parse import urlparse
 
 from . import mcp_health
 from .mcp_health import is_quarantined
-from .mcp_client import McpAuth, McpConnector, McpResourceResult
+from .mcp_client import McpAuth, McpConnector, McpResourceResult, validate_mcp_egress
 from .mcp_protocol import McpRequestContext
 from .mcp_servers import (
     McpAuthMode, McpConnectionError, McpProtocolVersion, McpTransport, UserMcpServer,
     _now,
 )
-from .ssrf import Resolver, async_validate_public_https_url
+from .ssrf import Resolver
 from ..official_mcp_catalog import OfficialMcpCatalog
 
 logger = logging.getLogger(__name__)
@@ -71,19 +69,18 @@ DEFAULT_RESOURCE_REFRESH_INTERVAL_S = 300.0
 
 
 def build_official_servers(
-    catalog: OfficialMcpCatalog, *, gateway_url: str
+    catalog: OfficialMcpCatalog, *, gateway_url: str, apps_toolbox_endpoint: str | None = None,
 ) -> list[UserMcpServer]:
     """Project the official catalog onto durable-shaped :class:`UserMcpServer` records.
 
     Pure + side-effect-free (no discovery), so it is unit-testable on its own. The
-    absolute endpoint is ``<gateway_url>/<path>`` and ``host`` is the gateway host,
-    which scopes each projected tool's egress allowlist to the APIM front door.
+    endpoint is either the exact issued apps route or ``<gateway_url>/<path>``.
     """
-    base = gateway_url.rstrip("/")
-    host = urlparse(base).hostname or ""
+    if apps_toolbox_endpoint is not None:
+        catalog.require_apps_toolbox()
     servers: list[UserMcpServer] = []
     for entry in catalog.servers:
-        path = entry.path.lstrip("/")
+        endpoint = apps_toolbox_endpoint or f"{gateway_url.rstrip('/')}/{entry.path.lstrip('/')}"
         servers.append(
             UserMcpServer(
                 id=entry.id,
@@ -91,11 +88,11 @@ def build_official_servers(
                 name=entry.id,
                 displayName=entry.displayName or entry.id,
                 description=entry.description,
-                endpoint=f"{base}/{path}",
-                host=host,
+                endpoint=endpoint,
+                host=urlparse(endpoint).hostname or "",
                 transport=McpTransport.streamable_http,
                 protocolVersion=entry.protocolVersion,
-                authMode=McpAuthMode.apim_subscription,
+                authMode=McpAuthMode.managed_identity if apps_toolbox_endpoint else McpAuthMode.apim_subscription,
                 # Curated/admin-vetted for discovery. Interactive invocation
                 # approval remains independent and covers both MCP planes.
                 trusted=True,
@@ -107,7 +104,7 @@ def build_official_servers(
                 # Replicas/restarts must agree on consent identity. Discovery
                 # timestamps and per-process randomness are not configuration.
                 configurationRevision=hashlib.sha256(json.dumps(
-                    {"endpoint": f"{base}/{path}", "catalog": entry.model_dump(mode="json")},
+                    {"endpoint": endpoint, "catalog": entry.model_dump(mode="json")},
                     sort_keys=True, separators=(",", ":"),
                 ).encode("utf-8")).hexdigest(),
             )
@@ -116,7 +113,7 @@ def build_official_servers(
 
 
 class OfficialMcpService:
-    """Owns the projected official servers, their lazy discovery, and the app-global key.
+    """Owns the projected official servers and their lazy discovery.
 
     Mirrors the subset of :class:`~ai4ia_api.agents.mcp_service.McpServerService`
     the execution seam depends on, so the official plane is a drop-in second plane
@@ -130,20 +127,23 @@ class OfficialMcpService:
         gateway_url: str,
         subscription_key: str,
         connector: McpConnector,
+        apps_toolbox_endpoint: str | None = None,
         resolver: Resolver | None = None,
         retry_interval_s: float = DEFAULT_RETRY_INTERVAL_S,
         resource_refresh_interval_s: float = DEFAULT_RESOURCE_REFRESH_INTERVAL_S,
     ) -> None:
         self._connector = connector
         self._resolver = resolver
-        self._subscription_key = subscription_key
+        self._apps_toolbox = apps_toolbox_endpoint is not None
+        self._subscription_key = "" if self._apps_toolbox else subscription_key
         self._retry_interval_s = retry_interval_s
         self._resource_refresh_interval_s = resource_refresh_interval_s
-        # The app-global credential presented to APIM on every official call.
-        self._auth_fingerprint = hashlib.sha256(subscription_key.encode()).digest()
+        self._auth_fingerprint = hashlib.sha256(self._subscription_key.encode()).digest()
         # Built once; the SAME instances are reused across turns so in-memory
         # health/quarantine + discovered-tool caches persist for the process.
-        self._servers = build_official_servers(catalog, gateway_url=gateway_url)
+        self._servers = build_official_servers(
+            catalog, gateway_url=gateway_url, apps_toolbox_endpoint=apps_toolbox_endpoint,
+        )
         self._discovered_ok: set[str] = set()
         self._last_attempt: dict[str, float] = {}
         self._last_success: dict[str, float] = {}
@@ -162,6 +162,8 @@ class OfficialMcpService:
 
     @property
     def _auth(self) -> McpAuth:
+        if self._apps_toolbox:
+            return McpAuth(mode=McpAuthMode.managed_identity)
         return McpAuth(mode=McpAuthMode.apim_subscription, secret=self._subscription_key)
 
     @property
@@ -173,8 +175,7 @@ class OfficialMcpService:
     def resolver(self) -> Resolver | None:
         """The DNS resolver used for SSRF egress re-validation (``None`` = system).
 
-        APIM is a public host, so the SSRF guard passes; exposing the resolver lets
-        the execution path re-validate with the same resolver discovery used.
+        The public legacy path reuses the same resolver for discovery and execution.
         """
         return self._resolver
 
@@ -230,7 +231,7 @@ class OfficialMcpService:
         same for every official server (it authenticates to the one MCP APIM front
         door), so the per-server record is irrelevant.
         """
-        return self._subscription_key
+        return None if self._apps_toolbox else self._subscription_key
 
     async def read_resource(
         self, server: UserMcpServer, uri: str
@@ -255,9 +256,8 @@ class OfficialMcpService:
         if uri not in {resource.uri for resource in server.discoveredResources}:
             raise ValueError("MCP resource was not advertised by this official server.")
 
-        await async_validate_public_https_url(
-            server.endpoint,
-            resolver=self._resolver,
+        await validate_mcp_egress(
+            self._connector, endpoint=server.endpoint, auth_mode=self._auth.mode, resolver=self._resolver,
         )
         return await self._connector.read_resource(
             endpoint=server.endpoint,
@@ -360,7 +360,9 @@ class OfficialMcpService:
             self._last_attempt.pop(server.name, None)
 
         try:
-            await async_validate_public_https_url(endpoint, resolver=self._resolver)
+            await validate_mcp_egress(
+                self._connector, endpoint=endpoint, auth_mode=auth.mode, resolver=self._resolver,
+            )
             if not still_current():
                 discard_changed()
                 return
