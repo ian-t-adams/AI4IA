@@ -205,6 +205,8 @@ class Settings(BaseSettings):
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
+    # Source preparation only; never injects a grant or lifts a release hold.
+    apps_gateway_transcription_enabled: bool = False
     apps_gateway_document_ocr_large_body_enabled: bool = False
     # Unset follows issuance of a qualified Messages grant in the apps manifest.
     apps_gateway_claude_messages_enabled: bool | None = None
@@ -1135,6 +1137,10 @@ class Settings(BaseSettings):
     def select_apps_gateway(self) -> Settings:
         """One process setting selects the strict apps lane; off preserves legacy."""
         if not self.apps_gateway_enabled:
+            if self.apps_gateway_transcription_enabled:
+                raise RuntimeError(
+                    "AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED requires AI4IA_APPS_GATEWAY_ENABLED=true."
+                )
             return self
         path = (
             Path(self.apps_gateway_config_path) if self.apps_gateway_config_path
@@ -1210,6 +1216,7 @@ class Settings(BaseSettings):
                 manifest = load_thin_gateway_manifest(
                     self.shared_gateway_activation_manifest,
                     api_identity_client_id=self.api_identity_client_id,
+                    allow_transcription=self.apps_gateway_transcription_enabled,
                 )
                 if self.apps_gateway_enabled and manifest.model_operations is None:
                     raise ValueError("Apps gateway requires an explicit per-model operation allowlist.")

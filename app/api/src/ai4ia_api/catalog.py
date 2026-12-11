@@ -347,6 +347,8 @@ class ModelCatalog(BaseModel):
                 or not (entry.conversational and entry.api in {"chat", "responses"}
                         or entry.category == "embedding"
                         or entry.category == "document-ocr" and entry.api == "mistral_ocr"
+                        or entry.category == "transcription" and entry.id == "whisper"
+                        and entry.api == "chat"
                         or entry.category == "image" and entry.api in {"chat", "mai"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")

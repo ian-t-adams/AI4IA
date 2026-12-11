@@ -414,6 +414,16 @@ admits only that Entra object ID, and only for health checks,
 main FQDN and custom domain ignore it; see the
 [staged proof procedure](runbooks/deployment.md#staged-proof-apps-stage-apps-promote-apps-discard).
 
+The API-only `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults to `false`.
+This is **PREVIEW, NOT LIVE** source preparation for Whisper, not a release
+switch: enabling the flag does not inject a model or operation into a manifest.
+The packaged apps manifest and vendored gateway consumer catalog are unchanged;
+the `#767` release hold remains. Dispatch still requires their explicit
+manifest/`modelOperations` and gateway-enabled-operation intersection with no
+release hold. Do not hand-edit the vendored catalog, lift the hold, release or
+call the operation until the gateway owner confirms it is live and a separate
+app release is approved. See the [Whisper preview contract](runbooks/gateway-ownership.md#whisper-transcription-preview-contract).
+
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to `false`: every apps-lane JSON body, including OCR, is limited to
 1 MiB. Setting it to `true` raises **only** the `document_ocr` request limit to

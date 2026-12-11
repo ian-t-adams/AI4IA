@@ -26,7 +26,7 @@ from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
 from ..catalog import ModelCatalog
 from ..entitlements.service import EntitlementService
-from ..gateway.client import ModelGatewayClient, ModelGatewayError
+from ..gateway.client import ModelGatewayClient, ModelGatewayError, TranscriptionGatewayError
 from ..logging_setup import get_correlation_id
 from ..voice_provider_catalog import (
     VoiceLiveRuntimeConfig,
@@ -181,6 +181,15 @@ def _sanitize_upstream(exc: ModelGatewayError, *, model_id: str, correlation_id:
         "%s upstream error (status=%s, model=%s, correlation_id=%s)",
         what, exc.status_code, model_id, correlation_id,
     )
+    if isinstance(exc, TranscriptionGatewayError):
+        return HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+            headers=(
+                {"Retry-After": str(exc.retry_after_seconds)}
+                if exc.retry_after_seconds is not None else None
+            ),
+        )
     if exc.status_code == 400:
         return HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

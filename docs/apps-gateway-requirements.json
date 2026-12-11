@@ -342,14 +342,21 @@
         }
       ],
       "operation": "audio/transcriptions",
-      "gatewayPath": "/audio/transcriptions (new)",
+      "gatewayPath": "/deployments/whisper/audio/transcriptions",
       "streaming": false,
       "request": {
-        "contentType": "multipart/form-data",
+        "contentType": "multipart/form-data; boundary=<boundary>",
+        "maxBodyBytes": 26214400,
+        "contentLengthRequired": true,
+        "query": false,
+        "chunked": false,
+        "contentEncoding": false,
         "fields": {
-          "model": "<canonical>",
           "file": "audio bytes",
-          "response_format": "json"
+          "response_format": "json",
+          "language": "optional",
+          "prompt": "optional",
+          "temperature": "optional"
         }
       },
       "response": {
@@ -365,7 +372,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Multipart, forwarded unparsed by AI4IA. Standard SKU in both regions."
+      "notes": "PREVIEW, NOT LIVE. Default-off source-only adapter; packaged manifest and vendored consumer catalog unchanged, #767 release hold retained. Boundary-bearing multipart, no model form field or query; fixed Content-Length <=26214400, existing 25000000-byte file cap, no chunked upload or Content-Encoding. Gateway pins api-version 2024-10-21; 6 requests/minute, one attempt, no retry/failover/direct fallback. Honor Retry-After on 429/5xx for a later user action only. Whisper deprecates 2027-02-26; successor transcription models are not admitted."
     },
     {
       "catalogId": "gpt-4o-mini-tts",

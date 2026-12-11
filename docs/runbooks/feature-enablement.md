@@ -403,6 +403,13 @@ Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
 
+Whisper transcription has a source-only **PREVIEW, NOT LIVE** adapter behind
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED=false` by default. It neither adds a
+packaged manifest grant nor overrides the vendored gateway enabled operations
+or the `#767` release hold. No live call, activation or release is authorized
+until gateway confirmation and separate app approval. See the
+[preview contract](gateway-ownership.md#whisper-transcription-preview-contract).
+
 Synchronous OCR has a source-only candidate adapter, not an issued packaged
 route. A reviewed consumer manifest must explicitly map its OCR model and allow
 `/deployments/{deployment}/document/ocr`; the manifest's canonical deployment

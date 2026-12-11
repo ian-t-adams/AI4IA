@@ -9,6 +9,47 @@ app network, Search, Cosmos, storage and app Key Vault, user/data/tool
 authorization, agents, tools, data connections, MCP children, Content Understanding
 custom analyzers, endpoint integration and app acceptance.
 
+## Whisper transcription preview contract
+
+**PREVIEW, NOT LIVE (2026-12-11).** The source-only thin adapter is default-off
+(`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED=false`, API-only, not wired to
+IaC/azd/repository variables). Main did not contain the adapter from merged
+PR #767; this preparation restores only its dormant transport, not its former
+synthetic manifest injection. Merging this preparation changes no runtime
+admission. The packaged manifest, vendored `gateway_consumer_catalog.json` and
+`#767` release hold stay unchanged. Even flag-on cannot dispatch without an
+explicit manifest/model-operation grant, a gateway-enabled operation and no
+release hold. Never hand-edit the gateway catalog or use the flag as permission
+to call, activate or release. Gateway-owner live confirmation must precede any
+separately approved app release and bounded runtime proof.
+
+The preview targets
+`POST https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia/v1/deployments/whisper/audio/transcriptions`
+using app managed identity client `39f0bdd7-4df0-4862-858c-fd96208d87cc` and scope
+`api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default`, resolved from the issued
+apps manifest, not hardcoded transport credentials.
+
+- Boundary-bearing `multipart/form-data`: one `file`, `response_format=json`
+  and optional `language`, `prompt`, `temperature`. No `model` form field.
+- Build and bound the whole body before acquiring a token. Explicit
+  `Content-Length` equals the byte length, at most **26,214,400 bytes inclusive**.
+  The existing 25,000,000-byte audio-file cap remains. No chunked upload or
+  `Content-Encoding`.
+- No client query string. The gateway drops it and pins `api-version=2024-10-21`;
+  credential query keys are rejected with 400.
+- **6 requests/minute**, one attempt per user action, no automatic retry,
+  redirect following, gateway retry/failover or direct-provider fallback.
+  On 429/5xx, expose the bounded parsed `Retry-After` for a later user action;
+  never replay within the current action. Accept only JSON with a string `text`.
+- Map `x-gw-error` to fixed safe messages: 404 `model_operation_not_enabled`,
+  411 `content_length_required`, 413 `request_too_large`,
+  415 `multipart_required` / `unsupported_content_encoding`, and
+  503 `transcription_disabled`. Unknown errors never expose response bodies.
+  Existing bounded response metadata retains `x-gw-request-id` for correlation.
+
+Whisper deprecates **2027-02-26**. `gpt-4o-transcribe` and
+`gpt-4o-mini-transcribe` may use this operation later; neither is admitted now.
+
 ## Inventory and guard
 
 [The complete declaration inventory](infra-resource-inventory.md) records every
