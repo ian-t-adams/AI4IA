@@ -117,10 +117,13 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    outcome. Logical choices carry no provider deployment, region, version or
    tariff. See the [apps gateway configuration](docs/configuration-reference.md).
    The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
-   manifest-issued chat/Responses/embedding models and forbids every legacy
+   manifest-issued operations and forbids every legacy
    model route, including separately configured realtime/Voice Live, Claude,
    photo-avatar and Code Interpreter transports. Legacy credentials are ignored,
    not fallback authority; see the deployment runbook's strict-mode boundary.
+   MAI chat uses its exact `/mai/chat/completions` operation with no tools or
+   native streaming. Browser SSE is buffered non-streaming adaptation, not
+   provider streaming qualification; telemetry records the actual request mode.
    `infra/models.json` is the source of truth; generated runtime catalog data must
    match it. `runtimeEnabled` is a strict optional Boolean, default true: false
    retains the row's desired deployments, capacity and retirement inventory but

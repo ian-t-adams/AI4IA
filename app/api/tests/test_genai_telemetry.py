@@ -139,6 +139,32 @@ def _assert_clean(span):
     assert span.attributes["gen_ai.provider.name"] == span.attributes["gen_ai.system"]
 
 
+async def test_apps_mai_buffered_facade_records_nonstreaming_model_span(capture, tmp_path):
+    from tests.test_apps_gateway import _apps_settings
+    from tests.test_thin_gateway_consumer import _token
+
+    exporter, _ = capture
+    settings = _apps_settings(tmp_path, applicationinsights_connection_string="InstrumentationKey=synthetic")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={
+            "model": "MAI-Thinking-1",
+            "choices": [{"message": {"content": POISON}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13},
+        }),
+    )) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        chunks = [chunk async for chunk in gateway.stream(
+            deployment="mai-thinking-1", api="mai",
+            messages=[{"role": "user", "content": POISON}], params={"max_tokens": 256},
+        )]
+    assert chunks[-1].done
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    _assert_clean(spans[0])
+    assert spans[0].attributes["gen_ai.request.stream"] is False
+    assert spans[0].attributes["ai4ia.gen_ai.http_attempts"] == 1
+
+
 async def test_decision_native_usage_is_content_free_and_not_labeled_chat(capture, tmp_path):
     from ai4ia_api.decisions import DecisionExecution, DecisionRequest
     from tests.decision_fixture import write_decision_catalog

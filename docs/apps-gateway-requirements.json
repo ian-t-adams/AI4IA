@@ -6,10 +6,11 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "Unissued or unqualified models and operations fail closed; there is no direct, legacy proxy or APIM fallback. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
+  "currentState": "Unissued or unqualified models and operations fail closed; there is no direct, legacy proxy or APIM fallback. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution. Entries marked source-ready-awaiting-app-qualification have app-side mappings and offline tests, not release or real-app qualification.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Black Forest Labs",
         "name": "FLUX.2-pro",
@@ -57,6 +58,7 @@
     },
     {
       "catalogId": "FLUX.2-flex",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Black Forest Labs",
         "name": "FLUX.2-flex",
@@ -210,6 +212,7 @@
     },
     {
       "catalogId": "embed-v-4-0",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Cohere",
         "name": "embed-v-4-0",
@@ -342,14 +345,14 @@
         }
       ],
       "operation": "audio/transcriptions",
-      "gatewayPath": "/audio/transcriptions (new)",
+      "gatewayPath": "/deployments/whisper/audio/transcriptions (draft, unqualified)",
       "streaming": false,
       "request": {
         "contentType": "multipart/form-data",
         "fields": {
-          "model": "<canonical>",
           "file": "audio bytes",
-          "response_format": "json"
+          "response_format": "json",
+          "language": "optional, at most 8 characters"
         }
       },
       "response": {
@@ -365,10 +368,11 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Multipart, forwarded unparsed by AI4IA. Standard SKU in both regions."
+      "notes": "Multipart with no model field (fixed in the path). Draft gateway audio candidate b9c026d (policy SHA-256 6161feeafaad63017c997599f0ecb512d7f991e5a75b84852ef2d2ba8e3143b9) is disabled and returns 503. AI4IA has a default-off API-only adapter behind AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED; the packaged manifest stays unmapped and fails closed. Standard SKU in both regions."
     },
     {
       "catalogId": "gpt-4o-mini-tts",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "OpenAI",
         "name": "gpt-4o-mini-tts",
@@ -382,7 +386,7 @@
         }
       ],
       "operation": "audio/speech",
-      "gatewayPath": "/audio/speech (new)",
+      "gatewayPath": "/audio/speech",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -447,6 +451,7 @@
     },
     {
       "catalogId": "MAI-Thinking-1",
+      "status": "source-ready-awaiting-app-qualification",
       "providerModel": {
         "format": "Microsoft",
         "name": "MAI-Thinking-1",
@@ -465,7 +470,7 @@
         }
       ],
       "operation": "MAI chat completions",
-      "gatewayPath": "/mai/chat/completions (new; legacy APIM mai/v1/chat/completions)",
+      "gatewayPath": "/mai/chat/completions",
       "streaming": false,
       "request": {
         "model": "<canonical>",

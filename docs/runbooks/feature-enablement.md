@@ -396,7 +396,12 @@ Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, FLUX, legacy Claude,
 audio/TTS/transcription, Mistral document OCR, Cohere embeddings and MAI
 Thinking. Required follow-up operations must be qualified by the gateway owner,
-not restored through an app escape path. The only accepted non-gateway
+not restored through an app escape path. The API-only, default-off
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` adapter for Whisper is source-ready
+only; do not set it until the gateway qualifies and publishes the operation and
+a separate release is approved. See
+[the Whisper boundary](gateway-ownership.md#whisper-transcription-thin-adapter-default-off).
+The only accepted non-gateway
 exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
 inference) and Content Understanding (a non-model control plane). Search, Blob,
 Cosmos, identity and telemetry planes are not inference routing. The gateway

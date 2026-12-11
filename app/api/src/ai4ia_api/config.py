@@ -151,6 +151,31 @@ class MemoryStoreKind(str, Enum):
     cosmos = "cosmos"
 
 
+def _with_whisper_transcription(raw: str) -> str:
+    """Add the fixed draft-gateway Whisper operation to the packaged apps manifest.
+
+    Invalid or conflicting input is returned for the strict loader to refuse.
+    """
+    import json
+
+    from .thin_gateway_contract import WHISPER_TRANSCRIPTION_KEY, WHISPER_TRANSCRIPTION_PATH
+
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(value, dict):
+        return raw
+    models, operations = value.get("models"), value.get("modelOperations")
+    if not isinstance(models, dict) or not isinstance(operations, dict):
+        return raw
+    if WHISPER_TRANSCRIPTION_KEY in models or WHISPER_TRANSCRIPTION_KEY in operations:
+        raise RuntimeError("Apps gateway manifest already declares a whisper binding.")
+    models[WHISPER_TRANSCRIPTION_KEY] = WHISPER_TRANSCRIPTION_KEY
+    operations[WHISPER_TRANSCRIPTION_KEY] = [WHISPER_TRANSCRIPTION_PATH]
+    return json.dumps(value)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="AI4IA_",
@@ -205,6 +230,10 @@ class Settings(BaseSettings):
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
+    # Default-off source contract for the draft gateway Whisper operation. Only
+    # this flag adds the whisper mapping to the packaged apps manifest; the
+    # loader refuses the transcription path otherwise.
+    apps_gateway_transcription_enabled: bool = False
     apps_gateway_document_ocr_large_body_enabled: bool = False
     # Unset follows issuance of a qualified Messages grant in the apps manifest.
     apps_gateway_claude_messages_enabled: bool | None = None
@@ -1135,12 +1164,19 @@ class Settings(BaseSettings):
     def select_apps_gateway(self) -> Settings:
         """One process setting selects the strict apps lane; off preserves legacy."""
         if not self.apps_gateway_enabled:
+            if self.apps_gateway_transcription_enabled:
+                raise RuntimeError(
+                    "AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED requires AI4IA_APPS_GATEWAY_ENABLED=true."
+                )
             return self
         path = (
             Path(self.apps_gateway_config_path) if self.apps_gateway_config_path
             else Path(__file__).with_name("data") / "apps_gateway.json"
         )
-        self.shared_gateway_activation_manifest = path.read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8")
+        if self.apps_gateway_transcription_enabled:
+            raw = _with_whisper_transcription(raw)
+        self.shared_gateway_activation_manifest = raw
         self.shared_gateway_enabled = True
         self.shared_gateway_consumer_mode = "thin"
         self.shared_gateway_strict = True
@@ -1210,6 +1246,7 @@ class Settings(BaseSettings):
                 manifest = load_thin_gateway_manifest(
                     self.shared_gateway_activation_manifest,
                     api_identity_client_id=self.api_identity_client_id,
+                    allow_transcription=self.apps_gateway_transcription_enabled,
                 )
                 if self.apps_gateway_enabled and manifest.model_operations is None:
                     raise ValueError("Apps gateway requires an explicit per-model operation allowlist.")

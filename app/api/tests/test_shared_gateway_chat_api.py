@@ -103,6 +103,141 @@ def test_external_dns_guard():
 
 
 @pytest.mark.parametrize("stream", [False, True])
+def test_apps_mai_real_chat_route_is_text_only_buffered_nonstreaming(tmp_path, stream):
+    from tests.test_apps_gateway import _apps_settings, _RESPONSE_HEADERS
+
+    settings = _apps_settings(tmp_path)
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    requests, calls = [], []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={
+            "model": "MAI-Thinking-1",
+            "choices": [{"message": {"role": "assistant", "content": "synthetic MAI answer"}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        }, headers=_RESPONSE_HEADERS)
+
+    with TestClient(app) as client:
+        entry = app.state.catalog.get("MAI-Thinking-1")
+        assert entry is not None and not entry.supportsTools and not entry.supportsSampling
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app.state.gateway = ModelGatewayClient(
+            settings, http, shared_gateway_token_provider=_thin_token,
+        )
+        original_complete = app.state.gateway.complete
+
+        async def complete(**kwargs):
+            calls.append(kwargs)
+            return await original_complete(**kwargs)
+
+        app.state.gateway.complete = complete
+        try:
+            session = client.post("/api/sessions", json={"model": "MAI-Thinking-1"})
+            assert session.status_code == 201, session.text
+            response = client.post("/api/chat", json={
+                "sessionId": session.json()["id"], "content": "synthetic prompt",
+                "stream": stream, "allowAutomaticMemory": False,
+                "params": {"max_tokens": 256},
+            })
+        finally:
+            client.portal.call(http.aclose)
+    assert response.status_code == 200 and "synthetic MAI answer" in response.text, (response.text, calls)
+    assert len(requests) == 1
+    assert str(requests[0].url) == f"{THIN_BASE}/mai/chat/completions"
+    body = json.loads(requests[0].content)
+    assert set(body) == {"model", "messages", "max_tokens", "stream"}
+    assert body["stream"] is False and body["model"] == "mai-thinking-1"
+    if stream:
+        frames = _frames(response)
+        assert sum(
+            frame.get("choices", [{}])[0].get("delta", {}).get("content") == "synthetic MAI answer"
+            for frame in frames
+        ) == 1, frames
+        assert "data: [DONE]" in response.text
+    else:
+        assert response.headers["x-gw-request-id"] == _RESPONSE_HEADERS["x-gw-request-id"]
+
+
+def test_apps_speech_real_route_preserves_audio(tmp_path):
+    from tests.test_apps_gateway import _apps_settings
+
+    settings = _apps_settings(tmp_path)
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, content=b"ID3synthetic", headers={"Content-Type": "audio/mpeg"})
+
+    with TestClient(app) as client:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app.state.gateway = ModelGatewayClient(
+            settings, http, shared_gateway_token_provider=_thin_token,
+        )
+        try:
+            response = client.post("/api/voice/speech", json={
+                "input": "synthetic", "model": "gpt-4o-mini-tts", "voice": "alloy", "format": "mp3",
+            })
+        finally:
+            client.portal.call(http.aclose)
+    assert response.status_code == 200, response.text
+    assert response.content == b"ID3synthetic"
+    assert len(requests) == 1
+    assert str(requests[0].url) == f"{THIN_BASE}/audio/speech"
+
+
+@pytest.mark.parametrize("model,canonical", [("FLUX.2-pro", "flux-2-pro"), ("FLUX.2-flex", "flux-2-flex")])
+def test_apps_flux_real_image_route_uses_gateway_translation(tmp_path, model, canonical):
+    from ai4ia_api.images.artifacts import ImageArtifactStore
+    from ai4ia_api.library.blob_store import InMemoryBlobStore
+    from tests.test_apps_gateway import _apps_settings
+    from tests.test_image_api import TINY_PNG_B64
+
+    settings = _apps_settings(
+        tmp_path, image_generation_enabled=True,
+        image_blob_account_url="https://synthetic.blob.core.windows.net",
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": TINY_PNG_B64}]})
+
+    with TestClient(app) as client:
+        app.state.image_artifacts = ImageArtifactStore(InMemoryBlobStore())
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app.state.gateway = ModelGatewayClient(
+            settings, http, shared_gateway_token_provider=_thin_token,
+        )
+        try:
+            response = client.post("/api/images/generations", json={
+                "prompt": "synthetic blue square", "model": model, "size": "1024x1024",
+            })
+        finally:
+            client.portal.call(http.aclose)
+    assert response.status_code == 200, response.text
+    assert len(requests) == 1
+    assert str(requests[0].url) == f"{THIN_BASE}/images/generations"
+    assert json.loads(requests[0].content) == {
+        "model": canonical, "prompt": "synthetic blue square", "n": 1, "size": "1024x1024",
+    }
+
+
+@pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("model_id,operation,staging_name", [
     ("gpt-5.4", "/chat/completions", "gpt-5-4"),
     ("gpt-6.1-sol", "/responses", "gpt-6-1-sol"),

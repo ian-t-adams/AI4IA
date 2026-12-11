@@ -344,10 +344,13 @@ class ModelCatalog(BaseModel):
             entry = self.get(model_id)
             if (
                 entry is None or not entry.runtimeEnabled
-                or not (entry.conversational and entry.api in {"chat", "responses"}
+                or not (entry.conversational and entry.api in {"chat", "responses", "mai"}
                         or entry.category == "embedding"
+                        or entry.category == "tts" and entry.api == "chat"
+                        or entry.category == "transcription" and entry.id == "whisper"
+                        and entry.api == "chat"
                         or entry.category == "document-ocr" and entry.api == "mistral_ocr"
-                        or entry.category == "image" and entry.api in {"chat", "mai"})
+                        or entry.category == "image" and entry.api in {"chat", "mai", "bfl"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
         for entry in self.models:
@@ -360,6 +363,8 @@ class ModelCatalog(BaseModel):
                         deploymentName=models[entry.id], sku="gateway", region="gateway",
                     )],
                 })
+                if entry.conversational and entry.api == "mai":
+                    entry = entry.model_copy(update={"toolCalling": False, "samplingSupported": False})
             entries.append(entry)
         return self.model_copy(update={"models": entries})
 

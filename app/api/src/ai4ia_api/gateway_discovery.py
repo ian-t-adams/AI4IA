@@ -32,11 +32,6 @@ _DATA = Path(__file__).parent / "data" / "gateway_consumer_catalog.json"
 # App release holds, keyed by issued model name. These stay non-callable even
 # when the gateway enables an operation; lifting one belongs to its own PR.
 RELEASE_HOLDS: dict[str, tuple[str, ...]] = {
-    "mai-thinking-1": ("#765",),
-    "flux-2-pro": ("#765",),
-    "flux-2-flex": ("#765",),
-    "gpt-4o-mini-tts": ("#765",),
-    "embed-v-4-0": ("#765",),
     "mistral-ocr-4-0": ("#763", "#762"),
     "mistral-document-ai-2512": ("#763", "#762"),
     "whisper": ("#767",),
