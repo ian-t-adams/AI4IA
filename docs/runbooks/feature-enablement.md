@@ -394,7 +394,7 @@ loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, FLUX, legacy Claude,
-audio/TTS/transcription, Cohere embeddings and MAI
+audio chat/TTS, Cohere embeddings and MAI
 Thinking. Required follow-up operations must be qualified by the gateway owner,
 not restored through an app escape path. The only accepted non-gateway
 exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
@@ -402,6 +402,16 @@ inference) and Content Understanding (a non-model control plane). Search, Blob,
 Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
+
+Whisper transcription is selected by the packaged apps manifest and its
+owner-authorized snapshot operation delta. Gateway LIVE confirmation was received
+2026-12-11T21:58:13Z; app-origin acceptance is still candidate-not-qualified.
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults unset and follows exact
+manifest issuance, so **no env change is needed** when releasing on the serving
+template. Explicit `false` disables catalog availability and dispatch. Only the
+`#767` hold is lifted; every other hold is preserved. The app owner separately
+merges, releases and runs one acceptance call. See the
+[contract and activation details](gateway-ownership.md#whisper-transcription-contract).
 
 Synchronous OCR is mapped in the packaged apps manifest for `mistral-ocr-4-0`
 (preferred) and `mistral-document-ai-2512`. A reviewed consumer manifest must

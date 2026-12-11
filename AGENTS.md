@@ -109,6 +109,13 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    by restaging a prior known-good producer receipt. Unmapped models and operations
    are open requirements in `docs/apps-gateway-requirements.json`: fail closed,
    never add a hidden direct path.
+   Whisper transcription uses only the packaged manifest's exact
+   `/deployments/{deployment}/audio/transcriptions` operation and the
+   owner-published gateway snapshot delta. Unset
+   `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows issuance; explicit false
+   disables it with no fallback. Only Whisper's #767 hold is lifted; app-origin
+   acceptance remains candidate-not-qualified. Build bounded multipart with
+   Content-Length, no model form field/query, and one attempt only.
    The packaged `claudeMessages` capability is a separate exact model/placement
    allowlist. Only qualified placements are callable by default (Sonnet 5
    Global); the API's unqualified-placement opt-in remains off. Route only
