@@ -1951,11 +1951,22 @@
       "name": "whisper",
       "displayModel": "whisper",
       "modelVersion": "001",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "b3fe67c2a2e08c417bfff2aef747800699079b73",
+        "path": "infra/generated/ai4ia-transcription/manifest.json",
+        "sha256": "0f8d3a7c7f90a86b64d01a0ca26d4157baf69f330e1607d693392635480c1ac7",
+        "contractPath": "docs/ai4ia-transcription-operation.md",
+        "sourceStatus": "source-only-not-applied",
+        "publicationDecision": "Gateway workstream C live notice and acceptance request, 2026-12-11T21:58:13Z; app-origin acceptance remains unproven."
+      },
       "ai4ia": {
-        "modelNameGranted": false,
-        "enabledOperations": [],
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "deployments/{deployment}/audio/transcriptions"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "not-granted"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null

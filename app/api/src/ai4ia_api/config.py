@@ -205,6 +205,8 @@ class Settings(BaseSettings):
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
+    # Unset follows issuance of the exact Whisper operation in the apps manifest.
+    apps_gateway_transcription_enabled: bool | None = None
     # Unset follows issuance of an OCR operation in the apps manifest.
     apps_gateway_document_ocr_large_body_enabled: bool | None = None
     # Unset follows issuance of a qualified Messages grant in the apps manifest.
@@ -1136,6 +1138,10 @@ class Settings(BaseSettings):
     def select_apps_gateway(self) -> Settings:
         """One process setting selects the strict apps lane; off preserves legacy."""
         if not self.apps_gateway_enabled:
+            if self.apps_gateway_transcription_enabled:
+                raise RuntimeError(
+                    "AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED requires AI4IA_APPS_GATEWAY_ENABLED=true."
+                )
             return self
         path = (
             Path(self.apps_gateway_config_path) if self.apps_gateway_config_path
@@ -1161,6 +1167,13 @@ class Settings(BaseSettings):
         self.voice_provider_allowlist = "azure_openai"
         self.voice_default_provider = "azure_openai"
         manifest = self.validate_shared_gateway()
+        if self.apps_gateway_transcription_enabled is None:
+            from .thin_gateway_contract import TRANSCRIPTION_OPERATION_PATH
+
+            self.apps_gateway_transcription_enabled = bool(
+                manifest and manifest.model_operations
+                and TRANSCRIPTION_OPERATION_PATH in manifest.model_operations.get("whisper", ())
+            )
         if self.apps_gateway_document_ocr_large_body_enabled is None:
             self.apps_gateway_document_ocr_large_body_enabled = bool(
                 manifest and manifest.model_operations and any(
@@ -1218,6 +1231,7 @@ class Settings(BaseSettings):
                 manifest = load_thin_gateway_manifest(
                     self.shared_gateway_activation_manifest,
                     api_identity_client_id=self.api_identity_client_id,
+                    allow_transcription=self.apps_gateway_enabled,
                 )
                 if self.apps_gateway_enabled and manifest.model_operations is None:
                     raise ValueError("Apps gateway requires an explicit per-model operation allowlist.")
@@ -1372,6 +1386,10 @@ class Settings(BaseSettings):
                     if path not in manifest.model_operations[entry.id]:
                         raise RuntimeError("Apps gateway does not enable the catalog model's operation.")
         if self.apps_gateway_enabled:
+            if not self.apps_gateway_transcription_enabled:
+                projected = projected.model_copy(update={
+                    "models": [entry for entry in projected.models if entry.id != "whisper"],
+                })
             if self.apps_gateway_claude_messages_enabled:
                 projected = projected.model_copy(update={
                     "models": [

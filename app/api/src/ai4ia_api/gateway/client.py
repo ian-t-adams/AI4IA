@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import json
 import math
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager, nullcontext
 from dataclasses import dataclass
@@ -69,6 +70,8 @@ from .attempts import (
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
 from ..thin_gateway_contract import (
     CLAUDE_MESSAGES_PATH, ClaudeMessagesBinding, ThinGatewayManifest, thin_gateway_operation,
+    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES, WHISPER_TRANSCRIPTION_PATH,
+    TRANSCRIPTION_OPERATION_PATH,
 )
 
 if TYPE_CHECKING:
@@ -564,6 +567,61 @@ class ModelGatewayError(Exception):
         return "Model gateway throttled this request. Try again later."
 
 
+class TranscriptionGatewayError(ModelGatewayError):
+    """Fixed user-safe messages; gateway response bodies are never surfaced."""
+
+    def __init__(
+        self, status: int, *, reason: str | None = None, retry_after_seconds: int | None = None,
+    ) -> None:
+        detail = {
+            (404, "model_operation_not_enabled"): "Transcription is not available through the gateway.",
+            (411, "content_length_required"): "Transcription requires a fixed-length upload.",
+            (413, "request_too_large"): "Transcription upload exceeds the gateway limit.",
+            (415, "multipart_required"): "Transcription requires a multipart audio upload.",
+            (415, "unsupported_content_encoding"): "Compressed transcription uploads are not supported.",
+            (503, "transcription_disabled"): "Transcription is currently disabled by the gateway.",
+        }.get((status, reason or ""), "Transcription request failed.")
+        if status == 429 or status >= 500:
+            delay = (
+                f" in {retry_after_seconds} seconds" if retry_after_seconds is not None else " later"
+            )
+            detail += f" Try again{delay}; this request was not retried."
+        super().__init__(
+            status, detail, shared_gateway=True, retry_after_seconds=retry_after_seconds,
+        )
+
+
+def _thin_transcription_body(
+    *, audio: bytes, filename: str, content_type: str, data: dict[str, str],
+) -> tuple[bytes, dict[str, str]]:
+    media_type = content_type.strip().lower()
+    language = data.get("language")
+    if (
+        not audio or data["response_format"] != "json"
+        or re.fullmatch(r"audio/[a-z0-9!#$&^_.+-]+|video/webm|video/mp4", media_type) is None
+        or language is not None and (
+            not 1 <= len(language) <= 8 or not language.isalpha() or not language.isascii()
+        )
+    ):
+        raise ModelGatewayError(400, "Unsupported transcription upload.", shared_gateway=True)
+    if len(audio) > TRANSCRIPTION_MAX_FILE_BYTES:
+        raise TranscriptionGatewayError(413, reason="request_too_large")
+    safe_name = "".join(
+        ch if 0x20 <= ord(ch) < 0x7f and ch not in '"\\' else "_" for ch in filename
+    )[:255] or "audio"
+    multipart = httpx.Request(
+        "POST", "https://multipart.invalid", data=data,
+        files={"file": (safe_name, audio, media_type)},
+    )
+    body = multipart.read()
+    if len(body) > TRANSCRIPTION_MAX_BODY_BYTES:
+        raise TranscriptionGatewayError(413, reason="request_too_large")
+    return body, {
+        "Content-Type": multipart.headers["content-type"],
+        "Content-Length": str(len(body)),
+    }
+
+
 class ClaudeMessagesError(ModelGatewayError):
     """Apps bridge errors with fixed, body-independent text safe for chat."""
 
@@ -714,6 +772,7 @@ class ModelGatewayClient:
         self._shared_enabled = settings.shared_gateway_enabled
         self._thin_mode = settings.shared_gateway_consumer_mode == "thin"
         self._apps_gateway = settings.apps_gateway_enabled
+        self._thin_transcription = settings.apps_gateway_transcription_enabled
         self._apps_ocr_large_body = settings.apps_gateway_document_ocr_large_body_enabled
         self._strict = settings.shared_gateway_strict
         self._thin_catalog: ModelCatalog | None = None
@@ -1459,6 +1518,11 @@ class ModelGatewayClient:
                             )
                         response = await client.post(url, **kwargs)
                 if self._apps_gateway and response.is_error:
+                    if surface == "transcription":
+                        raise TranscriptionGatewayError(
+                            response.status_code, reason=response.headers.get("x-gw-error"),
+                            retry_after_seconds=_retry_after_seconds(response, shared=True),
+                        )
                     if claude is not None:
                         raise ClaudeMessagesError(
                             response.status_code, reason=deny_reason,
@@ -2235,22 +2299,54 @@ class ModelGatewayClient:
         content_type: str,
         language: str | None = None,
         response_format: str = "json",
+        prompt: str | None = None,
+        temperature: float | None = None,
         correlation_id: str | None = None,
     ) -> dict[str, Any]:
-        """Transcribe audio (speech-to-text). Sends multipart/form-data with the
-        audio ``file`` part; returns the parsed provider JSON (``{text: ...}``).
-        Openai-compatible style adds ``model`` as a form field."""
+        """Send multipart audio once. Thin Whisper uses only its issued path,
+        fixed framing and JSON text; legacy compatible routes retain ``model``."""
         url = self.transcription_url(deployment)
         data: dict[str, str] = {"response_format": response_format}
         if language:
             data["language"] = language
-        if self._style != GatewayProviderStyle.azure_openai_native:
-            data["model"] = deployment
-        files = {"file": (filename, audio, content_type)}
-        url, headers, shared_gateway_url = await self._shared_multipart_request(
-            url, self._auth_headers_multipart(correlation_id),
-            deployment=deployment, scope="transcription",
-        )
+        if prompt is not None:
+            data["prompt"] = prompt
+        if temperature is not None:
+            if not math.isfinite(temperature) or not 0 <= temperature <= 1:
+                raise ModelGatewayError(400, "Invalid transcription temperature.")
+            data["temperature"] = str(temperature)
+        thin = self._thin_selected(deployment)
+        post_kwargs: dict[str, Any]
+        if thin:
+            manifest = self._thin_manifest
+            if (
+                not self._thin_transcription
+                or not self._apps_gateway or manifest is None
+                or manifest.model_operations is None
+            ):
+                raise ModelGatewayError(400, "Transcription is unavailable.", shared_gateway=True)
+            self._require_thin_path(deployment, TRANSCRIPTION_OPERATION_PATH)
+            body, headers = _thin_transcription_body(
+                audio=audio, filename=filename, content_type=content_type, data=data,
+            )
+            if no_replay_selected():
+                raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
+            headers["Authorization"] = f"Bearer {await self._shared_token(manifest)}"
+            url = f"{manifest.base_url}{WHISPER_TRANSCRIPTION_PATH}"
+            shared_gateway_url = manifest.base_url
+            post_kwargs = {"headers": headers, "content": body}
+        else:
+            if self._style != GatewayProviderStyle.azure_openai_native:
+                data["model"] = deployment
+            files = {"file": (filename, audio, content_type)}
+            url, headers, shared_gateway_url = await self._shared_multipart_request(
+                url, self._auth_headers_multipart(correlation_id),
+                deployment=deployment, scope="transcription",
+            )
+            post_kwargs = {"headers": headers, "data": data, "files": files}
+        metadata = {key: value for key, value in data.items() if not thin or key != "prompt"}
+        if thin and prompt is not None:
+            metadata["promptDigest"] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         if self._http is not None:
             client, owned = self._http, False
         else:
@@ -2259,10 +2355,10 @@ class ModelGatewayClient:
             try:
                 resp = await self._post(
                     client, url, surface="transcription", deployment=deployment,
-                    payload={**data, "audioDigest": hashlib.sha256(audio).hexdigest(),
+                    payload={**metadata, "audioDigest": hashlib.sha256(audio).hexdigest(),
                              "filename": filename, "contentType": content_type},
                     gateway_url=shared_gateway_url,
-                    headers=headers, data=data, files=files, timeout=self._audio_timeout
+                    timeout=self._audio_timeout, **post_kwargs,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2287,6 +2383,10 @@ class ModelGatewayClient:
                     502, "Unexpected non-JSON transcription response",
                     shared_gateway=shared_gateway_url is not None,
                 ) from None
+            if thin and (not isinstance(result, dict) or not isinstance(result.get("text"), str)):
+                raise ModelGatewayError(
+                    502, "Transcription returned no text.", shared_gateway=True,
+                )
             if shared_gateway_url is None or isinstance(result, dict):
                 return result
             if response_format == "text":

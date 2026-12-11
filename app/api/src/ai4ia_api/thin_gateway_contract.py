@@ -21,6 +21,10 @@ from .shared_gateway_contract import (
 
 CLAUDE_MESSAGES_PATH = "/messages"
 _CLAUDE_PLACEMENTS = {"global", "us-data-zone"}
+WHISPER_TRANSCRIPTION_PATH = "/deployments/whisper/audio/transcriptions"
+TRANSCRIPTION_OPERATION_PATH = "/deployments/{deployment}/audio/transcriptions"
+TRANSCRIPTION_MAX_BODY_BYTES = 26_214_400
+TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,8 @@ class ThinGatewayManifest:
 
 
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
+    if entry.category == "transcription" and entry.id == "whisper" and entry.api == "chat":
+        return TRANSCRIPTION_OPERATION_PATH
     if entry.category == "document-ocr" and entry.api == "mistral_ocr":
         return "/deployments/{deployment}/document/ocr"
     if entry.category == "embedding":
@@ -128,6 +134,7 @@ def _claude_messages(value: object, reserved_names: set[str]) -> tuple[ClaudeMes
 
 def load_thin_gateway_manifest(
     raw: str | None, *, api_identity_client_id: str | None, require_api_identity: bool = True,
+    allow_transcription: bool = False,
 ) -> ThinGatewayManifest:
     """Read issued consumer configuration, never provider targets or SKU bindings."""
     if not raw or len(raw.encode("utf-8")) > _MAX_MANIFEST_BYTES:
@@ -192,7 +199,7 @@ def load_thin_gateway_manifest(
             "/chat/completions", "/responses", "/embeddings",
             "/images/generations", "/mai/images/generations",
             "/deployments/{deployment}/document/ocr",
-        }
+        } | ({TRANSCRIPTION_OPERATION_PATH} if allow_transcription else set())
         if (
             not isinstance(operations, dict) or set(operations) != set(models)
             or any(
@@ -204,6 +211,19 @@ def load_thin_gateway_manifest(
         ):
             raise SharedGatewayManifestError("Thin gateway model operation allowlist is invalid.")
         parsed_operations = {key: frozenset(paths) for key, paths in operations.items()}
+        if any(
+            TRANSCRIPTION_OPERATION_PATH in paths and (
+                key != "whisper" or models[key] != "whisper" or len(paths) != 1
+            )
+            for key, paths in parsed_operations.items()
+        ):
+            raise SharedGatewayManifestError(
+                "Thin gateway transcription requires the exact whisper binding."
+            )
+    elif allow_transcription:
+        raise SharedGatewayManifestError(
+            "Thin gateway transcription requires an explicit per-model operation allowlist."
+        )
     claude_messages = (
         _claude_messages(value["claudeMessages"], set(models) | set(models.values()))
         if "claudeMessages" in value else ()
