@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 
+from ai4ia_api import gateway_discovery
 from ai4ia_api.catalog import load_catalog
 from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.thin_gateway_contract import (
@@ -14,6 +15,18 @@ from ai4ia_api.thin_gateway_contract import (
 from ai4ia_api.shared_gateway_contract import SharedGatewayManifestError
 from tests.test_apps_gateway import _apps_settings
 from tests.test_thin_gateway_consumer import _manifest, _settings, _token
+
+
+@pytest.fixture(autouse=True)
+def gateway_issues_whisper(monkeypatch):
+    """Simulate gateway issuance and the #767 release; the packaged snapshot keeps Whisper held."""
+    snapshot = json.loads(json.dumps(gateway_discovery.load_gateway_consumer_catalog()))
+    for model in snapshot["models"]:
+        if model["name"] == "whisper":
+            model["ai4ia"]["enabledOperations"] = [WHISPER_TRANSCRIPTION_PATH.lstrip("/")]
+            model["ai4ia"]["availability"] = "enabled"
+    monkeypatch.delitem(gateway_discovery.RELEASE_HOLDS, "whisper", raising=False)
+    monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
 
 
 def _transport(requests, response=None):

@@ -41,6 +41,8 @@ TRANSCRIPTION_MAX_BODY_BYTES = 25_016_384
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
     if entry.category == "transcription" and entry.id == WHISPER_TRANSCRIPTION_KEY:
         return WHISPER_TRANSCRIPTION_PATH
+    if entry.category == "document-ocr" and entry.api == "mistral_ocr":
+        return "/deployments/{deployment}/document/ocr"
     if entry.category == "embedding":
         return "/embeddings"
     if entry.category == "tts" and entry.api == "chat":
@@ -127,6 +129,7 @@ def load_thin_gateway_manifest(
             "/images/generations", "/mai/images/generations",
             "/mai/chat/completions",
             "/audio/speech",
+            "/deployments/{deployment}/document/ocr",
         } | ({WHISPER_TRANSCRIPTION_PATH} if allow_transcription else set())
         if (
             not isinstance(operations, dict) or set(operations) != set(models)

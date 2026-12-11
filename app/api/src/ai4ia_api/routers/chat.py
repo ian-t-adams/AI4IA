@@ -457,6 +457,25 @@ _APPROVAL_NEEDED_FALLBACK = (
     "I need your approval before I can run one of the tools required to answer "
     "that. Review the request below and approve it if it looks right."
 )
+def _replayable(message: Message) -> bool:
+    """Whether a stored message may be re-sent as model context.
+
+    Failed or cancelled assistant replies, and assistant rows with no text, stay
+    in storage and the UI but are never replayed: providers such as Mistral reject
+    an assistant message with neither content nor tool_calls (stored history never
+    carries tool_calls), so one pre-token gateway error would otherwise poison
+    every later turn in the session.
+    """
+    if message.fromCommand:
+        return False
+    if message.role is not MessageRole.assistant:
+        return True
+    return (
+        message.status not in (MessageStatus.error, MessageStatus.cancelled)
+        and bool(message.content.strip())
+    )
+
+
 def _history(messages: list[Message], system_prompt: str | None) -> list[dict]:
     out: list[dict] = []
     if system_prompt:
@@ -464,7 +483,7 @@ def _history(messages: list[Message], system_prompt: str | None) -> list[dict]:
     out.extend(
         {"role": m.role.value, "content": m.content}
         for m in messages
-        if not m.fromCommand
+        if _replayable(m)
     )
     return out
 

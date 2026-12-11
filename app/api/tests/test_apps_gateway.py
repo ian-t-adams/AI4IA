@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
 import httpx
 import pytest
@@ -14,6 +15,8 @@ from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.gateway.client import GatewayRequest
 from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 from ai4ia_api.config import Settings
+from ai4ia_api import gateway_discovery
+from ai4ia_api.gateway_discovery import RELEASE_HOLDS, load_gateway_consumer_catalog
 from tests.test_thin_gateway_consumer import _settings, _token, _manifest
 
 
@@ -50,6 +53,292 @@ def _apps_settings(tmp_path, **changes):
         "apps_gateway_enabled": True, "apps_gateway_config_path": str(path),
         "realtime_enabled": True, "image_editing_enabled": True, **changes,
     })
+
+
+@pytest.fixture
+def gateway_issues_ocr(monkeypatch):
+    """Simulate gateway OCR issuance; the packaged snapshot and holds keep OCR non-callable."""
+    snapshot = json.loads(json.dumps(load_gateway_consumer_catalog()))
+    for model in snapshot["models"]:
+        if model["name"] in ("mistral-ocr-4-0", "mistral-document-ai-2512"):
+            model["ai4ia"]["enabledOperations"] = ["deployments/{deployment}/document/ocr"]
+            model["ai4ia"]["availability"] = "enabled"
+            monkeypatch.delitem(RELEASE_HOLDS, model["name"], raising=False)
+    monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
+
+
+def _ocr_settings(tmp_path, model="mistral-ocr-4-0", **changes):
+    manifest = _manifest(
+        models={model: model},
+        modelOperations={model: ["/deployments/{deployment}/document/ocr"]},
+    )
+    path = tmp_path / "ocr.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return _settings(**{
+        "apps_gateway_enabled": True, "apps_gateway_config_path": str(path), **changes,
+    })
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("scope", [None, "chat", "images", "embeddings", "document_processing", "document_ocr"])
+@pytest.mark.parametrize("size", [1_048_576, 1_048_577, 44_040_192, 44_040_193])
+def test_ocr_body_size_exact_boundaries_without_large_allocations(tmp_path, enabled, scope, size):
+    gateway = ModelGatewayClient(_ocr_settings(
+        tmp_path, apps_gateway_document_ocr_large_body_enabled=enabled,
+    ), shared_gateway_token_provider=_token)
+    limit = 44_040_192 if enabled and scope == "document_ocr" else 1_048_576
+    if size <= limit:
+        gateway._validate_apps_gateway_body_size(size, scope=scope)
+    else:
+        with pytest.raises(ModelGatewayError) as error:
+            gateway._validate_apps_gateway_body_size(size, scope=scope)
+        assert error.value.status_code == 413
+        assert error.value.shared_gateway
+        assert not error.value.provider_responded
+        assert error.value.detail == (
+            f"Apps gateway request exceeds the {'42' if limit == 44_040_192 else '1'} MiB limit."
+        )
+
+
+def test_ocr_large_body_setting_defaults_off_and_reads_environment(tmp_path, monkeypatch):
+    assert not _ocr_settings(tmp_path).apps_gateway_document_ocr_large_body_enabled
+    monkeypatch.setenv("AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED", "true")
+    assert _ocr_settings(tmp_path).apps_gateway_document_ocr_large_body_enabled
+
+
+@pytest.mark.usefixtures("gateway_issues_ocr")
+@pytest.mark.parametrize("model", ["mistral-document-ai-2512", "mistral-ocr-4-0"])
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_issued_ocr_uses_canonical_path_and_body_with_existing_timeout(tmp_path, model, enabled):
+    requests = []
+    sizes = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"pages": [{"markdown": "# Synthetic"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        settings = _ocr_settings(tmp_path, model, apps_gateway_document_ocr_large_body_enabled=enabled)
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        validate = gateway._validate_apps_gateway_body_size
+
+        def capture(size, *, scope):
+            sizes.append((size, scope))
+            validate(size, scope=scope)
+
+        gateway._validate_apps_gateway_body_size = capture
+        option = settings.gateway_consumer_catalog(load_catalog()).resolve_deployment(model)
+        assert option is not None
+        assert option.deploymentName == model
+        result = await gateway.analyze_document(
+            deployment=option.deploymentName, data=b"%PDF", content_type="application/pdf",
+        )
+    assert result == {"pages": [{"markdown": "# Synthetic"}]}
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith(f"/deployments/{model}/document/ocr")
+    assert not requests[0].url.query
+    assert json.loads(requests[0].content)["model"] == model
+    assert requests[0].headers["authorization"] == "Bearer synthetic-bearer"
+    assert set(requests[0].extensions["timeout"].values()) == {180.0}
+    assert sizes == [(len(requests[0].content), "document_ocr")]
+
+
+@pytest.mark.parametrize("missing", ["model", "operation", "allowlist", "legacy_name"])
+async def test_ocr_large_body_setting_cannot_admit_an_unissued_route(tmp_path, missing):
+    requests = []
+    settings = _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)
+    if missing == "model":
+        settings = _apps_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)
+    elif missing in {"operation", "allowlist"}:
+        path = tmp_path / "ocr.json"
+        manifest = json.loads(path.read_text())
+        if missing == "operation":
+            manifest["modelOperations"]["mistral-ocr-4-0"] = ["/chat/completions"]
+        else:
+            del manifest["modelOperations"]
+        settings = settings.model_copy(update={
+            "shared_gateway_activation_manifest": json.dumps(manifest),
+        })
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: requests.append(request) or httpx.Response(200, json={"pages": []}),
+    )) as http:
+        with pytest.raises((ModelGatewayError, RuntimeError)):
+            gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+            await gateway.analyze_document(
+                deployment=(
+                    "mistral-ocr-4-0-slurmfactory-eastus2-glbl" if missing == "legacy_name"
+                    else "mistral-ocr-4-0"
+                ),
+                data=b"%PDF", content_type="application/pdf",
+            )
+    assert requests == []
+
+
+@pytest.mark.usefixtures("gateway_issues_ocr")
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_ocr_large_body_gate_is_enforced_at_actual_dispatch(tmp_path, enabled):
+    requests = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: requests.append(request) or httpx.Response(200, json={"pages": []}),
+    )) as http:
+        gateway = ModelGatewayClient(_ocr_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=enabled,
+        ), http, shared_gateway_token_provider=_token)
+        call = gateway.analyze_document(
+            deployment="mistral-ocr-4-0", data=b"x" * (768 * 1024),
+            content_type="application/pdf",
+        )
+        if enabled:
+            await call
+            assert len(requests) == 1
+            assert len(requests[0].content) > 1024 * 1024
+        else:
+            with pytest.raises(ModelGatewayError) as error:
+                await call
+            assert error.value.status_code == 413
+            assert not error.value.provider_responded
+            assert requests == []
+
+
+@pytest.mark.usefixtures("gateway_issues_ocr")
+async def test_ocr_full_30_mib_source_reaches_offline_transport(tmp_path, record_property):
+    sizes = []
+
+    def handler(request):
+        sizes.append(len(request.content))
+        return httpx.Response(200, json={"pages": [{"markdown": "# Synthetic"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_ocr_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=True,
+        ), http, shared_gateway_token_provider=_token)
+        await gateway.analyze_document(
+            deployment="mistral-ocr-4-0", data=b"x" * (30 * 1024 * 1024),
+            content_type="application/pdf",
+        )
+    assert len(sizes) == 1
+    assert sizes == [41_943_203]
+    record_property("encoded_request_bytes", sizes[0])
+    print(f"30 MiB source: transport received {sizes[0]} JSON bytes")
+
+
+@pytest.mark.parametrize("enabled,size,accepted", [
+    (True, 44_040_192, True),
+    (True, 44_040_193, False),
+    (False, 44_040_192, False),
+])
+async def test_ocr_serialized_post_exact_large_boundary(tmp_path, enabled, size, accepted):
+    payload = {"model": "mistral-ocr-4-0", "document": {"document_url": ""}}
+    overhead = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+    payload["document"]["document_url"] = "x" * (size - overhead)
+    sizes = []
+
+    def handler(request):
+        sizes.append(len(request.content))
+        return httpx.Response(200, json={"pages": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_ocr_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=enabled,
+        ), http, shared_gateway_token_provider=_token)
+        call = gateway._post(
+            http, "https://gateway.example.invalid/issued/v1/deployments/mistral-ocr-4-0/document/ocr",
+            surface="document", deployment="mistral-ocr-4-0", payload=payload,
+            gateway_url="https://gateway.example.invalid/issued/v1",
+            scope="document_ocr", json=payload,
+        )
+        if accepted:
+            await call
+            assert sizes == [44_040_192]
+        else:
+            with pytest.raises(ModelGatewayError) as error:
+                await call
+            assert error.value.status_code == 413
+            assert not error.value.provider_responded
+            assert error.value.detail == (
+                f"Apps gateway request exceeds the {'42' if enabled else '1'} MiB limit."
+            )
+            assert sizes == []
+
+
+@pytest.mark.parametrize("case,completed", [
+    ("timeout", False), ("redirect", False), ("unavailable", False), ("malformed", True),
+])
+@pytest.mark.usefixtures("gateway_issues_ocr")
+async def test_apps_ocr_terminal_errors_preserve_completion_without_replay(tmp_path, case, completed):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if case == "timeout":
+            raise httpx.ReadTimeout("Synthetic timeout", request=request)
+        if case == "malformed":
+            return httpx.Response(200, content=b"<html>Synthetic</html>")
+        return httpx.Response(
+            307 if case == "redirect" else 503,
+            headers={"Location": "https://legacy.example.invalid/replay"},
+            text="Synthetic provider detail",
+        )
+
+    from ai4ia_api.library.mistral_document import MistralDocumentClient, MistralDocumentError
+
+    settings = _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=True,
+    ) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        client = MistralDocumentClient(gateway, settings.gateway_consumer_catalog(load_catalog()))
+        with pytest.raises(MistralDocumentError) as error:
+            await client.analyze("mistral-ocr-4-0", b"%PDF", "application/pdf")
+    assert error.value.provider_completed is completed
+    assert "Synthetic" not in str(error.value)
+    assert len(requests) == 1
+    assert requests[0].url.host != "legacy.example.invalid"
+
+
+@pytest.mark.usefixtures("gateway_issues_ocr")
+async def test_apps_ocr_ingest_keeps_page_billing(tmp_path):
+    from tests.test_shared_gateway_provider_routes import _ingest_ocr
+
+    requests, call = await _ingest_ocr(
+        _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True),
+        lambda request: httpx.Response(200, json={
+            "pages": [{"index": 0, "markdown": "# First"}, {"index": 1, "markdown": "# Second"}],
+        }),
+        _token,
+    )
+    assert len(requests) == 1
+    assert call["status"] == "complete"
+    assert call["provider_completed"] is True
+    assert call["billable_units"] == 2
+    assert call["billing_unit"] == "page"
+
+
+@pytest.mark.usefixtures("gateway_issues_ocr")
+async def test_apps_ocr_raw_result_and_parsing_match_legacy_byte_for_byte(tmp_path):
+    from ai4ia_api.library.mistral_document import MistralDocumentClient
+
+    raw = {"pages": [
+        {"index": 0, "markdown": "  # First  ", "images": [{"id": "retained"}]},
+        {"index": 1, "markdown": "# Second"},
+    ], "usage_info": {"pages_processed": 2}, "native_extra": {"retained": True}}
+    serialized = []
+    for settings in (_settings(shared_gateway_enabled=False, shared_gateway_consumer_mode="legacy"),
+                     _ocr_settings(tmp_path, apps_gateway_document_ocr_large_body_enabled=True)):
+        catalog = settings.gateway_consumer_catalog(load_catalog())
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=raw),
+        )) as http:
+            gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+            result, _ = await MistralDocumentClient(gateway, catalog).analyze(
+                "mistral-ocr-4-0", b"%PDF", "application/pdf",
+            )
+        assert result.raw == raw
+        assert result.contents == raw["pages"]
+        assert result.markdown == "# First\n\n# Second"
+        assert result.page_count == 2
+        serialized.append(json.dumps(asdict(result), ensure_ascii=False).encode())
+    assert serialized[0] == serialized[1]
 
 
 @pytest.mark.parametrize("operation", ["chat", "responses", "embedding", "image", "mai"])
@@ -376,7 +665,8 @@ def test_incorrect_operation_allowlist_refuses_before_dispatch(tmp_path):
 
 
 @pytest.mark.parametrize("overflow", [False, True])
-async def test_exact_gateway_body_limit(tmp_path, overflow):
+@pytest.mark.parametrize("ocr_enabled", [False, True])
+async def test_exact_gateway_body_limit(tmp_path, overflow, ocr_enabled):
     payload = {"model": "gpt-5-4", "messages": [{"role": "user", "content": ""}]}
     overhead = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
     payload["messages"][0]["content"] = "x" * (1024 * 1024 - overhead + int(overflow))
@@ -387,7 +677,9 @@ async def test_exact_gateway_body_limit(tmp_path, overflow):
         return httpx.Response(200, json={"choices": []})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        gateway = ModelGatewayClient(_apps_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        gateway = ModelGatewayClient(_apps_settings(
+            tmp_path, apps_gateway_document_ocr_large_body_enabled=ocr_enabled,
+        ), http, shared_gateway_token_provider=_token)
         call = gateway._post(
             http, "https://gateway.example.invalid/issued/v1/chat/completions",
             surface="chat", deployment="gpt-5-4", payload=payload,
@@ -643,3 +935,202 @@ async def test_configurable_cohere_embedding_uses_float_gateway_response(tmp_pat
     assert json.loads(requests[0].content) == {
         "model": "embed-v-4-0", "input": ["synthetic"], "encoding_format": "float",
     }
+
+
+_SNAPSHOT_SHA256 = "1d41f2d86347e32c2257dffbef8f81d972aa0f1867cd47aca21345185ff4f8e0"
+
+
+def _packaged_settings():
+    return Settings(
+        _env_file=None, env="dev", auth_provider="entra",
+        AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+        apps_gateway_enabled=True,
+    )
+
+
+def _discovery(settings=None):
+    projected = (settings or _packaged_settings()).gateway_consumer_catalog(load_catalog())
+    return projected, {item.id: item for item in projected.gatewayDiscovery}
+
+
+def test_vendored_consumer_catalog_is_reduced_and_opaque():
+    snapshot = load_gateway_consumer_catalog()
+    assert snapshot["source"]["sha256"] == _SNAPSHOT_SHA256
+    assert snapshot["source"]["contractVersion"] == "2"
+    assert len(snapshot["models"]) == 110
+    text = json.dumps(snapshot)
+    for forbidden in ("baseUrl", "deploymentName", "region", "eastus", "swedencentral", "retry"):
+        assert forbidden not in text, forbidden
+
+
+def test_every_snapshot_model_and_catalog_model_is_annotated():
+    full = load_catalog()
+    projected, discovery = _discovery()
+    snapshot = load_gateway_consumer_catalog()
+    assert len(projected.gatewayDiscovery) == len(discovery) == 115
+    # Existing display ids are preserved: every catalog row keeps its id.
+    assert {entry.id for entry in full.models} <= set(discovery)
+    represented = {item.id for item in discovery.values() if item.state != "not-issued"}
+    assert len(represented) == len(snapshot["models"])
+    assert {item.id for item in discovery.values() if item.state == "not-issued"} == {
+        entry.id for entry in full.models if entry.id.startswith("claude-")
+    }
+    for item in discovery.values():
+        assert item.callable is (item.state == "callable")
+        assert item.reason
+
+
+def test_packaged_mappings_are_listed_in_the_consumer_catalog():
+    manifest = load_thin_gateway_manifest(
+        _packaged_settings().shared_gateway_activation_manifest,
+        api_identity_client_id="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+    )
+    listed = {model["name"] for model in load_gateway_consumer_catalog()["models"]}
+    assert set(manifest.models.values()) <= listed
+
+
+def test_callable_is_exactly_the_projected_allowlist():
+    projected, discovery = _discovery()
+    callable_ids = {item.id for item in discovery.values() if item.callable}
+    assert callable_ids == {entry.id for entry in projected.models}
+    assert len(callable_ids) == 34
+    counts = {}
+    for item in discovery.values():
+        counts[item.state] = counts.get(item.state, 0) + 1
+    assert counts == {
+        "callable": 34, "release-held": 3, "not-granted": 4, "operation-not-enabled": 60,
+        "not-integrated": 8, "unsupported-operation": 1, "not-issued": 5,
+    }
+
+
+def test_release_holds_stay_non_callable_even_when_gateway_enabled():
+    projected, discovery = _discovery()
+    by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
+    held = [item for item in discovery.values() if item.state == "release-held"]
+    assert len(held) == len(RELEASE_HOLDS) == 3
+    # The remaining holds cover operations the gateway has not enabled; a hold over an
+    # enabled operation is exercised by test_snapshot_intersection_controls_invocation.
+    assert not any(by_name[name]["ai4ia"]["enabledOperations"] for name in RELEASE_HOLDS)
+    for item in held:
+        assert item.releaseHolds and not item.callable
+        assert not any(op.callable for op in item.operations)
+        assert projected.get(item.id) is None
+        assert projected.resolve_deployment(item.id) is None
+
+
+def test_name_grant_alone_or_unsupported_operation_is_never_callable():
+    projected, discovery = _discovery()
+    for item in discovery.values():
+        if item.state in {"operation-not-enabled", "not-granted", "not-integrated",
+                          "unsupported-operation", "not-issued"}:
+            assert projected.resolve_deployment(item.id) is None, item.id
+    audio = discovery["gpt-audio-1.5"]
+    assert audio.state == "unsupported-operation"
+    assert [(op.operation, op.enabled, op.appSupported) for op in audio.operations
+            if op.enabled] == [("chat/completions", True, False)]
+    # Secondary gateway-enabled operations are recorded, not used.
+    newer = {op.operation: op for op in discovery["gpt-5.5"].operations}
+    assert newer["chat/completions"].enabled and not newer["chat/completions"].appSupported
+    assert not newer["chat/completions"].callable and newer["responses"].callable
+    assert discovery["gpt-5.1"].state == "not-integrated"
+    assert discovery["gpt-5.1"].operations[0].enabled
+
+
+def test_gpt_6_2_is_discovery_only_with_version_matched_capabilities():
+    projected, discovery = _discovery()
+    for model_id in ("gpt-6.2-astra", "gpt-6.2-sol"):
+        item = discovery[model_id]
+        assert item.state == "not-granted" and not item.modelNameGranted and not item.operations
+        assert projected.resolve_deployment(model_id) is None
+        caps = item.providerCapabilities
+        assert caps is not None
+        assert (caps["contextWindow"], caps["maxOutputTokens"]) == (1050000, 128000)
+        assert caps["inputModalities"] == "text,image" and caps["outputModalities"] == "text"
+        assert caps["reasoningEfforts"] is None
+
+
+def test_unmatched_or_existing_capabilities_are_never_copied():
+    _, discovery = _discovery()
+    by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
+    mismatched = [model for model in by_name.values() if not model["capabilitiesVersionMatched"]]
+    assert mismatched and all(model["providerCapabilities"] is None for model in mismatched)
+    for item in discovery.values():
+        if item.category is not None:
+            assert item.providerCapabilities is None, item.id
+
+
+def test_runtime_and_default_annotations():
+    projected, discovery = _discovery()
+    mistral = discovery["Mistral-Large-3"]
+    assert mistral.callable and mistral.runtimeQualified is False and mistral.runtimeNote
+    router = discovery["model-router"]
+    assert router.callable and router.pickerDefault is False
+    first_chat = next(entry for entry in projected.models if entry.conversational and entry.category == "chat")
+    assert first_chat.id != "model-router"
+
+
+@pytest.mark.parametrize("change", ["control", "disable-operation", "hold"])
+def test_snapshot_intersection_controls_invocation(monkeypatch, change):
+    snapshot = json.loads(json.dumps(load_gateway_consumer_catalog()))
+    model = next(item for item in snapshot["models"] if item["name"] == "gpt-5-4")
+    if change == "disable-operation":
+        model["ai4ia"]["enabledOperations"] = []
+        model["ai4ia"]["availability"] = "operation-not-enabled"
+    elif change == "hold":
+        monkeypatch.setitem(RELEASE_HOLDS, "gpt-5-4", ("#synthetic",))
+    monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
+    projected, discovery = _discovery()
+    reachable = projected.resolve_deployment("gpt-5.4") is not None
+    assert reachable is (change == "control")
+    assert discovery["gpt-5.4"].callable is (change == "control")
+    assert discovery["gpt-5.4"].state == {
+        "control": "callable", "disable-operation": "operation-not-enabled", "hold": "release-held",
+    }[change]
+
+
+def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.main import create_app
+
+    app = create_app(_settings(
+        apps_gateway_enabled=True, AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+    ))
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    with TestClient(app) as client:
+        body = client.get("/api/models").json()
+    listed = {entry["id"] for entry in body["models"]}
+    discovery = {item["id"]: item for item in body["gatewayDiscovery"]}
+    # The app loads no Claude rows without the Claude runtime, so only the
+    # 110 snapshot models are annotated here.
+    assert len(discovery) == len(load_gateway_consumer_catalog()["models"])
+    assert {key for key, item in discovery.items() if item["callable"]} == listed
+    assert discovery["whisper"]["state"] == "release-held" and "whisper" not in listed
+
+
+async def test_whisper_flag_alone_never_dispatches_while_release_held(tmp_path):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"text": "synthetic"})
+
+    settings = _apps_settings(tmp_path, apps_gateway_transcription_enabled=True)
+    assert "whisper" not in {m.id for m in settings.gateway_consumer_catalog(load_catalog()).models}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            settings, http, shared_gateway_token_provider=lambda _: pytest.fail("Must not acquire a token"),
+        )
+        with pytest.raises(ModelGatewayError) as error:
+            await gateway.transcribe(
+                deployment="whisper", audio=b"RIFFsynthetic", filename="clip.wav",
+                content_type="audio/wav", language="en",
+            )
+    assert error.value.status_code == 400
+    assert requests == []
+

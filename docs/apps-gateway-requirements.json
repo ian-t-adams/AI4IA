@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "Entries marked source-ready-awaiting-app-qualification have app-side mappings and offline tests, not release or real-app qualification. Unmarked entries remain unmapped and fail closed while AI4IA_APPS_GATEWAY_ENABLED=true. No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing remain disabled by the strict lane at startup.",
+  "currentState": "Entries marked source-ready-awaiting-app-qualification have app-side mappings and offline tests, not release or real-app qualification. Unmarked entries remain unmapped and fail closed while AI4IA_APPS_GATEWAY_ENABLED=true. No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing remain disabled by the strict lane at startup. /api/models still lists every model in the vendored gateway consumer catalog snapshot (gateway_consumer_catalog.json) and every app catalog row as annotated, non-callable discovery entries with an availability state and reason; annotation never makes a model invocable.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",

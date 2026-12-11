@@ -313,7 +313,7 @@ class ModelDeploymentHardGateTests(unittest.TestCase):
         evidence = {
             "name": "deployment-from-arm", "required": True,
             "model": {"format": "OpenAI", "name": "synthetic-model", "version": "1"},
-            "sku": "GlobalStandard", "capacity": 10, "versionUpgradeOption": "NoAutoUpgrade",
+            "sku": "GlobalStandard", "capacity": 10, "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
         }
         target = {
             "region": "swedencentral", "accountName": "mf-example-sweden",
@@ -373,11 +373,15 @@ class ModelDeploymentHardGateTests(unittest.TestCase):
                 (("sku", "capacity"), 10.0),
                 (("properties", "model", "format"), "Other"),
                 (("properties", "model", "name"), "other-model"),
-                (("properties", "model", "version"), "2"),
-                (("properties", "versionUpgradeOption"), "OnceNewDefaultVersionAvailable"),
+                (("properties", "model", "name"), "SYNTHETIC-MODEL"),
+                (("properties", "model", "version"), ""),
+                (("properties", "model", "version"), 2),
+                (("properties", "model", "version"), None),
+                (("properties", "versionUpgradeOption"), "NoAutoUpgrade"),
+                (("properties", "versionUpgradeOption"), "Unknown"),
                 (("properties", "provisioningState"), "Creating"),
                 (("properties", "provisioningState"), ["Succeeded"]),
-                (("properties", "versionUpgradeOption"), ["NoAutoUpgrade"]),
+                (("properties", "versionUpgradeOption"), ["OnceNewDefaultVersionAvailable"]),
                 (("properties", "model"), {}),
                 (("properties",), None),
                 (("id",), None),
@@ -391,6 +395,33 @@ class ModelDeploymentHardGateTests(unittest.TestCase):
                     node[path[-1]] = replacement
                     self.assertEqual(self.run_evidence(target, [bad])["results"][0]["status"], "FAIL")
             self.assertEqual(self.run_evidence(target, [actual])["results"][0]["status"], "PASS")
+
+    def test_rolling_version_passes_and_legacy_policy_is_drift(self):
+        target, actual = self.evidence_fixture()
+        upgraded = deepcopy(actual)
+        upgraded["properties"]["model"]["version"] = "2"
+        self.assertEqual(self.run_evidence(target, [upgraded])["results"][0]["status"], "PASS")
+        for legacy in ("OnceCurrentVersionExpired", None, ""):
+            with self.subTest(legacy=legacy):
+                observed = deepcopy(upgraded)
+                observed["properties"]["versionUpgradeOption"] = legacy
+                result = self.run_evidence(target, [observed])["results"][0]
+                self.assertEqual(result["status"], "WARN")
+                self.assertIn("versionUpgradeOption drift", result["detail"])
+                self.assertIn(actual["name"], result["detail"])
+        missing = deepcopy(upgraded)
+        del missing["properties"]["versionUpgradeOption"]
+        self.assertEqual(self.run_evidence(target, [missing])["results"][0]["status"], "WARN")
+
+    def test_evidence_rejects_any_desired_policy_except_rolling(self):
+        target, actual = self.evidence_fixture()
+        for policy in ("NoAutoUpgrade", "OnceCurrentVersionExpired", None, ""):
+            with self.subTest(policy=policy):
+                bad = deepcopy(target)
+                bad["deploymentEvidence"][0]["versionUpgradeOption"] = policy
+                observed = deepcopy(actual)
+                observed["properties"]["versionUpgradeOption"] = policy
+                self.assertEqual(self.run_evidence(bad, [observed])["results"][0]["status"], "FAIL")
 
     def test_versioned_malformed_evidence_and_duplicate_inventory_fail(self):
         target, actual = self.evidence_fixture()

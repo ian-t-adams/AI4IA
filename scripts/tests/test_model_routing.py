@@ -57,7 +57,7 @@ class ModelRoutingTests(unittest.TestCase):
         actual = {
             "deploymentName": desired["deploymentName"], "modelName": desired["name"],
             "format": desired["format"], "version": desired["version"], "sku": desired["sku"],
-            "capacity": desired["capacity"], "versionUpgradeOption": "NoAutoUpgrade",
+            "capacity": desired["capacity"], "versionUpgradeOption": "OnceNewDefaultVersionAvailable",
             "provisioningState": "Succeeded", "routing": deepcopy(desired["routing"]),
         }
         key = ("eastus2", desired["deploymentName"])

@@ -719,6 +719,7 @@ class ModelGatewayClient:
         self._thin_transcription = (
             settings.apps_gateway_enabled and settings.apps_gateway_transcription_enabled
         )
+        self._apps_ocr_large_body = settings.apps_gateway_document_ocr_large_body_enabled
         self._strict = settings.shared_gateway_strict
         self._thin_manifest = (
             load_thin_gateway_manifest(
@@ -1116,15 +1117,24 @@ class ModelGatewayClient:
             if not edit and not streaming and (
                 scope == "images" and path in {"/images/generations", "/mai/images/generations"}
                 or scope == "speech" and path == "/audio/speech"
+                or scope == "document_ocr" and path == "/deployments/{deployment}/document/ocr"
             ):
                 self._require_thin_path(deployment, path)
+                if scope == "document_ocr" and (
+                    self._thin_manifest is None
+                    or self._thin_manifest.model_operations is None
+                ):
+                    raise ModelGatewayError(
+                        400, "Thin gateway OCR requires an issued operation.", shared_gateway=True,
+                    )
                 if no_replay_selected():
                     raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
                 manifest = self._thin_manifest
                 if manifest is None:
                     raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
                 token = await self._shared_token(manifest)
-                return f"{manifest.base_url}{path}", token, manifest.base_url
+                native_path = path.replace("{deployment}", quote(deployment, safe=""))
+                return f"{manifest.base_url}{native_path}", token, manifest.base_url
             raise ModelGatewayError(
                 400, "This operation is not supported by the thin gateway consumer.", shared_gateway=True,
             )
@@ -1393,11 +1403,21 @@ class ModelGatewayClient:
         finally:
             telemetry.finish()
 
+    def _validate_apps_gateway_body_size(self, size: int, *, scope: str | None) -> None:
+        large_ocr = scope == "document_ocr" and self._apps_ocr_large_body
+        limit = 44_040_192 if large_ocr else 1024 * 1024
+        if size > limit:
+            label = "42 MiB" if large_ocr else "1 MiB"
+            raise ModelGatewayError(
+                413, f"Apps gateway request exceeds the {label} limit.", shared_gateway=True,
+            )
+
     async def _post(
         self, client: httpx.AsyncClient, url: str, *, surface: Surface,
         deployment: str, payload: dict[str, Any], api: str = "chat",
         evidence: CapturedModelCall | None = None, telemetry: ModelSpan | None = None,
         gateway_url: str | None = None,
+        scope: str | None = None,
         usage_verified: bool = True,
         **kwargs: Any,
     ) -> httpx.Response:
@@ -1434,10 +1454,7 @@ class ModelGatewayClient:
                 body_bytes = json.dumps(
                     admission.payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
                 ).encode("utf-8")
-                if len(body_bytes) > 1024 * 1024:
-                    raise ModelGatewayError(
-                        413, "Apps gateway request exceeds the 1 MiB limit.", shared_gateway=True,
-                    )
+                self._validate_apps_gateway_body_size(len(body_bytes), scope=scope)
             if telemetry is not None:
                 telemetry.request(admission.payload)
             async with AsyncExitStack() as stack:
@@ -2099,6 +2116,7 @@ class ModelGatewayClient:
                     response = await self._post(
                         client, req.url, surface="document", deployment=deployment,
                         payload=req.json, gateway_url=shared_gateway_url,
+                        scope="document_ocr",
                         headers=req.headers, json=req.json, timeout=self._image_timeout,
                     )
                 except (httpx.HTTPError, TimeoutError):
