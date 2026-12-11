@@ -9,21 +9,37 @@ app network, Search, Cosmos, storage and app Key Vault, user/data/tool
 authorization, agents, tools, data connections, MCP children, Content Understanding
 custom analyzers, endpoint integration and app acceptance.
 
-## Whisper transcription preview contract
+## Whisper transcription contract
 
-**PREVIEW, NOT LIVE (2026-12-11).** The source-only thin adapter is default-off
-(`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED=false`, API-only, not wired to
-IaC/azd/repository variables). Main did not contain the adapter from merged
-PR #767; this preparation restores only its dormant transport, not its former
-synthetic manifest injection. Merging this preparation changes no runtime
-admission. The packaged manifest, vendored `gateway_consumer_catalog.json` and
-`#767` release hold stay unchanged. Even flag-on cannot dispatch without an
-explicit manifest/model-operation grant, a gateway-enabled operation and no
-release hold. Never hand-edit the gateway catalog or use the flag as permission
-to call, activate or release. Gateway-owner live confirmation must precede any
-separately approved app release and bounded runtime proof.
+The gateway owner confirmed the operation **LIVE at 2026-12-11T21:58:13Z** and
+requested app-origin acceptance. AI4IA source is **candidate-not-qualified**:
+merging is not an app release or runtime acceptance. Main did not contain the
+adapter from merged PR #767; this change restores its transport and selects the
+issued operation, not its former synthetic manifest injection.
 
-The preview targets
+**No production environment change is required.** The packaged `apps_gateway.json`
+selects `"whisper": "whisper"` and its sole operation
+`"/deployments/{deployment}/audio/transcriptions"`. Unset API-only
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows that exact manifest issuance,
+so the packaged apps lane admits Whisper after release using the serving template.
+Explicit `false` disables Whisper in both the callable catalog and transport,
+without legacy fallback; `true` still requires the issued manifest and gateway
+snapshot intersection. The strict apps lane is mandatory. Remove the Whisper
+manifest binding and operation together for a source rollback, or restage a prior
+producer receipt. Only the `#767` hold is lifted; all other model holds remain.
+
+The only vendored snapshot model changed is Whisper. Its `operationSource` pins
+gateway commit `b3fe67c2a2e08c417bfff2aef747800699079b73`,
+[generated operation manifest](https://github.com/ian-t-adams/planetexpress-gateway/blob/b3fe67c2a2e08c417bfff2aef747800699079b73/infra/generated/ai4ia-transcription/manifest.json), verified SHA-256
+`0f8d3a7c7f90a86b64d01a0ca26d4157baf69f330e1607d693392635480c1ac7`, and
+[transcription contract](https://github.com/ian-t-adams/planetexpress-gateway/blob/b3fe67c2a2e08c417bfff2aef747800699079b73/docs/ai4ia-transcription-operation.md). The artifact's historical
+`source-only-not-applied` status is retained, not rewritten as proof. Workstream C's
+live notice and acceptance request authorize this narrow publication delta, as with
+OCR; the baseline snapshot's historical constraints and every other model stay
+unchanged. Do not hand-edit other availability/capabilities or infer app-origin
+qualification from issuance.
+
+The transport targets
 `POST https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia/v1/deployments/whisper/audio/transcriptions`
 using app managed identity client `39f0bdd7-4df0-4862-858c-fd96208d87cc` and scope
 `api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default`, resolved from the issued
@@ -46,6 +62,12 @@ apps manifest, not hardcoded transport credentials.
   415 `multipart_required` / `unsupported_content_encoding`, and
   503 `transcription_disabled`. Unknown errors never expose response bodies.
   Existing bounded response metadata retains `x-gw-request-id` for correlation.
+
+After the separately approved merge/release, the app owner runs one bounded
+`POST /api/voice/transcriptions` acceptance upload using synthetic audio and
+`model=whisper` on the **app-facing** form. That app selection is not forwarded
+as a gateway form field. Require HTTP 200, string `text`, and matching gateway
+request/partition/caller evidence. No live call is part of source validation.
 
 Whisper deprecates **2027-02-26**. `gpt-4o-transcribe` and
 `gpt-4o-mini-transcribe` may use this operation later; neither is admitted now.

@@ -414,15 +414,17 @@ admits only that Entra object ID, and only for health checks,
 main FQDN and custom domain ignore it; see the
 [staged proof procedure](runbooks/deployment.md#staged-proof-apps-stage-apps-promote-apps-discard).
 
-The API-only `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults to `false`.
-This is **PREVIEW, NOT LIVE** source preparation for Whisper, not a release
-switch: enabling the flag does not inject a model or operation into a manifest.
-The packaged apps manifest and vendored gateway consumer catalog are unchanged;
-the `#767` release hold remains. Dispatch still requires their explicit
-manifest/`modelOperations` and gateway-enabled-operation intersection with no
-release hold. Do not hand-edit the vendored catalog, lift the hold, release or
-call the operation until the gateway owner confirms it is live and a separate
-app release is approved. See the [Whisper preview contract](runbooks/gateway-ownership.md#whisper-transcription-preview-contract).
+The API-only `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults **unset** and
+follows exact Whisper issuance in the resolved apps manifest. The packaged
+manifest selects `"whisper": "whisper"` with
+`"/deployments/{deployment}/audio/transcriptions"` in `modelOperations`, so
+**no production environment change is required** after release. Explicit `false`
+disables the model and transport; `true` cannot bypass the manifest, gateway
+enabled-operation intersection or any remaining release hold. The strict apps
+lane is required; no grant is injected. Only Whisper's `#767` hold is lifted.
+The gateway owner confirmed LIVE on 2026-12-11; app-origin acceptance remains
+`candidate-not-qualified` until the owner runs the separately approved proof.
+See the [Whisper contract and provenance](runbooks/gateway-ownership.md#whisper-transcription-contract).
 
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to unset: on the apps lane it follows issuance of an OCR operation in
@@ -496,8 +498,9 @@ unavailable; there is no direct or legacy fallback.
 Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
-FLUX, MAI Thinking, Cohere embeddings, audio, transcription
-and TTS have no eligible model route. Saved choices are refused, not aliased.
+FLUX, MAI Thinking, Cohere embeddings, audio chat
+and TTS have no eligible model route. Whisper transcription is manifest-selected.
+Other saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/
 Cosmos services and toolbox MCP through APIM are not inference routing.

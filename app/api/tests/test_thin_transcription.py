@@ -1,14 +1,16 @@
-"""Offline preview contract: synthetic grants never authorize production."""
+"""Offline contract and manifest-selected activation of issued Whisper."""
 from __future__ import annotations
 
 import copy
 import json
+import hashlib
 from email.parser import BytesParser
 from email.policy import default
 from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from ai4ia_api import gateway_discovery
 from ai4ia_api.catalog import load_catalog
@@ -20,9 +22,9 @@ from ai4ia_api.routers.voice import _sanitize_upstream
 from ai4ia_api.shared_gateway_contract import SharedGatewayManifestError
 from ai4ia_api.thin_gateway_contract import (
     TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES, WHISPER_TRANSCRIPTION_PATH,
-    load_thin_gateway_manifest,
+    TRANSCRIPTION_OPERATION_PATH, load_thin_gateway_manifest,
 )
-from tests.test_apps_gateway import _apps_settings
+from tests.test_apps_gateway import _apps_settings, _packaged_settings
 from tests.test_thin_gateway_consumer import BASE, CALLER, _manifest, _settings, _token
 
 
@@ -31,7 +33,7 @@ def _settings_for_transcription(tmp_path, *, mapped=True, **changes):
         tmp_path, apps_gateway_transcription_enabled=True,
         manifest_changes=(
             {"models": {"whisper": "whisper"},
-             "modelOperations": {"whisper": [WHISPER_TRANSCRIPTION_PATH]}}
+             "modelOperations": {"whisper": [TRANSCRIPTION_OPERATION_PATH]}}
             if mapped else None
         ),
         **changes,
@@ -43,11 +45,11 @@ def synthetic_issuance(monkeypatch):
     snapshot = copy.deepcopy(gateway_discovery.load_gateway_consumer_catalog())
     grant = next(model["ai4ia"] for model in snapshot["models"] if model["name"] == "whisper")
     grant.update({
-        "modelNameGranted": True, "enabledOperations": [WHISPER_TRANSCRIPTION_PATH.lstrip("/")],
+        "modelNameGranted": True, "enabledOperations": [TRANSCRIPTION_OPERATION_PATH.lstrip("/")],
         "availability": "enabled",
     })
     monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
-    monkeypatch.delitem(gateway_discovery.RELEASE_HOLDS, "whisper")
+    monkeypatch.delitem(gateway_discovery.RELEASE_HOLDS, "whisper", raising=False)
     return snapshot
 
 
@@ -76,7 +78,7 @@ def _parts(request):
             for part in message.iter_parts()}
 
 
-async def test_default_off_refuses_without_token_or_dispatch(tmp_path):
+async def test_unmapped_default_refuses_without_token_or_dispatch(tmp_path):
     settings = _apps_settings(tmp_path)
     requests = []
     assert settings.apps_gateway_transcription_enabled is False
@@ -85,18 +87,48 @@ async def test_default_off_refuses_without_token_or_dispatch(tmp_path):
     assert requests == []
 
 
-def test_flag_does_not_change_packaged_manifest_or_lift_hold():
+def test_packaged_manifest_selects_whisper_without_environment_changes(monkeypatch):
+    monkeypatch.delenv("AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED", raising=False)
     packaged_path = Path(__file__).parents[1] / "src/ai4ia_api/data/apps_gateway.json"
     raw = packaged_path.read_text(encoding="utf-8")
     packaged = json.loads(raw)
     settings = _settings(
-        apps_gateway_enabled=True, apps_gateway_transcription_enabled=True,
+        apps_gateway_enabled=True,
         AZURE_CLIENT_ID=packaged["callerClientId"],
     )
     assert settings.shared_gateway_activation_manifest == raw
-    assert "whisper" not in packaged["models"]
-    assert gateway_discovery.RELEASE_HOLDS["whisper"] == ("#767",)
+    assert settings.apps_gateway_transcription_enabled is True
+    assert packaged["models"]["whisper"] == "whisper"
+    assert packaged["modelOperations"]["whisper"] == [TRANSCRIPTION_OPERATION_PATH]
+    assert "whisper" not in gateway_discovery.RELEASE_HOLDS
+    projected = settings.gateway_consumer_catalog(load_catalog())
+    assert projected.resolve_deployment("whisper").deploymentName == "whisper"
+    discovery = next(item for item in projected.gatewayDiscovery if item.id == "whisper")
+    assert discovery.callable and discovery.runtimeQualified is False
+    assert "candidate-not-qualified" in discovery.runtimeNote
+
+
+async def test_explicit_false_disables_packaged_whisper_without_fallback():
+    settings = _packaged_settings(apps_gateway_transcription_enabled=False)
     assert settings.gateway_consumer_catalog(load_catalog()).get("whisper") is None
+    requests = []
+    with pytest.raises(ModelGatewayError):
+        await _call(settings, requests)
+    assert requests == []
+
+
+def test_authorized_whisper_delta_changes_no_other_snapshot_models():
+    snapshot = gateway_discovery.load_gateway_consumer_catalog()
+    retained = [model for model in snapshot["models"] if model["name"] != "whisper"]
+    assert hashlib.sha256(
+        json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
+    ).hexdigest() == "669dc304588dac3d3b6dea3d8c164ba7281f054e88f1803726609790b37dfcc7"
+    whisper = next(model for model in snapshot["models"] if model["name"] == "whisper")
+    assert whisper["runtimeQualification"] == "candidate-not-qualified"
+    assert whisper["ai4ia"]["enabledOperations"] == [TRANSCRIPTION_OPERATION_PATH.lstrip("/")]
+    assert whisper["operationSource"]["sha256"] == (
+        "0f8d3a7c7f90a86b64d01a0ca26d4157baf69f330e1607d693392635480c1ac7"
+    )
 
 
 @pytest.mark.parametrize("missing", ["manifest", "gateway-operation", "release"])
@@ -105,7 +137,7 @@ async def test_each_gate_refuses_before_token(tmp_path, monkeypatch, synthetic_i
         grant = next(m["ai4ia"] for m in synthetic_issuance["models"] if m["name"] == "whisper")
         grant["enabledOperations"] = []
     if missing == "release":
-        monkeypatch.setitem(gateway_discovery.RELEASE_HOLDS, "whisper", ("#767",))
+        monkeypatch.setitem(gateway_discovery.RELEASE_HOLDS, "whisper", ("#future-review",))
     settings = _settings_for_transcription(tmp_path, mapped=missing != "manifest")
 
     async def no_token(scope):
@@ -123,9 +155,9 @@ def test_flag_requires_apps_lane():
 
 
 @pytest.mark.parametrize("models,operations", [
-    ({"whisper": "whisper-2"}, {"whisper": [WHISPER_TRANSCRIPTION_PATH]}),
-    ({"gpt-5.4": "whisper"}, {"gpt-5.4": [WHISPER_TRANSCRIPTION_PATH]}),
-    ({"whisper": "whisper"}, {"whisper": [WHISPER_TRANSCRIPTION_PATH, "/chat/completions"]}),
+    ({"whisper": "whisper-2"}, {"whisper": [TRANSCRIPTION_OPERATION_PATH]}),
+    ({"gpt-5.4": "whisper"}, {"gpt-5.4": [TRANSCRIPTION_OPERATION_PATH]}),
+    ({"whisper": "whisper"}, {"whisper": [TRANSCRIPTION_OPERATION_PATH, "/chat/completions"]}),
 ])
 def test_only_exact_whisper_operation_is_supported(models, operations):
     with pytest.raises(SharedGatewayManifestError):
@@ -140,7 +172,7 @@ def test_loader_refuses_transcription_by_default():
         load_thin_gateway_manifest(
             json.dumps(_manifest(
                 models={"whisper": "whisper"},
-                modelOperations={"whisper": [WHISPER_TRANSCRIPTION_PATH]},
+                modelOperations={"whisper": [TRANSCRIPTION_OPERATION_PATH]},
             )), api_identity_client_id=CALLER,
         )
 
@@ -184,6 +216,48 @@ async def test_optional_fields_omitted(tmp_path, synthetic_issuance):
     requests = []
     await _call(_settings_for_transcription(tmp_path), requests)
     assert set(_parts(requests[0])) == {"file", "response_format"}
+
+
+async def test_packaged_voice_endpoint_uses_real_adapter_with_mocked_transport():
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.main import create_app
+
+    requests = []
+    settings = _settings(
+        apps_gateway_enabled=True, AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+
+    async def token(scope):
+        assert scope == "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default"
+        return "synthetic-app-identity"
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"text": "synthetic transcript"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with TestClient(app) as client:
+            app.state.gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+            result = client.post(
+                "/api/voice/transcriptions",
+                files={"file": ("clip.wav", b"RIFFsynthetic", "audio/wav")},
+                data={"model": "whisper", "language": "en"},
+            )
+    assert result.status_code == 200, result.text
+    assert result.json()["text"] == "synthetic transcript"
+    assert len(requests) == 1
+    assert str(requests[0].url) == (
+        "https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io"
+        f"/ai4ia/v1{WHISPER_TRANSCRIPTION_PATH}"
+    )
+    assert set(_parts(requests[0])) == {"file", "response_format", "language"}
+    assert int(requests[0].headers["content-length"]) == len(requests[0].content)
 
 
 async def test_actual_inclusive_body_limit_with_multipart_overhead(tmp_path, synthetic_issuance):

@@ -71,6 +71,7 @@ from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway
 from ..thin_gateway_contract import (
     CLAUDE_MESSAGES_PATH, ClaudeMessagesBinding, ThinGatewayManifest, thin_gateway_operation,
     TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES, WHISPER_TRANSCRIPTION_PATH,
+    TRANSCRIPTION_OPERATION_PATH,
 )
 
 if TYPE_CHECKING:
@@ -2324,7 +2325,7 @@ class ModelGatewayClient:
                 or manifest.model_operations is None
             ):
                 raise ModelGatewayError(400, "Transcription is unavailable.", shared_gateway=True)
-            self._require_thin_path(deployment, WHISPER_TRANSCRIPTION_PATH)
+            self._require_thin_path(deployment, TRANSCRIPTION_OPERATION_PATH)
             body, headers = _thin_transcription_body(
                 audio=audio, filename=filename, content_type=content_type, data=data,
             )
