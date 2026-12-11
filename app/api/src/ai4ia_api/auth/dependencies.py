@@ -9,6 +9,7 @@ from ..gateway.priority import resolve_priority, set_request_priority
 from ..hard_quota.dispatch import clear_admission_owner, set_admission_owner
 from ..policy.context import bind_authenticated, clear_policy_context
 from ..policy.routes import authorize_http_operation
+from ..proof_host import is_proof_request, owner_admitted
 from .base import AuthCredentials, AuthError, AuthenticatedUser
 
 # auto_error=False so dev auth (header-based) works without an Authorization header.
@@ -35,6 +36,14 @@ async def get_current_user(
             detail=str(exc),
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    if is_proof_request(request.scope):
+        settings = getattr(request.app.state, "settings", None)
+        if not owner_admitted(getattr(settings, "proof_owner_oid", None), user.oid):
+            emit_security_block("http_auth", "proof_host_not_owner", "auth_dependency")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Revision hosts admit only the configured proof owner.",
+            )
     admission = getattr(request.app.state, "hard_quota", None)
     if admission is not None:
         set_admission_owner(admission, user.internal_user_id)

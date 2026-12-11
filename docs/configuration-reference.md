@@ -406,6 +406,14 @@ The allowlist contains `baseUrl`, `audience`, `scope`, `callerClientId`, `models
 and mandatory per-catalog-ID `modelOperations`. Canonical names are opaque;
 never derive a deployment name or infer another operation.
 
+`AI4IA_PROOF_OWNER_OID` is not an azd or repository variable. Only
+`apps-stage` injects it into the single staged proof revision's template from
+the `proof_owner_oid` dispatch input. On revision and label hosts, the API then
+admits only that Entra object ID, and only for health checks,
+`POST /api/sessions` and `POST /api/chat`. Unset, those hosts admit nobody. The
+main FQDN and custom domain ignore it; see the
+[staged proof procedure](runbooks/deployment.md#staged-proof-apps-stage-apps-promote-apps-discard).
+
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to `false`: every apps-lane JSON body, including OCR, is limited to
 1 MiB. Setting it to `true` raises **only** the `document_ocr` request limit to

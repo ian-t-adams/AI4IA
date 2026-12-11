@@ -167,6 +167,11 @@ class Settings(BaseSettings):
     chat_pilot_isolation_enabled: bool = False
     chat_pilot_allowed_oid: str | None = None
     chat_pilot_allowed_azp: str | None = None
+    # Entra object ID of the one owner admitted on revision-specific and label
+    # ingress hosts (``<app>--<suffix>.`` / ``<app>---<label>.``), which reach a
+    # staged 0%-traffic proof revision directly. Unset or malformed admits nobody
+    # there; the app's main FQDN is unaffected. See ``proof_host``.
+    proof_owner_oid: str | None = None
 
     # --- Auth ---
     auth_provider: AuthProviderKind = AuthProviderKind.dev

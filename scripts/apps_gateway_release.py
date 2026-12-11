@@ -1,4 +1,4 @@
-"""Steady-state API-only apps-lane rollout, rollback and retirement.
+"""Steady-state API-only apps-lane rollout, rollback, retirement and staged proof.
 
 No gateway writes, secret reads or model calls. Every action requires the apps
 gateway switch on; the retired app-local proxy is never a rollback target.
@@ -32,7 +32,9 @@ ON_SUFFIX = r"gwon-[a-f0-9]{7}-[1-9][0-9]{0,13}"
 ON_NAME = re.escape(APP) + "--" + ON_SUFFIX
 # Historical lane revisions of this app only; never the serving revision.
 RETIRABLE = re.escape(APP) + r"--(?:gw|gwon|c2|c3)-[a-f0-9]{7}-[1-9][0-9]{0,13}"
-ACTIONS = ("rollout", "rollback", "retire")
+ACTIONS = ("rollout", "rollback", "retire", "stage", "promote", "discard")
+# A staged proof revision holds weight 0 under this single traffic label only.
+PROOF_LABEL = "proof"
 API = "2024-10-02-preview"
 # Env rows the retired app-local proxy/realtime/voice/code-interpreter lanes left
 # on the serving template (#750 removed them from infra/modules/api.bicep). The
@@ -155,6 +157,8 @@ class Azure:
                 or method == "GET" and path == NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings",
                 "target-out-of-scope")
         require(method in ("GET", "PATCH", "POST"), "method-out-of-scope")
+        if etag is not None:
+            require(isinstance(etag, str) and bool(etag), "etag-invalid")
         if method == "PATCH":
             if body is None:
                 raise Refused("patch-out-of-scope")
@@ -164,7 +168,6 @@ class Azure:
                 require(body["properties"]["configuration"].keys() == {"ingress"}
                         and body["properties"]["configuration"]["ingress"].keys() == {"traffic"},
                         "configuration-out-of-scope")
-            require(etag is None or isinstance(etag, str) and bool(etag), "etag-invalid")
         if method == "POST":
             require(path.endswith("/deactivate") and body is None, "post-out-of-scope")
         headers = {"Authorization": "Bearer " + self.token}
@@ -195,8 +198,9 @@ class Azure:
     def patch(self, body: dict, etag: str | None):
         return self.call("PATCH", APP_ID, body, etag)
 
-    def deactivate(self, revision: str, serving: str):
-        require(re.fullmatch(RETIRABLE, revision) is not None and revision != serving,
+    def deactivate(self, revision: str, serving: str | set[str]):
+        serving_names = {serving} if isinstance(serving, str) else serving
+        require(re.fullmatch(RETIRABLE, revision) is not None and revision not in serving_names,
                 "deactivate-out-of-scope")
         return self.call("POST", APP_ID + "/revisions/" + revision + "/deactivate")
 
@@ -298,17 +302,63 @@ def serving(revision: dict, name: str, failure: str) -> dict:
     return props
 
 
-def serving_name(app: dict) -> str:
-    """The single unlabeled gwon row at 100% is the only accepted steady state."""
+def traffic_state(app: dict) -> tuple[str, str | None]:
+    """Return the serving revision and any staged proof revision.
+
+    Accepted shapes: the steady single unlabeled gwon row at 100%, or that row
+    followed by exactly one other gwon row at weight 0 under ``PROOF_LABEL``.
+    """
     check_app(app)
     traffic = app["properties"]["configuration"]["ingress"].get("traffic")
-    require(isinstance(traffic, list) and len(traffic) == 1 and isinstance(traffic[0], dict)
-            and set(traffic[0]) == {"revisionName", "weight"}
-            and type(traffic[0]["weight"]) is int and traffic[0]["weight"] == 100,
+    require(isinstance(traffic, list) and len(traffic) in (1, 2)
+            and all(isinstance(row, dict) for row in traffic), "serving-traffic-not-exact")
+    if not isinstance(traffic, list):
+        raise Refused("serving-traffic-not-exact")
+    first = traffic[0]
+    require(set(first) == {"revisionName", "weight"}
+            and type(first["weight"]) is int and first["weight"] == 100,
             "serving-traffic-not-exact")
-    name = traffic[0]["revisionName"]
+    name = first["revisionName"]
     require(isinstance(name, str) and re.fullmatch(ON_NAME, name) is not None, "serving-traffic-not-exact")
+    if len(traffic) == 1:
+        return name, None
+    staged = traffic[1]
+    require(set(staged) == {"revisionName", "weight", "label"}
+            and type(staged["weight"]) is int and staged["weight"] == 0
+            and staged["label"] == PROOF_LABEL
+            and isinstance(staged["revisionName"], str)
+            and re.fullmatch(ON_NAME, staged["revisionName"]) is not None
+            and staged["revisionName"] != name, "serving-traffic-not-exact")
+    return name, staged["revisionName"]
+
+
+def serving_name(app: dict) -> str:
+    """The single unlabeled gwon row at 100% is the only accepted steady state."""
+    name, staged = traffic_state(app)
+    # Rollout and retire never run over a pending proof: promote or discard it first.
+    require(staged is None, "staged-proof-pending")
     return name
+
+
+def staged_traffic(serving_revision: str, staged: str) -> list:
+    return [{"revisionName": serving_revision, "weight": 100},
+            {"revisionName": staged, "weight": 0, "label": PROOF_LABEL}]
+
+
+def label_fqdn(app: dict) -> str:
+    """ACA label host: ``<app>---<label>.<environment domain>``."""
+    host = app["properties"]["configuration"]["ingress"].get("fqdn")
+    require(isinstance(host, str) and re.fullmatch(
+        re.escape(APP) + r"\.[a-z0-9.-]+\.azurecontainerapps\.io", host,
+    ) is not None, "label-fqdn-unavailable")
+    return APP + "---" + PROOF_LABEL + host[len(APP):]
+
+
+def container_image(revision: dict) -> object:
+    containers = revision.get("properties", {}).get("template", {}).get("containers")
+    if not isinstance(containers, list) or len(containers) != 1 or not isinstance(containers[0], dict):
+        return None
+    return containers[0].get("image")
 
 
 def inventory(azure) -> list:
@@ -360,29 +410,102 @@ def with_traffic(app: dict, traffic: list) -> str:
     return digest(expected)
 
 
-def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, health_read) -> dict:
+def lane_baseline(app: dict, rows: list, staged: str | None) -> dict:
+    """The stage-time state promote/discard must still observe: serving traffic and
+    every active revision except the proof, with its image digest."""
+    current, live_staged = traffic_state(app)
+    require(live_staged == staged, "staged-label-missing" if staged else "staged-proof-pending")
+    active = sorted(
+        ({"name": row["name"], "image": container_image(row)} for row in rows
+         if row["name"] != staged and row["properties"].get("active") is not False),
+        key=lambda item: item["name"],
+    )
+    return {"traffic": [{"revisionName": current, "weight": 100}], "activeRevisions": active}
+
+
+def discard_baseline(traffic: list, rows: list, staged: str) -> dict:
+    active = sorted(
+        ({"name": row["name"], "image": container_image(row)} for row in rows
+         if row["name"] != staged and row["properties"].get("active") is not False),
+        key=lambda item: item["name"],
+    )
+    return {"traffic": deepcopy(traffic), "activeRevisions": active}
+
+
+def discarded_proof(app: dict, rows: list) -> bool:
+    """After apps-discard the desired template is the deactivated proof's template."""
+    return any(
+        re.fullmatch(ON_NAME, row["name"]) is not None
+        and row["properties"].get("active") is False
+        and isinstance(row["properties"].get("template"), dict)
+        and same_template(app["properties"]["template"], row["properties"]["template"])
+        for row in rows
+    )
+
+
+# Settings whose workers would start in a 0% revision and consume shared work.
+BACKGROUND_WORKER_ENV = frozenset({
+    "AI4IA_DURABLE_WORKFLOWS_ENABLED", "AI4IA_WORKFLOW_APPROVALS_ENABLED",
+    "AI4IA_WORKFLOW_SCHEDULING_ENABLED",
+})
+PROOF_OWNER_ENV = "AI4IA_PROOF_OWNER_OID"
+GUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+def stage_template(template: dict, owner: str) -> dict:
+    rows = env_rows(template)
+    for name in BACKGROUND_WORKER_ENV:
+        row = rows.get(name)
+        require(row is None or set(row) == {"name", "value"}
+                and str(row["value"]).strip().lower() in ("false", "0", ""), "background-worker-enabled")
+    container = template["containers"][0]
+    container["env"] = [row for row in container["env"] if row["name"] != PROOF_OWNER_ENV]
+    container["env"].append({"name": PROOF_OWNER_ENV, "value": owner})
+    env_rows(template)
+    return template
+
+
+def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, health_read,
+            stage: bool = False) -> dict:
     app, etag = azure.get(APP_ID)
     previous = serving_name(app)
     current, _ = azure.get(APP_ID + "/revisions/" + previous)
     props = serving(current, previous, "serving-revision-not-healthy")
-    require(same_template(app["properties"]["template"], props["template"]), "desired-template-drift")
+    rows = inventory(azure)
+    require(same_template(app["properties"]["template"], props["template"])
+            or stage and discarded_proof(app, rows), "desired-template-drift")
     run_id = env.get("GITHUB_RUN_ID", "")
     require(re.fullmatch(r"[1-9][0-9]{0,13}", run_id) is not None, "rollout-run-id")
     suffix = "gwon-" + receipt["sourceCommit"][:7] + "-" + run_id
     name = APP + "--" + suffix
     template = rollout_template(props["template"], receipt["image"], suffix)
-    require(not [row for row in inventory(azure) if row["name"] == name], "revision-already-exists-no-replay")
-    plan = {"properties": {"template": template}}
+    require(not [row for row in rows if row["name"] == name], "revision-already-exists-no-replay")
     before = [{"revisionName": previous, "weight": 100}]
-    target = [{"revisionName": name, "weight": 100}]
+    if stage:
+        owner = env.get("AI4IA_APPS_PROOF_OWNER_OID", "").strip().lower()
+        require(re.fullmatch(GUID, owner) is not None, "proof-owner-required")
+        template = stage_template(template, owner)
+        # Only the serving revision may be active, so the stage-time state is the
+        # single deterministic rollback/discard target.
+        require([row["name"] for row in rows if row["properties"].get("active") is not False] == [previous],
+                "stage-requires-retired-lane")
+        target = staged_traffic(previous, name)
+    else:
+        target = [{"revisionName": name, "weight": 100}]
+    plan = {"properties": {"template": template}}
     result = {
-        "schemaVersion": 2, "action": "rollout", "previousRevision": previous, "revision": name,
+        "schemaVersion": 2, "action": "stage" if stage else "rollout",
+        "previousRevision": previous, "revision": name,
         "image": receipt["image"], "sourceCommit": receipt["sourceCommit"],
         "producerRunId": receipt["runId"], "producerRunAttempt": receipt["runAttempt"],
         "removedEnv": sorted(set(env_rows(props["template"])) & LEGACY_ENV),
         "payloadSha256": digest(plan), "dryRun": dry_run, "trafficBefore": before,
         "asOf": datetime.now(timezone.utc).isoformat(), "dispatched": False,
     }
+    if stage:
+        baseline = lane_baseline(app, rows, None)
+        result.update({"label": PROOF_LABEL, "labelFqdn": label_fqdn(app),
+                       "baseline": baseline, "baselineSha256": digest(baseline)})
     if dry_run:
         record(output, result)
         return result
@@ -406,8 +529,214 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
     return result
 
 
+def staged_inputs(env: dict, *, image: bool) -> tuple[str, str | None, str]:
+    name = env.get("AI4IA_APPS_STAGED_REVISION", "")
+    require(re.fullmatch(ON_NAME, name) is not None, "staged-revision-required")
+    baseline = env.get("AI4IA_APPS_STAGED_BASELINE", "")
+    require(re.fullmatch(r"[a-f0-9]{64}", baseline) is not None, "staged-baseline-required")
+    expected = None
+    if image:
+        expected = env.get("AI4IA_APPS_STAGED_IMAGE", "")
+        require(re.fullmatch(r"[a-z0-9-]+\.azurecr\.io/ai4ia/api-slurmfactory@sha256:[a-f0-9]{64}",
+                             expected) is not None, "staged-image-required")
+    return name, expected, baseline
+
+
+def staged_view(azure, name: str, baseline: str) -> tuple[dict, object, str, list]:
+    app, etag = azure.get(APP_ID)
+    current, staged = traffic_state(app)
+    require(staged is not None, "staged-label-missing")
+    require(staged == name, "staged-revision-mismatch")
+    rows = inventory(azure)
+    require(digest(lane_baseline(app, rows, staged)) == baseline, "staged-baseline-changed")
+    return app, etag, current, rows
+
+
+def staged_discard_view(azure, name: str, image: str, baseline: str):
+    app, etag = azure.get(APP_ID)
+    check_app(app)
+    ingress = app["properties"]["configuration"]["ingress"]
+    traffic = ingress.get("traffic")
+    require(isinstance(traffic, list) and 1 <= len(traffic) <= 128, "discard-traffic-shape")
+    if not isinstance(traffic, list):
+        raise Refused("discard-traffic-shape")
+
+    identities = []
+    proof_rows = []
+    for row in traffic:
+        require(isinstance(row, dict) and set(row) in (
+            {"revisionName", "weight"}, {"revisionName", "weight", "label"},
+        ), "discard-traffic-shape")
+        require(isinstance(row.get("revisionName"), str)
+                and re.fullmatch(ON_NAME, row["revisionName"]) is not None
+                and type(row.get("weight")) is int and 0 <= row["weight"] <= 100,
+                "discard-traffic-shape")
+        if "label" in row:
+            require(isinstance(row["label"], str) and bool(row["label"]), "discard-traffic-shape")
+            identities.append(("label", row["label"]))
+        identities.append(("revision", row["revisionName"]))
+        if row.get("label") == PROOF_LABEL:
+            proof_rows.append(row)
+    require(len(proof_rows) == 1, "staged-proof-row-ambiguous" if proof_rows else "staged-label-missing")
+    require(len(identities) == len(set(identities)), "discard-traffic-row-ambiguous")
+    proof_row = proof_rows[0]
+    require(set(proof_row) == {"revisionName", "weight", "label"}, "staged-proof-row-ambiguous")
+    require(proof_row["revisionName"] == name, "staged-revision-mismatch")
+    require(type(proof_row["weight"]) is int and proof_row["weight"] == 0,
+            "staged-proof-receiving-traffic")
+    references = [row for row in traffic if row["revisionName"] == name]
+    require(len(references) == 1 and references[0] is proof_row, "staged-proof-row-ambiguous")
+    require(sum(row["weight"] for row in traffic) == 100, "discard-traffic-shape")
+
+    rows = inventory(azure)
+    require(len({row["name"] for row in rows}) == len(rows), "staged-revision-identity-ambiguous")
+    matches = [row for row in rows if row["name"] == name]
+    require(len(matches) == 1, "staged-revision-identity-ambiguous")
+    inventory_revision = matches[0]
+    require(inventory_revision["properties"].get("active") is True, "staged-revision-not-active")
+
+    revision, _ = azure.get(APP_ID + "/revisions/" + name)
+    require(revision.get("name") == name, "staged-revision-identity-ambiguous")
+    props = revision.get("properties")
+    require(isinstance(props, dict) and props.get("active") is True, "staged-revision-not-active")
+
+    suffix = name[len(APP) + 2:]
+
+    def proof_identity(value: dict) -> tuple[str, object]:
+        template_value = value.get("properties", {}).get("template")
+        require(isinstance(template_value, dict) and template_value.get("revisionSuffix") == suffix,
+                "staged-revision-identity-ambiguous")
+        owner = env_rows(template_value).get(PROOF_OWNER_ENV)
+        require(isinstance(owner, dict) and set(owner) == {"name", "value"}
+                and isinstance(owner.get("value"), str)
+                and re.fullmatch(GUID, owner["value"]) is not None,
+                "staged-revision-owner-ambiguous")
+        return owner["value"], container_image(value)
+
+    inventory_owner, inventory_image = proof_identity(inventory_revision)
+    revision_owner, revision_image = proof_identity(revision)
+    require(inventory_owner == revision_owner, "staged-revision-owner-ambiguous")
+    require(inventory_image == image and revision_image == image, "staged-image-mismatch")
+
+    target = [deepcopy(row) for row in traffic if row is not proof_row]
+    observed = discard_baseline(target, rows, name)
+    observed_hash = digest(observed)
+    return app, etag, traffic, target, rows, observed_hash, observed_hash != baseline
+
+
+def promote(env: dict, azure, output: Path, *, dry_run: bool, health_read) -> dict:
+    name, image, baseline = staged_inputs(env, image=True)
+    app, etag, previous, _ = staged_view(azure, name, baseline)
+    current, _ = azure.get(APP_ID + "/revisions/" + previous)
+    serving(current, previous, "serving-revision-not-healthy")
+    revision, _ = azure.get(APP_ID + "/revisions/" + name)
+    props = serving(revision, name, "staged-revision-not-healthy")
+    require(container_image(revision) == image, "staged-image-mismatch")
+    require(same_template(app["properties"]["template"], props["template"]), "desired-template-drift")
+    before = staged_traffic(previous, name)
+    target = [{"revisionName": name, "weight": 100}]
+    plan = {"properties": {"configuration": {"ingress": {"traffic": target}}}}
+    result = {
+        "schemaVersion": 2, "action": "promote", "previousRevision": previous, "revision": name,
+        "image": image, "baselineSha256": baseline, "payloadSha256": digest(plan), "dryRun": dry_run,
+        "trafficBefore": before, "asOf": datetime.now(timezone.utc).isoformat(), "dispatched": False,
+    }
+    result["health"] = health_read(revision)
+    if dry_run:
+        record(output, result)
+        return result
+    fresh_etag = confirm_unchanged(azure, app, etag)
+    result["dispatched"] = True
+    record(output, result)
+    azure.patch(plan, fresh_etag)
+    final = wait_traffic(azure, target, "promote-traffic-unconfirmed")
+    require(digest(protected_state(final)) == with_traffic(app, target), "promote-protected-state-changed")
+    promoted, _ = azure.get(APP_ID + "/revisions/" + name)
+    serving(promoted, name, "promoted-revision-not-serving")
+    # The stage-time serving revision stays active at 0% as the rollback target.
+    retained, _ = azure.get(APP_ID + "/revisions/" + previous)
+    serving(retained, previous, "previous-revision-not-retained")
+    result["trafficAfter"] = target
+    output.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")
+    return result
+
+
+def discard(env: dict, azure, output: Path, *, dry_run: bool) -> dict:
+    name, image, baseline = staged_inputs(env, image=True)
+    if image is None:
+        raise Refused("staged-image-required")
+    app, etag, before, target, rows, observed_hash, baseline_drift = staged_discard_view(
+        azure, name, image, baseline,
+    )
+    plan = {
+        "properties": {"configuration": {"ingress": {"traffic": target}}},
+        "deactivate": [name], "baselineSha256": baseline,
+        "observedBaselineSha256": observed_hash, "baselineDrift": baseline_drift,
+    }
+    serving_revisions = {row["revisionName"] for row in target if row["weight"] > 0}
+    for serving_name in serving_revisions:
+        candidates = [row for row in rows if row["name"] == serving_name]
+        require(len(candidates) == 1, "discard-serving-revision-ambiguous")
+        serving(candidates[0], serving_name, "serving-revision-not-healthy")
+    single_serving = (
+        target[0]["revisionName"]
+        if len(target) == 1 and target[0]["weight"] == 100 and "label" not in target[0]
+        else None
+    )
+    result = {
+        "schemaVersion": 2, "action": "discard", "revision": single_serving, "discarded": name,
+        "image": image, "baselineSha256": baseline, "observedBaselineSha256": observed_hash,
+        "baselineDrift": baseline_drift, "baselineRestored": False,
+        "payloadSha256": digest(plan), "dryRun": dry_run,
+        "trafficBefore": deepcopy(before), "trafficAfter": deepcopy(target),
+        "asOf": datetime.now(timezone.utc).isoformat(), "dispatched": False,
+    }
+    if dry_run:
+        record(output, result)
+        return result
+    fresh_etag = confirm_unchanged(azure, app, etag)
+    result["dispatched"] = True
+    record(output, result)
+    azure.patch({"properties": plan["properties"]}, fresh_etag)
+    final = wait_traffic(azure, target, "discard-traffic-unconfirmed")
+    require(digest(protected_state(final)) == with_traffic(app, target), "discard-protected-state-changed")
+    require(digest(final["properties"]["template"]) == digest(app["properties"]["template"]),
+            "discard-template-changed")
+    fresh, _ = azure.get(APP_ID)
+    check_app(fresh)
+    live_traffic = fresh["properties"]["configuration"]["ingress"].get("traffic")
+    require(isinstance(live_traffic, list) and all(isinstance(row, dict) for row in live_traffic),
+            "discard-state-changed-before-deactivation")
+    require(not any(row.get("revisionName") == name and type(row.get("weight")) is int
+                    and row["weight"] > 0 for row in live_traffic),
+            "staged-proof-receiving-traffic")
+    require(live_traffic == target
+            and digest(protected_state(fresh)) == with_traffic(app, target)
+            and digest(fresh["properties"]["template"]) == digest(app["properties"]["template"]),
+            "discard-state-changed-before-deactivation")
+    azure.deactivate(name, serving_revisions)
+    inactive, _ = azure.get(APP_ID + "/revisions/" + name)
+    require(inactive.get("name") == name and inactive.get("properties", {}).get("active") is False
+            and container_image(inactive) == image,
+            "discard-deactivation-unconfirmed")
+    after, _ = azure.get(APP_ID)
+    after_rows = inventory(azure)
+    require(after["properties"]["configuration"]["ingress"].get("traffic") == target
+            and digest(protected_state(after)) == with_traffic(app, target)
+            and digest(after["properties"]["template"]) == digest(app["properties"]["template"])
+            and digest(discard_baseline(target, after_rows, name)) == observed_hash,
+            "discard-unrelated-state-changed")
+    if not baseline_drift:
+        require(digest(lane_baseline(after, after_rows, None)) == baseline, "discard-baseline-not-restored")
+        result["baselineRestored"] = True
+    output.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")
+    return result
+
+
 def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     app, etag = azure.get(APP_ID)
+    # A staged proof is never a rollback target or a rollback source: discard
+    # (or promote) it first, so rollback only ever swaps two steady revisions.
     current = serving_name(app)
     others = [row for row in inventory(azure) if row["name"] != current
               and re.fullmatch(ON_NAME, row["name"]) is not None and row["properties"].get("active") is True]
@@ -484,7 +813,12 @@ def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=Fal
             verifier=PROVENANCE.consume_private_api, health_read=health) -> dict:
     admit_release(env)
     action = env["AI4IA_APPS_RELEASE_ACTION"]
-    if action == "rollout":
+    for name in ("AI4IA_APPS_PROOF_OWNER_OID", "AI4IA_APPS_STAGED_REVISION",
+                 "AI4IA_APPS_STAGED_IMAGE", "AI4IA_APPS_STAGED_BASELINE"):
+        allowed = {"AI4IA_APPS_PROOF_OWNER_OID": ("stage",),
+                   "AI4IA_APPS_STAGED_IMAGE": ("promote", "discard")}.get(name, ("promote", "discard"))
+        require(action in allowed or not env.get(name, "").strip(), "staged-input-not-applicable")
+    if action in ("rollout", "stage"):
         require(isinstance(receipt, dict), "receipt-required")
         if not isinstance(receipt, dict):
             raise Refused("receipt-required")
@@ -493,8 +827,13 @@ def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=Fal
     else:
         require(receipt is None, "receipt-not-applicable")
     check_peering(azure)
-    if action == "rollout" and isinstance(receipt, dict):
-        return rollout(env, azure, receipt, output, dry_run=dry_run, health_read=health_read)
+    if action in ("rollout", "stage") and isinstance(receipt, dict):
+        return rollout(env, azure, receipt, output, dry_run=dry_run, health_read=health_read,
+                       stage=action == "stage")
+    if action == "promote":
+        return promote(env, azure, output, dry_run=dry_run, health_read=health_read)
+    if action == "discard":
+        return discard(env, azure, output, dry_run=dry_run)
     if action == "rollback":
         return rollback(azure, output, dry_run=dry_run)
     return retire(azure, output, dry_run=dry_run)
@@ -510,7 +849,7 @@ def main() -> int:
         env = dict(os.environ)
         admit_release(env)
         receipt = None
-        if env["AI4IA_APPS_RELEASE_ACTION"] == "rollout":
+        if env["AI4IA_APPS_RELEASE_ACTION"] in ("rollout", "stage"):
             require(args.receipt is not None, "receipt-required")
             receipt = PROVENANCE.read_object(args.receipt, 8192)
             image = PROVENANCE.release_images(
