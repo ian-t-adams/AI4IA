@@ -83,7 +83,7 @@ on:
       private_step:
         description: "One reviewed direct-module recovery packet (no automatic phase advancement)"
         type: choice
-        options: [foundation, candidate, activate, cutover]
+        options: [foundation, candidate, activate, cutover, blob]
         default: foundation
       api_image_receipt:
         description: "Exact registry-only API producer receipt, including original SPDX fingerprint"

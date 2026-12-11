@@ -521,10 +521,73 @@ def rejected_report(raw: Any, bound: dict) -> dict:
     return report
 
 
+def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
+    """The repair may only add its four resources, never reconcile the foundation."""
+    require(raw.get("status") == "Succeeded" and not raw.get("error")
+            and raw.get("diagnostics") in (None, []), "ARM Blob preview is incomplete.")
+    prefix = f"/subscriptions/{binding['subscription']}/resourceGroups/{binding['resourceGroup']}/providers/"
+    suffix = f"{binding['workload']}-{binding['environment']}-api-private"
+    vnet = prefix + f"Microsoft.Network/virtualNetworks/vnet-{suffix}"
+    zone = prefix + "Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
+    endpoint = prefix + f"Microsoft.Network/privateEndpoints/pe-{suffix}-blob"
+    expected = {
+        zone: ("global", {}),
+        zone + f"/virtualNetworkLinks/{suffix}": ("global", {
+            "registrationEnabled": False, "virtualNetwork": {"id": vnet},
+        }),
+        endpoint: (binding["location"], {
+            "subnet": {"id": vnet + "/subnets/cosmos"},
+            "privateLinkServiceConnections": [{"name": "document-blob", "properties": {
+                "privateLinkServiceId": params["documentStorageAccountId"]["value"],
+                "groupIds": ["blob"],
+            }}],
+        }),
+        endpoint + "/privateDnsZoneGroups/default": (None, {
+            "privateDnsZoneConfigs": [{"name": "document-blob", "properties": {"privateDnsZoneId": zone}}],
+        }),
+    }
+    expected = {key.casefold(): value for key, value in expected.items()}
+    changes = raw.get("changes")
+    require(isinstance(changes, list) and 0 < len(changes) <= 2048, "ARM Blob coverage is missing.")
+    seen, report = set(), []
+    for row in changes:
+        rid, kind = row.get("resourceId"), row.get("changeType")
+        require(isinstance(rid, str) and rid.casefold() not in seen, "Duplicate or missing Blob resource identity.")
+        rid = rid.casefold()
+        seen.add(rid)
+        require(not row.get("unsupportedReason"), "Unsupported Blob preview coverage.")
+        if kind == "Ignore":
+            require(rid not in expected, "ARM omitted a required Blob resource.")
+            continue
+        require(rid in expected and kind in ("Create", "NoChange"), "Blob packet permits only its four resource adds.")
+        after = row.get("after")
+        require(isinstance(after, dict) and after.get("id", "").casefold() == rid,
+                "Blob resource snapshot is incomplete.")
+        segments = rid.split("/providers/")[1].split("/")
+        require(after.get("type", "").casefold() == "/".join([segments[0], *segments[1::2]]),
+                "Blob resource type changed.")
+        location, properties = expected[rid]
+        if location is not None:
+            require(after.get("location") == location, "Blob resource Region changed.")
+        require("SecurityControl" not in after.get("tags", {}), "Blob packet cannot add a policy exemption.")
+        # Compare the declared writable body; response-only metadata must not mask
+        # extra connections, subnet attachments or DNS configurations.
+        observed = deepcopy(after.get("properties"))
+        require(isinstance(observed, dict), "Blob resource properties are missing.")
+        observed.pop("provisioningState", None)
+        require(observed == properties, "Blob endpoint or DNS configuration changed.")
+        report.append({"resourceId": rid, "changeType": kind, "fields": created_fields(after)})
+    require(set(expected) <= seen, "ARM preview omitted required Blob resources.")
+    return {"changes": sorted(report, key=lambda row: row["resourceId"]), "nsgComparisons": [],
+            "blockingReasons": [], "rawChangeDigest": digest(sorted(changes, key=lambda row: row["resourceId"].casefold()))}
+
+
 def scope_preview(
     raw: dict, binding: dict, params: dict, baseline: dict | None = None, *,
     read: Callable[[list[str]], Any] | None = None, observations: list[dict] | None = None,
 ) -> dict:
+    if binding.get("packet") == "blob":
+        return blob_scope_preview(raw, binding, params)
     require(raw.get("status") == "Succeeded" and not raw.get("error"), "ARM preview did not succeed.")
     diagnostics = raw.get("diagnostics")
     require(diagnostics is None or (isinstance(diagnostics, list) and not diagnostics),
@@ -1547,11 +1610,65 @@ def activation_patch_command(command: str, env: dict, read: Callable = cloud_rea
     return 0
 
 
+def blob_compiled_context(env: dict[str, str], read: Callable) -> tuple[dict, dict, dict, None, dict]:
+    require(from_environment(env) == "private" and env.get("AI4IA_PRIVATE_MIGRATION_PENDING") == "false",
+            "Blob repair requires completed private cutover.")
+    environment, subscription = env["AZURE_ENV_NAME"], env["AZURE_SUBSCRIPTION_ID"]
+    workload = env.get("AI4IA_WORKLOAD") or "ai4ia"
+    group = f"rg-{workload}-{environment}"
+    prefix = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/"
+    app = app_snapshot(env, api_name(environment, "private"), read)
+    rows = env_rows(app["properties"]["template"])
+    account = re.fullmatch(r"https://([a-z0-9]{3,24})\.blob\.core\.windows\.net/?",
+                          rows.get("AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", {}).get("value", ""))
+    require(account is not None, "Serving API document Blob binding is missing.")
+    assert account is not None
+    storage = read(["storage", "account", "show", "--subscription", subscription, "-g", group,
+                    "-n", account[1], "--query",
+                    "{id:id,publicNetworkAccess:publicNetworkAccess,allowSharedKeyAccess:allowSharedKeyAccess}"])
+    storage_id = prefix + "Microsoft.Storage/storageAccounts/" + account[1]
+    require(isinstance(storage, dict) and storage.get("id", "").casefold() == storage_id.casefold()
+            and storage.get("publicNetworkAccess") == "Disabled" and storage.get("allowSharedKeyAccess") is False,
+            "Blob repair requires the exact private, Entra-only document account.")
+    location = location_evidence(read([
+        "rest", "--method", "get", "--subscription", subscription,
+        "--url", f"https://management.azure.com/subscriptions/{subscription}/locations?api-version=2022-12-01",
+        "--query", "{rows:value[].{id:id,name:name,displayName:displayName,type:type},nextLink:nextLink}",
+    ]), subscription, env.get("AZURE_LOCATION", ""))
+    canonical = canonical_location(app.get("location"), location)
+    require(app["properties"].get("managedEnvironmentId", "").casefold()
+            == (prefix + f"Microsoft.App/managedEnvironments/cae-{workload}-{environment}-api-private").casefold(),
+            "Blob consumer is outside the private API environment.")
+    template = compile_module(MODULES["blob"])
+    tags = deepcopy(app.get("tags", {}))
+    require("SecurityControl" not in tags, "Blob repair cannot inherit a policy exemption.")
+    params = {key: {"value": value} for key, value in {
+        "location": canonical, "tags": tags, "workload": workload, "environmentName": environment,
+        "documentStorageAccountId": storage["id"],
+    }.items()}
+    expected = {key: {"value": rows.get(name, {}).get("value")} for key, name in (
+        ("appEnvironment", "AI4IA_ENV"), ("apiAuthProvider", "AI4IA_AUTH_PROVIDER"),
+        ("entraTenantId", "AI4IA_ENTRA_TENANT_ID"),
+    )}
+    expected.update({key: {"value": env[name]} for key, name in (
+        ("apiPrivateVnetPrefix", "AI4IA_API_PRIVATE_VNET_PREFIX"),
+        ("apiPrivateSubnetPrefix", "AI4IA_API_PRIVATE_SUBNET_PREFIX"),
+        ("cosmosPrivateEndpointSubnetPrefix", "AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX"),
+    )})
+    expected["location"] = {"value": canonical}
+    bound = context(env, template, expected)
+    bound.update(packet="blob", parameters=digest(params), currentConfiguration=digest(app),
+                 documentStorage=digest(storage), locationIdentity=location)
+    return template, params, bound, None, params
+
+
 def compiled_context(env: dict[str, str], read=cloud_read) -> tuple[dict, dict, dict, dict | None, dict]:
     require(env.get("GITHUB_REF") == "refs/heads/main"
             and re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")) is not None,
             "Scoped recovery requires a known trusted main commit.")
     phase = from_environment(env)
+    if env.get("AI4IA_PRIVATE_STEP") == "blob":
+        return blob_compiled_context(env, read)
     packet = env.get("AI4IA_PRIVATE_STEP") or {"candidate": "foundation", "activate": "activate", "private": "cutover"}.get(phase)
     if not isinstance(packet, str):
         raise PreviewError("Recovery packet does not match the selected phase.")
@@ -1758,7 +1875,7 @@ def main() -> int:
             return 0
         if args.command == "verify-binding":
             raise PreviewError("A scoped migration packet cannot authorize root azd provisioning; use exact packet apply.")
-        if from_environment(env) in ("activate", "private"):
+        if from_environment(env) in ("activate", "private") and env.get("AI4IA_PRIVATE_STEP") != "blob":
             return activation_patch_command(args.command, env)
         template, params, bound, baseline, expected = compiled_context(env)
         if args.command == "apply":
@@ -1776,6 +1893,9 @@ def main() -> int:
                 require(digest(saved_template) == bound["template"] and digest(saved_params) == bound["parameters"],
                         "Frozen packet changed after preview.")
                 admitted = ADMISSION.admission(env)
+                if bound["packet"] == "blob":
+                    require(admitted.get("AI4IA_PRIVATE_MIGRATION_PENDING") == "false",
+                            "Blob repair requires completed private cutover.")
                 if bound["packet"] in ("activate", "cutover"):
                     current_inventory = legacy_inventory_proof(admitted.get("AI4IA_PRIVATE_LEGACY_INVENTORY", ""), bound)
                     require(current_inventory == bound["legacyInventory"],

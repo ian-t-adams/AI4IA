@@ -838,6 +838,12 @@ execution boundary. Readiness alone proves neither worker activation nor owner
 options acceptance. Retain signed-image/owner-options evidence before each
 approved transition; never add a model call, public restore or automatic drain.
 See `docs/runbooks/deployment.md#api-only-private-cosmos-recovery`.
+Document Blob repair after completed private cutover uses the direct
+`private_step=blob` preview/apply packet (four endpoint/DNS resources only),
+never foundation replay or root reconciliation. It binds the serving API's
+private, Entra-only account and reuses the endpoint subnet without VNet writes.
+Document Blob public access stays Disabled in phase `private`; other phases
+retain their previous setting. See the runbook's document Blob repair subsection.
 Pending migration pushes are terminal previews on trusted main, not resource
 deployment. Every later mutation/canary/rollback step needs the separate
 execution gate. Foundation and candidate use direct RG modules,

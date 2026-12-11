@@ -1,10 +1,11 @@
-@description('Region shared by the API environment and its Cosmos private endpoint.')
+@description('Region shared by the API environment and its data private endpoints.')
 param location string
 param tags object
 param workload string
 param environmentName string
 param logAnalyticsName string
 param cosmosAccountId string
+param documentStorageAccountId string = ''
 param vnetAddressPrefix string
 param apiSubnetPrefix string
 param privateEndpointSubnetPrefix string
@@ -132,3 +133,15 @@ output environmentId string = environment.id
 output virtualNetworkId string = vnet.id
 output privateEndpointId string = endpoint.id
 output privateDnsZoneId string = zone.id
+
+module documentBlob 'blob-private-network.bicep' = if (!empty(documentStorageAccountId)) {
+  name: 'document-blob-private-network'
+  params: {
+    location: location
+    tags: tags
+    workload: workload
+    environmentName: environmentName
+    documentStorageAccountId: documentStorageAccountId
+  }
+  dependsOn: [vnet]
+}

@@ -255,6 +255,117 @@ def activation_fixture():
 
 
 class PreviewTests(unittest.TestCase):
+    def blob_fixture(self):
+        bound, _, _ = fixture()
+        bound.update(packet="blob", phase="private")
+        prefix = f"/subscriptions/{bound['subscription']}/resourceGroups/rg-ai4ia-test/providers/"
+        storage = prefix + "Microsoft.Storage/storageAccounts/stsynthetic"
+        vnet = prefix + "Microsoft.Network/virtualNetworks/vnet-ai4ia-test-api-private"
+        zone = prefix + "Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
+        endpoint = prefix + "Microsoft.Network/privateEndpoints/pe-ai4ia-test-api-private-blob"
+        properties = [
+            (zone, "global", {}),
+            (zone + "/virtualNetworkLinks/ai4ia-test-api-private", "global",
+             {"registrationEnabled": False, "virtualNetwork": {"id": vnet}}),
+            (endpoint, "eastus2", {"subnet": {"id": vnet + "/subnets/cosmos"},
+             "privateLinkServiceConnections": [{"name": "document-blob", "properties": {
+                 "privateLinkServiceId": storage, "groupIds": ["blob"],
+             }}]}),
+            (endpoint + "/privateDnsZoneGroups/default", None, {"privateDnsZoneConfigs": [
+                {"name": "document-blob", "properties": {"privateDnsZoneId": zone}},
+            ]}),
+        ]
+        changes = []
+        for rid, location, props in properties:
+            parts = rid.split("/providers/")[1].split("/")
+            after = {"id": rid, "type": "/".join([parts[0], *parts[1::2]]), "properties": props}
+            if location is not None:
+                after["location"] = location
+            changes.append({"resourceId": rid, "changeType": "Create", "after": after})
+        return bound, {"status": "Succeeded", "changes": changes}, {"documentStorageAccountId": {"value": storage}}
+
+    def test_blob_preview_is_exactly_four_adds_and_refuses_network_or_account_changes(self):
+        bound, raw, params = self.blob_fixture()
+        self.assertEqual(len(PREVIEW.scope_preview(raw, bound, params)["changes"]), 4)
+        mutations = [
+            lambda r: r["changes"].pop(),
+            lambda r: r["changes"][0].update(changeType="Modify"),
+            lambda r: r["changes"][0].update(changeType="Delete"),
+            lambda r: r["changes"][0].update(changeType="Ignore"),
+            lambda r: r["changes"][0]["after"].update(location="eastus2"),
+            lambda r: r["changes"][1]["after"]["properties"].update(registrationEnabled=True),
+            lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(id="foreign/subnet"),
+            lambda r: r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"][0]["properties"].update(groupIds=["file"]),
+            lambda r: r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"][0]["properties"].update(privateLinkServiceId="foreign"),
+            lambda r: r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"].clear(),
+            lambda r: r["changes"].append({"resourceId": params["documentStorageAccountId"]["value"],
+                                          "changeType": "Modify"}),
+        ]
+        for index, mutate in enumerate(mutations):
+            with self.subTest(index=index):
+                changed = deepcopy(raw)
+                mutate(changed)
+                with self.assertRaises(PREVIEW.PreviewError):
+                    PREVIEW.scope_preview(changed, bound, params)
+
+    def test_blob_context_uses_serving_private_api_not_retired_legacy(self):
+        bound, _, params = self.blob_fixture()
+        env = {**ENV, "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_PRIVATE_STEP": "blob",
+               "AI4IA_PRIVATE_MIGRATION_PENDING": "false",
+               "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40,
+               "AZURE_TENANT_ID": "tenant", "AZURE_LOCATION": "eastus2",
+               "AI4IA_PRIVATE_COSMOS_ENDPOINT": "https://cosmos-test.documents.azure.com:443/"}
+        prefix = f"/subscriptions/{bound['subscription']}/resourceGroups/rg-ai4ia-test/providers/"
+        app = {"location": "eastus2", "tags": {}, "properties": {
+            "managedEnvironmentId": prefix + "Microsoft.App/managedEnvironments/cae-ai4ia-test-api-private",
+            "template": {"containers": [{"env": [
+                {"name": name, "value": value} for name, value in {
+                    "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL": "https://stsynthetic.blob.core.windows.net/",
+                    "AI4IA_ENV": "prod", "AI4IA_AUTH_PROVIDER": "entra", "AI4IA_ENTRA_TENANT_ID": "tenant",
+                }.items()
+            ]}]},
+        }}
+        storage = {"id": params["documentStorageAccountId"]["value"],
+                   "publicNetworkAccess": "Disabled", "allowSharedKeyAccess": False}
+        def read(args):
+            if args[0] == "storage":
+                self.assertEqual(args[args.index("-n") + 1], "stsynthetic")
+                return storage
+            self.assertEqual(args[0], "rest")
+            return {"rows": [bound["locationIdentity"]], "nextLink": None}
+        with patch.object(PREVIEW, "app_snapshot", return_value=app) as snapshot, \
+             patch.object(PREVIEW, "compile_module", return_value={"parameters": {}}):
+            _, actual, context, baseline, expected = PREVIEW.compiled_context(env, read)
+            self.assertEqual(actual["documentStorageAccountId"], params["documentStorageAccountId"])
+            self.assertEqual(context["packet"], "blob")
+            self.assertEqual(expected, actual)
+            self.assertIsNone(baseline)
+            snapshot.assert_called_once_with(env, "ca-api-private-test", read)
+            for key, value in (("publicNetworkAccess", "Enabled"), ("allowSharedKeyAccess", True)):
+                changed = deepcopy(storage)
+                storage[key] = value
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "Entra-only"):
+                    PREVIEW.compiled_context(env, read)
+                storage.clear()
+                storage.update(changed)
+            for phase in ("legacy", "candidate", "activate"):
+                with self.assertRaises(ValueError):
+                    PREVIEW.compiled_context({**env, "AI4IA_API_NETWORK_PHASE": phase}, read)
+            for pending in ("true", ""):
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "completed private cutover"):
+                    PREVIEW.compiled_context({**env, "AI4IA_PRIVATE_MIGRATION_PENDING": pending}, read)
+
+    def test_blob_prepare_never_routes_to_activation_patch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**ENV, "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_PRIVATE_STEP": "blob",
+                   "GITHUB_OUTPUT": str(Path(directory) / "output")}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(sys, "argv", ["preview-api-private.py", "prepare"]), \
+                 patch.object(PREVIEW, "activation_patch_command", side_effect=AssertionError("app write forbidden")), \
+                 patch.object(PREVIEW, "compiled_context", side_effect=AssertionError("direct Blob packet reached")):
+                with self.assertRaisesRegex(AssertionError, "direct Blob packet reached"):
+                    PREVIEW.main()
+
     def test_bounded_command_reports_safe_arm_class_code_target_and_message(self):
         error = {"error": {
             "code": "InvalidTemplate", "target": "apiApp",
@@ -887,7 +998,8 @@ class PreviewTests(unittest.TestCase):
         }[name]) as compiled:
             template, params, bound, baseline, expected = PREVIEW.compiled_context(env, read)
         self.assertEqual(template, network)
-        self.assertEqual(set(params), set(network["parameters"]))
+        self.assertEqual(set(params), set(network["parameters"]) - {"documentStorageAccountId"})
+        self.assertEqual(network["parameters"]["documentStorageAccountId"]["defaultValue"], "")
         self.assertEqual(expected["apiAuthProvider"], {"value": "entra"})
         self.assertEqual(bound["packet"], "foundation")
         self.assertEqual(bound["logAnalyticsCustomerId"], "00000000-0000-0000-0000-000000000001")

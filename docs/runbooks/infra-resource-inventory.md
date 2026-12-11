@@ -17,15 +17,15 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
-| `infra/modules/api-private-network.bicep` | `apiNsg` | `Microsoft.Network/networkSecurityGroups` | app | 18 / write | 18 / write |
-| `infra/modules/api-private-network.bicep` | `cosmosNsg` | `Microsoft.Network/networkSecurityGroups` | app | 27 / write | 27 / write |
-| `infra/modules/api-private-network.bicep` | `endpoint` | `Microsoft.Network/privateEndpoints` | app | 82 / write | 82 / write |
-| `infra/modules/api-private-network.bicep` | `environment` | `Microsoft.App/managedEnvironments` | app | 110 / write | 110 / write |
-| `infra/modules/api-private-network.bicep` | `link` | `Microsoft.Network/privateDnsZones/virtualNetworkLinks` | app | 72 / write | 72 / write |
-| `infra/modules/api-private-network.bicep` | `logs` | `Microsoft.OperationalInsights/workspaces` | app | 14 / existing | 14 / existing |
-| `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 36 / write |
-| `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 66 / write |
-| `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 100 / write |
+| `infra/modules/api-private-network.bicep` | `apiNsg` | `Microsoft.Network/networkSecurityGroups` | app | 18 / write | 19 / write |
+| `infra/modules/api-private-network.bicep` | `cosmosNsg` | `Microsoft.Network/networkSecurityGroups` | app | 27 / write | 28 / write |
+| `infra/modules/api-private-network.bicep` | `endpoint` | `Microsoft.Network/privateEndpoints` | app | 82 / write | 83 / write |
+| `infra/modules/api-private-network.bicep` | `environment` | `Microsoft.App/managedEnvironments` | app | 110 / write | 111 / write |
+| `infra/modules/api-private-network.bicep` | `link` | `Microsoft.Network/privateDnsZones/virtualNetworkLinks` | app | 72 / write | 73 / write |
+| `infra/modules/api-private-network.bicep` | `logs` | `Microsoft.OperationalInsights/workspaces` | app | 14 / existing | 15 / existing |
+| `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 37 / write |
+| `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 67 / write |
+| `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 101 / write |
 | `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 781 / write |
 | `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 882 / write |
 | `infra/modules/api.bicep` | `secretSource` | `Microsoft.App/containerApps` | app | 45 / existing | 45 / existing |
@@ -41,31 +41,36 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/apimcore.bicep` | `apimDiagnostics` | `Microsoft.Insights/diagnosticSettings` | gateway | 57 / write | removed |
 | `infra/modules/apimcore.bicep` | `mcpProduct` | `Microsoft.ApiManagement/service/products` | app | 74 / write | 50 / write |
 | `infra/modules/apimcore.bicep` | `mcpSubscription` | `Microsoft.ApiManagement/service/subscriptions` | app | 86 / write | 62 / write |
+| `infra/modules/blob-private-network.bicep` | `endpoint` | `Microsoft.Network/privateEndpoints` | app | removed | 30 / write |
+| `infra/modules/blob-private-network.bicep` | `link` | `Microsoft.Network/privateDnsZones/virtualNetworkLinks` | app | removed | 20 / write |
+| `infra/modules/blob-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | removed | 10 / existing |
+| `infra/modules/blob-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | removed | 14 / write |
+| `infra/modules/blob-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | removed | 49 / write |
 | `infra/modules/containerapps.bicep` | `acr` | `Microsoft.ContainerRegistry/registries` | app | 32 / write | 32 / write |
 | `infra/modules/containerapps.bicep` | `acrPullAssignments` | `Microsoft.Authorization/roleAssignments` | app | 47 / write | 47 / write |
 | `infra/modules/containerapps.bicep` | `containerEnv` | `Microsoft.App/managedEnvironments` | app | 57 / write | 57 / write |
 | `infra/modules/containerapps.bicep` | `logAnalytics` | `Microsoft.OperationalInsights/workspaces` | app | 28 / existing | 28 / existing |
 | `infra/modules/cost.bicep` | `budget` | `Microsoft.Consumption/budgets` | app | 30 / write | 30 / write |
-| `infra/modules/data.bicep` | `cosmos` | `Microsoft.DocumentDB/databaseAccounts` | app | 55 / write | 55 / write |
-| `infra/modules/data.bicep` | `cosmosContainers` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 187 / write | 187 / write |
-| `infra/modules/data.bicep` | `cosmosDataRole` | `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` | app | 280 / write | 280 / write |
-| `infra/modules/data.bicep` | `cosmosDb` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases` | app | 123 / write | 123 / write |
-| `infra/modules/data.bicep` | `cosmosDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 296 / write | 296 / write |
-| `infra/modules/data.bicep` | `cosmosMemoriesContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 206 / write | 206 / write |
-| `infra/modules/data.bicep` | `cosmosPhotoAvatarsContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 259 / write | 259 / write |
-| `infra/modules/data.bicep` | `documentBlobLifecycle` | `Microsoft.Storage/storageAccounts/managementPolicies` | app | 372 / write | 372 / write |
-| `infra/modules/data.bicep` | `documentBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 341 / write | 341 / write |
-| `infra/modules/data.bicep` | `documentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 347 / write | 347 / write |
-| `infra/modules/data.bicep` | `documentStorage` | `Microsoft.Storage/storageAccounts` | app | 320 / write | 320 / write |
-| `infra/modules/data.bicep` | `documentStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 422 / write | 422 / write |
-| `infra/modules/data.bicep` | `documentStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 407 / write | 407 / write |
-| `infra/modules/data.bicep` | `imageBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 467 / write | 467 / write |
-| `infra/modules/data.bicep` | `imageContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 473 / write | 473 / write |
-| `infra/modules/data.bicep` | `imageStorage` | `Microsoft.Storage/storageAccounts` | app | 446 / write | 446 / write |
-| `infra/modules/data.bicep` | `imageStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 501 / write | 501 / write |
-| `infra/modules/data.bicep` | `imageStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 489 / write | 489 / write |
-| `infra/modules/data.bicep` | `inlineAttachmentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 360 / write | 360 / write |
-| `infra/modules/data.bicep` | `photoAvatarContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 481 / write | 481 / write |
+| `infra/modules/data.bicep` | `cosmos` | `Microsoft.DocumentDB/databaseAccounts` | app | 55 / write | 58 / write |
+| `infra/modules/data.bicep` | `cosmosContainers` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 187 / write | 190 / write |
+| `infra/modules/data.bicep` | `cosmosDataRole` | `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` | app | 280 / write | 283 / write |
+| `infra/modules/data.bicep` | `cosmosDb` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases` | app | 123 / write | 126 / write |
+| `infra/modules/data.bicep` | `cosmosDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 296 / write | 299 / write |
+| `infra/modules/data.bicep` | `cosmosMemoriesContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 206 / write | 209 / write |
+| `infra/modules/data.bicep` | `cosmosPhotoAvatarsContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 259 / write | 262 / write |
+| `infra/modules/data.bicep` | `documentBlobLifecycle` | `Microsoft.Storage/storageAccounts/managementPolicies` | app | 372 / write | 375 / write |
+| `infra/modules/data.bicep` | `documentBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 341 / write | 344 / write |
+| `infra/modules/data.bicep` | `documentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 347 / write | 350 / write |
+| `infra/modules/data.bicep` | `documentStorage` | `Microsoft.Storage/storageAccounts` | app | 320 / write | 323 / write |
+| `infra/modules/data.bicep` | `documentStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 422 / write | 425 / write |
+| `infra/modules/data.bicep` | `documentStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 407 / write | 410 / write |
+| `infra/modules/data.bicep` | `imageBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 467 / write | 470 / write |
+| `infra/modules/data.bicep` | `imageContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 473 / write | 476 / write |
+| `infra/modules/data.bicep` | `imageStorage` | `Microsoft.Storage/storageAccounts` | app | 446 / write | 449 / write |
+| `infra/modules/data.bicep` | `imageStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 501 / write | 504 / write |
+| `infra/modules/data.bicep` | `imageStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 489 / write | 492 / write |
+| `infra/modules/data.bicep` | `inlineAttachmentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 360 / write | 363 / write |
+| `infra/modules/data.bicep` | `photoAvatarContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 481 / write | 484 / write |
 | `infra/modules/durabletask.bicep` | `dataContributorAssignments` | `Microsoft.Authorization/roleAssignments` | app | 91 / write | 91 / write |
 | `infra/modules/durabletask.bicep` | `scheduler` | `Microsoft.DurableTask/schedulers` | app | 58 / write | 58 / write |
 | `infra/modules/durabletask.bicep` | `taskHub` | `Microsoft.DurableTask/schedulers/taskHubs` | app | 83 / write | 83 / write |
