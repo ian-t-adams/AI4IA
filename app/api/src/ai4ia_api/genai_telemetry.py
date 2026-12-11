@@ -16,6 +16,7 @@ from .model_evidence import _parameters
 
 if TYPE_CHECKING:
     from opentelemetry.trace import Span
+    from .catalog import ModelCatalog
 
 INSTRUMENTATION_NAME = "ai4ia_api.genai"
 CONTRACT_VERSION = "1.0.0"
@@ -39,14 +40,18 @@ ATTRIBUTE_NAMES = frozenset({
 
 
 class ModelTelemetry:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, apps_catalog: ModelCatalog | None = None) -> None:
         self.enabled = bool(settings.applicationinsights_connection_string)
         self.models: dict[str, frozenset[str]] = {}
         if self.enabled:
             catalog = load_catalog(
                 settings.model_catalog_path, settings.data_residency, settings.claude_enabled,
             )
-            for entry in catalog.models:
+            bridge_models = (
+                [entry for entry in apps_catalog.models if entry.api == "anthropic"]
+                if apps_catalog is not None else []
+            )
+            for entry in [*catalog.models, *bridge_models]:
                 for option in entry.options:
                     self.models[option.deploymentName] = frozenset(
                         name for name in (entry.id, option.deploymentName)

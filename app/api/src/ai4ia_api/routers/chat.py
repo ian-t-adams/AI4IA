@@ -33,7 +33,8 @@ from ..request_constraints import arm_fresh_dispatch, constrain_request, convers
 from ..citations import RetrievedSource, attest_message
 from ..conversations.policy import resolve_conversation_policy
 from ..gateway.client import (
-    TOOL_CALLING_APIS, ModelGatewayClient, ModelGatewayError, shared_gateway_options_for,
+    TOOL_CALLING_APIS, ClaudeMessagesError, ModelGatewayClient, ModelGatewayError,
+    shared_gateway_options_for,
 )
 from ..logging_setup import emit_custom_event, emit_security_block, get_correlation_id
 from ..sessions.models import (
@@ -457,6 +458,25 @@ _APPROVAL_NEEDED_FALLBACK = (
     "I need your approval before I can run one of the tools required to answer "
     "that. Review the request below and approve it if it looks right."
 )
+
+
+def _gateway_http_error(
+    exc: Exception, *, surface_all_shared_throttles: bool = False,
+) -> HTTPException:
+    if isinstance(exc, ModelGatewayError) and (
+        isinstance(exc, ClaudeMessagesError) or surface_all_shared_throttles
+    ) and (throttled := exc.shared_throttling_message) is not None:
+        return HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, throttled,
+            headers={"Retry-After": str(exc.retry_after_seconds)}
+            if exc.retry_after_seconds is not None else None,
+        )
+    return HTTPException(
+        status.HTTP_502_BAD_GATEWAY,
+        exc.detail if isinstance(exc, ClaudeMessagesError) else CHAT_COMPLETION_FAILED,
+    )
+
+
 def _replayable(message: Message) -> bool:
     """Whether a stored message may be re-sent as model context.
 
@@ -2577,10 +2597,7 @@ async def chat(
             )
             if isinstance(exc, AgentRunCancelled):
                 raise
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=CHAT_COMPLETION_FAILED,
-            ) from exc.cause
+            raise _gateway_http_error(exc.cause) from exc.cause
         except ModelGatewayError as exc:
             await _persist_nonstream_failure(
                 continuation=continuation,
@@ -2603,10 +2620,7 @@ async def chat(
                 ),
                 safety_provider=safety_provider,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=CHAT_COMPLETION_FAILED,
-            ) from exc
+            raise _gateway_http_error(exc) from exc
         # Meter the whole turn (supervisor calls + every delegated sub-turn) to the
         # supervisor's single deployment. Sub-turns ran on the same deployment, so
         # this is a faithful per-model total.
@@ -3052,11 +3066,10 @@ async def chat(
             )
             if isinstance(exc, AgentRunCancelled):
                 raise
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=CHAT_COMPLETION_FAILED,
-            ) from exc.cause
+            raise _gateway_http_error(exc.cause) from exc.cause
         except ModelGatewayError as exc:
+            if isinstance(exc, ClaudeMessagesError):
+                raise _gateway_http_error(exc) from exc
             plain_fallback_usage = plain_fallback_usage.add(TokenUsage.parse(None))
             plain_model_attempts = max(plain_model_attempts, 1)
             logger.warning(
@@ -3173,19 +3186,7 @@ async def chat(
             )
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            if exc.shared_throttling_message is not None:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=exc.shared_throttling_message,
-                    headers=(
-                        {"Retry-After": str(exc.retry_after_seconds)}
-                        if exc.retry_after_seconds is not None else None
-                    ),
-                ) from exc
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=CHAT_COMPLETION_FAILED,
-            ) from exc
+            raise _gateway_http_error(exc, surface_all_shared_throttles=True) from exc
         text = _extract_text(result)
         fallback_safety = safety_assessment(
             result,

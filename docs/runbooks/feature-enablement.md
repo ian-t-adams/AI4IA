@@ -355,7 +355,12 @@ the profile default.
 
 ## Cross-tenant Claude source contract
 
-**Not served (refused under apps-lane strict mode).** Claude is retired from the template: the external target/identity/access Bicep units, the binding checker and the APIM Claude routes are removed. The API forces Claude admission off under the apps gateway, and saved Claude choices are refused.
+**Legacy Claude is not served (refused under apps-lane strict mode).** The
+external target/identity/access Bicep units, binding checker and legacy APIM
+routes remain retired. The apps lane only admits qualified, gateway-issued
+model/placement pairs for [nonstreaming Claude Messages](../configuration-reference.md).
+Unqualified pairs are off by default; enabling them and releasing the API
+require separate approval. There is no legacy fallback for a saved choice.
 
 ## Enablement notes
 
@@ -388,7 +393,7 @@ All app model clients share strict dispatch: chat, Responses, agents/tool
 loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
-(refused under apps-lane strict mode)**, as are image edits, FLUX, Claude,
+(refused under apps-lane strict mode)**, as are image edits, FLUX, legacy Claude,
 audio/TTS/transcription, Mistral document OCR, Cohere embeddings and MAI
 Thinking. Required follow-up operations must be qualified by the gateway owner,
 not restored through an app escape path. The only accepted non-gateway

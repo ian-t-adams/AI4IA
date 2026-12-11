@@ -276,7 +276,7 @@ original catalog headers. See [regional dial host and rollback](foundry-toolbox.
 this does not remove the gateway-owned private endpoint or enable model egress.
 
 **Not served (refused under apps-lane strict mode).** Realtime and Voice Live
-(both providers), staged GA Realtime, Claude, photo avatars, Code Interpreter
+(both providers), staged GA Realtime, legacy Claude, photo avatars, Code Interpreter
 library/inline/raw-file compute, the attempts-v1 staging API and the hosted
 SimpleL7Proxy settings are retired from the template and deploy workflow. The
 API forces the corresponding runtime switches off whenever the apps gateway is
@@ -438,7 +438,8 @@ must precede the separately gated AI4IA release, followed by receipt verificatio
 
 The apps lane supports only nonstreaming JSON chat completions, stateless
 Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
-image generation in the packaged manifest, plus explicitly issued document OCR
+image generation in the packaged manifest, Claude Messages on an issued
+placement, plus explicitly issued document OCR
 when supplied by a reviewed consumer manifest. Browser SSE remains an application delivery facade: one
 nonstreaming model response is translated to the existing chunks, including
 tool calls, private stateless continuation, usage and incomplete state.
@@ -447,7 +448,7 @@ There is no application retry, redirect following or cross-model fallback.
 is a soft alert, not an application bill cap.
 
 The selected catalog contains only existing app models with gateway-issued
-routes. Image editing, realtime/Voice Live, photo avatars, Claude
+routes. Image editing, realtime/Voice Live, photo avatars, legacy Claude
 and Code Interpreter are **not served (refused under apps-lane strict mode)**.
 The only accepted non-gateway exceptions are toolbox MCP through the app APIM
 `ai4ia-toolbox-mcp` API (not inference) and Content Understanding (a non-model
@@ -455,6 +456,25 @@ control plane).
 Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
 `AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
 their off-state defaults in that process so they cannot refuse startup.
+
+**Claude Messages (apps lane only).** The `claudeMessages` manifest block
+binds canonical models to `global` or `us-data-zone`; qualifying a pair is
+separate from its grant. Only Claude Sonnet 5 Global is qualified by default.
+`AI4IA_APPS_GATEWAY_CLAUDE_MESSAGES_ENABLED=false` disables Messages.
+`AI4IA_APPS_GATEWAY_CLAUDE_UNQUALIFIED_PLACEMENTS_ENABLED` defaults to `false`;
+keep it off until all remaining pairs are qualified. These are API runtime
+settings, not azd or GitHub variables.
+
+The API uses the existing gateway caller identity and sends one nonstreaming
+`POST /messages` on the apps base with an explicit placement, a JSON
+`Content-Length` of at most 1 MiB, and no `count_tokens` call. The API-only
+`AI4IA_APPS_GATEWAY_CLAUDE_MAX_TOKENS` caps requested output at 1,024 by default
+to fit the FDPO Consumption APIM's roughly 30-second request budget. The HTTPX
+outer bounds are 240 seconds to read and 150 seconds each for connect, write
+and pool. Timeouts, connection loss, and ambiguous failures are unknown
+outcomes and never replayed. The gateway counts Claude usage against the
+existing `fleet:ai4ia` limits (300,000 tokens/minute and 30 million/day) and
+Claude subcounter; the app has no Claude bridge price or USD enforcement.
 
 Catalog models without a gateway route are open migration requirements, not
 retired features. They are listed in machine-readable form, with operation,
@@ -534,17 +554,17 @@ target or unavailable selected configuration refuses at execution.
 metadata, runtime disablement, prompt/output limits, owner/tool approvals,
 receipts, soft entitlements, native token usage and hard-quota admission.
 The logical option's `region` and `sku` are explicitly `gateway`, with no
-data zone/version claim. Region/data-zone narrowing or restrictive residency
-without supported evidence cannot select it; this is not physical serving
-metadata. Selected models have unknown local prices rather than inherited
+provider-region/version claim. Only a Claude `us-data-zone` grant carries US
+processing scope; region/residency constraints without supported evidence
+cannot select a route. Selected models have unknown local prices rather than inherited
 provider/SKU tariffs. Local ledger/receipt and quota machinery still runs;
 unknown usage/prices are not zero, and this supplies no gateway accounting
 or Azure bill cap. Hard-quota and finite-workflow refusals remain in force.
 
 Unmapped models are unavailable, not routed elsewhere. Realtime, Speech Voice
-Live/avatar, Code Interpreter, `gpt-audio`, provider-native audio/OCR/Decision/
-Claude and Foundry management/agent APIs are not thin operations and are not
-served. Embeddings retain the existing
+Live/avatar, Code Interpreter, `gpt-audio`, provider-native audio/OCR/Decision,
+legacy Claude and Foundry management/agent APIs are not generic thin operations.
+The apps-lane Messages bridge is separate. Embeddings retain the existing
 3072-dimensional storage contract; no reduced dimension or embedding-space
 compatibility is inferred. See the [enablement and rollback procedure](runbooks/feature-enablement.md#thin-gateway-consumer).
 
