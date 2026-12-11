@@ -15,7 +15,7 @@ from functools import lru_cache
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -34,6 +34,7 @@ from .voice_provider_catalog import (
 if TYPE_CHECKING:
     from .catalog import ModelCatalog, ModelEntry
     from .http_retry import RetryPolicy
+    from .thin_gateway_contract import ThinGatewayManifest
 
 class Environment(str, Enum):
     local = "local"
@@ -192,6 +193,11 @@ class Settings(BaseSettings):
     chat_pilot_isolation_enabled: bool = False
     chat_pilot_allowed_oid: str | None = None
     chat_pilot_allowed_azp: str | None = None
+    # Entra object ID of the one owner admitted on revision-specific and label
+    # ingress hosts (``<app>--<suffix>.`` / ``<app>---<label>.``), which reach a
+    # staged 0%-traffic proof revision directly. Unset or malformed admits nobody
+    # there; the app's main FQDN is unaffected. See ``proof_host``.
+    proof_owner_oid: str | None = None
 
     # --- Auth ---
     auth_provider: AuthProviderKind = AuthProviderKind.dev
@@ -229,6 +235,10 @@ class Settings(BaseSettings):
     # loader refuses the transcription path otherwise.
     apps_gateway_transcription_enabled: bool = False
     apps_gateway_document_ocr_large_body_enabled: bool = False
+    # Unset follows issuance of a qualified Messages grant in the apps manifest.
+    apps_gateway_claude_messages_enabled: bool | None = None
+    apps_gateway_claude_unqualified_placements_enabled: bool = False
+    apps_gateway_claude_max_tokens: int = Field(default=1024, ge=1, le=2**31 - 1)
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
     shared_gateway_activation_manifest: str | None = None
@@ -912,6 +922,8 @@ class Settings(BaseSettings):
 
     @property
     def claude_runtime_enabled(self) -> bool:
+        if self.apps_gateway_enabled:
+            return self.apps_gateway_claude_messages_enabled is True
         return self.claude_enabled and (self.claude_external_enabled != self.claude_gateway_enabled)
 
     @property
@@ -1183,11 +1195,23 @@ class Settings(BaseSettings):
         self.realtime_protocol = RealtimeProtocol.preview
         self.voice_provider_allowlist = "azure_openai"
         self.voice_default_provider = "azure_openai"
-        self.validate_shared_gateway()
+        manifest = self.validate_shared_gateway()
+        if self.apps_gateway_claude_messages_enabled is None:
+            self.apps_gateway_claude_messages_enabled = bool(
+                manifest and any(binding.qualified for binding in manifest.claude_messages)
+            )
+        if self.apps_gateway_claude_unqualified_placements_enabled and not self.apps_gateway_claude_messages_enabled:
+            raise RuntimeError("Unqualified Claude placements require Apps Claude Messages.")
         return self
 
-    def validate_shared_gateway(self) -> None:
+    def validate_shared_gateway(self) -> ThinGatewayManifest | None:
         """Validate the resolved, versioned shared gateway contract before selection."""
+        if (
+            self.apps_gateway_claude_messages_enabled or self.apps_gateway_claude_unqualified_placements_enabled
+        ) and not (
+            self.apps_gateway_enabled and self.shared_gateway_strict
+        ):
+            raise RuntimeError("Apps Claude Messages requires the strict apps gateway lane.")
         if self.shared_gateway_strict:
             if not self.shared_gateway_enabled or self.shared_gateway_consumer_mode != "thin":
                 raise RuntimeError(
@@ -1226,9 +1250,13 @@ class Settings(BaseSettings):
                 )
                 if self.apps_gateway_enabled and manifest.model_operations is None:
                     raise ValueError("Apps gateway requires an explicit per-model operation allowlist.")
+                if manifest.claude_messages and not self.apps_gateway_enabled:
+                    raise ValueError("Claude Messages grants are only supported on the apps gateway.")
+                if self.apps_gateway_claude_messages_enabled and not manifest.claude_messages:
+                    raise ValueError("Apps Claude Messages requires explicit model and placement grants.")
             except ValueError as exc:
                 raise RuntimeError(str(exc)) from exc
-            return
+            return manifest
         requested = {
             "claudeMessages": self.shared_gateway_claude_messages_enabled,
             "videoJobs": self.shared_gateway_video_jobs_enabled,
@@ -1251,7 +1279,7 @@ class Settings(BaseSettings):
                 "outside the isolated chat pilot."
             )
         if not self.shared_gateway_enabled and not any(requested.values()):
-            return
+            return None
         if self.env == Environment.local or self.auth_provider != AuthProviderKind.entra:
             raise RuntimeError(
                 "Shared gateway routing requires a non-local Entra-authenticated API."
@@ -1276,6 +1304,7 @@ class Settings(BaseSettings):
                 self._validate_shared_gateway_deployments(manifest)
         except ValueError as exc:
             raise RuntimeError(str(exc)) from exc
+        return None
 
     def _validate_shared_gateway_deployments(self, manifest) -> None:
         """Enabled non-pilot mode needs an explicit opt-in list whose every entry
@@ -1359,14 +1388,9 @@ class Settings(BaseSettings):
     def gateway_consumer_catalog(self, catalog: ModelCatalog) -> ModelCatalog:
         if self.shared_gateway_consumer_mode != "thin":
             return catalog
-        from .thin_gateway_contract import load_thin_gateway_manifest
-
-        self.validate_shared_gateway()
-        manifest = load_thin_gateway_manifest(
-            self.shared_gateway_activation_manifest,
-            api_identity_client_id=self.api_identity_client_id,
-            allow_transcription=self.apps_gateway_transcription_enabled,
-        )
+        manifest = self.validate_shared_gateway()
+        if manifest is None:
+            raise RuntimeError("Thin gateway configuration is unavailable.")
         projected = catalog.with_gateway_models(manifest.models, strict=self.shared_gateway_strict)
         if manifest.model_operations is not None:
             from .thin_gateway_contract import thin_gateway_operation
@@ -1377,12 +1401,22 @@ class Settings(BaseSettings):
                     if path not in manifest.model_operations[entry.id]:
                         raise RuntimeError("Apps gateway does not enable the catalog model's operation.")
         if self.apps_gateway_enabled:
+            if self.apps_gateway_claude_messages_enabled:
+                projected = projected.model_copy(update={
+                    "models": [
+                        *projected.models,
+                        *manifest.claude_models(
+                            catalog, allow_unqualified=self.apps_gateway_claude_unqualified_placements_enabled,
+                            max_tokens=self.apps_gateway_claude_max_tokens,
+                        ),
+                    ],
+                })
             projected = self._annotate_apps_gateway_catalog(catalog, projected, manifest)
         return projected
 
     @staticmethod
     def _annotate_apps_gateway_catalog(
-        catalog: ModelCatalog, projected: ModelCatalog, manifest: Any,
+        catalog: ModelCatalog, projected: ModelCatalog, manifest: ThinGatewayManifest,
     ) -> ModelCatalog:
         """Keep only the explicit gateway/app/release intersection callable.
 
@@ -1721,6 +1755,8 @@ class Settings(BaseSettings):
             "hard_quota_enabled",
             "group_policy_enabled",
             "asset_publishing_enabled",
+            "apps_gateway_claude_messages_enabled",
+            "apps_gateway_claude_unqualified_placements_enabled",
             "shared_gateway_claude_messages_enabled",
             "shared_gateway_video_jobs_enabled",
             "gateway_attempts_v1_staged",

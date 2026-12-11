@@ -54,6 +54,8 @@ token, using canonical gateway model names from the packaged
 `apps_gateway.json`. That gateway owns routing, retries, quotas and Foundry
 access. Models it does not yet serve are unavailable, not routed elsewhere;
 they are tracked in [`docs/apps-gateway-requirements.json`](docs/apps-gateway-requirements.json).
+The Claude Messages adapter uses the same gateway, with nonstreaming upstream
+requests and an explicit placement. Only Claude Sonnet 5 Global is qualified by default.
 AI4IA hosts no model proxy; startup refuses the flag off without a configured
 legacy gateway, so flag-off is not a rollback.
 

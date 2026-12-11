@@ -25,6 +25,7 @@ import httpx
 
 from .response_metadata import (
     gateway_buffered_nonstreaming, gateway_dispatch_started, gateway_response_received,
+    log_claude_gateway_response,
 )
 from ..config import (
     SHARED_GATEWAY_SCOPES,
@@ -54,6 +55,7 @@ from ..safety import MessageSafety, parse_safety
 from ..usage.native import capture_usage
 from .anthropic import (
     ANTHROPIC_API,
+    ANTHROPIC_VERSION,
     MAX_TOKENS_STOP,
     AnthropicStreamState,
     anthropic_json_to_chat,
@@ -68,9 +70,9 @@ from .attempts import (
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
 from ..thin_gateway_contract import (
-    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES, WHISPER_TRANSCRIPTION_KEY,
-    WHISPER_TRANSCRIPTION_PATH, ThinGatewayManifest, load_thin_gateway_manifest,
-    thin_gateway_operation,
+    CLAUDE_MESSAGES_PATH, TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
+    WHISPER_TRANSCRIPTION_KEY, WHISPER_TRANSCRIPTION_PATH, ClaudeMessagesBinding,
+    ThinGatewayManifest, thin_gateway_operation,
 )
 
 if TYPE_CHECKING:
@@ -122,6 +124,24 @@ _SERVER_OWNED_BODY_KEYS = (
 _CHAT_PILOT_MAX_OUTPUT_TOKENS = 1024
 _CHAT_PILOT_REQUIRED_OUTPUT_TOKENS = 256
 _CHAT_PILOT_OUTPUT_TOKEN_FIELDS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+_CLAUDE_MESSAGES_TIMEOUT = httpx.Timeout(150.0, read=240.0)
+_CLAUDE_UNKNOWN_OUTCOME = "the outcome is unknown and the request may have been billed."
+_CLAUDE_MESSAGES_ERRORS = {
+    400: "Claude Messages rejected this request or requires an explicit placement.",
+    403: "Claude Messages is not authorized for this model and placement.",
+    408: f"Claude Messages timed out; {_CLAUDE_UNKNOWN_OUTCOME}",
+    411: "Claude Messages rejected the request framing.",
+    413: "Claude Messages request exceeds the gateway size limit.",
+    415: "Claude Messages rejected the request format.",
+    504: f"Claude Messages timed out; {_CLAUDE_UNKNOWN_OUTCOME}",
+}
+_CLAUDE_DENIALS: dict[tuple[int, str | None], str] = {
+    (400, "explicit_placement_required"): "Claude Messages requires an explicit model placement.",
+    (403, "model_placement_not_granted"): "This Claude model and placement are not available.",
+    (403, "bridge_caller_or_operation_not_authorized"): "Claude Messages is not authorized for this application.",
+    (403, "quota_exceeded"): "The Claude Messages gateway quota has been exhausted.",
+    (503, "claude_bridge_disabled"): "Claude Messages is disabled at the gateway.",
+}
 
 
 class _JsonObjectPairs(list[tuple[str, Any]]):
@@ -610,6 +630,50 @@ class ModelGatewayError(Exception):
         return "Model gateway throttled this request. Try again later."
 
 
+class ClaudeMessagesError(ModelGatewayError):
+    """Apps bridge errors with fixed, body-independent text safe for chat."""
+
+    def __init__(
+        self, status: int, *, reason: str | None = None, retry_after_seconds: int | None = None,
+    ) -> None:
+        default = (
+            f"Claude Messages request failed; {_CLAUDE_UNKNOWN_OUTCOME}" if status >= 500 else _REQUEST_FAILED
+        )
+        detail = _CLAUDE_DENIALS.get(
+            (status, reason), _CLAUDE_MESSAGES_ERRORS.get(status, default),
+        )
+        super().__init__(status, detail, shared_gateway=True, retry_after_seconds=retry_after_seconds)
+
+
+def _validate_claude_json(payload: dict[str, Any]) -> None:
+    # Count JSON lexical tokens without scanning inside quoted prompt text.
+    budget = 65_536
+
+    def visit(value: Any, depth: int) -> None:
+        nonlocal budget
+        if isinstance(value, (dict, list, tuple)):
+            if depth > 64:
+                raise ClaudeMessagesError(400)
+            budget -= 2 + max(0, len(value) - 1)
+            if isinstance(value, dict):
+                if any(not isinstance(key, str) for key in value):
+                    raise ClaudeMessagesError(400)
+                budget -= 2 * len(value)
+                children = value.values()
+            else:
+                children = value
+            if budget < 0:
+                raise ClaudeMessagesError(413)
+            for child in children:
+                visit(child, depth + 1)
+        else:
+            budget -= 1
+            if budget < 0:
+                raise ClaudeMessagesError(413)
+
+    visit(payload, 1)
+
+
 def _retry_after_seconds(response: httpx.Response, *, shared: bool = False) -> int | None:
     raw = response.headers.get("retry-after", "").strip()
     if not raw or len(raw) > 128 or not raw.isascii():
@@ -711,7 +775,7 @@ class ModelGatewayClient:
         attempt_verifier: GatewayCapabilityVerifier | None = None,
         shared_gateway_token_provider: Callable[[str], Awaitable[str]] | None = None,
     ) -> None:
-        settings.validate_shared_gateway()
+        self._thin_manifest = settings.validate_shared_gateway()
         self._base = settings.model_gateway_url.rstrip("/")
         self._shared_enabled = settings.shared_gateway_enabled
         self._thin_mode = settings.shared_gateway_consumer_mode == "thin"
@@ -721,16 +785,10 @@ class ModelGatewayClient:
         )
         self._apps_ocr_large_body = settings.apps_gateway_document_ocr_large_body_enabled
         self._strict = settings.shared_gateway_strict
-        self._thin_manifest = (
-            load_thin_gateway_manifest(
-                settings.shared_gateway_activation_manifest,
-                api_identity_client_id=settings.api_identity_client_id,
-                allow_transcription=settings.apps_gateway_transcription_enabled,
-            ) if self._thin_mode else None
-        )
         self._thin_catalog: ModelCatalog | None = None
         self._thin_legacy_deployments: frozenset[str] = frozenset()
         self._thin_unselected_deployments: frozenset[str] = frozenset()
+        self._claude_bindings: dict[str, ClaudeMessagesBinding] = {}
         if self._thin_manifest is not None:
             from ..catalog import load_catalog
 
@@ -746,6 +804,11 @@ class ModelGatewayClient:
                 if entry.id not in self._thin_manifest.models for option in entry.options
             )
             self._thin_catalog = settings.gateway_consumer_catalog(catalog)
+            if settings.apps_gateway_claude_messages_enabled:
+                self._claude_bindings = {
+                    item.option_name: item for item in self._thin_manifest.claude_messages
+                    if item.qualified or settings.apps_gateway_claude_unqualified_placements_enabled
+                }
         self._shared_deployments = settings.shared_gateway_deployment_set
         self._shared_scopes = settings.shared_gateway_scope_set
         self._shared_manifest: SharedGatewayManifest | None = (
@@ -789,7 +852,7 @@ class ModelGatewayClient:
         self._http = http_client
         self._chat_pilot_isolation = settings.chat_pilot_isolation_enabled
         self._hard_quota_enabled = settings.hard_quota_enabled
-        self._model_telemetry = ModelTelemetry(settings)
+        self._model_telemetry = ModelTelemetry(settings, apps_catalog=self._thin_catalog)
         self._group_policy_enabled = settings.group_policy_enabled
         self._attempt_verifier = attempt_verifier
         settings.validate_gateway_attempts_v1()
@@ -851,7 +914,7 @@ class ModelGatewayClient:
             return False
         if self._thin_manifest is None:
             raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
-        if deployment in self._thin_manifest.models.values():
+        if deployment in self._thin_manifest.models.values() or deployment in self._claude_bindings:
             return True
         if self._strict:
             raise ModelGatewayError(
@@ -866,7 +929,14 @@ class ModelGatewayClient:
         return False
 
     def _require_thin_operation(self, deployment: str, api: str) -> None:
-        profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog is not None else None
+        catalog = self._thin_catalog
+        profile = catalog.for_deployment(deployment) if catalog is not None else None
+        if deployment in self._claude_bindings:
+            if api == ANTHROPIC_API and catalog is not None and profile is not None and any(
+                option.deploymentName == deployment for option in catalog.eligible_options(profile)
+            ):
+                return
+            raise ClaudeMessagesError(403, reason="model_placement_not_granted")
         expected = "embedding" if profile is not None and profile.category == "embedding" else (
             profile.api if profile is not None and profile.conversational else None
         )
@@ -973,11 +1043,19 @@ class ModelGatewayClient:
                 )
             if no_replay_selected():
                 raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
-            path = {
-                "chat": "/chat/completions", "responses": "/responses",
-                "embedding": "/embeddings", MAI_API: "/mai/chat/completions",
-            }[api]
-            body = {**req.json, "model": deployment}
+            binding = self._claude_bindings.get(deployment)
+            path = (
+                CLAUDE_MESSAGES_PATH if binding else
+                {
+                    "chat": "/chat/completions", "responses": "/responses",
+                    "embedding": "/embeddings", MAI_API: "/mai/chat/completions",
+                }[api]
+            )
+            headers = {"Content-Type": "application/json"}
+            body = {**req.json, "model": binding.model if binding else deployment}
+            if binding is not None:
+                headers["anthropic-version"] = ANTHROPIC_VERSION
+                headers["x-claude-placement"] = binding.placement
             if api == "embedding":
                 body["encoding_format"] = "float"
             if api == MAI_API:
@@ -999,9 +1077,10 @@ class ModelGatewayClient:
                     )
                 body["stream"] = False
             token = await self._shared_token(manifest)
+            headers["Authorization"] = f"Bearer {token}"
             return GatewayRequest(
                 url=f"{manifest.base_url}{path}",
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+                headers=headers,
                 json=body,
             ), manifest.base_url
         self._guard_chat_pilot_dispatch(
@@ -1450,11 +1529,26 @@ class ModelGatewayClient:
         ) as admission:
             if "json" in kwargs:
                 kwargs["json"] = admission.payload
+            claude = self._claude_bindings.get(deployment) if api == ANTHROPIC_API else None
+            deny_reason = None
             if self._apps_gateway:
-                body_bytes = json.dumps(
-                    admission.payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
-                ).encode("utf-8")
+                if claude is not None:
+                    if admission.payload.get("stream") is not False or admission.payload.get("model") != claude.model:
+                        raise ClaudeMessagesError(400)
+                    _validate_claude_json(admission.payload)
+                try:
+                    body_bytes = json.dumps(
+                        admission.payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                    ).encode("utf-8")
+                except (TypeError, ValueError):
+                    if claude is not None:
+                        raise ClaudeMessagesError(400) from None
+                    raise
                 self._validate_apps_gateway_body_size(len(body_bytes), scope=scope)
+                if claude is not None:
+                    kwargs.pop("json")
+                    kwargs["content"] = body_bytes
+                    kwargs["timeout"] = _CLAUDE_MESSAGES_TIMEOUT
             if telemetry is not None:
                 telemetry.request(admission.payload)
             async with AsyncExitStack() as stack:
@@ -1479,9 +1573,17 @@ class ModelGatewayClient:
                         )
                         if self._apps_gateway:
                             gateway_response_received(response.status_code, response.headers)
+                        if claude is not None:
+                            deny_reason = log_claude_gateway_response(
+                                response.status_code, response.headers,
+                                model=claude.model, placement=claude.placement,
+                            )
                         if 300 <= response.status_code < 400:
+                            if claude is not None:
+                                raise ClaudeMessagesError(502)
                             raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
-                        await response.aread()
+                        if claude is None or response.is_success:
+                            await response.aread()
                     else:
                         if self._chat_pilot_isolation and surface == "chat" and api == "chat":
                             self._require_chat_pilot_dispatch_output_tokens(
@@ -1490,6 +1592,11 @@ class ModelGatewayClient:
                             )
                         response = await client.post(url, **kwargs)
                 if self._apps_gateway and response.is_error:
+                    if claude is not None:
+                        raise ClaudeMessagesError(
+                            response.status_code, reason=deny_reason,
+                            retry_after_seconds=_retry_after_seconds(response, shared=True),
+                        )
                     raise ModelGatewayError(
                         response.status_code, _REQUEST_FAILED,
                         retry_after_seconds=_retry_after_seconds(response, shared=True),
@@ -1690,13 +1797,28 @@ class ModelGatewayClient:
     ) -> GatewayRequest:
         """Build the internal gateway request for a Claude Messages turn.
 
-        The proxy-facing path deliberately retains ``/deployments/{name}`` so
-        SimpleL7Proxy can derive and stamp the server-owned model header. APIM
-        then rewrites it to the provider's fixed ``/anthropic/v1/messages`` path,
-        changes the Entra audience, and overrides ``anthropic-version``.
+        The apps bridge uses an issued logical placement and canonical model.
+        The legacy transport retains its proxy-facing deployment route.
         """
 
         profile = self._request_catalog().for_deployment(deployment)
+        if self._apps_gateway:
+            self._require_thin_operation(deployment, ANTHROPIC_API)
+            binding = self._claude_bindings.get(deployment)
+            if stream or binding is None or profile is None or self._thin_manifest is None:
+                raise ClaudeMessagesError(400)
+            try:
+                body = build_anthropic_payload(
+                    deployment=binding.model, messages=messages,
+                    params=constrain_tool_parameters(params), stream=False, profile=profile,
+                )
+            except ValueError:
+                raise ClaudeMessagesError(400) from None
+            if profile.maxOutputTokens is not None:
+                body["max_tokens"] = min(body["max_tokens"], profile.maxOutputTokens)
+            return GatewayRequest(
+                url=f"{self._thin_manifest.base_url}{CLAUDE_MESSAGES_PATH}", headers={}, json=body,
+            )
         if profile is not None and profile.api == "decision":
             raise ValueError("Decision deployments cannot serve chat.")
         if profile is not None and not profile.runtimeEnabled:
@@ -2359,6 +2481,7 @@ class ModelGatewayClient:
         shared_gateway_sku: str | None = None,
     ) -> dict[str, Any]:
         resolved_api = _resolved_api(api, deployment)
+        apps_claude = resolved_api == ANTHROPIC_API and self._apps_gateway
         self._guard_thin_params(deployment, resolved_api, params)
         self._guard_chat_pilot_dispatch(
             resolved_api, deployment, shared_gateway_eligible, shared_gateway_sku,
@@ -2429,6 +2552,9 @@ class ModelGatewayClient:
                     headers=req.headers, json=req.json,
                 )
             except httpx.HTTPError as exc:
+                if apps_claude:
+                    status = 504 if isinstance(exc, httpx.TimeoutException) else 502
+                    raise ClaudeMessagesError(status) from None
                 # A shared transport failure is an unknown outcome; flag it so no
                 # caller treats it as a pre-dispatch failure and replays.
                 raise ModelGatewayError(
@@ -2445,13 +2571,21 @@ class ModelGatewayClient:
             try:
                 data = resp.json()
             except ValueError as exc:
+                if apps_claude:
+                    raise ClaudeMessagesError(502) from None
                 raise ModelGatewayError(
                     502, _REQUEST_FAILED, shared_gateway=shared_gateway_url is not None,
                 ) from exc
             if not isinstance(data, dict):
+                if apps_claude:
+                    raise ClaudeMessagesError(502)
                 raise ModelGatewayError(
                     502, _REQUEST_FAILED, shared_gateway=shared_gateway_url is not None,
                 )
+            if apps_claude and (
+                data.get("type") != "message" or not isinstance(data.get("content"), list)
+            ):
+                raise ClaudeMessagesError(502)
             telemetry.response_metadata(data)
             if evidence is not None:
                 evidence.response_metadata(data)
@@ -2567,9 +2701,14 @@ class ModelGatewayClient:
                         {**call, "index": index}
                         for index, call in enumerate(delta["tool_calls"])
                     ]
+                chunk_choice: dict[str, Any] = {"delta": delta}
+                if _resolved_api(api, deployment) == ANTHROPIC_API:
+                    reason = choice.get("finish_reason")
+                    if reason in ("stop", "length", "tool_calls", "pause_turn", "refusal"):
+                        chunk_choice["finish_reason"] = reason
                 yield ChatChunk(
                     delta=message.get("content") or "",
-                    raw=json.dumps({"choices": [{"delta": delta}]}),
+                    raw=json.dumps({"choices": [chunk_choice]}),
                     safety=parse_safety(data),
                 )
             yield ChatChunk(

@@ -11,13 +11,13 @@ from ai4ia_api.catalog import load_catalog
 from ai4ia_api.gateway.response_metadata import (
     capture_gateway_response_metadata, gateway_dispatch_started, gateway_response_received,
 )
-from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
+from ai4ia_api.gateway.client import ClaudeMessagesError, ModelGatewayClient, ModelGatewayError
 from ai4ia_api.gateway.client import GatewayRequest
 from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 from ai4ia_api.config import Settings
 from ai4ia_api import gateway_discovery
 from ai4ia_api.gateway_discovery import RELEASE_HOLDS, load_gateway_consumer_catalog
-from tests.test_thin_gateway_consumer import _settings, _token, _manifest
+from tests.test_thin_gateway_consumer import AUDIENCE, BASE, _settings, _token, _manifest
 
 
 _RESPONSE_HEADERS = {
@@ -26,9 +26,28 @@ _RESPONSE_HEADERS = {
     "x-gw-partition": "ai4ia",
     "x-gw-model": "synthetic-model",
 }
+_CLAUDE_MODEL = "claude-sonnet-5"
+_CLAUDE_GLOBAL = "claude-sonnet-5--global"
+_CLAUDE_PLACEMENTS = {
+    "claude-sonnet-5": {"global", "us-data-zone"},
+    "claude-sonnet-5-5": {"global", "us-data-zone"},
+    "claude-opus-5-5": {"global", "us-data-zone"},
+    "claude-haiku-5-5": {"global", "us-data-zone"},
+    "claude-opus-5": {"us-data-zone"},
+}
+_CLAUDE_REPLY = {
+    "type": "message",
+    "model": _CLAUDE_MODEL,
+    "content": [
+        {"type": "thinking", "thinking": "synthetic hidden provider content"},
+        {"type": "text", "text": "synthetic answer"},
+    ],
+    "usage": {"input_tokens": 12, "output_tokens": 4},
+    "stop_reason": "max_tokens",
+}
 
 
-def _apps_settings(tmp_path, **changes):
+def _apps_settings(tmp_path, *, manifest_changes=None, **changes):
     manifest = _manifest(
         models={
             "gpt-5.4": "gpt-5-4", "gpt-6-astra": "gpt-6-astra",
@@ -47,12 +66,339 @@ def _apps_settings(tmp_path, **changes):
             "gpt-4o-mini-tts": ["/audio/speech"], "embed-v-4-0": ["/embeddings"],
         },
     )
+    manifest.update(manifest_changes or {})
     path = tmp_path / "apps.json"
     path.write_text(json.dumps(manifest), encoding="utf-8")
     return _settings(**{
         "apps_gateway_enabled": True, "apps_gateway_config_path": str(path),
         "realtime_enabled": True, "image_editing_enabled": True, **changes,
     })
+
+
+def _claude_settings(tmp_path, **changes):
+    return _apps_settings(tmp_path, manifest_changes={
+        "claudeMessages": {_CLAUDE_MODEL: {"global": True, "us-data-zone": False}},
+    }, **changes)
+
+
+@pytest.mark.parametrize("streaming,placement,max_cap", [
+    (False, "global", None), (True, "global", None), (False, "us-data-zone", 2048),
+])
+async def test_claude_messages_wire_contract_and_stream_facade(tmp_path, streaming, placement, max_cap):
+    requests = []
+    scopes = []
+
+    async def token(scope):
+        scopes.append(scope)
+        return "synthetic-app-identity"
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=_CLAUDE_REPLY)
+
+    settings = _claude_settings(
+        tmp_path, apps_gateway_claude_unqualified_placements_enabled=placement == "us-data-zone",
+        **({"apps_gateway_claude_max_tokens": max_cap} if max_cap is not None else {}),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), timeout=0.1, follow_redirects=True,
+    ) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+        options = {
+            "deployment": f"{_CLAUDE_MODEL}--{placement}",
+            "messages": [{"role": "user", "content": "synthetic café"}],
+            "params": {"model": "forged-model", "stream": True, "max_tokens": 5000},
+            "api": "anthropic",
+        }
+        if streaming:
+            chunks = [chunk async for chunk in gateway.stream(**options)]
+            assert chunks[0].delta == "synthetic answer"
+            assert json.loads(chunks[0].raw)["choices"][0]["finish_reason"] == "length"
+            assert chunks[-1].done and chunks[-1].incomplete
+            usage = chunks[-1].usage
+            assert "hidden provider content" not in chunks[0].raw
+        else:
+            result = await gateway.complete(**options)
+            assert result["choices"] == [{
+                "message": {"role": "assistant", "content": "synthetic answer"},
+                "finish_reason": "length",
+            }]
+            assert result["_responses_status"] == "incomplete"
+            usage = result["usage"]
+    assert usage is not None and usage["total_tokens"] == 16
+    assert scopes == [f"{AUDIENCE}/.default"]
+    request, = requests
+    assert request.method == "POST" and str(request.url) == f"{BASE}/messages"
+    assert request.headers.get_list("x-claude-placement") == [placement]
+    assert request.headers["authorization"] == "Bearer synthetic-app-identity"
+    assert request.headers["anthropic-version"] == "2023-06-01"
+    assert request.headers["content-type"] == "application/json"
+    assert int(request.headers["content-length"]) == len(request.content)
+    assert not ({"s7p-key", "x-api-key", "transfer-encoding", "content-encoding"} & set(request.headers))
+    assert request.extensions["timeout"] == {"connect": 150.0, "read": 240.0, "write": 150.0, "pool": 150.0}
+    body = json.loads(request.content)
+    assert body["model"] == _CLAUDE_MODEL and body["stream"] is False
+    assert body["max_tokens"] == (1024 if max_cap is None else max_cap)
+    assert body["messages"] == [{"role": "user", "content": [{"type": "text", "text": "synthetic café"}]}]
+
+
+@pytest.mark.parametrize("status,reason,detail", [
+    (400, "explicit_placement_required", "requires an explicit model placement"),
+    (403, "model_placement_not_granted", "model and placement are not available"),
+    (403, "bridge_caller_or_operation_not_authorized", "not authorized for this application"),
+    (403, "quota_exceeded", "gateway quota has been exhausted"),
+    (403, "synthetic-secret-denial", "not authorized for this model"),
+    (408, None, "timed out; the outcome is unknown"),
+    (411, None, "request framing"),
+    (413, None, "size limit"),
+    (415, None, "request format"),
+    (429, None, "request failed"),
+    (503, "claude_bridge_disabled", "disabled at the gateway"),
+    (503, None, "outcome is unknown"),
+    (307, None, "outcome is unknown"),
+    (200, None, "outcome is unknown"),
+    ("timeout", None, "timed out; the outcome is unknown"),
+    ("dropped", None, "outcome is unknown"),
+])
+async def test_claude_errors_are_terminal_and_body_independent(tmp_path, caplog, status, reason, detail):
+    requests = []
+
+    class Unreadable(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            pytest.fail("A Claude error body must not be read.")
+            yield b"unreachable"
+
+    def handler(request):
+        requests.append(request)
+        if status == "timeout":
+            raise httpx.ReadTimeout("synthetic-secret-transport", request=request)
+        if status == "dropped":
+            raise httpx.ReadError("synthetic-secret-transport", request=request)
+        headers = {
+            **_RESPONSE_HEADERS, "request-id": "synthetic-provider-request",
+            "location": "https://redirect.example.invalid/v1/messages", "retry-after": "9",
+        }
+        if reason is not None:
+            headers["x-bridge-deny-reason"] = reason
+        if status == 200:
+            return httpx.Response(status, headers=headers, json={
+                "type": "error", "error": {"message": "synthetic-secret-body"},
+            })
+        return httpx.Response(status, headers=headers, stream=Unreadable())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as http:
+        gateway = ModelGatewayClient(_claude_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        with pytest.raises(ClaudeMessagesError, match=detail) as exc:
+            await gateway.complete(
+                deployment=_CLAUDE_GLOBAL, messages=[{"role": "user", "content": "synthetic-secret-prompt"}],
+            )
+    assert len(requests) == 1
+    assert exc.value.shared_gateway
+    assert exc.value.status_code == {307: 502, 200: 502, "timeout": 504, "dropped": 502}.get(status, status)
+    if "outcome is unknown" in detail:
+        assert "may have been billed" in exc.value.detail
+    assert "synthetic-secret" not in str(exc.value) + caplog.text
+    if isinstance(status, int) and status != 200:
+        assert "synthetic-gateway-request" in caplog.text
+        assert "synthetic-apim-request" in caplog.text
+        assert "synthetic-provider-request" in caplog.text
+    if reason is not None:
+        expected = "unrecognized" if reason == "synthetic-secret-denial" else reason
+        assert f"bridge_deny_reason={expected}" in caplog.text
+    if status == 429:
+        assert exc.value.retry_after_seconds == 9
+        assert "9 seconds" in exc.value.shared_throttling_message
+
+
+@pytest.mark.parametrize("denied", [False, True])
+async def test_claude_size_guard_checks_exact_serialized_bytes(tmp_path, denied):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=_CLAUDE_REPLY)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_claude_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        message = {"role": "user", "content": "a"}
+        request = gateway.build_anthropic_request(deployment=_CLAUDE_GLOBAL, messages=[message])
+        overhead = len(json.dumps(request.json, separators=(",", ":"), ensure_ascii=False).encode())
+        message["content"] += "a" * (1024 * 1024 - overhead - 2) + "é" + "a" * denied
+        call = gateway.complete(deployment=_CLAUDE_GLOBAL, messages=[message])
+        if denied:
+            with pytest.raises(ModelGatewayError, match="1 MiB"):
+                await call
+            assert not requests
+        else:
+            await call
+            assert len(requests[0].content) == 1024 * 1024
+
+
+@pytest.mark.parametrize("placement,settings_override,admitted", [
+    ("global", {}, True),
+    ("global", {"apps_gateway_claude_messages_enabled": False}, False),
+    ("us-data-zone", {}, False),
+    ("us-data-zone", {"apps_gateway_claude_unqualified_placements_enabled": True}, True),
+    ("global", {"data_residency": "us"}, False),
+    ("us-data-zone", {"data_residency": "us", "apps_gateway_claude_unqualified_placements_enabled": True}, True),
+    ("", {}, False),
+])
+async def test_claude_placement_and_residency_gates(tmp_path, placement, settings_override, admitted):
+    sent = []
+
+    async def token(scope):
+        sent.append(scope)
+        return await _token(scope)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=_CLAUDE_REPLY),
+    )) as http:
+        settings = _claude_settings(tmp_path, **settings_override)
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+        deployment = f"{_CLAUDE_MODEL}--{placement}" if placement else _CLAUDE_MODEL
+        call = gateway.complete(deployment=deployment, messages=[])
+        if admitted:
+            await call
+        else:
+            with pytest.raises(ModelGatewayError, match="not available|strict mode"):
+                await call
+    assert len(sent) == int(admitted)
+
+
+@pytest.mark.parametrize("bad_grants", [
+    {"claude-sonnet-5": {"Global": True}},
+    {"claude-sonnet-5": {"global": 1}},
+    {"claude-sonnet-5": {}},
+    {"claude-sonnet-5-dz": {"us-data-zone": True}},
+    {"claude-opus-4-8": {"global": True}},
+    {"claude-opus-5": {"global": True}},
+])
+def test_claude_manifest_refuses_invalid_or_unissued_placements(tmp_path, bad_grants):
+    with pytest.raises((RuntimeError, ValueError), match="Claude Messages"):
+        settings = _apps_settings(tmp_path, manifest_changes={"claudeMessages": bad_grants})
+        settings.validate_shared_gateway_catalog()
+
+
+@pytest.mark.parametrize("kind,size,admitted", [
+    ("depth", 60, True), ("depth", 61, False),
+    ("tokens", 32_700, True), ("tokens", 33_000, False),
+])
+async def test_claude_bounds_tool_schema_json_before_sending(tmp_path, kind, size, admitted):
+    seen = []
+
+    def handle(request):
+        seen.append(request)
+        return httpx.Response(200, json=_CLAUDE_REPLY)
+
+    schema = {"type": "object"}
+    if kind == "depth":
+        for _ in range(size):
+            schema = {"not": schema}
+    else:
+        schema["enum"] = [0] * size
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        gateway = ModelGatewayClient(_claude_settings(tmp_path), http, shared_gateway_token_provider=_token)
+        call = gateway.complete(
+            deployment=_CLAUDE_GLOBAL, messages=[], params={
+                "tools": [{"type": "function", "function": {"name": "synthetic", "parameters": schema}}],
+            },
+        )
+        if admitted:
+            await call
+        else:
+            with pytest.raises(ClaudeMessagesError) as error:
+                await call
+            assert error.value.status_code == (400 if kind == "depth" else 413)
+    assert len(seen) == int(admitted)
+
+
+async def test_claude_default_transport_does_not_retry_connect_failure(tmp_path, monkeypatch):
+    from httpcore import AnyIOBackend, ConnectError
+
+    addresses = []
+
+    async def fail_connect(self, host, port, **kwargs):
+        addresses.append((host, port))
+        raise ConnectError("synthetic transport failure")
+
+    monkeypatch.setattr(AnyIOBackend, "connect_tcp", fail_connect)
+    gateway = ModelGatewayClient(_claude_settings(tmp_path), shared_gateway_token_provider=_token)
+    with pytest.raises(ClaudeMessagesError, match="outcome is unknown"):
+        await gateway.complete(deployment=_CLAUDE_GLOBAL, messages=[])
+    assert addresses == [("gateway.example.invalid", 443)]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("bridge_status,tools", [(200, False), (429, False), (429, True)])
+async def test_chat_route_keeps_claude_receipt_usage_stop_and_safe_throttle(
+    tmp_path, streaming, bridge_status, tools,
+):
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.main import create_app
+
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        if bridge_status == 429:
+            return httpx.Response(429, text="synthetic private denial", headers={"retry-after": "9"})
+        return httpx.Response(200, json=_CLAUDE_REPLY)
+
+    app = create_app(_claude_settings(tmp_path))
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.MockTransport(handle)) as native,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as browser,
+    ):
+        gateway = app.state.gateway
+        gateway._http = native
+        gateway._shared_token_provider = _token
+        created = await browser.post("/api/sessions", json={"model": _CLAUDE_MODEL})
+        assert created.status_code == 201, created.text
+        sid = created.json()["id"]
+        response = await browser.post("/api/chat", json={
+            "sessionId": sid, "content": "@analyst Calculate 6*7" if tools else "synthetic message",
+            "stream": streaming, "allowTools": tools, "allowAutomaticMemory": False,
+        })
+        assert len(calls) == 1
+        wire = json.loads(calls[0].content)
+        assert wire["stream"] is False and ("tools" in wire) is tools
+        if bridge_status == 429:
+            assert "synthetic private denial" not in response.text
+            assert "9 seconds" in response.text
+            if streaming:
+                assert response.status_code == 200 and '"retryAfterSeconds": 9' in response.text
+            else:
+                assert response.status_code == 429 and response.headers["retry-after"] == "9"
+            return
+        assert response.status_code == 200, response.text
+        assert "synthetic answer" in response.text
+        messages = await browser.get(f"/api/sessions/{sid}/messages")
+        assert messages.status_code == 200, messages.text
+        saved = next(
+            message["executionReceipt"] for message in messages.json() if message["role"] == "assistant"
+        )
+        call, = saved["runtime"]["modelCalls"]
+        assert call["responseModel"]["status"] == "reported"
+        assert call["responseModel"]["modelId"] == _CLAUDE_MODEL
+        assert call["parameters"]["maxOutputTokens"] == 1024
+        assert call["promptTokens"] == 12 and call["completionTokens"] == 4
+        assert call["cost"]["estCostMicroUsd"] is None
+
+
+@pytest.mark.parametrize("flag", [
+    "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
+    "shared_gateway_claude_messages_enabled",
+])
+def test_strict_gateway_refuses_legacy_claude_flags(flag):
+    settings = _settings(shared_gateway_strict=True, **{flag: True})
+    with pytest.raises(RuntimeError, match="legacy"):
+        settings.validate_shared_gateway()
 
 
 @pytest.fixture
@@ -650,8 +996,29 @@ def test_packaged_allowlist_matches_catalog_protocol_and_real_caller():
         api_identity_client_id=settings.api_identity_client_id,
     )
     projected = settings.gateway_consumer_catalog(load_catalog())
-    assert len(projected.models) == len(manifest.models)
+    assert len(projected.models) == len(manifest.models) + 1
     assert all(projected.available(entry) for entry in projected.models)
+
+
+@pytest.mark.parametrize("unqualified", [False, True])
+def test_packaged_claude_catalog_is_exactly_the_qualified_or_opted_in_set(unqualified):
+    settings = _packaged_settings(apps_gateway_claude_unqualified_placements_enabled=unqualified)
+    manifest = settings.validate_shared_gateway()
+    assert manifest is not None
+    expected = {(model, place) for model, places in _CLAUDE_PLACEMENTS.items() for place in places}
+    assert {(binding.model, binding.placement) for binding in manifest.claude_messages} == expected
+
+    projected, discovery = _discovery(settings)
+    actual = {
+        (entry.id, option.deploymentName.split("--", 1)[1])
+        for entry in projected.conversational_models() if entry.api == "anthropic"
+        for option in entry.options
+    }
+    assert actual == (expected if unqualified else {(_CLAUDE_MODEL, "global")})
+    assert {model for model in _CLAUDE_PLACEMENTS if discovery[model].callable} == {
+        model for model, _ in actual
+    }
+    assert projected.get("claude-opus-4-8") is None
 
 
 def test_incorrect_operation_allowlist_refuses_before_dispatch(tmp_path):
@@ -696,7 +1063,7 @@ async def test_exact_gateway_body_limit(tmp_path, overflow, ocr_enabled):
             assert len(requests) == 1
             assert len(requests[0].content) == 1024 * 1024
 
-def test_open_requirements_are_unmapped_and_fail_closed(tmp_path):
+def test_open_requirements_without_an_issued_operation_fail_closed():
     from pathlib import Path
 
     doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
@@ -708,18 +1075,18 @@ def test_open_requirements_are_unmapped_and_fail_closed(tmp_path):
     }
     assert len(ready) == 5
     full = load_catalog()
-    catalog = _apps_settings(tmp_path).gateway_consumer_catalog(full)
-    mapped = json.dumps(json.loads(
-        (Path(__file__).resolve().parents[1] / "src" / "ai4ia_api" / "data" / "apps_gateway.json").read_text()
-    ))
+    settings = _packaged_settings()
+    catalog = settings.gateway_consumer_catalog(full)
+    manifest = settings.validate_shared_gateway()
+    assert manifest is not None
     for model in ids:
         assert full.get(model) is not None, model
         if model in ready:
+            assert model in manifest.models, model
             assert catalog.get(model) is not None, model
-            assert f'"{model}"' in mapped, model
         else:
-            assert catalog.get(model) is None, model
-            assert f'"{model}"' not in mapped, model
+            assert model not in manifest.models, model
+            assert (catalog.get(model) is not None) is (model == _CLAUDE_MODEL), model
 
 
 def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):
@@ -940,11 +1307,12 @@ async def test_configurable_cohere_embedding_uses_float_gateway_response(tmp_pat
 _SNAPSHOT_SHA256 = "1d41f2d86347e32c2257dffbef8f81d972aa0f1867cd47aca21345185ff4f8e0"
 
 
-def _packaged_settings():
+def _packaged_settings(**changes):
     return Settings(
         _env_file=None, env="dev", auth_provider="entra",
         AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
         apps_gateway_enabled=True,
+        **changes,
     )
 
 
@@ -971,10 +1339,10 @@ def test_every_snapshot_model_and_catalog_model_is_annotated():
     # Existing display ids are preserved: every catalog row keeps its id.
     assert {entry.id for entry in full.models} <= set(discovery)
     represented = {item.id for item in discovery.values() if item.state != "not-issued"}
-    assert len(represented) == len(snapshot["models"])
-    assert {item.id for item in discovery.values() if item.state == "not-issued"} == {
-        entry.id for entry in full.models if entry.id.startswith("claude-")
-    }
+    assert len(represented) == len(snapshot["models"]) + len(_CLAUDE_PLACEMENTS)
+    assert {model for model in _CLAUDE_PLACEMENTS if discovery[model].state == "release-held"} == (
+        _CLAUDE_PLACEMENTS.keys() - {_CLAUDE_MODEL}
+    )
     for item in discovery.values():
         assert item.callable is (item.state == "callable")
         assert item.reason
@@ -993,26 +1361,26 @@ def test_callable_is_exactly_the_projected_allowlist():
     projected, discovery = _discovery()
     callable_ids = {item.id for item in discovery.values() if item.callable}
     assert callable_ids == {entry.id for entry in projected.models}
-    assert len(callable_ids) == 34
+    assert len(callable_ids) == 35
     counts = {}
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 34, "release-held": 3, "not-granted": 4, "operation-not-enabled": 60,
-        "not-integrated": 8, "unsupported-operation": 1, "not-issued": 5,
+        "callable": 35, "release-held": 7, "not-granted": 4, "operation-not-enabled": 60,
+        "not-integrated": 8, "unsupported-operation": 1,
     }
 
 
 def test_release_holds_stay_non_callable_even_when_gateway_enabled():
     projected, discovery = _discovery()
     by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
-    held = [item for item in discovery.values() if item.state == "release-held"]
+    held = [item for item in discovery.values() if item.releaseHolds]
     assert len(held) == len(RELEASE_HOLDS) == 3
     # The remaining holds cover operations the gateway has not enabled; a hold over an
     # enabled operation is exercised by test_snapshot_intersection_controls_invocation.
     assert not any(by_name[name]["ai4ia"]["enabledOperations"] for name in RELEASE_HOLDS)
     for item in held:
-        assert item.releaseHolds and not item.callable
+        assert item.state == "release-held" and not item.callable
         assert not any(op.callable for op in item.operations)
         assert projected.get(item.id) is None
         assert projected.resolve_deployment(item.id) is None
@@ -1106,9 +1474,8 @@ def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
         body = client.get("/api/models").json()
     listed = {entry["id"] for entry in body["models"]}
     discovery = {item["id"]: item for item in body["gatewayDiscovery"]}
-    # The app loads no Claude rows without the Claude runtime, so only the
-    # 110 snapshot models are annotated here.
-    assert len(discovery) == len(load_gateway_consumer_catalog()["models"])
+    assert len(discovery) == len(load_gateway_consumer_catalog()["models"]) + len(_CLAUDE_PLACEMENTS)
+    assert {entry["id"] for entry in body["models"] if entry["api"] == "anthropic"} == {_CLAUDE_MODEL}
     assert {key for key, item in discovery.items() if item["callable"]} == listed
     assert discovery["whisper"]["state"] == "release-held" and "whisper" not in listed
 

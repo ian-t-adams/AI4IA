@@ -135,13 +135,14 @@ repository variable). FastAPI posts nonstreaming JSON to the gateway-owned
 apps route `/ai4ia/v1` with the API's managed-identity bearer
 token. Supported operations are `/chat/completions`, `/responses`
 (`store=false`), `/embeddings`, `/images/generations` and
-`/mai/images/generations`. Canonical model names come from the packaged
+`/mai/images/generations`, plus Claude `/messages` with an issued processing
+placement. Canonical model names come from the packaged
 `apps_gateway.json`; the gateway owns provider routing, retries and the `ai4ia`
 partition limits. The browser SSE facade is preserved over one nonstreaming
 request.
 
 The lane fails closed. Image edits, realtime/Voice Live, Code Interpreter,
-Claude, photo avatars and every model without a gateway mapping are
+photo avatars and every model without a gateway mapping are
 unavailable rather than rerouted. Open model/operation requirements are listed
 in [`apps-gateway-requirements.json`](apps-gateway-requirements.json).
 

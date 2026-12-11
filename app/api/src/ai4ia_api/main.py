@@ -25,6 +25,7 @@ from .agents.tool_exec import attachable_tool_names, build_tools
 from .catalog import load_catalog
 from .config import Environment, Settings, get_settings
 from .chat_pilot import IsolatedChatPilot
+from .proof_host import RevisionHostGuard
 from .official_mcp_catalog import load_official_mcp_catalog
 from .errors import error_response, register_error_handlers
 from .entitlements.factory import build_default_entitlement, build_entitlement_store
@@ -561,7 +562,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_middleware(PrivateRecoveryCandidate)
     if settings.chat_pilot_isolation_enabled:
         app.add_middleware(IsolatedChatPilot)
-
+    # Revision and label hosts reach a staged 0% proof revision past the traffic
+    # weights; only health and the owner's proof routes are served there.
+    app.add_middleware(RevisionHostGuard)
     @app.exception_handler(PublicationError)
     async def _publication_refused(_request: Request, exc: PublicationError):
         return error_response(status_code=exc.code, detail=exc.reason, code=exc.reason)

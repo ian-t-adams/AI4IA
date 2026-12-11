@@ -2292,6 +2292,161 @@ names, payload hash, traffic, status and health metadata; raw templates and
 credentials stay in process memory. Offline controls exercise every action and
 its paired refusals in `scripts/tests/test_apps_gateway_release.py`.
 
+#### Staged proof: apps-stage, apps-promote, apps-discard
+
+These three operations hold a new revision at 0% traffic so its owner can make
+one authenticated proof call, then explicitly keep or drop it. They use the same
+gate, admission, producer receipt, protected-state and no-replay checks as
+`apps-rollout`. Nothing promotes implicitly.
+
+1. `operation=apps-stage` takes `api_image_receipt` and `proof_owner_oid`, the
+   owner's Entra object ID (a lowercase GUID). Run `apps-retire` first: stage
+   refuses `stage-requires-retired-lane` unless the serving revision is the
+   only active revision. It also refuses `background-worker-enabled` if the
+   serving template enables `AI4IA_DURABLE_WORKFLOWS_ENABLED`,
+   `AI4IA_WORKFLOW_APPROVALS_ENABLED` or `AI4IA_WORKFLOW_SCHEDULING_ENABLED`.
+   A 0% revision still runs replicas, so its lifespan workers would consume
+   shared work.
+   - One template-only PATCH creates `gwon-<source>-<run>`. The template is the
+     rollout template plus `AI4IA_PROOF_OWNER_OID`, which only this revision
+     receives.
+   - After the revision is ready and healthy, one traffic-only PATCH keeps the
+     serving row at 100% and adds a weight-0 row labeled `proof` for the new
+     revision. Existing revisions are not changed.
+   - The receipt records the revision, image, source commit, label, label FQDN,
+     payload hash, `trafficBefore`/`trafficAfter`, and the stage-time
+     `baseline` (serving traffic plus every other active revision and its image
+     digest) with its `baselineSha256`.
+2. While a proof is staged, `apps-rollout`, `apps-rollback`, `apps-retire` and
+   another `apps-stage` refuse with `staged-proof-pending`. A labeled 0% row is
+   never steady state or a rollback target.
+3. `operation=apps-promote` takes `staged_revision`, `staged_image` and
+   `staged_baseline`, copied from the stage receipt. It refuses unless:
+   - the named revision is the single `proof`-labeled 0% row;
+   - it is active, Healthy and Provisioned;
+   - its image equals `staged_image`;
+   - the live baseline still hashes to `staged_baseline`.
+
+   One traffic PATCH then moves 100%, unlabeled, to the proof revision, which
+   removes the label. The stage-time serving revision stays active, so
+   `apps-rollback` returns to exactly that revision.
+4. `operation=apps-discard` takes the same three inputs, including
+   `staged_image`. It requires the exact pinned revision to appear once in the
+   revision inventory and direct read, with the same image and proof-owner
+   identity. It removes only the single traffic row whose revision, `proof`
+   label and zero weight all match the stage receipt.
+
+   If removing that row yields the stage-time `staged_baseline`, discard removes
+   the label, re-reads the app state, confirms that traffic, the protected
+   state and the template are unchanged and the proof revision has no weight,
+   then deactivates only the pinned proof revision and verifies full
+   restoration (`baselineDrift: false`, `baselineRestored: true`).
+   Otherwise it does not overwrite intervening traffic or revision state:
+   it patches only the traffic map with that exact proof row removed, preserves
+   every other current row, then performs the same app-state re-read and
+   confirmation before deactivating only the pinned proof revision (the
+   deactivate request carries no `If-Match`). That re-read is a check before
+   deactivation, not an atomic guard: a traffic or revision change between the
+   re-read and the deactivate POST is not prevented. Afterwards discard re-reads
+   the proof revision (failing with `discard-deactivation-unconfirmed` unless it
+   is inactive with the pinned image) and then the app and revision inventory
+   (failing with `discard-unrelated-state-changed` if anything else moved),
+   rather than claiming success. A refusal before dispatch writes no dispatch
+   receipt. Just before its traffic PATCH, discard records an intent receipt
+   (`dispatched: true`, `baselineRestored: false`). A refusal or uncertain
+   result after that point leaves this intent receipt in place, and it is not
+   a success receipt. The failure signal is the refusal itself: a successful
+   drift cleanup also records `baselineRestored: false`. The operator then
+   inspects that receipt and the live state and does not blindly retry. It refuses if the proof row is missing,
+   duplicated, retargeted or nonzero-weight, the image/identity is ambiguous,
+   or the revision serves positive traffic. The receipt retains
+   `baselineSha256`, records the current `observedBaselineSha256`, and reports
+   `baselineDrift: true`, `baselineRestored: false`; this is proof-only cleanup,
+   not a rollback. The current traffic/revisions remain the owner's disposition
+   target.
+
+   After either discard path, the app's desired template is still the discarded
+   proof's. A later `apps-stage` tolerates this; a plain `apps-rollout` refuses
+   `desired-template-drift`, as for any other template drift.
+
+Staged inputs are refused (`staged-input-not-applicable`) for any other
+operation.
+
+**Owner-only access.** The API's `RevisionHostGuard`
+(`app/api/src/ai4ia_api/proof_host.py`) applies to revision and label hosts
+(`<app>--<suffix>.<domain>` and `<app>---<label>.<domain>`):
+
+- These hosts allow only the health GETs, `POST /api/sessions` and
+  `POST /api/chat`. Every other route returns 404
+  (`revision_host_route_disabled`), and WebSockets close with code 1008.
+- `get_current_user` admits only the configured `AI4IA_PROOF_OWNER_OID` there.
+  A revision without that variable admits nobody on those hosts.
+- The main app FQDN and custom domain are unchanged.
+
+**Reachability under `AI4IA_API_NETWORK_PHASE=private`.** The private phase
+makes Cosmos and model egress private, not API ingress:
+
+- The environment has `internal: false` and public network access enabled
+  (`infra/modules/api-private-network.bicep`).
+- The API ingress is external (`infra/modules/api.bicep`).
+- The label FQDN `ca-api-private-slurmfactory---proof.<environment default
+  domain>` is therefore publicly resolvable over HTTPS. The stage receipt
+  records it as `labelFqdn`.
+
+The owner's browser cannot use it:
+
+- The web proxy (`app/web/src/app/api/[...path]/route.ts`) forwards only to the
+  fixed `API_BASE_URL`, so targeting the label from the web app would need a new
+  web revision.
+- The API sends no CORS headers, so the browser cannot call the label directly.
+
+The owner therefore calls the label directly, for example with `curl`, using a
+delegated Entra access token for the API audience (`AI4IA_ENTRA_AUDIENCE`). The
+token must come from a client the API already accepts. This change adds no
+client registration, preauthorization or web route. If no such client can issue
+the owner a token, that registration is the minimal remaining requirement, and
+it needs separate approval.
+
+#### MAI first proof
+
+1. Merge the reviewed PRs in order: #766, then #765. Merge #767 only if wanted;
+   its flag stays off.
+2. Produce and sign an image with `operation=private-image`, `provision=false`
+   and the exact `image_source_sha`, then retain its API-image receipt. Run
+   `apps-retire` if a previous revision is still active.
+3. Dispatch `operation=apps-stage` with that receipt and `proof_owner_oid`.
+   Retain the stage receipt artifact.
+4. As the owner, against `https://<labelFqdn>`:
+   1. Create a session with `POST /api/sessions`.
+   2. Send exactly one `POST /api/chat`:
+
+      ```json
+      {"sessionId": "<id>", "content": "<short text prompt>",
+       "model": "MAI-Thinking-1", "stream": true,
+       "allowTools": false, "allowAutomaticMemory": false,
+       "params": {"max_tokens": 256}}
+      ```
+
+   The request is text only, streams from the client, calls no tools and denies
+   automatic memory. Do not retry.
+5. Record metadata only: the revision, image digest, `x-gw-request-id` and
+   correlation ID, native usage token counts, latency and HTTP status. Do not
+   record the prompt or reply content.
+6. On the gateway side, confirm exactly one `POST /mai/chat/completions` with
+   model `mai-thinking-1` and `stream: false`, with `MissingCostAccounting`
+   (unpriced) status.
+7. Then either:
+   - **Keep it:** dispatch `operation=apps-promote` with `staged_revision`,
+     `staged_image` and `staged_baseline` from the stage receipt. To roll back,
+     run `apps-rollback`, which returns 100% to the stage-time revision.
+   - **Drop it:** dispatch `operation=apps-discard` with the same three inputs.
+     With no drift, the stage-time state is restored. With drift, only the exact
+     proof row/revision is removed and the receipt flags that the baseline was
+     not restored; disposition of intervening traffic remains a separate
+     operator decision.
+
+   Run `apps-retire` only after the promoted revision is accepted.
+
 ### Hosted OIDC read qualification
 
 The default-off `hosted-web-one-read.yml` workflow admits one exact web-app ARM
@@ -2315,22 +2470,25 @@ does not establish deployment, DTS or gateway-runtime permissions.
 `AI4IA_SHARED_GATEWAY_ENABLED=true` and
 `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin`. It is default-off. False preserves
 transitional thin behavior, including legacy routing for unselected models.
-True exposes only the manifest's issued chat, stateless Responses and embedding
-models; unselected models are absent, and saved physical/unissued targets fail
-with a non-retryable error before token acquisition or network IO.
+The standalone selector exposes only the manifest's issued chat, stateless
+Responses and embedding models. The apps lane uses its own operation and
+placement allowlists. Unselected models are absent, and saved physical/unissued
+targets fail with a non-retryable error before token acquisition or network IO.
 
 Strict mode is what makes **no model bypass** true; the apps gateway selects it.
 It ignores retained `AI4IA_MODEL_GATEWAY_URL`, proxy
 keys/auth settings and separate realtime/Voice Live/Claude gateway URLs/keys;
 none can carry model traffic. The legacy model gateway URL/key are not required.
 It refuses startup if realtime (including GA staging), Speech Voice Live,
-Claude admission/federation/gateway mode, photo avatars, document compute or
-inline document compute is enabled. Disable those flags explicitly first.
+legacy Claude admission/federation/gateway mode, photo avatars, document compute
+or inline document compute is enabled. Disable those flags explicitly first.
 All provider-native operations (images/edits, TTS, transcription, OCR, Decision,
-MAI and Claude) are unavailable, even with an issued chat target; video remains
-retired. Tools, summarization, memory and document retrieval can use only issued
-compatible chat/embedding models; features missing their required models are
-unavailable, never redirected to legacy targets.
+MAI and Claude) are unavailable on the standalone selector, even with an issued
+chat target; video remains retired. The apps lane can serve nonstreaming Claude
+Messages only for an explicitly granted model and placement under its
+[qualification rules](../configuration-reference.md).
+Tools, summarization, memory and document retrieval require issued compatible
+models; features missing those models never redirect to legacy targets.
 
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 (refused under apps-lane strict mode)**. The only accepted non-gateway

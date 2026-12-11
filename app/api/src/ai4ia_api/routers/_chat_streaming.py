@@ -23,7 +23,7 @@ from ..auth.base import AuthenticatedUser
 from ..catalog import DeploymentOption
 from ..chat_timing import current_chat_timing
 from ..citations import RetrievedSource, attest_message
-from ..gateway.client import ModelGatewayClient, ModelGatewayError
+from ..gateway.client import ClaudeMessagesError, ModelGatewayClient, ModelGatewayError
 from ..memory.service import MemoryServiceProtocol
 from ..receipts import ExecutionReceipt
 from ..safety import (
@@ -473,6 +473,8 @@ async def _agentic_stream(
             persisted = persisted_run_trace(partial) or None
             content = streamed_text if streamed_text else partial.text
             raise run_error.cause
+        if isinstance(run_error, ClaudeMessagesError):
+            raise run_error
 
         paused = isinstance(run_error, AgentRunPaused)
         if paused:
@@ -607,7 +609,7 @@ async def _agentic_stream(
             if approval_events:
                 yield f"data: {json.dumps({'approvals': approval_events})}\n\n"
             yield "data: [DONE]\n\n"
-    except ModelGatewayError:
+    except ModelGatewayError as exc:
         final = MessageStatus.error
         assistant.content = content
         assistant.status = final
@@ -624,6 +626,8 @@ async def _agentic_stream(
             else "The failed reply could not be saved."
         )
         error_payload: dict[str, object] = {"error": detail}
+        if isinstance(exc, ClaudeMessagesError):
+            error_payload.update(_gateway_stream_error(exc, detail, terminal_persisted))
         if not terminal_persisted:
             error_payload["persistenceFailed"] = True
         yield f"data: {json.dumps(error_payload)}\n\n"
@@ -739,6 +743,21 @@ def _shared_gateway_call_options(
     if consumer_mode != "thin":
         options["shared_gateway_sku"] = deployment.sku
     return options
+
+
+def _gateway_stream_error(
+    exc: ModelGatewayError, detail: str, persisted: bool,
+) -> dict[str, object]:
+    throttled = exc.shared_throttling_message
+    if throttled is None:
+        return {"error": exc.detail if persisted and isinstance(exc, ClaudeMessagesError) else detail}
+    payload: dict[str, object] = {
+        "error": throttled if persisted else f"{throttled} {detail}",
+        "status": 429,
+    }
+    if exc.retry_after_seconds is not None:
+        payload["retryAfterSeconds"] = exc.retry_after_seconds
+    return payload
 
 
 async def _plain_gateway_stream(
@@ -891,13 +910,7 @@ async def _plain_gateway_stream(
             if terminal_persisted
             else "The failed reply could not be saved."
         )
-        error_payload: dict[str, object] = {"error": detail}
-        if exc.shared_throttling_message is not None:
-            error_payload = {"error": exc.shared_throttling_message, "status": 429}
-            if exc.retry_after_seconds is not None:
-                error_payload["retryAfterSeconds"] = exc.retry_after_seconds
-            if not terminal_persisted:
-                error_payload["error"] = f"{exc.shared_throttling_message} {detail}"
+        error_payload = _gateway_stream_error(exc, detail, terminal_persisted)
         if not terminal_persisted:
             error_payload["persistenceFailed"] = True
         yield f"data: {json.dumps(error_payload)}\n\n"

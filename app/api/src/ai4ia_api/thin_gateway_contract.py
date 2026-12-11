@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .catalog import ModelEntry
+    from .catalog import DeploymentOption, ModelCatalog, ModelEntry
 
 from .shared_gateway_contract import (
     _AUDIENCE,
@@ -19,6 +19,28 @@ from .shared_gateway_contract import (
     _unique_keys,
 )
 
+CLAUDE_MESSAGES_PATH = "/messages"
+_CLAUDE_PLACEMENTS = {"global", "us-data-zone"}
+
+
+@dataclass(frozen=True)
+class ClaudeMessagesBinding:
+    model: str
+    placement: str
+    qualified: bool
+
+    @property
+    def option_name(self) -> str:
+        return f"{self.model}--{self.placement}"
+
+    def matches(self, option: DeploymentOption) -> bool:
+        if self.placement == "global":
+            return option.sku == "GlobalStandard"
+        return (
+            self.placement == "us-data-zone"
+            and option.sku == "DataZoneStandard" and option.residency == "us"
+        )
+
 
 @dataclass(frozen=True)
 class ThinGatewayManifest:
@@ -27,6 +49,44 @@ class ThinGatewayManifest:
     scope: str
     models: dict[str, str]
     model_operations: dict[str, frozenset[str]] | None = None
+    claude_messages: tuple[ClaudeMessagesBinding, ...] = ()
+
+    def claude_models(
+        self, catalog: ModelCatalog, *, allow_unqualified: bool, max_tokens: int,
+    ) -> list[ModelEntry]:
+        from .catalog import DeploymentOption
+
+        entries: dict[str, ModelEntry] = {}
+        for binding in self.claude_messages:
+            entry = catalog.get(binding.model)
+            source = [
+                option for option in entry.options if binding.matches(option)
+            ] if entry is not None else []
+            if (
+                entry is None or not entry.runtimeEnabled or not entry.conversational
+                or entry.api != "anthropic" or entry.deploymentTarget != "external-claude"
+                or len(source) != 1
+            ):
+                raise SharedGatewayManifestError(
+                    "Apps Claude Messages grant does not match an enabled catalog model and placement."
+                )
+            if not (binding.qualified or allow_unqualified):
+                continue
+            # The bridge issues a processing placement, not a region/deployment name.
+            option = DeploymentOption(
+                deploymentName=binding.option_name, region="gateway", sku="gateway",
+                dataZone="US" if binding.placement == "us-data-zone" else None,
+            )
+            previous = entries.get(entry.id)
+            cap = min(max_tokens, entry.maxOutputTokens or max_tokens)
+            entries[entry.id] = entry.model_copy(update={
+                "options": [*(previous.options if previous is not None else []), option],
+                "maxOutputTokens": cap,
+                "defaultMaxOutputTokens": (
+                    min(entry.defaultMaxOutputTokens, cap) if entry.defaultMaxOutputTokens else None
+                ),
+            })
+        return list(entries.values())
 
 
 # Draft gateway audio contract (planetexpress-gateway b9c026d1). The deployment is
@@ -56,8 +116,29 @@ def thin_gateway_operation(entry: ModelEntry) -> str | None:
         return {
             "chat": "/chat/completions", "responses": "/responses",
             "mai": "/mai/chat/completions",
+            "anthropic": CLAUDE_MESSAGES_PATH,
         }.get(entry.api)
     return None
+
+
+def _claude_messages(value: object, reserved_names: set[str]) -> tuple[ClaudeMessagesBinding, ...]:
+    if not isinstance(value, dict) or not 1 <= len(value) <= 128:
+        raise SharedGatewayManifestError("Apps Claude Messages model allowlist is invalid.")
+    bindings = []
+    for model, placements in value.items():
+        if (
+            not isinstance(model, str) or len(model) > 96
+            or re.fullmatch(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*", model) is None
+            or model in reserved_names
+            or not isinstance(placements, dict) or not placements
+            or not placements.keys() <= _CLAUDE_PLACEMENTS
+        ):
+            raise SharedGatewayManifestError("Apps Claude Messages model or placement is invalid.")
+        for placement, qualified in placements.items():
+            if type(qualified) is not bool:
+                raise SharedGatewayManifestError("Apps Claude Messages qualification must be Boolean.")
+            bindings.append(ClaudeMessagesBinding(model, placement, qualified))
+    return tuple(bindings)
 
 
 def load_thin_gateway_manifest(
@@ -73,9 +154,8 @@ def load_thin_gateway_manifest(
         raise SharedGatewayManifestError("Thin gateway configuration is invalid JSON.") from exc
     required = {"baseUrl", "audience", "scope", "callerClientId", "models"}
     value = _object(
-        value, required | (
-            {"modelOperations"} if isinstance(value, dict) and "modelOperations" in value else set()
-        ),
+        value, required | ({"modelOperations", "claudeMessages"} & value.keys()
+                           if isinstance(value, dict) else set()),
         "thin gateway",
     )
     base = value["baseUrl"]
@@ -156,4 +236,8 @@ def load_thin_gateway_manifest(
         raise SharedGatewayManifestError(
             "Thin gateway transcription requires an explicit per-model operation allowlist."
         )
-    return ThinGatewayManifest(base, caller, value["scope"], dict(models), parsed_operations)
+    claude_messages = (
+        _claude_messages(value["claudeMessages"], set(models) | set(models.values()))
+        if "claudeMessages" in value else ()
+    )
+    return ThinGatewayManifest(base, caller, value["scope"], dict(models), parsed_operations, claude_messages)
