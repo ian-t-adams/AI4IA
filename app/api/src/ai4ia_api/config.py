@@ -205,7 +205,8 @@ class Settings(BaseSettings):
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
-    apps_gateway_document_ocr_large_body_enabled: bool = False
+    # Unset follows issuance of an OCR operation in the apps manifest.
+    apps_gateway_document_ocr_large_body_enabled: bool | None = None
     # Unset follows issuance of a qualified Messages grant in the apps manifest.
     apps_gateway_claude_messages_enabled: bool | None = None
     apps_gateway_claude_unqualified_placements_enabled: bool = False
@@ -1160,6 +1161,13 @@ class Settings(BaseSettings):
         self.voice_provider_allowlist = "azure_openai"
         self.voice_default_provider = "azure_openai"
         manifest = self.validate_shared_gateway()
+        if self.apps_gateway_document_ocr_large_body_enabled is None:
+            self.apps_gateway_document_ocr_large_body_enabled = bool(
+                manifest and manifest.model_operations and any(
+                    "/deployments/{deployment}/document/ocr" in operations
+                    for operations in manifest.model_operations.values()
+                )
+            )
         if self.apps_gateway_claude_messages_enabled is None:
             self.apps_gateway_claude_messages_enabled = bool(
                 manifest and any(binding.qualified for binding in manifest.claude_messages)
