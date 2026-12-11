@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agents.approvals import ApprovalPolicy as ToolApprovalMode
@@ -465,17 +465,15 @@ class Settings(BaseSettings):
     # catalog is packaged (``official_mcp_catalog.json``, projected from
     # ``infra/mcp-servers.json``). This repo's packaged catalog contains the
     # activated ``ai4ia-toolbox`` entry, while the code flag still defaults OFF so
-    # no official server is wired unless enabled. When enabled, ``validate_runtime``
-    # requires both
-    # the gateway URL and the subscription key (fail-closed): an enabled-but-
-    # unconfigured official plane is a misconfiguration, not a silent no-op.
+    # no official server is wired unless enabled. Startup requires a manifest
+    # route on the apps lane, or both legacy APIM settings off it.
     official_mcp_enabled: bool = False
     # Base URL of the MCP APIM gateway, e.g. ``https://apim-mcp-….azure-api.net``.
     # The per-server endpoint is composed as ``<url>/<catalog path>`` at call time.
     official_mcp_gateway_url: str | None = None
-    # App-global APIM subscription key sent as ``Ocp-Apim-Subscription-Key`` on
-    # every official-server call. Never per-user; supplied via Container App secret.
+    # Legacy lane only: app-global APIM subscription key.
     official_mcp_subscription_key: str | None = None
+    _apps_toolbox_mcp_endpoint: str | None = PrivateAttr(default=None)
     # Optional explicit path to the packaged catalog (tests/overrides). When unset
     # the loader uses the packaged copy, then the infra dev fallback.
     official_mcp_catalog_path: str | None = None
@@ -1161,6 +1159,12 @@ class Settings(BaseSettings):
         self.voice_provider_allowlist = "azure_openai"
         self.voice_default_provider = "azure_openai"
         manifest = self.validate_shared_gateway()
+        self.official_mcp_gateway_url = None
+        self.official_mcp_subscription_key = None
+        self._apps_toolbox_mcp_endpoint = (
+            manifest.base_url + manifest.foundry_toolbox_mcp_path
+            if manifest and manifest.foundry_toolbox_mcp_path else None
+        )
         if self.apps_gateway_document_ocr_large_body_enabled is None:
             self.apps_gateway_document_ocr_large_body_enabled = bool(
                 manifest and manifest.model_operations and any(
@@ -1175,6 +1179,10 @@ class Settings(BaseSettings):
         if self.apps_gateway_claude_unqualified_placements_enabled and not self.apps_gateway_claude_messages_enabled:
             raise RuntimeError("Unqualified Claude placements require Apps Claude Messages.")
         return self
+
+    @property
+    def apps_toolbox_mcp_endpoint(self) -> str | None:
+        return self._apps_toolbox_mcp_endpoint if self.apps_gateway_enabled else None
 
     def validate_shared_gateway(self) -> ThinGatewayManifest | None:
         """Validate the resolved, versioned shared gateway contract before selection."""
@@ -1223,6 +1231,8 @@ class Settings(BaseSettings):
                     raise ValueError("Apps gateway requires an explicit per-model operation allowlist.")
                 if manifest.claude_messages and not self.apps_gateway_enabled:
                     raise ValueError("Claude Messages grants are only supported on the apps gateway.")
+                if manifest.foundry_toolbox_mcp_path and not self.apps_gateway_enabled:
+                    raise ValueError("Foundry toolbox MCP grants require the apps gateway.")
                 if self.apps_gateway_claude_messages_enabled and not manifest.claude_messages:
                     raise ValueError("Apps Claude Messages requires explicit model and placement grants.")
             except ValueError as exc:
@@ -2375,7 +2385,9 @@ class Settings(BaseSettings):
                 "environment: set AI4IA_AUTH_PROVIDER=entra, or disable them with "
                 "AI4IA_CUSTOM_TOOLS_ENABLED=false."
             )
-        if self.official_mcp_enabled and not (
+        if self.official_mcp_enabled and self.apps_gateway_enabled and not self.apps_toolbox_mcp_endpoint:
+            raise RuntimeError("Official MCP requires a Foundry toolbox MCP path in the apps gateway manifest.")
+        if self.official_mcp_enabled and not self.apps_gateway_enabled and not (
             self.official_mcp_gateway_url and self.official_mcp_gateway_url.strip()
         ):
             # Fail closed: an enabled official MCP plane with no gateway URL cannot
@@ -2386,7 +2398,7 @@ class Settings(BaseSettings):
                 "set. Provide the MCP APIM gateway URL, or disable it with "
                 "AI4IA_OFFICIAL_MCP_ENABLED=false."
             )
-        if self.official_mcp_enabled and not (
+        if self.official_mcp_enabled and not self.apps_gateway_enabled and not (
             self.official_mcp_subscription_key
             and self.official_mcp_subscription_key.strip()
         ):
@@ -2397,21 +2409,17 @@ class Settings(BaseSettings):
                 "not set. Provide the MCP APIM subscription key, or disable it with "
                 "AI4IA_OFFICIAL_MCP_ENABLED=false."
             )
-        if self.official_mcp_enabled and not load_official_mcp_catalog(
-            self.official_mcp_catalog_path
-        ).servers:
-            # An enabled plane with zero catalog entries would silently wire no
-            # official tools at all — a URL + key correctly configured but nothing
-            # to call is almost certainly a corrupted/missing packaged catalog
-            # (or a hand-edited infra/mcp-servers.json with no servers), not an
-            # intentional deploy. Fail loud instead of silently no-op'ing, mirroring
-            # the voice-provider-catalog shape check above.
-            raise RuntimeError(
-                "Official MCP is enabled but the official MCP catalog has no "
-                "servers. Regenerate it with `python scripts/gen-mcp-catalog.py` "
-                "from infra/mcp-servers.json, or disable it with "
-                "AI4IA_OFFICIAL_MCP_ENABLED=false."
-            )
+        if self.official_mcp_enabled:
+            official_catalog = load_official_mcp_catalog(self.official_mcp_catalog_path)
+            if self.apps_gateway_enabled:
+                official_catalog.require_apps_toolbox()
+            elif not official_catalog.servers:
+                raise RuntimeError(
+                    "Official MCP is enabled but the official MCP catalog has no "
+                    "servers. Regenerate it with `python scripts/gen-mcp-catalog.py` "
+                    "from infra/mcp-servers.json, or disable it with "
+                    "AI4IA_OFFICIAL_MCP_ENABLED=false."
+                )
 
 
 @lru_cache

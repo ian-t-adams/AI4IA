@@ -40,7 +40,7 @@ its SVG; rendering does not send the architecture to an external drawing service
 | Azure feature on display | Role in AI4IA | Design implication |
 | --- | --- | --- |
 | Container Apps revisions, probes, and scaling | Separate web and API containers | Replicas can be replaced; local state cannot be the durable record |
-| Shared apps gateway (gateway-owned) and AI4IA APIM | Model inference via the apps lane; AI4IA APIM serves only the official MCP toolbox | Gateway failure affects model capabilities; AI4IA does not declare or write gateway-owned resources |
+| Shared apps gateway (gateway-owned) | Model inference and the official MCP toolbox use the apps lane | Gateway failure affects model and toolbox capabilities; AI4IA does not declare or write gateway-owned resources |
 | Foundry model deployments | Catalogued providers, pinned versions, regional/SKU choices | Model availability and processing location are explicit contracts, not assumptions from an endpoint name |
 | Cosmos DB for NoSQL | User partitions, transactional coordination, ETags, memory vectors, continuous backup | Consistency and recovery are application concerns as well as storage features |
 | Blob Storage | Source files, parsed artifacts, generated media | Bytes stay private and are delivered by authenticated API routes; durable storage is not a complete backup plan |
@@ -65,7 +65,7 @@ flowchart LR
   A --> C[("Cosmos")]
   A --> D[("Blob + AI Search")]
   A --> T["Governed tools"]
-  T --> M["Official MCP via AI4IA APIM"]
+  T --> M["Official MCP via apps gateway"]
   T --> X["BYO MCP / WebIQ"]
 ```
 
@@ -120,8 +120,8 @@ See [the canary configuration and rollback boundary](configuration-reference.md#
 
 | Credential | Holder and allowed use |
 | --- | --- |
-| API managed identity | FastAPI calls the apps lane with an Entra bearer token for the gateway audience |
-| Official MCP key | FastAPI's official MCP service calls only that product's APIs |
+| API managed identity | FastAPI calls the apps lane (models and toolbox MCP) with an Entra bearer token for the gateway audience |
+| Legacy official MCP key | Used only outside the apps lane; FastAPI calls only that APIM product's APIs |
 
 Application credentials are scoped and are not reused across hops. The gateway
 authenticates to Foundry with its own identity. FastAPI has no direct
@@ -150,7 +150,6 @@ Accepted exceptions that do not use the apps lane:
 
 | Path | Why |
 | --- | --- |
-| Official MCP toolbox via AI4IA APIM | Tool protocol, not model inference |
 | Content Understanding, WebIQ, Search, Cosmos, Blob, Key Vault, Monitor | Native control/data planes, not model inference |
 
 Flag-off is not a rollback: the app-local proxy and APIM `openai` API are
@@ -286,8 +285,9 @@ Built-ins, synthetic capabilities, BYO MCP, and official MCP share execution-tim
 governance. Tool aliases retain plane/server identity so a remote name collision
 cannot silently switch the dispatch target.
 
-Official MCP goes through a dedicated product on AI4IA's APIM. Foundry
-Toolbox is a curated upstream, not a second agent runtime. Only approved generated
+Official MCP uses a manifest-issued toolbox route on the apps lane, with no
+direct or legacy APIM fallback. Foundry Toolbox is a curated upstream, not a
+second agent runtime. Only approved generated
 catalog entries may supply instruction resources. Skills advertise bounded
 metadata first and load their full instructions through `load_skill`; BYO MCP
 resources do not become instructions merely by existing.

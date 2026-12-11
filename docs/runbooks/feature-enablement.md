@@ -179,7 +179,7 @@ release quota.
 | Image generation | `AI4IA_IMAGE_GENERATION_ENABLED` | server-advertised imagery controls | `imageGenerationEnabled` | Image-capable deployment and durable media Blob storage outside local; storage presence alone does not enable generation |
 | Image editing | `AI4IA_IMAGE_EDITING_ENABLED` | server-advertised `editingEnabled` from `/api/images/options` | `imageEditingEnabled` | Default `false`. **Not served (refused under apps-lane strict mode)**; forced off while the apps gateway is selected. Requires image generation (startup and preprovision refuse otherwise) and its durable storage. Advertisement and execution check both flags, the store and a runtime-enabled `imageEditing` catalog model together. See [Image editing](#image-editing) |
 | Custom MCP tools | `AI4IA_CUSTOM_TOOLS_ENABLED` | `CUSTOM_TOOLS_ENABLED` | `customToolsEnabled` | Cosmos, Key Vault URI, Entra auth outside local |
-| Official MCP plane | `AI4IA_OFFICIAL_MCP_ENABLED` | none | `enableOfficialMcp` | MCP-only product/subscription on the shared active Basic v2 APIM + ≥1 server in `infra/mcp-servers.json`; gateway URL + key auto-wired |
+| Official MCP plane | `AI4IA_OFFICIAL_MCP_ENABLED` | none | `enableOfficialMcp` | Apps lane: manifest-issued toolbox route with the app's managed identity. Legacy lane: MCP-only APIM product/subscription and ≥1 catalog entry. |
 | Foundry toolbox (bridge) | consumed via the official MCP plane (no dedicated flag) | none | `enableFoundryToolbox` (+ `enableOfficialMcp`) | Provisioned toolbox in the default Foundry project + a `foundry-toolbox` entry in `infra/mcp-servers.json`; grants APIM MI the project "Foundry User" role. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
 | Private tool catalog (API Center) | admin/IaC only (no app-runtime env) | none | `enablePrivateToolCatalog` | Requires `enableOfficialMcp`; IaC registers each official MCP server with an APIM-fronted deployment. Preview. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
 | Web IQ search tools | `AI4IA_WEB_SEARCH_ENABLED` | none | `webSearchEnabled` | Web IQ API key or Entra managed identity outside local |
@@ -1160,10 +1160,11 @@ To register a server and enable the plane:
 
 3. Set `enableOfficialMcp=true`.
 
-Provision creates/retains the shared `apim-mcp-*` Basic v2 APIM and, when enabled, exposes one governed MCP server per entry at
-`https://<mcp-apim>/<name>/mcp`, and wires the gateway URL + subscription key into
-the API (`AI4IA_OFFICIAL_MCP_GATEWAY_URL` plus a Container App secret). Startup
-fails closed if the plane is enabled without both. Official servers are
+On the apps lane the API uses the packaged `foundryToolboxMcpPath` and the
+existing apps managed identity. Both legacy MCP env settings are ignored, so no
+serving-template update is needed. Outside that lane, provision wires the
+legacy APIM gateway URL and subscription key; startup fails closed if either is
+missing. Official servers are
 admin-curated and marked trusted for discovery/attachment; that standing trust is
 **not invocation approval**. Interactive external/destructive calls on both
 official and BYO planes still use the exact-argument approval policy described
@@ -1174,9 +1175,9 @@ inherit an unattended approval bypass.
 ### Foundry Agent Service toolbox (bridge)
 
 A Foundry **toolbox** is itself an MCP endpoint, so AI4IA consumes it as a single
-entry in the official MCP plane above — **no new runtime code, no dedicated app
-flag**. This routes the toolbox tools (web/AI search, code interpreter, and tool
-search) through the same MCP APIM front door. **Activated in this
+entry in the official MCP plane above, with **no dedicated app flag**. This
+routes toolbox tools and skills through the apps gateway on the apps lane.
+**Activated in this
 repo:** `foundry/toolbox.manifest.json` is the canonical `ai4ia-toolbox` and
 `enableOfficialMcp`/`enableFoundryToolbox` are `true`.
 

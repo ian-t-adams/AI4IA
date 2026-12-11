@@ -6,6 +6,7 @@ then removes the release script's ``LEGACY_ENV`` set exactly as ``apps-rollout``
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -160,17 +161,41 @@ def test_legacy_env_names_are_all_present_in_the_live_fixture():
     assert not {"AI4IA_OFFICIAL_MCP_GATEWAY_URL", "AI4IA_CU_BASE_URL", "AI4IA_WEBIQ_API_KEY"} & legacy
 
 
-def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch):
+@pytest.mark.parametrize("keep_legacy_mcp", [False, True])
+def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch, keep_legacy_mcp):
     legacy = _legacy_env()
+    if not keep_legacy_mcp:
+        legacy |= {"AI4IA_OFFICIAL_MCP_GATEWAY_URL", "AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY"}
     settings = _settings(monkeypatch, {k: v for k, v in LIVE_ENV.items() if k not in legacy})
 
     settings.validate_runtime()
 
     assert settings.apps_gateway_enabled and settings.shared_gateway_strict
+    assert settings.official_mcp_enabled
+    assert settings.apps_toolbox_mcp_endpoint == (
+        "https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io"
+        "/ai4ia/v1/foundry/toolboxes/ai4ia-toolbox/mcp"
+    )
+    assert settings.official_mcp_gateway_url is None
+    assert settings.official_mcp_subscription_key is None
     assert "model_gateway_url" not in settings.model_fields_set
     assert not (settings.realtime_enabled or settings.speech_voice_live_enabled
                 or settings.photo_avatars_enabled)
     assert settings.voice_provider_allowlist_list == ["azure_openai"]
+
+
+def test_missing_apps_toolbox_grant_cannot_fall_back_to_retained_apim(monkeypatch, tmp_path):
+    env = {k: v for k, v in LIVE_ENV.items() if k not in _legacy_env()}
+    current = _settings(monkeypatch, env)
+    manifest = json.loads(current.shared_gateway_activation_manifest)
+    del manifest["foundryToolboxMcpPath"]
+    path = tmp_path / "apps.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    settings = _settings(monkeypatch, {**env, "AI4IA_APPS_GATEWAY_CONFIG_PATH": str(path)})
+    with pytest.raises(RuntimeError, match="Official MCP requires a Foundry toolbox MCP path"):
+        settings.validate_runtime()
+    settings.official_mcp_enabled = False
+    settings.validate_runtime()
 
 
 def test_same_fixture_without_the_flag_row_refuses_startup(monkeypatch):

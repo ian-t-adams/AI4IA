@@ -181,7 +181,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # settings.document_understanding_enabled, so the ``/api/library`` API
         # refuses (404) and nothing is constructed by default — zero regression.
         app.state.document_library = build_document_library(settings)
-        app.state.gateway = ModelGatewayClient(settings, http_client=http)
+        gateway = ModelGatewayClient(settings, http_client=http)
+        app.state.gateway = gateway
         # Voice Live: the upstream realtime-WS connector. Default OFF,
         # so this is unused unless settings.realtime_enabled is true. Swappable in
         # tests (a fake socket) the same way app.state.gateway is.
@@ -243,20 +244,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         else:
             app.state.mcp_service = None
-        # Curated "official" MCP plane reached through the shared active APIM
-        # front door, gated on an app-global subscription key. Feature-flagged +
-        # safe-off by default; an empty catalog wires no tools, while this repo's
-        # packaged catalog contains the activated ai4ia-toolbox entry. When enabled,
-        # ``validate_runtime`` has already guaranteed the gateway URL + key are
-        # present (fail-closed).
-        # Its own connector instance keeps the official egress path independent of
-        # the BYO one.
+        # The official plane has a separate connector from BYO MCP.
         if settings.official_mcp_enabled:
+            toolbox_endpoint = settings.apps_toolbox_mcp_endpoint
             app.state.official_mcp_service = OfficialMcpService(
                 load_official_mcp_catalog(settings.official_mcp_catalog_path),
                 gateway_url=settings.official_mcp_gateway_url or "",
                 subscription_key=settings.official_mcp_subscription_key or "",
+                apps_toolbox_endpoint=toolbox_endpoint,
                 connector=HttpxMcpConnector(
+                    client=http if toolbox_endpoint else None,
+                    apps_toolbox_endpoint=toolbox_endpoint,
+                    managed_identity_token=gateway.apps_toolbox_token_provider() if toolbox_endpoint else None,
                     timeout_s=settings.official_mcp_discovery_timeout_seconds,
                     hard_quota_enabled=settings.hard_quota_enabled,
                     group_policy_enabled=settings.group_policy_enabled,

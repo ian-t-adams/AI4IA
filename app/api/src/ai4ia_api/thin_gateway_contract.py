@@ -20,6 +20,7 @@ from .shared_gateway_contract import (
 )
 
 CLAUDE_MESSAGES_PATH = "/messages"
+FOUNDRY_TOOLBOX_MCP_PATH = "/foundry/toolboxes/ai4ia-toolbox/mcp"
 _CLAUDE_PLACEMENTS = {"global", "us-data-zone"}
 
 
@@ -50,6 +51,7 @@ class ThinGatewayManifest:
     models: dict[str, str]
     model_operations: dict[str, frozenset[str]] | None = None
     claude_messages: tuple[ClaudeMessagesBinding, ...] = ()
+    foundry_toolbox_mcp_path: str | None = None
 
     def claude_models(
         self, catalog: ModelCatalog, *, allow_unqualified: bool, max_tokens: int,
@@ -138,7 +140,7 @@ def load_thin_gateway_manifest(
         raise SharedGatewayManifestError("Thin gateway configuration is invalid JSON.") from exc
     required = {"baseUrl", "audience", "scope", "callerClientId", "models"}
     value = _object(
-        value, required | ({"modelOperations", "claudeMessages"} & value.keys()
+        value, required | ({"modelOperations", "claudeMessages", "foundryToolboxMcpPath"} & value.keys()
                            if isinstance(value, dict) else set()),
         "thin gateway",
     )
@@ -208,4 +210,9 @@ def load_thin_gateway_manifest(
         _claude_messages(value["claudeMessages"], set(models) | set(models.values()))
         if "claudeMessages" in value else ()
     )
-    return ThinGatewayManifest(base, caller, value["scope"], dict(models), parsed_operations, claude_messages)
+    toolbox_path = value.get("foundryToolboxMcpPath")
+    if "foundryToolboxMcpPath" in value and toolbox_path != FOUNDRY_TOOLBOX_MCP_PATH:
+        raise SharedGatewayManifestError("Apps gateway requires the exact AI4IA Foundry toolbox MCP path.")
+    return ThinGatewayManifest(
+        base, caller, value["scope"], dict(models), parsed_operations, claude_messages, toolbox_path,
+    )

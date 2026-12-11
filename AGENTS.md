@@ -52,8 +52,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    `openai` model API and their generated policies are removed from source.
    Realtime/Voice Live, photo avatars and Code Interpreter are **not
    served (refused under apps-lane strict mode)**. The only accepted exceptions
-   are not inference: toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API
-   (`AI4IA_OFFICIAL_MCP_GATEWAY_URL`) and direct non-model control/data planes
+   are direct non-model control/data planes
    such as Content Understanding, WebIQ grounding, Azure Monitor, Key Vault,
    Blob, Cosmos, and Azure AI Search. Startup refuses
    `AI4IA_APPS_GATEWAY_ENABLED=false` without a legacy model gateway URL, so a
@@ -1356,6 +1355,14 @@ Four rules follow:
   packaged Foundry Toolbox selects November after a live initialize response
   reported that version. `2026-07-28` remains an explicit per-server stateless
   opt-in, never an error-triggered downgrade/upgrade policy.
+- On the apps lane, the official toolbox uses only the exact
+  `foundryToolboxMcpPath` in the apps manifest, the existing apps-lane managed
+  identity, and the trusted gateway HTTP client. Do not consult legacy APIM
+  settings, add a direct fallback, or weaken the BYO public-IP/DNS checks.
+  Send one JSON-RPC message per POST (1 MiB max) with the stateful version and
+  session headers, no query or routing mirrors, and no automatic replay or
+  cancellation notification. The toolbox manifest digest and tool governance
+  remain independent of the transport.
 - Verify wire contracts against the official versioned specification/schema.
   Stateful initialization must confirm the exact selected version; subsequent
   requests and notifications retain that version and session. The APIM stateful
