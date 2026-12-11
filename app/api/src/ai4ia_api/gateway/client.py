@@ -2033,16 +2033,9 @@ class ModelGatewayClient:
     ) -> GatewayRequest:
         """Build a Mistral document/OCR request through the governed gateway.
 
-        The proxy-facing deployment path exists only so SimpleL7Proxy can stamp
-        the server-owned model header. APIM rewrites it to the provider OCR path
-        and binds the regional failover deployment in ``model``.
-
-        The ``api-version`` below is inert: the generated APIM policy sets the
-        Mistral provider version with ``exists-action="override"``
-        (``infra/policies/simplel7proxy_backend_32.xml``), so the gateway owns it
-        and whatever the client sends is discarded. Do not read this value as the
-        version actually used, and do not "fix" a mismatch here — change the
-        policy generator instead.
+        The apps lane binds the manifest-owned canonical name in both path and
+        body and drops the legacy query. The gateway owns the provider version;
+        this request never establishes the version actually used.
         """
 
         url = (

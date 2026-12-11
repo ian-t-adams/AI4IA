@@ -13,7 +13,8 @@
     "Names are opaque; applications must not infer physical deployments, routing or fallback.",
     "enabled is configuration eligibility, not application integration, release or runtime qualification.",
     "Unknown capability values are null, never inferred from model families.",
-    "No video, OCR, transcription, realtime, stateful/background Responses or Claude operation is issued here.",
+    "No video, transcription, realtime, stateful/background Responses or Claude operation is issued here.",
+    "Only the two OCR entries incorporate the owner-authorized ai4ia operation delta recorded in their operationSource; candidate-not-qualified is not app-origin runtime acceptance.",
     "Responses requires store:false; no previous_response_id or background mode.",
     "Preserve existing app release holds, embedding dimensions and approved direct-service exceptions.",
     "GPT-6.2 Astra/Sol are deployed DataZoneStandard but omitted by current fleet routing and not granted.",
@@ -1744,11 +1745,19 @@
       "name": "mistral-document-ai-2512",
       "displayModel": "mistral-document-ai-2512",
       "modelVersion": "1",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "1814098236eb81e713479058785d1760cace0590",
+        "path": "infra/generated/gr1-ocr-candidate/ai4ia/manifest-delta.json",
+        "sha256": "7edb5fa0f2e7f0a0a0e02ade759bab2332db44b8ca10b1ba028d10e7a3f48b7e"
+      },
       "ai4ia": {
         "modelNameGranted": true,
-        "enabledOperations": [],
+        "enabledOperations": [
+          "deployments/{deployment}/document/ocr"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "operation-not-enabled"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null
@@ -1808,11 +1817,19 @@
       "name": "mistral-ocr-4-0",
       "displayModel": "mistral-ocr-4-0",
       "modelVersion": "1",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "1814098236eb81e713479058785d1760cace0590",
+        "path": "infra/generated/gr1-ocr-candidate/ai4ia/manifest-delta.json",
+        "sha256": "7edb5fa0f2e7f0a0a0e02ade759bab2332db44b8ca10b1ba028d10e7a3f48b7e"
+      },
       "ai4ia": {
         "modelNameGranted": true,
-        "enabledOperations": [],
+        "enabledOperations": [
+          "deployments/{deployment}/document/ocr"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "operation-not-enabled"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null

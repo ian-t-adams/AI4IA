@@ -87,10 +87,12 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    The apps lane can admit synchronous document OCR only through an explicitly
    issued per-model `/deployments/{deployment}/document/ocr` operation and
    manifest-owned canonical name in both path and body. The API-only
-   `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults false (1 MiB);
-   true raises only that scope to the candidate 44,040,192-byte inclusive limit.
+   `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults unset and follows
+   manifest OCR issuance on the apps lane (packaged OCR: 44,040,192 bytes inclusive).
+   Explicit false retains the OCR 1 MiB cap; true raises only that scope.
    It neither issues a route nor authorizes activation; all other scopes remain
-   at 1 MiB and the packaged manifest stays unchanged until reviewed issuance.
+   at 1 MiB. The packaged manifest maps both issued Mistral OCR models; snapshot
+   enablement remains an independent dispatch gate.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent
