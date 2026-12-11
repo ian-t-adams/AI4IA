@@ -69,7 +69,8 @@ from .attempts import (
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
 from ..thin_gateway_contract import (
-    CLAUDE_MESSAGES_PATH, ClaudeMessagesBinding, ThinGatewayManifest, thin_gateway_operation,
+    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsSpeechRequestError, ClaudeMessagesBinding,
+    ThinGatewayManifest, apps_speech_body, thin_gateway_operation,
     TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES, WHISPER_TRANSCRIPTION_PATH,
     TRANSCRIPTION_OPERATION_PATH,
 )
@@ -1169,6 +1170,7 @@ class ModelGatewayClient:
             if not edit and not streaming and (
                 scope == "images" and path in {"/images/generations", "/mai/images/generations"}
                 or scope == "document_ocr" and path == "/deployments/{deployment}/document/ocr"
+                or scope == "speech" and path == APPS_SPEECH_PATH
             ):
                 self._require_thin_path(deployment, path)
                 if scope == "document_ocr" and (
@@ -2262,6 +2264,18 @@ class ModelGatewayClient:
             extra=extra,
             correlation_id=correlation_id,
         )
+        if self._thin_selected(deployment):
+            # Apps lane: exactly model/input/voice/response_format, one attempt.
+            try:
+                exact = apps_speech_body(
+                    model=deployment, text=text, voice=voice,
+                    response_format=response_format, extra=extra,
+                )
+            except AppsSpeechRequestError as exc:
+                raise ModelGatewayError(
+                    400, f"invalid_speech_request: {exc}", shared_gateway=True,
+                ) from None
+            req = GatewayRequest(url=req.url, headers=req.headers, json=exact)
         req, shared_gateway_url = await self._shared_provider_request(
             req, deployment=deployment, scope="speech",
         )

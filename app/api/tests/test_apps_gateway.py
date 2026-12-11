@@ -1079,7 +1079,7 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
 
     doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
     ids = [entry["catalogId"] for entry in doc["requirements"]]
-    assert len(ids) == len(set(ids)) == 15
+    assert len(ids) == len(set(ids)) == 14
     full = load_catalog()
     settings = _packaged_settings()
     catalog = settings.gateway_consumer_catalog(full)
@@ -1089,7 +1089,9 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
         entry["catalogId"] for entry in doc["requirements"]
         if entry.get("runtimeQualification") == "candidate-not-qualified"
     }
-    assert candidates == {"mistral-ocr-4-0", "mistral-document-ai-2512", "whisper"}
+    assert candidates == {"mistral-ocr-4-0", "mistral-document-ai-2512", "whisper", "gpt-4o-mini-tts"}
+    assert [entry["catalogId"] for entry in doc["retiredRequirements"]] == ["tts-hd"]
+    assert "tts-hd" not in ids and "tts-hd" not in manifest.models
     for model in ids:
         assert full.get(model) is not None, model
         assert (model in manifest.models) is (model in candidates), model
@@ -1182,12 +1184,12 @@ def test_callable_is_exactly_the_projected_allowlist():
     projected, discovery = _discovery()
     callable_ids = {item.id for item in discovery.values() if item.callable}
     assert callable_ids == {entry.id for entry in projected.models}
-    assert len(callable_ids) == 33
+    assert len(callable_ids) == 34
     counts = {}
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 33, "release-held": 9, "not-granted": 4, "operation-not-enabled": 60,
+        "callable": 34, "release-held": 8, "not-granted": 4, "operation-not-enabled": 60,
         "not-integrated": 8, "unsupported-operation": 1,
     }
 
@@ -1196,7 +1198,7 @@ def test_release_holds_stay_non_callable_even_when_gateway_enabled():
     projected, discovery = _discovery()
     by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
     held = [item for item in discovery.values() if item.releaseHolds]
-    assert len(held) == len(RELEASE_HOLDS) == 5
+    assert len(held) == len(RELEASE_HOLDS) == 4
     assert any(by_name[name]["ai4ia"]["enabledOperations"] for name in RELEASE_HOLDS)
     for item in held:
         assert item.state == "release-held" and not item.callable
@@ -1281,6 +1283,7 @@ def test_packaged_ocr_is_callable_but_not_runtime_qualified(model_id):
     ("mistral-ocr-4-0", "mistral-ocr-4-0"),
     ("mistral-document-ai-2512", "mistral-document-ai-2512"),
     ("whisper", "whisper"),
+    ("gpt-4o-mini-tts", "gpt-4o-mini-tts"),
 ])
 def test_snapshot_intersection_controls_invocation(monkeypatch, change, model_id, name):
     snapshot = json.loads(json.dumps(load_gateway_consumer_catalog()))
@@ -1322,3 +1325,88 @@ def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
     assert {entry["id"] for entry in body["models"] if entry["api"] == "anthropic"} == {_CLAUDE_MODEL}
     assert {key for key, item in discovery.items() if item["callable"]} == listed
     assert discovery["whisper"]["state"] == "callable" and "whisper" in listed
+
+
+# ---- Apps-lane speech (gateway workstream C remap) ----
+
+
+def test_only_the_gpt_4o_mini_tts_release_hold_was_lifted():
+    assert "gpt-4o-mini-tts" not in RELEASE_HOLDS
+    assert RELEASE_HOLDS == {
+        "mai-thinking-1": ("#765",), "flux-2-pro": ("#765",), "flux-2-flex": ("#765",),
+        "embed-v-4-0": ("#765",),
+    }
+
+
+def test_packaged_speech_is_callable_and_tts_hd_is_retired():
+    projected, discovery = _discovery()
+    item = discovery["gpt-4o-mini-tts"]
+    assert item.callable and item.state == "callable" and not item.releaseHolds
+    assert item.runtimeQualified is False and "candidate-not-qualified" in item.runtimeNote
+    assert [(op.operation, op.callable) for op in item.operations] == [("audio/speech", True)]
+    assert projected.resolve_deployment("gpt-4o-mini-tts").deploymentName == "gpt-4o-mini-tts"
+    assert not discovery["tts-hd"].callable and projected.resolve_deployment("tts-hd") is None
+    assert load_catalog().get("tts-hd").runtimeEnabled is False
+
+
+async def _packaged_speech(requests, **kwargs):
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, content=b"ID3\x04synthetic-mp3", headers={"content-type": "audio/mpeg"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            _packaged_settings(), http, shared_gateway_token_provider=_packaged_ocr_token,
+        )
+        return await gateway.synthesize_speech(deployment="gpt-4o-mini-tts", text="Hello.", **kwargs)
+
+
+@pytest.mark.parametrize("fmt", ["aac", "flac", "mp3", "opus", "wav"])
+async def test_packaged_speech_sends_exactly_the_allowlisted_body(fmt):
+    requests = []
+    audio = await _packaged_speech(requests, voice="cedar", response_format=fmt, extra={"stream": False})
+    assert audio == b"ID3\x04synthetic-mp3"
+    assert len(requests) == 1
+    manifest = json.loads(_packaged_settings().shared_gateway_activation_manifest)
+    assert str(requests[0].url) == f"{manifest['baseUrl']}/audio/speech"
+    assert requests[0].method == "POST" and not requests[0].url.query
+    assert json.loads(requests[0].content) == {
+        "model": "gpt-4o-mini-tts", "input": "Hello.", "voice": "cedar", "response_format": fmt,
+    }
+    assert requests[0].headers["authorization"] == "Bearer synthetic-bearer"
+
+
+@pytest.mark.parametrize("voice,fmt,extra", [
+    ("darth-vader", "mp3", None),
+    ("alloy", "pcm", None),
+    ("alloy", "mp3", {"instructions": "Speak softly."}),
+    ("alloy", "mp3", {"speed": 1.25}),
+    ("alloy", "mp3", {"stream_format": "sse"}),
+    ("alloy", "mp3", {"stream": True}),
+])
+async def test_packaged_speech_refuses_unsupported_requests_before_egress(voice, fmt, extra):
+    requests = []
+    with pytest.raises(ModelGatewayError) as error:
+        await _packaged_speech(requests, voice=voice, response_format=fmt, extra=extra)
+    assert error.value.status_code == 400 and error.value.shared_gateway
+    assert error.value.detail.startswith("invalid_speech_request")
+    assert requests == []
+
+
+async def test_packaged_speech_makes_one_attempt_without_retry():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(503, json={"error": {"code": "synthetic"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(
+            _packaged_settings(), http, shared_gateway_token_provider=_packaged_ocr_token,
+        )
+        with pytest.raises(ModelGatewayError) as error:
+            await gateway.synthesize_speech(
+                deployment="gpt-4o-mini-tts", text="Hello.", voice="alloy", response_format="mp3",
+            )
+    assert error.value.status_code == 503
+    assert len(requests) == 1

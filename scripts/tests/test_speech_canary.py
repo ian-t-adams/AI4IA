@@ -116,8 +116,8 @@ class SpeechCanaryTests(unittest.TestCase):
     def test_catalog_resolution_binds_tts_version_without_deployment_or_pool_guess(self):
         self.assertEqual(self.target.catalogVersion, "2025-12-15")
         self.assertRegex(self.target.catalogSha256, r"^[a-f0-9]{64}$")
-        self.assertEqual(canary.resolve_target("tts-hd", "swedencentral").catalogVersion, "001")
         for model, region in (("gpt-realtime-1.5", "eastus2"), (MODEL, "swedencentral"),
+                              ("tts-hd", "swedencentral"),
                               ("unknown", "eastus2"), ("name?token=secret", "eastus2")):
             with self.subTest(model=model, region=region), self.assertRaises(canary.CanaryInputError):
                 canary.resolve_target(model, region)

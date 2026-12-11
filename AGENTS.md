@@ -91,7 +91,11 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Explicit false retains the OCR 1 MiB cap; true raises only that scope.
    It neither issues a route nor authorizes activation; all other scopes remain
    at 1 MiB. The packaged manifest maps both issued Mistral OCR models; snapshot
-   enablement remains an independent dispatch gate.
+   enablement remains an independent dispatch gate. It also maps
+   `gpt-4o-mini-tts` to `/audio/speech` only: the body is exactly model, input,
+   voice and optional response_format within the closed voice/format allowlists;
+   every other field is refused before egress. `tts-hd` is retired and a saved
+   tts-hd choice is served by gpt-4o-mini-tts.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent

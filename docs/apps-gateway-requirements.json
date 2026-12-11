@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. The two OCR entries are source-callable candidates, not runtime-qualified: live app-origin acceptance remains open. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
+  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. The two OCR entries, whisper transcription and gpt-4o-mini-tts speech are source-callable candidates, not runtime-qualified: live app-origin acceptance remains open. tts-hd is retired as an AI4IA speech choice (see retiredRequirements); a saved tts-hd choice is served by gpt-4o-mini-tts. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
@@ -381,6 +381,7 @@
     },
     {
       "catalogId": "gpt-4o-mini-tts",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "OpenAI",
         "name": "gpt-4o-mini-tts",
@@ -394,13 +395,13 @@
         }
       ],
       "operation": "audio/speech",
-      "gatewayPath": "/audio/speech (new)",
+      "gatewayPath": "/audio/speech",
       "streaming": false,
       "request": {
-        "model": "<canonical>",
-        "input": "string (<=4000 chars)",
-        "voice": "string",
-        "response_format": "mp3"
+        "model": "gpt-4o-mini-tts",
+        "input": "string (nonblank, <=4000 chars)",
+        "voice": "alloy|ash|ballad|cedar|coral|echo|fable|marin|nova|onyx|sage|shimmer|verse",
+        "response_format": "optional: aac|flac|mp3|opus|wav (no pcm)"
       },
       "response": {
         "contentType": "audio/*",
@@ -416,46 +417,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Binary response body returned unchanged."
-    },
-    {
-      "catalogId": "tts-hd",
-      "providerModel": {
-        "format": "OpenAI",
-        "name": "tts-hd",
-        "version": "001"
-      },
-      "deployments": [
-        {
-          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
-          "region": "swedencentral",
-          "deployment": "tts-hd-slurmfactory-swedencentral-std"
-        }
-      ],
-      "operation": "audio/speech",
-      "gatewayPath": "/audio/speech (new)",
-      "streaming": false,
-      "request": {
-        "model": "<canonical>",
-        "input": "string (<=4000 chars)",
-        "voice": "string",
-        "response_format": "mp3"
-      },
-      "response": {
-        "contentType": "audio/*",
-        "body": "binary audio"
-      },
-      "acceptance": {
-        "status": 200,
-        "origin": "AI4IA API app-origin call through the apps S7P lane",
-        "requiredHeaders": [
-          "x-gw-request-id",
-          "apim-request-id"
-        ],
-        "partition": "ai4ia",
-        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
-      },
-      "notes": "Standard SKU, swedencentral only."
+      "notes": "Gateway workstream C contract, mapped in apps_gateway.json with only /audio/speech. The body carries exactly model, input, voice and optional response_format; instructions, speed, stream_format and stream=true are refused upstream as invalid_speech_request, so AI4IA never sends them. Binary response body returned unchanged; 60 rpm, unpriced, one attempt and no app retry."
     },
     {
       "catalogId": "MAI-Thinking-1",
@@ -785,6 +747,20 @@
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
       "notes": "toolCalling=true; anthropicThinking=disabled. Thinking/redacted_thinking blocks are never surfaced. No streaming until SSE is qualified."
+    }
+  ],
+  "retiredRequirements": [
+    {
+      "catalogId": "tts-hd",
+      "providerModel": {
+        "format": "OpenAI",
+        "name": "tts-hd",
+        "version": "001"
+      },
+      "operation": "audio/speech",
+      "replacement": "gpt-4o-mini-tts",
+      "decision": "Gateway workstream C remap (eaf4dd22), approved 2026-12-11.",
+      "notes": "tts-hd 001 deprecates 2027-01-20 and no US gateway account will be created. infra/models.json sets runtimeEnabled=false (the deployment row is retained, not deleted); POST /api/voice/speech serves a saved or selected tts-hd choice with gpt-4o-mini-tts."
     }
   ],
   "separateRequirements": [
