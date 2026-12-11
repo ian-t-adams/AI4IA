@@ -548,7 +548,8 @@ def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
     }
     expected = {key.casefold(): value for key, value in expected.items()}
     changes = raw.get("changes")
-    require(isinstance(changes, list) and 0 < len(changes) <= 2048, "ARM Blob coverage is missing.")
+    if not isinstance(changes, list) or not 0 < len(changes) <= 2048:
+        raise PreviewError("ARM Blob coverage is missing.")
     seen, report = set(), []
     for row in changes:
         rid, kind = row.get("resourceId"), row.get("changeType")
@@ -574,7 +575,8 @@ def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
         # extra connections, subnet attachments or DNS configurations.
         empty_zone_create = kind == "Create" and rid == zone.casefold() and "properties" not in after
         observed = {} if empty_zone_create else deepcopy(after.get("properties"))
-        require(isinstance(observed, dict), "Blob resource properties are missing.")
+        if not isinstance(observed, dict):
+            raise PreviewError("Blob resource properties are missing.")
         observed.pop("provisioningState", None)
         require(observed == properties, "Blob endpoint or DNS configuration changed.")
         report.append({"resourceId": rid, "changeType": kind, "fields": created_fields(after)})
