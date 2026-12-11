@@ -440,6 +440,19 @@ The gateway-issued consumer manifest must separately map the catalog OCR model
 to its canonical name and explicitly allow
 `/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
 Missing model/operation bindings or snapshot enablement refuse startup or dispatch.
+
+The packaged manifest also maps `gpt-4o-mini-tts` with only `/audio/speech`
+(gateway workstream C). `POST /api/voice/speech` sends `POST <baseUrl>/audio/speech`
+with the apps-lane managed identity and a body of exactly `model`, `input`
+(nonblank, at most 4,000 characters), `voice` and `response_format`. Voices are
+`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`,
+`onyx`, `sage`, `shimmer` and `verse`; formats are `aac`, `flac`, `mp3`, `opus`
+and `wav` (no `pcm`). The API refuses any other field, including `instructions`,
+`speed`, `stream_format` and `stream`, before egress, makes one attempt and
+passes the binary audio through unchanged. The mapping is source-callable but
+not runtime-qualified until a live app-origin acceptance. `tts-hd` is retired
+(`runtimeEnabled: false`, deployment row retained): a saved or selected
+`tts-hd` choice is served by `gpt-4o-mini-tts`.
 The packaged bindings are `mistral-ocr-4-0` (preferred) and
 `mistral-document-ai-2512`: both URL deployment and body `model` use that manifest-owned
 name, never a legacy regional catalog deployment. Legacy non-shared routing is

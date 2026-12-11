@@ -35,7 +35,6 @@ RELEASE_HOLDS: dict[str, tuple[str, ...]] = {
     "mai-thinking-1": ("#765",),
     "flux-2-pro": ("#765",),
     "flux-2-flex": ("#765",),
-    "gpt-4o-mini-tts": ("#765",),
     "embed-v-4-0": ("#765",),
 }
 
@@ -45,6 +44,7 @@ RUNTIME_UNQUALIFIED: dict[str, str] = {
     "mistral-ocr-4-0": "candidate-not-qualified; app-origin OCR acceptance remains unproven.",
     "mistral-document-ai-2512": "candidate-not-qualified; app-origin OCR acceptance remains unproven.",
     "whisper": "candidate-not-qualified; app-origin transcription acceptance remains unproven.",
+    "gpt-4o-mini-tts": "candidate-not-qualified; app-origin speech acceptance remains unproven.",
 }
 
 # Routing promises, not fixed models: never a picker default.

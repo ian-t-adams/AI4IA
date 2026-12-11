@@ -27,6 +27,42 @@ TRANSCRIPTION_OPERATION_PATH = "/deployments/{deployment}/audio/transcriptions"
 TRANSCRIPTION_MAX_BODY_BYTES = 26_214_400
 TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
 
+# Apps-lane speech contract (gateway workstream C): POST {baseUrl}/audio/speech
+# with exactly model, input, voice and an optional response_format. Any other
+# field (instructions, speed, stream_format, stream=true) is refused upstream as
+# invalid_speech_request, so the app refuses it before egress.
+APPS_SPEECH_PATH = "/audio/speech"
+APPS_SPEECH_MAX_INPUT_CHARS = 4000
+APPS_SPEECH_VOICES = frozenset({
+    "alloy", "ash", "ballad", "cedar", "coral", "echo", "fable",
+    "marin", "nova", "onyx", "sage", "shimmer", "verse",
+})
+APPS_SPEECH_FORMATS = frozenset({"aac", "flac", "mp3", "opus", "wav"})
+
+
+class AppsSpeechRequestError(ValueError):
+    """A speech request outside the apps-lane allowlist; never sent."""
+
+
+def apps_speech_body(
+    *, model: str, text: str, voice: str, response_format: str | None,
+    extra: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """The exact apps-lane speech wire body, or ``AppsSpeechRequestError``."""
+    extra = dict(extra or {})
+    if extra.pop("stream", False) is not False or extra:
+        raise AppsSpeechRequestError("Speech supports only input, voice and response_format.")
+    if not isinstance(text, str) or not text.strip() or len(text) > APPS_SPEECH_MAX_INPUT_CHARS:
+        raise AppsSpeechRequestError("Speech input must be nonblank and at most 4000 characters.")
+    if voice not in APPS_SPEECH_VOICES:
+        raise AppsSpeechRequestError("Unsupported speech voice.")
+    body: dict[str, object] = {"model": model, "input": text, "voice": voice}
+    if response_format is not None:
+        if response_format not in APPS_SPEECH_FORMATS:
+            raise AppsSpeechRequestError("Unsupported speech response format.")
+        body["response_format"] = response_format
+    return body
+
 
 @dataclass(frozen=True)
 class ClaudeMessagesBinding:
@@ -102,6 +138,8 @@ def thin_gateway_operation(entry: ModelEntry) -> str | None:
         return "/deployments/{deployment}/document/ocr"
     if entry.category == "embedding":
         return "/embeddings"
+    if entry.category == "tts" and entry.api == "chat":
+        return APPS_SPEECH_PATH
     if entry.category == "image":
         return {
             "chat": "/images/generations", "mai": "/mai/images/generations",
@@ -200,7 +238,7 @@ def load_thin_gateway_manifest(
         allowed = {
             "/chat/completions", "/responses", "/embeddings",
             "/images/generations", "/mai/images/generations",
-            "/deployments/{deployment}/document/ocr",
+            "/deployments/{deployment}/document/ocr", APPS_SPEECH_PATH,
         } | ({TRANSCRIPTION_OPERATION_PATH} if allow_transcription else set())
         if (
             not isinstance(operations, dict) or set(operations) != set(models)

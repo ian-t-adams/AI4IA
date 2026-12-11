@@ -241,7 +241,7 @@ class Settings(BaseSettings):
     # operation. Kept separate so the verified generation version is unchanged.
     gateway_image_edit_api_version: str = "2025-04-01-preview"
     # Voice — speech-to-text (whisper) and text-to-speech
-    # (gpt-4o-mini-tts / tts-hd) ride the same gateway/auth path as chat. They
+    # (gpt-4o-mini-tts; tts-hd is retired) ride the same gateway/auth path as chat. They
     # track their own api-version and a generous timeout (audio synthesis /
     # transcription can exceed a chat turn). gpt-4o-mini-tts speech is only
     # served on a 2025 api-version (2024-10-21 GA returns 404 for it), and that
