@@ -628,6 +628,66 @@ def test_packaged_allowlist_matches_catalog_protocol_and_real_caller():
     assert all(projected.available(entry) for entry in projected.models)
 
 
+@pytest.mark.parametrize("model", ["mistral-document-ai-2512", "mistral-ocr-4-0"])
+@pytest.mark.parametrize("enabled", [None, False, True])
+async def test_packaged_ocr_mapping_dispatch_and_default_body_cap(model, enabled, monkeypatch):
+    monkeypatch.delenv("AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED", raising=False)
+    changes = {} if enabled is None else {"apps_gateway_document_ocr_large_body_enabled": enabled}
+    settings = _settings(
+        apps_gateway_enabled=True, AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+        **changes,
+    )
+    manifest = load_thin_gateway_manifest(
+        settings.shared_gateway_activation_manifest,
+        api_identity_client_id=settings.api_identity_client_id,
+    )
+    operation = "/deployments/{deployment}/document/ocr"
+    assert manifest.model_operations is not None
+    assert {
+        key: paths for key, paths in manifest.model_operations.items() if operation in paths
+    } == {
+        "mistral-document-ai-2512": frozenset({operation}),
+        "mistral-ocr-4-0": frozenset({operation}),
+    }
+    catalog = settings.gateway_consumer_catalog(load_catalog())
+    option = catalog.resolve_deployment(model)
+    assert option is not None and option.deploymentName == model
+    requests = []
+
+    async def token(scope):
+        assert scope == manifest.scope
+        return "synthetic-bearer"
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"pages": [{"markdown": "# Synthetic"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+        result = await gateway.analyze_document(
+            deployment=option.deploymentName, data=b"%PDF", content_type="application/pdf",
+        )
+        assert result == {"pages": [{"markdown": "# Synthetic"}]}
+        oversized = gateway.analyze_document(
+            deployment=option.deploymentName, data=b"x" * (768 * 1024),
+            content_type="application/pdf",
+        )
+        if enabled:
+            await oversized
+            assert len(requests) == 2 and len(requests[-1].content) > 1_048_576
+        else:
+            with pytest.raises(ModelGatewayError) as error:
+                await oversized
+            assert error.value.status_code == 413
+            assert not error.value.provider_responded
+            assert len(requests) == 1
+    for request in requests:
+        assert str(request.url) == f"{manifest.base_url}/deployments/{model}/document/ocr"
+        assert json.loads(request.content)["model"] == model
+        assert request.headers["authorization"] == "Bearer synthetic-bearer"
+        assert set(request.extensions["timeout"].values()) == {180.0}
+
+
 def test_incorrect_operation_allowlist_refuses_before_dispatch(tmp_path):
     path = tmp_path / "wrong.json"
     path.write_text(json.dumps(_manifest(modelOperations={
@@ -670,21 +730,32 @@ async def test_exact_gateway_body_limit(tmp_path, overflow, ocr_enabled):
             assert len(requests) == 1
             assert len(requests[0].content) == 1024 * 1024
 
-def test_open_requirements_are_unmapped_and_fail_closed(tmp_path):
+def test_open_requirements_are_unmapped_and_fail_closed():
     from pathlib import Path
 
     doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
-    ids = [entry["catalogId"] for entry in doc["requirements"]]
+    requirements = doc["requirements"]
+    ids = [entry["catalogId"] for entry in requirements]
     assert len(ids) == len(set(ids)) == 15
+    staged = {
+        entry["catalogId"] for entry in requirements
+        if entry.get("status") == "source-mapped-release-held"
+    }
+    assert staged == {"mistral-document-ai-2512", "mistral-ocr-4-0"}
     full = load_catalog()
-    catalog = _apps_settings(tmp_path).gateway_consumer_catalog(full)
-    mapped = json.dumps(json.loads(
-        (Path(__file__).resolve().parents[1] / "src" / "ai4ia_api" / "data" / "apps_gateway.json").read_text()
-    ))
+    settings = _settings(
+        apps_gateway_enabled=True, AZURE_CLIENT_ID="39f0bdd7-4df0-4862-858c-fd96208d87cc",
+    )
+    catalog = settings.gateway_consumer_catalog(full)
+    mapped = json.loads(settings.shared_gateway_activation_manifest)["models"]
     for model in ids:
         assert full.get(model) is not None, model
+        if model in staged:
+            option = catalog.resolve_deployment(model)
+            assert option is not None and option.deploymentName == mapped[model] == model
+            continue
         assert catalog.get(model) is None, model
-        assert f'"{model}"' not in mapped, model
+        assert model not in mapped, model
 
 
 def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):

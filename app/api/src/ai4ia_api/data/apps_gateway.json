@@ -32,7 +32,9 @@
     "gpt-image-1-mini": "gpt-image-1-mini",
     "MAI-Image-2.6": "mai-image-2-6",
     "MAI-Image-2.6-Flash": "mai-image-2-6-flash",
-    "text-embedding-3-large": "text-embedding-3-large"
+    "text-embedding-3-large": "text-embedding-3-large",
+    "mistral-document-ai-2512": "mistral-document-ai-2512",
+    "mistral-ocr-4-0": "mistral-ocr-4-0"
   },
   "modelOperations": {
     "gpt-6-astra": ["/responses"],
@@ -63,6 +65,8 @@
     "gpt-image-1-mini": ["/images/generations"],
     "MAI-Image-2.6": ["/mai/images/generations"],
     "MAI-Image-2.6-Flash": ["/mai/images/generations"],
-    "text-embedding-3-large": ["/embeddings"]
+    "text-embedding-3-large": ["/embeddings"],
+    "mistral-document-ai-2512": ["/deployments/{deployment}/document/ocr"],
+    "mistral-ocr-4-0": ["/deployments/{deployment}/document/ocr"]
   }
 }

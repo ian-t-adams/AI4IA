@@ -374,20 +374,24 @@ The setting is not an azd/CI variable and does not issue or activate OCR.
 The gateway-issued consumer manifest must separately map the catalog OCR model
 to its canonical name and explicitly allow
 `/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
-Missing model/operation bindings refuse startup or dispatch; the packaged
-manifest remains unchanged and OCR stays unavailable until issuance.
-For the candidate, the issued canonical names are `mistral-document-ai-2512`
+Missing model/operation bindings refuse startup or dispatch. The packaged
+manifest now maps only the two OCR catalog models to the explicit OCR operation.
+The issued canonical names are `mistral-document-ai-2512`
 and `mistral-ocr-4-0`: both URL deployment and body `model` use that manifest-owned
 name, never a legacy regional catalog deployment. Legacy non-shared routing is
 unchanged. OCR keeps the 180-second image timeout, page-based billing, existing
 raw-response storage/parsing, and no retry, failover or legacy fallback.
-No source merge is authorized by this contract: gateway operation activation
-must precede the separately gated AI4IA release, followed by receipt verification.
+**Release consequence:** these packaged mappings make OCR dispatch reachable up
+to 1 MiB on the enabled apps lane even with the large-body setting unset/false;
+that setting gates body size, not routing. Merge and release remain held until
+the gateway GR-1 apply and no-model probes pass, followed by a separate AI4IA
+maintainer release step and receipt verification. Source mapping is not live
+gateway acceptance evidence.
 
 The apps lane supports only nonstreaming JSON chat completions, stateless
 Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
-image generation in the packaged manifest, plus explicitly issued document OCR
-when supplied by a reviewed consumer manifest. Browser SSE remains an application delivery facade: one
+image generation and explicitly issued document OCR in the packaged manifest.
+Browser SSE remains an application delivery facade: one
 nonstreaming model response is translated to the existing chunks, including
 tool calls, private stateless continuation, usage and incomplete state.
 There is no application retry, redirect following or cross-model fallback.
@@ -412,8 +416,10 @@ unavailable; there is no direct or legacy fallback.
 Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
-FLUX, MAI Thinking, Mistral document OCR, Cohere embeddings, audio, transcription
-and TTS have no eligible model route. Saved choices are refused, not aliased.
+FLUX, MAI Thinking, Cohere embeddings, audio, transcription and TTS have no
+eligible model route. Saved choices are refused, not aliased. The two Mistral
+document OCR models are the exception described above: source-mapped to their
+issued canonical names, with acceptance and release still held.
 Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/
 Cosmos services and toolbox MCP through APIM are not inference routing.

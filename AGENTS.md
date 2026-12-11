@@ -89,7 +89,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults false (1 MiB);
    true raises only that scope to the candidate 44,040,192-byte inclusive limit.
    It neither issues a route nor authorizes activation; all other scopes remain
-   at 1 MiB and the packaged manifest stays unchanged until reviewed issuance.
+   at 1 MiB. The packaged manifest maps only `mistral-document-ai-2512` and
+   `mistral-ocr-4-0` to that OCR operation; releasing it admits OCR up to 1 MiB
+   even with the large-body flag off. Merge/release remain held pending gateway
+   GR-1 apply, no-model probes and a separate AI4IA maintainer release step.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent

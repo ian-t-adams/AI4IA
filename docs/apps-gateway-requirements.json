@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "While AI4IA_APPS_GATEWAY_ENABLED=true these models have no canonical name or operation in apps_gateway.json, so the API refuses them (fail closed). No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing are disabled by the strict lane at startup.",
+  "currentState": "Except for the two source-mapped-release-held OCR entries, these models have no canonical name or operation in apps_gateway.json and the API refuses them (fail closed). The packaged OCR mappings admit requests up to 1 MiB when released with AI4IA_APPS_GATEWAY_ENABLED=true; the larger body limit remains default-off. OCR acceptance is still open: merge and release are held pending gateway GR-1 apply, no-model probes and a separate AI4IA maintainer release step. No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing are disabled by the strict lane at startup.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
@@ -104,6 +104,8 @@
     },
     {
       "catalogId": "mistral-document-ai-2512",
+      "status": "source-mapped-release-held",
+      "canonicalName": "mistral-document-ai-2512",
       "providerModel": {
         "format": "Mistral AI",
         "name": "mistral-document-ai-2512",
@@ -122,7 +124,7 @@
         }
       ],
       "operation": "document OCR",
-      "gatewayPath": "/document/ocr (new; legacy APIM providers/mistral/azure/ocr)",
+      "gatewayPath": "/deployments/{deployment}/document/ocr",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -157,6 +159,8 @@
     },
     {
       "catalogId": "mistral-ocr-4-0",
+      "status": "source-mapped-release-held",
+      "canonicalName": "mistral-ocr-4-0",
       "providerModel": {
         "format": "Mistral AI",
         "name": "mistral-ocr-4-0",
@@ -175,7 +179,7 @@
         }
       ],
       "operation": "document OCR",
-      "gatewayPath": "/document/ocr (new; legacy APIM providers/mistral/azure/ocr)",
+      "gatewayPath": "/deployments/{deployment}/document/ocr",
       "streaming": false,
       "request": {
         "model": "<canonical>",
