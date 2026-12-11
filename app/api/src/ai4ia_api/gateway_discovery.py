@@ -11,7 +11,8 @@ A model is ``callable`` only for the explicit intersection of: the gateway's
 ai4ia ``enabledOperations``; an operation the released app actually uses for
 the model's catalog category (``thin_gateway_operation``) and that the packaged
 apps-lane manifest maps; and no app release hold. A model-name grant alone is
-never enough.
+never enough. The Claude bridge is issued separately by model and placement,
+not through the consumer snapshot's model-name API.
 """
 from __future__ import annotations
 
@@ -115,13 +116,28 @@ def build_discovery(
     snapshot: dict[str, Any] | None = None,
 ) -> list[GatewayDiscoveryEntry]:
     """Annotate every snapshot model and every unissued catalog model."""
-    from .thin_gateway_contract import thin_gateway_operation
+    from .thin_gateway_contract import CLAUDE_MESSAGES_PATH, thin_gateway_operation
 
     snapshot = snapshot if snapshot is not None else load_gateway_consumer_catalog()
     issued_to_id = {name: model_id for model_id, name in manifest.models.items()}
     by_lower = {entry.id.lower(): entry for entry in catalog.models}
+    bridge_models = {binding.model for binding in manifest.claude_messages}
     discovered: list[GatewayDiscoveryEntry] = []
-    seen: set[str] = set()
+    for entry in catalog.models:
+        if entry.api != "anthropic" or entry.id not in bridge_models:
+            continue
+        admitted = projected.get(entry.id) is not None
+        state: DiscoveryState = "callable" if admitted else "release-held"
+        discovered.append(GatewayDiscoveryEntry(
+            id=entry.id, displayName=entry.displayName, category=entry.category,
+            state=state, callable=admitted, reason=_REASONS[state],
+            gatewayAvailability="enabled", modelNameGranted=True,
+            operations=[DiscoveryOperation(
+                operation=CLAUDE_MESSAGES_PATH.lstrip("/"), granted=True,
+                enabled=True, appSupported=True, callable=admitted,
+            )],
+        ))
+    seen = {item.id for item in discovered}
     for model in snapshot["models"]:
         name, grant = model["name"], model["ai4ia"]
         model_id = issued_to_id.get(name)
@@ -130,6 +146,8 @@ def build_discovery(
             else by_lower.get(model["displayModel"].lower())
         )
         display_id = entry.id if entry is not None else model["displayModel"]
+        if display_id in seen and display_id in bridge_models:
+            continue
         seen.add(display_id)
         enabled = set(grant["enabledOperations"])
         app_path = thin_gateway_operation(entry) if entry is not None else None

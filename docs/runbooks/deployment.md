@@ -2470,22 +2470,25 @@ does not establish deployment, DTS or gateway-runtime permissions.
 `AI4IA_SHARED_GATEWAY_ENABLED=true` and
 `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin`. It is default-off. False preserves
 transitional thin behavior, including legacy routing for unselected models.
-True exposes only the manifest's issued chat, stateless Responses and embedding
-models; unselected models are absent, and saved physical/unissued targets fail
-with a non-retryable error before token acquisition or network IO.
+The standalone selector exposes only the manifest's issued chat, stateless
+Responses and embedding models. The apps lane uses its own operation and
+placement allowlists. Unselected models are absent, and saved physical/unissued
+targets fail with a non-retryable error before token acquisition or network IO.
 
 Strict mode is what makes **no model bypass** true; the apps gateway selects it.
 It ignores retained `AI4IA_MODEL_GATEWAY_URL`, proxy
 keys/auth settings and separate realtime/Voice Live/Claude gateway URLs/keys;
 none can carry model traffic. The legacy model gateway URL/key are not required.
 It refuses startup if realtime (including GA staging), Speech Voice Live,
-Claude admission/federation/gateway mode, photo avatars, document compute or
-inline document compute is enabled. Disable those flags explicitly first.
+legacy Claude admission/federation/gateway mode, photo avatars, document compute
+or inline document compute is enabled. Disable those flags explicitly first.
 All provider-native operations (images/edits, TTS, transcription, OCR, Decision,
-MAI and Claude) are unavailable, even with an issued chat target; video remains
-retired. Tools, summarization, memory and document retrieval can use only issued
-compatible chat/embedding models; features missing their required models are
-unavailable, never redirected to legacy targets.
+MAI and Claude) are unavailable on the standalone selector, even with an issued
+chat target; video remains retired. The apps lane can serve nonstreaming Claude
+Messages only for an explicitly granted model and placement under its
+[qualification rules](../configuration-reference.md).
+Tools, summarization, memory and document retrieval require issued compatible
+models; features missing those models never redirect to legacy targets.
 
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 (refused under apps-lane strict mode)**. The only accepted non-gateway

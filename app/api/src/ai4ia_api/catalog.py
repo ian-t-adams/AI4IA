@@ -226,7 +226,7 @@ class ModelEntry(BaseModel):
             raise ValueError("imageEditingDefault requires imageEditing.")
         return self
 
-    def require_external_profile(self) -> None:
+    def require_external_profile(self, *, source_only: bool = False) -> None:
         if self.deploymentTarget == "external-claude" and (
             self.api != "anthropic" or self.format != "Anthropic"
             or (self.anthropicThinking, self.toolCalling) not in {("disabled", True), ("adaptive", False)}
@@ -234,9 +234,18 @@ class ModelEntry(BaseModel):
             or not self.reasoningEffort or set(self.reasoningEffort) - {"low", "medium", "high"}
             or self.inputModalities != ["text"]
             or not self.contextWindow or not self.maxOutputTokens
-            or not self.options or any(
-                o.region != "eastus2" or o.sku not in {"GlobalStandard", "DataZoneStandard"}
-                or not o.modelVersion for o in self.options
+            or not self.options or not (
+                all(
+                    o.region == "eastus2" and o.sku in {"GlobalStandard", "DataZoneStandard"}
+                    and o.modelVersion for o in self.options
+                )
+                or not source_only and all(
+                    o.region == o.sku == "gateway" and o.modelVersion is None
+                    and (o.dataZone, o.deploymentName) in {
+                        (None, f"{self.id}--global"), ("US", f"{self.id}--us-data-zone"),
+                    }
+                    for o in self.options
+                )
             )
         ):
             raise ValueError(
@@ -543,4 +552,7 @@ def load_catalog(
         for model in raw["models"]
         if claude_enabled or model.get("api") != "anthropic"
     ]
-    return ModelCatalog(models=models, residencyPolicy=policy)
+    catalog = ModelCatalog(models=models, residencyPolicy=policy)
+    for model in catalog.models:
+        model.require_external_profile(source_only=True)
+    return catalog

@@ -14,8 +14,9 @@ AI4IA is a governed, multi-model, multi-region agentic chat app on Azure Contain
 Apps. The browser uses the Next.js web app; FastAPI owns auth, sessions, tools,
 memory, document/library access, usage, and model routing. Model traffic flows
 only through the gateway-owned shared apps route (`AI4IA_APPS_GATEWAY_ENABLED`).
-Realtime, Voice Live, photo avatars, Claude and Code Interpreter are not served
-(refused under apps-lane strict mode).
+Realtime, Voice Live, photo avatars and Code Interpreter are not served
+(refused under apps-lane strict mode). Claude uses only the separately issued
+nonstreaming apps Messages bridge, not the legacy Claude transports.
 
 ## Monorepo map
 
@@ -49,7 +50,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    gateway-owned shared apps route; FastAPI translates provider schemas but never
    turns that into direct provider egress. The app-local SimpleL7Proxy, its APIM
    `openai` model API and their generated policies are removed from source.
-   Realtime/Voice Live, photo avatars, Claude and Code Interpreter are **not
+   Realtime/Voice Live, photo avatars and Code Interpreter are **not
    served (refused under apps-lane strict mode)**. The only accepted exceptions
    are not inference: toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API
    (`AI4IA_OFFICIAL_MCP_GATEWAY_URL`) and direct non-model control/data planes
@@ -107,6 +108,14 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    by restaging a prior known-good producer receipt. Unmapped models and operations
    are open requirements in `docs/apps-gateway-requirements.json`: fail closed,
    never add a hidden direct path.
+   The packaged `claudeMessages` capability is a separate exact model/placement
+   allowlist. Only qualified placements are callable by default (Sonnet 5
+   Global); the API's unqualified-placement opt-in remains off. Route only
+   `POST /messages` on the apps base using the same managed identity, one
+   explicit placement header and nonstreaming Anthropic JSON. Keep the 1 MiB
+   framing/JSON bounds and 1,024-token default cap; do not retry an uncertain
+   outcome. Logical choices carry no provider deployment, region, version or
+   tariff. See the [apps gateway configuration](docs/configuration-reference.md).
    The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
    manifest-issued chat/Responses/embedding models and forbids every legacy
    model route, including separately configured realtime/Voice Live, Claude,
@@ -1458,10 +1467,10 @@ The shipped Balanced pool is Astra/Sol/Luna, not a restriction on other app choi
    **not served** under the apps lane. One availability predicate
    (`images/availability.py`) gates every editing seam.
 6. Do not reuse the retired video-generation contract.
-7. Claude is **not served (refused under apps-lane strict mode)**. Its catalog
-   rows (`deploymentTarget: external-claude`), adapter and pricing remain as
-   source contracts, but the target/identity/access Bicep units, binding checks
-   and the app gateway hop are removed. `validate-feature-prereqs.py` still
+7. Route Claude only through the issued nonstreaming apps Messages bridge.
+   Catalog rows (`deploymentTarget: external-claude`) retain provider profiles,
+   but the legacy target/identity/access Bicep units, binding checks and
+   app gateway hop are removed. `validate-feature-prereqs.py` still
    refuses an enabled Claude gate without explicit `modelProviderData`; never
    infer the legal entity, country or industry from tags. Adaptive profiles
    never surface thinking blocks, and missing cache evidence stays cost-unknown.

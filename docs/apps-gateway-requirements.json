@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "While AI4IA_APPS_GATEWAY_ENABLED=true these models have no canonical name or operation in apps_gateway.json, so the API refuses them (fail closed). No direct, legacy proxy or APIM fallback is used. Realtime/Voice Live, Claude, photo avatars, document compute and image editing are disabled by the strict lane at startup. /api/models still lists every model in the vendored gateway consumer catalog snapshot (gateway_consumer_catalog.json) and every app catalog row as annotated, non-callable discovery entries with an availability state and reason; annotation never makes a model invocable.",
+  "currentState": "Unissued or unqualified models and operations fail closed; there is no direct, legacy proxy or APIM fallback. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
@@ -509,7 +509,7 @@
         }
       ],
       "operation": "Claude Messages",
-      "gatewayPath": "/anthropic/v1/messages (new)",
+      "gatewayPath": "/messages",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -566,7 +566,7 @@
         }
       ],
       "operation": "Claude Messages",
-      "gatewayPath": "/anthropic/v1/messages (new)",
+      "gatewayPath": "/messages",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -623,7 +623,7 @@
         }
       ],
       "operation": "Claude Messages",
-      "gatewayPath": "/anthropic/v1/messages (new)",
+      "gatewayPath": "/messages",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -680,7 +680,7 @@
         }
       ],
       "operation": "Claude Messages",
-      "gatewayPath": "/anthropic/v1/messages (new)",
+      "gatewayPath": "/messages",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -737,7 +737,7 @@
         }
       ],
       "operation": "Claude Messages",
-      "gatewayPath": "/anthropic/v1/messages (new)",
+      "gatewayPath": "/messages",
       "streaming": false,
       "request": {
         "model": "<canonical>",

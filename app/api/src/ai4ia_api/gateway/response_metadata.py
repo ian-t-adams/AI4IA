@@ -5,10 +5,35 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+import logging
 import re
 
 _HEADERS = ("x-gw-request-id", "apim-request-id", "x-gw-partition", "x-gw-model")
 _VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_LOG = logging.getLogger(__name__)
+_CLAUDE_DENY_REASONS = {
+    "explicit_placement_required", "model_placement_not_granted",
+    "bridge_caller_or_operation_not_authorized", "claude_bridge_disabled", "quota_exceeded",
+}
+
+
+def log_claude_gateway_response(
+    status: int, headers: Mapping[str, str], *, model: str, placement: str,
+) -> str | None:
+    ids = {
+        name: value
+        for name in ("x-gw-request-id", "apim-request-id", "request-id")
+        if (value := headers.get(name)) is not None and _VALUE.fullmatch(value)
+    }
+    reason = headers.get("x-bridge-deny-reason") if status >= 400 else None
+    if reason is not None and reason not in _CLAUDE_DENY_REASONS:
+        reason = "unrecognized"
+    _LOG.log(
+        logging.INFO if 200 <= status < 300 else logging.WARNING,
+        "claude_gateway_response status=%d model=%s placement=%s ids=%s bridge_deny_reason=%s",
+        status, model, placement, ids, reason,
+    )
+    return reason
 
 
 @dataclass

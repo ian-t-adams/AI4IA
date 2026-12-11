@@ -124,9 +124,10 @@ tool all refuse or withhold tools for a `toolCalling: false` model server-side.
 
 #### Current Claude status
 
-**Superseded:** Claude is now **not served (refused under apps-lane strict
-mode)**, and its target, identity, access and binding units are removed from
-AI4IA source. The record below is historical.
+**Superseded:** The legacy deployment path is not served under apps-lane strict
+mode. Its target, identity, access and binding units were removed from AI4IA
+source. The record below is historical; see the [configuration reference](configuration-reference.md)
+for the separate apps-gateway Messages bridge.
 
 AI4IA does not serve Claude yet (2026-09-25). The integration shipped
 default-off in #493: `AI4IA_CLAUDE_ENABLED` is `false`, the external staging
