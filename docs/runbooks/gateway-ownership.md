@@ -129,6 +129,47 @@ Keep gateway issue
 [`ian-t-adams/planetexpress-gateway#43`](https://github.com/ian-t-adams/planetexpress-gateway/issues/43)
 open until its rollout, owner acceptance and rollback criteria are evidenced.
 
+### Whisper transcription thin adapter (default off)
+
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` (API-only `Settings`, default
+`false`, not wired into IaC, azd or repository variables) admits a thin adapter
+for the existing `POST /api/voice/transcriptions` feature (`routers/voice.py`).
+It follows the gateway's **draft, disabled, unpublished and unqualified** audio
+candidate at commit
+[`b9c026d`](https://github.com/ian-t-adams/planetexpress-gateway/commit/b9c026d170052a737d6b71979b1b99242f1c6b52),
+policy SHA-256
+`6161feeafaad63017c997599f0ecb512d7f991e5a75b84852ef2d2ba8e3143b9`. That
+policy currently returns an unconditional 503 before any other check.
+
+Off is today's behavior, guaranteed in four places: the packaged
+`apps_gateway.json` is unchanged and has no `whisper` binding; the binding is
+injected only when the flag is on; the manifest loader refuses the transcription
+path unless the flag allows it; and the generic provider-native route still
+refuses transcription. Strict routing therefore keeps returning 400 for
+`whisper`. On requires `AI4IA_APPS_GATEWAY_ENABLED=true`, and a manifest that
+already declares `whisper` refuses startup.
+
+| Contract item | Adapter behavior |
+| --- | --- |
+| Route | One POST to `{baseUrl}/deployments/whisper/audio/transcriptions` (canonical key `whisper`), no query string, existing UAMI bearer only. |
+| Form | `response_format` (`json` or `text`), optional UTF-8 `language` of at most 8 characters, one `file` part. No `model` field: the model is fixed in the path. |
+| File | `audio/*`, `video/webm` or `video/mp4`; nonempty and at most 25,000,000 bytes (the router's unchanged cap). The filename is reduced to printable ASCII without `"` or `\`, at most 255 characters. |
+| Body | Built deterministically before token acquisition, with an explicit `Content-Length` equal to the body and no `Content-Encoding`. A body above 25,016,384 bytes including framing returns 413 before any dispatch. |
+| Attempts | Exactly one attempt; no retry, redirect following, legacy/direct fallback or model substitution. Transport failure keeps the existing 502 semantics, and response handling (JSON object with `text`) is unchanged. |
+
+The gateway owner states that transcription and TTS share AI4IA's existing
+gateway speech limit of **60 requests per minute**, with no separate
+transcription allowance. That is the gateway's source design, not evidence that
+the limit is enforced at runtime. The app adds no throttling for it; gateway 429
+responses keep their existing handling.
+
+This is offline unit/integration evidence only. Activation needs, in order: the
+gateway owner qualifies and publishes the `whisper` operation and removes the
+503; a separately approved release sets the flag on a 0%-traffic preview; one
+bounded, owner-authenticated `/api/voice/transcriptions` call is bound to
+gateway correlation; and the application owner accepts it with a retained
+rollback disposition. No flag change, release or live call is implied here.
+
 | Surface | Source route | Infrastructure future owner / AI4IA responsibility |
 | --- | --- | --- |
 | HTTP chat, Responses, agents, embeddings, image generation | FastAPI -> gateway-owned apps SimpleL7Proxy `/ai4ia/v1` -> gateway APIM -> Foundry | Gateway owns proxy, APIM routing and model accounts/deployments; AI4IA adapts requests and enforces user policy. |

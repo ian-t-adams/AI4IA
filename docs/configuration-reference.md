@@ -386,6 +386,14 @@ retired features. They are listed in machine-readable form, with operation,
 request/response shape and acceptance criteria, in
 `docs/apps-gateway-requirements.json`. While the switch is on they stay
 unavailable; there is no direct or legacy fallback.
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` (API-only, default `false`, not wired
+into IaC or the repository variables) admits the source-ready thin Whisper
+transcription adapter. Off, the packaged manifest is used unchanged and
+`whisper` stays unmapped and refused. On, it requires
+`AI4IA_APPS_GATEWAY_ENABLED=true` and injects only the `whisper` ->
+`/deployments/whisper/audio/transcriptions` binding; a manifest that already
+declares `whisper` refuses startup. See the
+[contract and activation boundary](runbooks/gateway-ownership.md#whisper-transcription-thin-adapter-default-off).
 Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
