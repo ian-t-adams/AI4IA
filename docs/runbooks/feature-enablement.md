@@ -394,7 +394,7 @@ loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, FLUX, legacy Claude,
-audio/TTS/transcription, Mistral document OCR, Cohere embeddings and MAI
+audio/TTS/transcription, Cohere embeddings and MAI
 Thinking. Required follow-up operations must be qualified by the gateway owner,
 not restored through an app escape path. The only accepted non-gateway
 exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
@@ -410,17 +410,22 @@ or the `#767` release hold. No live call, activation or release is authorized
 until gateway confirmation and separate app approval. See the
 [preview contract](gateway-ownership.md#whisper-transcription-preview-contract).
 
-Synchronous OCR has a source-only candidate adapter, not an issued packaged
-route. A reviewed consumer manifest must explicitly map its OCR model and allow
+Synchronous OCR is mapped in the packaged apps manifest for `mistral-ocr-4-0`
+(preferred) and `mistral-document-ai-2512`. A reviewed consumer manifest must
+explicitly map its OCR model and allow
 `/deployments/{deployment}/document/ocr`; the manifest's canonical deployment
-is used in both path and body. The API-only
-`AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults `false` (1 MiB).
-Only `true` admits up to 44,040,192 bytes for `document_ocr`; every other scope
-stays at 1 MiB. This candidate limit does not issue the operation, authorize a
-source merge or bypass existing release gates. Gateway activation precedes the
-separately approved app release and receipt verification. The 180-second timeout,
+is used in both path and body, with gateway snapshot enablement also required.
+The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults unset,
+following manifest OCR issuance on the apps lane: the packaged configuration
+admits up to 44,040,192 bytes for `document_ocr` without a new environment variable.
+Explicit `false` restores the OCR 1 MiB cap; every other scope stays at 1 MiB.
+This size setting cannot grant an operation or bypass existing release gates.
+The separately approved app release and receipt verification remain required;
+source checks are not live OCR acceptance. The 180-second timeout,
 no-retry/no-fallback posture, raw-response handling, page billing and four-way
-ingest concurrency are unchanged.
+ingest concurrency are unchanged. A 502, 504 or client timeout may be billed
+and must not be replayed. The 2512 model is deprecated December 15, 2026 and
+retires February 15, 2027; prefer OCR 4.0.
 
 For completed nonstreaming HTTP requests, the API forwards only bounded native
 gateway headers (`x-gw-request-id`, `apim-request-id`, `x-gw-partition`,

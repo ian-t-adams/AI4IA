@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "Unissued or unqualified models and operations fail closed; there is no direct, legacy proxy or APIM fallback. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
+  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. The two OCR entries are source-callable candidates, not runtime-qualified: live app-origin acceptance remains open. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
@@ -104,6 +104,7 @@
     },
     {
       "catalogId": "mistral-document-ai-2512",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "Mistral AI",
         "name": "mistral-document-ai-2512",
@@ -122,7 +123,7 @@
         }
       ],
       "operation": "document OCR",
-      "gatewayPath": "/document/ocr (new; legacy APIM providers/mistral/azure/ocr)",
+      "gatewayPath": "/deployments/{deployment}/document/ocr",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -130,7 +131,8 @@
           "type": "document_url|image_url",
           "document_url|image_url": "data: URI (base64)"
         },
-        "include_image_base64": false
+        "include_image_base64": false,
+        "table_format": "markdown"
       },
       "response": {
         "pages": [
@@ -153,10 +155,11 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Library document ingestion OCR. Non-streaming JSON, bounded document size."
+      "notes": "Source-callable through the owner-published ai4ia operation delta pinned in gateway_consumer_catalog.json; live app-origin acceptance remains open. Non-streaming JSON with Content-Length, 44040192-byte request cap, one attempt, no replay after 502/504/timeout. Prefer OCR 4.0: 2512 deprecates 2026-12-15 and retires 2027-02-15."
     },
     {
       "catalogId": "mistral-ocr-4-0",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "Mistral AI",
         "name": "mistral-ocr-4-0",
@@ -175,7 +178,7 @@
         }
       ],
       "operation": "document OCR",
-      "gatewayPath": "/document/ocr (new; legacy APIM providers/mistral/azure/ocr)",
+      "gatewayPath": "/deployments/{deployment}/document/ocr",
       "streaming": false,
       "request": {
         "model": "<canonical>",
@@ -183,7 +186,8 @@
           "type": "document_url|image_url",
           "document_url|image_url": "data: URI (base64)"
         },
-        "include_image_base64": false
+        "include_image_base64": false,
+        "table_format": "markdown"
       },
       "response": {
         "pages": [
@@ -206,7 +210,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Library document ingestion OCR. Non-streaming JSON, bounded document size."
+      "notes": "Preferred OCR source-callable candidate through the owner-published ai4ia operation delta pinned in gateway_consumer_catalog.json; live app-origin acceptance remains open. Non-streaming JSON with Content-Length, 44040192-byte request cap, one attempt, no replay after 502/504/timeout."
     },
     {
       "catalogId": "embed-v-4-0",
