@@ -863,7 +863,7 @@ async def run_workflow_endpoint(
                 api=entry.api if entry is not None else "chat", agent=agent_attr,
                 workflowConfigSha256=json_payload(workflow.model_dump(mode="json")).sha256,
             ),
-            correlation_id=correlation_id, consent=consent.grant if consent else None,
+            correlation_id=correlation_id, consent=consent.grant if consent else None, run_id=run_id,
         ),
     )
     assistant = await persist_run_message(repo, uid, assistant)

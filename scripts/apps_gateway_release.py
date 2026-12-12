@@ -78,6 +78,10 @@ def require(value: bool, reason: str) -> None:
         raise Refused(reason)
 
 
+# ARM continuation links may carry its pageSize; only canonical 1..100 is accepted.
+PAGE_SIZES = frozenset(str(size) for size in range(1, 101))
+
+
 def revision_nextlink(value: object) -> str:
     reason = "revision-inventory-nextlink-out-of-scope"
     require(isinstance(value, str) and bool(value), reason)
@@ -94,9 +98,11 @@ def revision_nextlink(value: object) -> str:
             and url.path.casefold() == (APP_ID + "/revisions").casefold()
             and not url.fragment and url.username is None and url.password is None, reason)
     keys = [key for key, _ in query]
-    require(len(keys) == len(set(keys)) and set(keys) <= {"api-version", "$skiptoken", "skipToken"}
+    require(len(keys) == len(set(keys))
+            and set(keys) <= {"api-version", "pageSize", "$skiptoken", "skipToken"}
             and dict(query).get("api-version") == API
-            and not {"$skiptoken", "skipToken"} <= set(keys)
+            and dict(query).get("pageSize", "1") in PAGE_SIZES
+            and len({"$skiptoken", "skipToken"} & set(keys)) == 1
             and all(bool(item) for _, item in query), reason)
     return value
 

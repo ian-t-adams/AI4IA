@@ -32,6 +32,7 @@ _telemetry_logger = logging.getLogger(TELEMETRY_LOGGER_NAME)
 # effective level is independent of the root/stdout verbosity setting.
 _telemetry_logger.setLevel(logging.INFO)
 _telemetry_configured = False
+_gateway_tracing = False
 
 _correlation_id: contextvars.ContextVar[str] = contextvars.ContextVar(
     "correlation_id", default="-"
@@ -160,6 +161,15 @@ def configure_telemetry(connection_string: str | None) -> bool:
 
 def telemetry_enabled() -> bool:
     return _telemetry_configured
+
+
+def gateway_tracing_enabled() -> bool:
+    return _telemetry_configured and _gateway_tracing
+
+
+def enable_gateway_tracing() -> None:
+    global _gateway_tracing
+    _gateway_tracing = _telemetry_configured
 
 
 def emit_custom_event(name: str, attributes: dict[str, object]) -> None:

@@ -64,6 +64,7 @@ from .logging_setup import (
     annotate_current_span,
     configure_logging,
     configure_telemetry,
+    enable_gateway_tracing,
     get_correlation_id,
     new_correlation_id,
     set_correlation_id,
@@ -741,6 +742,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_usage_router.router)
     from .request_telemetry import instrument_app
 
+    if settings.gateway_tracing_enabled and settings.applicationinsights_connection_string:
+        from .gateway_tracing import TraceSummaryMiddleware
+
+        enable_gateway_tracing()
+        app.add_middleware(TraceSummaryMiddleware)
     instrument_app(app, settings.applicationinsights_connection_string)
     return app
 

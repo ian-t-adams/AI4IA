@@ -12,6 +12,7 @@ from uuid import uuid4
 from ..agents.approvals import consume_grant, draft_for_call, mint_pending_approval
 from ..auth.base import AuthenticatedUser
 from ..gateway.attempts import no_replay_scope
+from ..gateway_tracing import traced_background
 from ..hard_quota.coverage import AttemptEnvelope
 from ..hard_quota.dispatch import AdmissionController, admission_scope
 from ..hard_quota.models import QuotaError
@@ -599,6 +600,7 @@ class WorkflowAutomationService:
         with constrain_request(tools=state.allowTools, automatic_memory=state.allowAutomaticMemory):
             return await self._advance(owner, run_id, user=user)
 
+    @traced_background("ai4ia.workflow.automation", surface="workflow", job="workflow_automation")
     async def _advance(self, owner: str, run_id: str, *, user: AuthenticatedUser | None = None) -> dict[str, Any]:
         from .run_controller import RunController
 

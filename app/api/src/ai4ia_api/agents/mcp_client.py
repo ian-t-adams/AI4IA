@@ -27,7 +27,7 @@ import secrets
 import time
 from collections import OrderedDict
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
-from contextlib import aclosing, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from itertools import count
@@ -36,6 +36,7 @@ from typing import Any, Protocol
 import httpx
 from azure.core.exceptions import AzureError
 
+from ..gateway_tracing import GatewaySpan, client_operation, gateway_http_scope, inject_trace_headers
 from ..hard_quota.dispatch import admitted_dispatch
 from .mcp_servers import (
     MAX_TOOL_DESCRIPTION_LEN,
@@ -777,32 +778,43 @@ class HttpxMcpConnector:
             return cached
         generation = self._cache_generation
         try:
-            async with asyncio.timeout(self._timeout_s):
-                async with client.stream(
-                    "POST", endpoint, headers=await self._post_headers(headers),
-                    content=content, follow_redirects=False,
-                ) as resp:
-                    if apps_toolbox and not 200 <= resp.status_code < 300:
-                        await self._raise_gateway_http_error(resp)
-                    if resp.status_code != 400 and not 200 <= resp.status_code < 300:
-                        raise McpConnectionError(
-                            f"{method}: server returned HTTP {resp.status_code}."
-                        )
-                    self._validate_response_headers(
-                        resp.headers, context, method, headers.get("Mcp-Session-Id")
+            async with AsyncExitStack() as stack:
+                telemetry = self._trace_rpc(stack, endpoint, method, rpc_id)
+                await stack.enter_async_context(asyncio.timeout(self._timeout_s))
+                post_headers = await self._post_headers(headers)
+                if apps_toolbox:
+                    post_headers = inject_trace_headers(post_headers, telemetry.span)
+                with gateway_http_scope(telemetry.span is not None):
+                    resp = await stack.enter_async_context(client.stream(
+                        "POST", endpoint, headers=post_headers, content=content, follow_redirects=False,
+                    ))
+                telemetry.response(resp)
+                if apps_toolbox and not 200 <= resp.status_code < 300:
+                    await self._raise_gateway_http_error(resp)
+                if resp.status_code != 400 and not 200 <= resp.status_code < 300:
+                    raise McpConnectionError(
+                        f"{method}: server returned HTTP {resp.status_code}."
                     )
-                    payload = await self._read_response(resp, rpc_id, method, context)
-                    if payload is None:
-                        raise McpConnectionError(f"{method}: no JSON-RPC response found.")
-                    self._raise_for_rpc_error(payload, method, context.protocol_version)
-                    if resp.status_code == 400:
-                        raise McpConnectionError(f"{method}: server returned HTTP 400.")
-                    self._validate_result(payload, method, context.protocol_version)
-                    result = _RpcResult(
-                        payload=payload,
-                        session_id=resp.headers.get("mcp-session-id"),
-                        received_at=time.monotonic(),
-                    )
+                self._validate_response_headers(
+                    resp.headers, context, method, headers.get("Mcp-Session-Id")
+                )
+                payload = await self._read_response(resp, rpc_id, method, context)
+                if payload is None:
+                    raise McpConnectionError(f"{method}: no JSON-RPC response found.")
+                error = payload.get("error")
+                if isinstance(error, dict) and type(code := error.get("code")) is int and abs(code) <= 2**31:
+                    telemetry.attribute("rpc.status_code", str(code))
+                self._raise_for_rpc_error(payload, method, context.protocol_version)
+                if resp.status_code == 400:
+                    raise McpConnectionError(f"{method}: server returned HTTP 400.")
+                self._validate_result(payload, method, context.protocol_version)
+                if method == "tools/call" and payload["result"].get("isError") is True:
+                    telemetry.error("tool")
+                result = _RpcResult(
+                    payload=payload,
+                    session_id=resp.headers.get("mcp-session-id"),
+                    received_at=time.monotonic(),
+                )
         except (asyncio.CancelledError, TimeoutError, httpx.TimeoutException) as exc:
             self.invalidate(context)
             if not apps_toolbox and not modern and method != "initialize":
@@ -832,6 +844,18 @@ class HttpxMcpConnector:
             raise
         self._cache_put(key, result, generation)
         return result
+
+    def _trace_rpc(
+        self, stack: AsyncExitStack, endpoint: str, method: str, rpc_id: int | None = None,
+    ) -> GatewaySpan:
+        return stack.enter_context(client_operation(
+            method, "mcp", endpoint, {
+                "mcp.method.name": method,
+                **({"gen_ai.operation.name": "execute_tool"} if method == "tools/call" else {}),
+                **({"jsonrpc.request.id": str(rpc_id)} if rpc_id is not None else {}),
+            },
+            enabled=endpoint == self.apps_toolbox_endpoint,
+        ))
 
     @staticmethod
     def _validate_response_headers(
@@ -911,41 +935,47 @@ class HttpxMcpConnector:
         if params is not None:
             body["params"] = params
         try:
-            async with asyncio.timeout(self._timeout_s):
-                async with client.stream(
-                    "POST", endpoint, headers=await self._post_headers(headers),
-                    json=body, follow_redirects=False,
-                ) as resp:
-                    if self.apps_toolbox_endpoint is not None and not 200 <= resp.status_code < 300:
-                        await self._raise_gateway_http_error(resp)
-                    # MCP requires 202; the observed November APIM path uses empty 204.
-                    no_content_ack = (
-                        resp.status_code == 204
-                        and context.protocol_version is McpProtocolVersion.stateful_2025_11_25
+            async with AsyncExitStack() as stack:
+                telemetry = self._trace_rpc(stack, endpoint, method)
+                await stack.enter_async_context(asyncio.timeout(self._timeout_s))
+                post_headers = await self._post_headers(headers)
+                if self.apps_toolbox_endpoint is not None:
+                    post_headers = inject_trace_headers(post_headers, telemetry.span)
+                with gateway_http_scope(telemetry.span is not None):
+                    resp = await stack.enter_async_context(client.stream(
+                        "POST", endpoint, headers=post_headers, json=body, follow_redirects=False,
+                    ))
+                telemetry.response(resp)
+                if self.apps_toolbox_endpoint is not None and not 200 <= resp.status_code < 300:
+                    await self._raise_gateway_http_error(resp)
+                # MCP requires 202; the observed November APIM path uses empty 204.
+                no_content_ack = (
+                    resp.status_code == 204
+                    and context.protocol_version is McpProtocolVersion.stateful_2025_11_25
+                )
+                if resp.status_code != 202 and not no_content_ack:
+                    raise McpConnectionError(
+                        f"{method}: server returned HTTP {resp.status_code}."
                     )
-                    if resp.status_code != 202 and not no_content_ack:
+                self._validate_response_headers(
+                    resp.headers, context, method, headers.get("Mcp-Session-Id")
+                )
+                if no_content_ack:
+                    if (
+                        resp.headers.get("content-length") not in (None, "0")
+                        or any(name in resp.headers for name in (
+                            "transfer-encoding", "content-encoding", "content-range", "trailer",
+                        ))
+                    ):
                         raise McpConnectionError(
-                            f"{method}: server returned HTTP {resp.status_code}."
+                            f"{method}: HTTP 204 acknowledgement has content headers."
                         )
-                    self._validate_response_headers(
-                        resp.headers, context, method, headers.get("Mcp-Session-Id")
-                    )
-                    if no_content_ack:
-                        if (
-                            resp.headers.get("content-length") not in (None, "0")
-                            or any(name in resp.headers for name in (
-                                "transfer-encoding", "content-encoding", "content-range", "trailer",
-                            ))
-                        ):
+                    chunks = _single_chunk(resp.content) if resp.is_stream_consumed else resp.aiter_raw()
+                    async for chunk in chunks:
+                        if chunk:
                             raise McpConnectionError(
-                                f"{method}: HTTP 204 acknowledgement has content headers."
+                                f"{method}: HTTP 204 acknowledgement must be empty."
                             )
-                        chunks = _single_chunk(resp.content) if resp.is_stream_consumed else resp.aiter_raw()
-                        async for chunk in chunks:
-                            if chunk:
-                                raise McpConnectionError(
-                                    f"{method}: HTTP 204 acknowledgement must be empty."
-                                )
         except SsrfError as exc:
             # Defense in depth: the pinned transport refused the target. The primary
             # rebind rejection happens up front in _pin_for; a notification must still

@@ -19,6 +19,41 @@ transcripts.
 | Security blocks | `security_block` custom events in `AppEvents` | Bounded category/reason/source for HTTP/admin auth, tool authorization, SSRF, and realtime denial |
 | Platform resources | Azure Monitor Metrics | One-hour window; `—` means no datapoint |
 
+## Gateway tracing and receipt summaries (opt-in)
+
+`AI4IA_GATEWAY_TRACING_ENABLED` defaults to `false`. With the existing Application
+Insights connection configured, enabling it adds W3C `traceparent` and optional
+`tracestate` to governed outbound calls. It does not forward baggage, user,
+session, or feature headers. It neither enables payload capture nor changes
+Azure Monitor's sampler (the pinned SDK defaults to a rate-limited 5 traces/s).
+
+Alongside the existing `chat`, Responses `generate_content`, and Claude `chat`
+spans, the app records `embeddings`, `generate_image`, `edit_image`,
+`text_to_speech`, `speech_to_text`, `analyze_document` (gateway OCR), and
+`realtime_inference` (the separately routed APIM relay). Content Understanding
+uses `analyze` with `content_understanding.poll` children; the Foundry toolbox
+uses the JSON-RPC method name. AI4IA-specific operations follow the
+[GenAI client conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md);
+toolbox calls use the [MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/mcp.md)
+with correlation in HTTP headers, leaving the gateway JSON-RPC contract unchanged.
+Attributes include the provider, operation, catalog-verified model, host/port,
+HTTP status, known native counts, and bounded error classes. Governance events
+contain only decision type/outcome; no prompt, response, tool data, credentials,
+identity, or exception text is captured.
+
+The optional [`gwtrace.summary/v1`](../schemas/trace-summary.v1.schema.json)
+projection is collected in-process **at the same instrumentation hooks**, even
+when OTel drops those spans. Its W3C trace ID may have no exported match. It is
+written with the existing assistant execution receipt or top-level library
+document, never via a separate write or container. If Cosmos rejects a document
+patch on size, the same conditional patch is retried without the summary.
+Durable workflow step receipts retain their own trace IDs; the run receipt
+references the latest observed activity rather than combining unrelated traces.
+Summaries retain at most 32
+spans and may be trimmed further to preserve the receipt byte budget. Unknown
+counts and gateway metadata stay `null`; gateway response-header enrichment is
+reserved for the shared adapter.
+
 Azure Monitor's batch endpoint must match the resource's region. API and Cosmos
 use `AI4IA_METRICS_ENDPOINT`; Search receives
 `AI4IA_METRICS_SEARCH_ENDPOINT`, derived from the same location used to deploy

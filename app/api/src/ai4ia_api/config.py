@@ -812,6 +812,7 @@ class Settings(BaseSettings):
     # Operators may explicitly opt production back in with
     # AI4IA_OPENAPI_ENABLED=true.
     openapi_enabled: bool | None = None
+    gateway_tracing_enabled: bool = False
     applicationinsights_connection_string: str | None = Field(
         default=None,
         validation_alias=AliasChoices(

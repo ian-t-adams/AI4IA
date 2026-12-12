@@ -7,6 +7,7 @@ from ..agents.consent import ToolConsentSummary
 from ..agents.tools import redact
 from ..model_evidence import ReceiptCostSummary, combine_costs
 from ..receipts import (
+    with_trace_summary,
     MAX_DELEGATIONS, MAX_TOOLS_OFFERED, ExecutionReceipt, ReceiptRuntime, build_receipt,
     enforce_receipt_budget,
 )
@@ -60,6 +61,7 @@ def workflow_receipt(
     result: WorkflowRunResult, *, runtime: ReceiptRuntime,
     correlation_id: str | None = None, consent: ToolConsentSummary | None = None,
     include_steps: bool = False,
+    run_id: str | None = None,
 ) -> ExecutionReceipt:
     children = [step.receipt for step in result.steps if step.receipt is not None]
     receipt = build_receipt(
@@ -103,4 +105,8 @@ def workflow_receipt(
             receipt.truncated = True
     if any(child.truncated for child in children):
         receipt.truncated = True
-    return enforce_receipt_budget(receipt)
+    # Durable activities can execute on different workers/traces. Retain each
+    # activity's trace in its step receipt, and point the run to the latest one
+    # rather than manufacturing a single lineage for unrelated W3C trace IDs.
+    latest = next((child.traceSummary for child in reversed(children) if child.traceSummary is not None), None)
+    return with_trace_summary(enforce_receipt_budget(receipt), fallback=latest, run_id=run_id)

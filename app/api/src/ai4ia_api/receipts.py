@@ -55,8 +55,10 @@ from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_seri
 
 from .agents.tools import is_safe_tool_name, redact, redact_obj
 from .agents.consent import ApprovalSource, ToolConsentSummary
+from .logging_setup import gateway_tracing_enabled
 from .model_evidence import ModelCallEvidence, ModelCallRecorder, ReceiptCostSummary, combine_costs
 from .safety import MessageSafety
+from .trace_summary import TraceSummary, best_effort, current_summary, safe_run_id, summary_outcome
 from .usage.models import TokenUsage
 from .usage.workflow_evidence import ReceiptWorkflowMoney
 from .publishing.refs import PublicationEvidence
@@ -431,6 +433,7 @@ class ExecutionReceipt(BaseModel):
     workflowMoney: ReceiptWorkflowMoney | None = None
     # Live photo avatar evidence; absent (and omitted) for every other turn.
     avatar: ReceiptAvatarEvidence | None = None
+    traceSummary: TraceSummary | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_serializer(mode="wrap")
     def preserve_legacy_shape(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -464,6 +467,25 @@ def enforce_receipt_budget(receipt: ExecutionReceipt) -> ExecutionReceipt:
 
     if size() <= MAX_RECEIPT_BYTES:
         return receipt
+    # Nested workflow step receipts can each fit alone but not in aggregate.
+    nested_receipts = list(receipt.delegations)
+    while nested_receipts:
+        nested = nested_receipts.pop()
+        nested_receipts.extend(nested.delegations)
+        if nested.traceSummary is not None:
+            nested.traceSummary = None
+            if size() <= MAX_RECEIPT_BYTES:
+                return receipt
+    if (summary := receipt.traceSummary) is not None:
+        spans = list(summary.spans)
+        while len(spans) > 1:
+            spans.pop()
+            receipt.traceSummary = summary.model_copy(update={"spans": list(spans), "spansTruncated": True})
+            if size() <= MAX_RECEIPT_BYTES:
+                return receipt
+        receipt.traceSummary = None
+        if size() <= MAX_RECEIPT_BYTES:
+            return receipt
     # Include the marker in every subsequent size decision, including exact
     # boundary cases where adding it after shedding would exceed the limit.
     _note(receipt, "receipt_size_capped")
@@ -558,6 +580,26 @@ def enforce_receipt_budget(receipt: ExecutionReceipt) -> ExecutionReceipt:
             receipt.runtime.modelCalls.pop()
             _note(receipt, "model_calls_capped")
     return receipt
+
+
+def with_trace_summary(
+    receipt: ExecutionReceipt, *, fallback: TraceSummary | None = None, run_id: str | None = None,
+) -> ExecutionReceipt:
+    if not gateway_tracing_enabled():
+        return receipt
+
+    def project() -> ExecutionReceipt:
+        outcome = summary_outcome(receipt.status)
+        summary = current_summary(outcome)
+        if summary is None and fallback is not None:
+            summary = fallback.model_copy(update={"outcome": outcome})
+        if summary is None:
+            return receipt
+        if (safe_id := safe_run_id(run_id)) is not None:
+            summary = summary.model_copy(update={"runId": safe_id})
+        return enforce_receipt_budget(receipt.model_copy(update={"traceSummary": summary}, deep=True))
+
+    return best_effort(project) or receipt
 
 
 def prompt_snapshot(
