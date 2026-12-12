@@ -1,18 +1,49 @@
 from __future__ import annotations
 
+import asyncio
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator, FormatChecker
 
-from ai4ia_api.activity import TraceSummary, ledger_values, receipt_row
+from ai4ia_api.activity import ledger_values, project_trace, receipt_row
+from ai4ia_api.gateway_tracing import record_decision, request_trace
 from ai4ia_api.main import create_app
 from ai4ia_api.library.memory_repo import InMemoryDocumentLibraryRepository
 from ai4ia_api.library.models import UserDocument
-from ai4ia_api.receipts import ExecutionReceipt, ReceiptPromptMessage, ReceiptRuntime, text_payload
+from ai4ia_api.receipts import (
+    ExecutionReceipt, ReceiptPromptMessage, ReceiptRuntime, text_payload, with_trace_summary,
+)
 from ai4ia_api.sessions.models import Message, MessageRole
 from ai4ia_api.usage.models import UsageRecord
 from tests.conftest import make_settings
+
+from .test_gateway_tracing import phase_traces as phase_traces
+from .test_genai_telemetry import POISON, _gateway, _model, _native, capture as capture
+
+_SCHEMA = json.loads(
+    (Path(__file__).resolve().parents[3] / "docs" / "schemas" / "trace-summary.v1.schema.json")
+    .read_text(encoding="utf-8")
+)
+
+
+def contract_trace(**span):
+    now = datetime.now(timezone.utc).isoformat()
+    return {
+        "schema": "gwtrace.summary/v1", "traceId": "a" * 32, "rootSpanName": "chat.turn",
+        "startedAt": now, "durationMs": 12, "outcome": "success", "surface": "chat",
+        "spans": [{
+            "spanId": "b" * 16, "parentSpanId": None, "name": "chat", "kind": "model",
+            "operation": "chat", "model": "gpt-test", "startedAt": now, "durationMs": 10,
+            "status": "success", "httpStatus": 200, "gwError": None,
+            "gateway": {"apimRequestId": "apim-1"}, "usage": {"inputTokens": None},
+            "decisions": [{"type": "quota", "outcome": "admitted"}], **span,
+        }],
+    }
 
 
 @pytest.fixture
@@ -177,26 +208,23 @@ def test_ledger_values_are_frozen_not_receipt_estimates(client):
     assert ledger_values([record]).costMicroUsd is None
 
 
-@pytest.mark.parametrize("schema", ["gwtrace.summary/v1", "ai4ia.traceSummary/v1"])
-def test_trace_optional_unknown_fields_are_ignored_and_payload_is_not_exposed(schema):
-    trace = {
-        "schema": schema, "traceId": "a" * 32, "durationMs": None,
-        "surface": "chat", "newOptional": {"content": "secret"},
-        "spans": [{
-            "spanId": "b" * 16, "kind": "model", "usage": {
-                "inputTokens": None, "cacheWriteTokens": 77,
-            }, "serviceTier": "future", "content": "secret",
-            "toolKinds": ["mcp"], "cost": {"source": "gateway", "status": "priced", "microUsd": 22},
-            "promptCache": {"set": True, "mode": "auto", "ttl": "private text", "content": "secret"},
-            "decisions": [{"type": "future", "outcome": "accepted"}],
-        }],
-    }
-    summary = TraceSummary.model_validate(trace)
-    assert summary.durationMs is None
-    assert summary.spans[0].usage.inputTokens is None
-    assert summary.spans[0].cost.source == "gateway"
-    assert summary.spans[0].promptCache.ttl is None
-    assert summary.spans[0].decisions[0].type == "other"
+def test_trace_optional_unknown_fields_are_ignored_and_payload_is_not_exposed():
+    trace = contract_trace(
+        content="secret", serviceTier="future", toolKinds=["mcp", "has space"],
+        usage={"inputTokens": None, "cacheWriteTokens": 77},
+        cost={"source": "gateway", "status": "priced", "microUsd": 22},
+        promptCache={"set": True, "mode": "auto", "ttl": "private text", "content": "secret"},
+        gwError="free text error",
+    )
+    trace["newOptional"] = {"content": "secret"}
+    summary = project_trace(trace)
+    assert summary is not None
+    span = summary.spans[0]
+    assert span.usage.inputTokens is None
+    assert span.cost is not None and span.cost.microUsd == 22
+    assert span.promptCache is not None and span.promptCache.ttl is None
+    assert span.toolKinds == ["mcp"]
+    assert span.gwError is None
     assert "secret" not in summary.model_dump_json()
     row = receipt_row({
         "id": "m", "createdAt": datetime.now(timezone.utc),
@@ -208,19 +236,68 @@ def test_trace_optional_unknown_fields_are_ignored_and_payload_is_not_exposed(sc
     }, "library").traceSummary == summary
 
 
-def test_unpriced_cost_and_null_values_stay_unknown():
-    summary = TraceSummary.model_validate({
-        "schema": "gwtrace.summary/v1", "traceId": "a" * 32,
-        "outcome": None, "spans": [{
-            "kind": None, "durationMs": None,
-            "cost": {"microUsd": 99, "status": "unpriced", "source": None, "reason": "no_rate"},
-            "name": "private text must not be surfaced",
-        }],
-    })
-    assert summary.outcome is None
+def test_non_conforming_summaries_degrade_and_unknown_stays_null():
+    assert project_trace(dict(contract_trace(), schema="ai4ia.traceSummary/v1")) is None
+    assert project_trace(dict(contract_trace(), traceId="not-hex")) is None
+    assert project_trace(None) is None
+    summary = project_trace(contract_trace(
+        name="private text must not be surfaced",
+        cost={"microUsd": 99, "status": "unpriced", "source": "unknown", "reason": "no_rate"},
+    ))
+    assert summary is not None
     assert summary.spans[0].name is None
-    assert summary.spans[0].cost.microUsd is None
+    assert summary.spans[0].cost is not None and summary.spans[0].cost.microUsd is None
     assert summary.spans[0].cost.reason == "no_rate"
+    assert summary.spans[0].gateway.xGwRequestId is None
+
+
+def test_786_receipt_summary_round_trips_through_activity_projection(client, phase_traces):
+    model, deployment = _model()
+
+    def upstream(request):
+        return httpx.Response(200, headers={
+            "apim-request-id": "safe-request-01", "x-gw-model": POISON,
+        }, json=_native("chat", model.id))
+
+    async def produce():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as http:
+            with request_trace("chat.turn", surface="chat"):
+                await _gateway(http).complete(
+                    deployment=deployment, messages=[{"role": "user", "content": POISON}],
+                )
+                record_decision("quota", "admitted")
+                return with_trace_summary(ExecutionReceipt(
+                    status="complete", correlationId="corr-trace",
+                    runtime=ReceiptRuntime(modelId="historical-model"),
+                ))
+
+    receipt = asyncio.run(produce())
+    assert receipt.traceSummary is not None
+    produced = receipt.model_dump(mode="json")["traceSummary"]
+    validator = Draft202012Validator(_SCHEMA, format_checker=FormatChecker())
+    validator.validate(produced)
+    headers = {"X-Dev-User": "alice"}
+    session = client.post("/api/sessions", json={"title": "t"}, headers=headers).json()
+    client.portal.call(client.app.state.session_repo.add_message, session["userId"], Message(
+        id="m-traced", sessionId=session["id"], userId=session["userId"],
+        role=MessageRole.assistant, content=POISON, executionReceipt=receipt,
+    ))
+    by_id = client.get("/api/activity/message:m-traced", headers=headers)
+    by_trace = client.get(f"/api/activity/{produced['traceId']}", headers=headers)
+    assert by_id.status_code == by_trace.status_code == 200
+    assert by_id.json() == by_trace.json()
+    projected = by_id.json()["traceSummary"]
+    validator.validate(projected)
+    assert projected == produced
+    span = projected["spans"][0]
+    assert span["gateway"]["apimRequestId"] == "safe-request-01"
+    assert span["gateway"]["xGwModel"] is None
+    assert span["usage"]["reasoningTokens"] is None
+    assert {"type": "quota", "outcome": "admitted"} in projected["spans"][-1]["decisions"]
+    assert POISON not in by_id.text
+    assert client.get(
+        f"/api/activity/{produced['traceId']}", headers={"X-Dev-User": "bob"},
+    ).status_code == 404
 
 
 def test_disabled_and_unauthenticated_fail_closed():

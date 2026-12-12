@@ -29,9 +29,13 @@ with an opaque keyset cursor and fixed upper time boundary; detail is
 validated token/session. Foreign or expired IDs return 404. There are no
 cross-user/admin modes and no new container or model calls.
 
-The drawer displays a bounded `gwtrace.summary/v1` summary (also reads the
-earlier `ai4ia.traceSummary/v1` identifier). Older records without a summary
-show available metadata and ledger evidence, not invented spans. Missing
+The drawer displays a bounded
+[`gwtrace.summary/v1`](schemas/trace-summary.v1.schema.json) summary. Stored
+summaries are validated against that contract, then projected more strictly:
+labels that are not short identifier tokens (span names may be
+`{operation} {model}`) become null, and unpriced span costs drop their amount.
+Older records without a conforming summary show available metadata and ledger
+evidence, not invented spans. Missing
 counts, prices and timings display **Unknown**, never zero. Prompt/response
 text, tool arguments/results, document names and user identity fields are
 excluded. Receipt reads do not reprice historical usage. Ledger amounts are the

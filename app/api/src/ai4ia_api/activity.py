@@ -5,12 +5,18 @@ import base64
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Any, Literal, Protocol
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
-from .sessions.repository import SessionNotFoundError, SessionRepository
 from .library.repository import DocumentLibraryRepository
+from .sessions.repository import SessionNotFoundError, SessionRepository
+from .trace_summary import (
+    CostEvidence,
+    GatewayEvidence,
+    SummarySpan,
+    TraceSummary,
+)
 from .usage.models import UsageRecord
 from .usage.repository import UsageRepository
 
@@ -21,143 +27,71 @@ LEDGER_LIMIT = 100
 # assistant messages, so the "message" source covers chat, voice and workflow.
 Source = Literal["message", "library", "ledger"]
 Surface = Literal["chat", "voice", "workflow", "library", "usage"]
-Count = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
+_SAFE_LABEL = r"[A-Za-z0-9_.:/@+-]{1,160}"
+# Span names follow the OTel GenAI "{operation} {model}" form: at most two tokens.
+_SAFE_NAME = r"[A-Za-z0-9_.:/@+-]{1,64}( [A-Za-z0-9_.:/@+-]{1,95})?"
 
 
-class TraceMetadata(BaseModel):
-    model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
+def safe_label(value: Any) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(_SAFE_LABEL, value) else None
+
+
+class _AllowlistedLabels(BaseModel):
+    """Activity's stricter projection over the gwtrace contract: any string that is
+    not a short identifier token becomes null, which the UI renders as Unknown."""
 
     @field_validator("*", mode="before")
     @classmethod
-    def safe_metadata_strings(cls, value: Any) -> Any:
-        if isinstance(value, str) and not re.fullmatch(r"[A-Za-z0-9_.:/@+-]{1,160}", value):
-            return None
-        return value
+    def token_only(cls, value: Any, info: ValidationInfo) -> Any:
+        if not isinstance(value, str):
+            return value
+        if info.field_name in {"name", "rootSpanName"}:
+            return value if re.fullmatch(_SAFE_NAME, value) else None
+        return safe_label(value)
 
 
-class TraceGateway(TraceMetadata):
-    xGwRequestId: str | None = None
-    apimRequestId: str | None = None
-    xGwPartition: str | None = None
-    xGwModel: str | None = None
-    xGwOperation: str | None = None
-    xGwBackend: str | None = None
-    xGwRegion: str | None = None
-    xGwAttempts: Count | None = None
-    xGwOperationId: str | None = None
-    xGwSubscription: str | None = None
+class ActivityGateway(_AllowlistedLabels, GatewayEvidence):
+    pass
 
 
-class TraceUsage(TraceMetadata):
-    inputTokens: Count | None = None
-    outputTokens: Count | None = None
-    cachedTokens: Count | None = None
-    reasoningTokens: Count | None = None
-    cacheWriteTokens: Count | None = None
-
-
-class TraceDecision(TraceMetadata):
-    type: str | None = None
-    outcome: str | None = None
-
-    @field_validator("type", mode="before")
-    @classmethod
-    def known_type(cls, value: Any) -> str | None:
-        if value is None:
-            return None
-        return value if isinstance(value, str) and value in {
-            "approval", "safety", "delegation", "quota", "fallback", "grounding",
-        } else "other"
-
-
-class TraceCost(TraceMetadata):
-    microUsd: Count | None = None
-    status: Literal["priced", "unpriced", "unknown"] | None = None
-    reason: str | None = None
-    pricingId: str | None = None
-    source: Literal["gateway", "gateway_rate_card", "app_estimate", "unknown"] | None = None
-
-    @field_validator("reason", mode="before")
-    @classmethod
-    def safe_reason(cls, value: Any) -> str | None:
-        return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", value) else None
-
+class ActivityCost(_AllowlistedLabels, CostEvidence):
     @model_validator(mode="after")
-    def only_priced_amount(self) -> TraceCost:
+    def only_priced_amount(self) -> ActivityCost:
         if self.status != "priced":
             self.microUsd = None
         return self
 
 
-class TracePromptCache(TraceMetadata):
-    set: bool | None = None
-    mode: str | None = None
-    ttl: str | None = None
-
-    @field_validator("mode", "ttl", mode="before")
-    @classmethod
-    def safe_token(cls, value: Any) -> str | None:
-        return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,32}", value) else None
-
-
-class TraceTiming(TraceMetadata):
-    apimMs: Count | None = None
-    upstreamMs: Count | None = None
-    s7pTotalMs: Count | None = None
-    s7pQueueMs: Count | None = None
-    s7pProcessMs: Count | None = None
-    upstreamIncomplete: bool | None = None
-
-
-class TraceSpan(TraceMetadata):
-    spanId: str | None = None
-    parentSpanId: str | None = None
+class ActivitySpan(_AllowlistedLabels, SummarySpan):
     name: str | None = None
-    kind: Literal["model", "tool", "mcp", "gateway", "decision", "other"] | None = None
-    operation: str | None = None
-    model: str | None = None
-    startedAt: datetime | None = None
-    durationMs: Count | None = None
-    status: str | None = None
-    httpStatus: int | None = None
-    gwError: str | None = None
-    gateway: TraceGateway | None = None
-    usage: TraceUsage | None = None
-    decisions: list[TraceDecision] | None = Field(default=None, max_length=4)
-    toolKinds: list[str] | None = None
-    cost: TraceCost | None = None
-    serviceTier: str | None = None
-    responseId: str | None = None
-    bytesIn: Count | None = None
-    bytesOut: Count | None = None
-    promptCache: TracePromptCache | None = None
-    timing: TraceTiming | None = None
-    errorLayer: str | None = None
+    gateway: ActivityGateway
+    cost: ActivityCost | None = None
 
     @field_validator("toolKinds", mode="before")
     @classmethod
-    def safe_tool_kinds(cls, value: Any) -> list[str] | None:
+    def token_tool_kinds(cls, value: Any) -> list[str] | None:
         if not isinstance(value, list):
             return None
-        return [
-            item for item in value[:16]
-            if isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,32}", item)
-        ]
+        return [item for item in value if safe_label(item) is not None]
 
 
-class TraceSummary(TraceMetadata):
-    # Unknown optional fields are intentionally ignored at this output boundary.
-    schema_: Literal["gwtrace.summary/v1", "ai4ia.traceSummary/v1"] = Field(alias="schema")
-    traceId: str = Field(pattern=r"^[a-fA-F0-9]{32}$")
+class ActivityTrace(_AllowlistedLabels, TraceSummary):
     rootSpanName: str | None = None
-    surface: str | None = None
-    job: str | None = None
-    runId: str | None = None
-    startedAt: datetime | None = None
-    durationMs: Count | None = None
-    outcome: Literal["success", "error", "cancelled", "unknown"] | None = None
-    spans: list[TraceSpan] = Field(default_factory=list, max_length=32)
-    spansTruncated: bool = False
+    spans: list[ActivitySpan] = Field(max_length=32)
+
+
+def project_trace(value: Any) -> ActivityTrace | None:
+    """Validate a stored summary against the #786 contract, then project it.
+
+    Absent or non-conforming summaries degrade to receipt and ledger data only.
+    """
+    if value is None:
+        return None
+    try:
+        contract = TraceSummary.model_validate(value)
+        return ActivityTrace.model_validate(contract.model_dump(mode="json", by_alias=True))
+    except ValidationError:
+        return None
 
 
 class LedgerValues(BaseModel):
@@ -180,7 +114,7 @@ class ActivityAction(BaseModel):
     operation: str | None = None
     status: str | None = None
     durationMs: int | None = None
-    traceSummary: TraceSummary | None = None
+    traceSummary: ActivityTrace | None = None
     ledger: LedgerValues = Field(default_factory=LedgerValues)
 
 
@@ -201,7 +135,7 @@ class SourceRow(BaseModel):
     model: str | None = None
     status: str | None = None
     correlationId: str | None = None
-    traceSummary: TraceSummary | None = None
+    traceSummary: ActivityTrace | None = None
     visible: bool = True
 
 
@@ -229,14 +163,10 @@ def receipt_row(raw: dict[str, Any], source: Source) -> SourceRow:
         model=safe_label(runtime.get("modelId") or raw.get("model") or analysis.get("model") or raw.get("analysisModel")),
         status=safe_label(receipt.get("status") or raw.get("status")),
         correlationId=receipt.get("correlationId") or raw.get("correlationId"),
-        traceSummary=(
+        traceSummary=project_trace(
             receipt.get("traceSummary") if source == "message" else raw.get("traceSummary")
         ),
     )
-
-
-def safe_label(value: Any) -> str | None:
-    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:/@-]{1,160}", value) else None
 
 
 class ActivityReader(Protocol):

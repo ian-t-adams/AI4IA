@@ -37,8 +37,8 @@ class Parents:
 async def test_production_reader_binds_owner_and_projects_metadata_with_stable_cursor():
     now = datetime.now(timezone.utc)
     trace = {
-        "schema": "gwtrace.summary/v1", "traceId": "a" * 32,
-        "startedAt": now.isoformat(), "spans": [],
+        "schema": "gwtrace.summary/v1", "traceId": "a" * 32, "rootSpanName": "chat.turn",
+        "startedAt": now.isoformat(), "durationMs": 5, "outcome": "success", "spans": [],
     }
     messages = Container([
         {
@@ -81,7 +81,10 @@ async def test_production_reader_binds_owner_and_projects_metadata_with_stable_c
 @pytest.mark.asyncio
 async def test_production_reader_returns_voice_and_workflow_message_receipts():
     now = datetime.now(timezone.utc)
-    trace = {"schema": "ai4ia.traceSummary/v1", "traceId": "c" * 32, "spans": []}
+    trace = {
+        "schema": "gwtrace.summary/v1", "traceId": "c" * 32, "rootSpanName": "voice.session",
+        "startedAt": now.isoformat(), "durationMs": 5, "outcome": "success", "spans": [],
+    }
     messages = Container([
         {
             "id": "voice", "userId": "alice", "sessionId": "active", "source": "voice",

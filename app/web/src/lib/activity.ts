@@ -52,7 +52,7 @@ export interface ActivityAction {
   status: string | null;
   durationMs: number | null;
   traceSummary: {
-    schema: "gwtrace.summary/v1" | "ai4ia.traceSummary/v1";
+    schema: "gwtrace.summary/v1";
     traceId: string;
     rootSpanName: string | null;
     surface?: string | null;
@@ -62,7 +62,7 @@ export interface ActivityAction {
     durationMs: number | null;
     outcome: string | null;
     spans: TraceSpan[];
-    spansTruncated: boolean;
+    spansTruncated?: boolean;
   } | null;
   ledger: {
     source: "usage ledger"; records: number; truncated: boolean;
