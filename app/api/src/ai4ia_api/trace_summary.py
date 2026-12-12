@@ -24,6 +24,8 @@ ErrorLayer = Literal["s7p_or_ingress", "apim_or_backend"]
 _Id = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
 _Label = Annotated[str, Field(max_length=160)]
 _Count = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
+_CACHE_TOKEN_PATTERN = r"^[A-Za-z0-9_.:-]{1,32}$"
+_CacheToken = Annotated[str, Field(pattern=_CACHE_TOKEN_PATTERN)]
 _T = TypeVar("_T")
 _logger = logging.getLogger(__name__)
 
@@ -56,8 +58,13 @@ class TokenEvidence(_Projection):
 
 class PromptCache(_Projection):
     set: bool | None = None
-    mode: _Label | None = None
-    ttl: _Label | _Count | None = None
+    mode: _CacheToken | None = None
+    ttl: _CacheToken | None = None
+
+    @field_validator("mode", "ttl", mode="before")
+    @classmethod
+    def normalize_token(cls, value: object) -> str | None:
+        return value if isinstance(value, str) and re.fullmatch(_CACHE_TOKEN_PATTERN, value) else None
 
 
 class TimingEvidence(_Projection):

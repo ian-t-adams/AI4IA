@@ -21,6 +21,7 @@
     "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "nullableCount": { "anyOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
     "nullableLabel": { "type": ["string", "null"], "maxLength": 160 },
+    "nullableCacheToken": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_.:-]{1,32}$" },
     "outcome": { "enum": ["success", "error", "cancelled", "unknown"] },
     "span": {
       "type": "object",
@@ -100,8 +101,8 @@
       "type": ["object", "null"],
       "properties": {
         "set": { "type": ["boolean", "null"] },
-        "mode": { "$ref": "#/$defs/nullableLabel" },
-        "ttl": { "anyOf": [{ "$ref": "#/$defs/nullableLabel" }, { "$ref": "#/$defs/count" }] }
+        "mode": { "$ref": "#/$defs/nullableCacheToken" },
+        "ttl": { "$ref": "#/$defs/nullableCacheToken" }
       }
     },
     "timing": {

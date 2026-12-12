@@ -22,7 +22,7 @@ from ai4ia_api.library.memory_repo import InMemoryDocumentLibraryRepository
 from ai4ia_api.library.models import DocumentStatus
 from ai4ia_api.main import create_app
 from ai4ia_api.receipts import MAX_RECEIPT_BYTES, ExecutionReceipt, enforce_receipt_budget, with_trace_summary
-from ai4ia_api.trace_summary import TRACE_SUMMARY_SCHEMA, TraceSummary, current_summary
+from ai4ia_api.trace_summary import TRACE_SUMMARY_SCHEMA, PromptCache, TraceSummary, current_summary
 
 from .conftest import make_settings
 from .test_cu_apps_gateway import _analyze, _run, _submitted
@@ -48,6 +48,20 @@ def assert_gateway_headers(request: httpx.Request) -> list[str]:
         "baggage", "x-gw-end-user", "x-gw-session", "x-gw-feature",
     }.intersection(request.headers)
     return request.headers["traceparent"].split("-")
+
+
+@pytest.mark.parametrize("bad_value", [300, POISON, "has spaces", "a" * 33])
+def test_prompt_cache_numeric_and_freeform_values_are_unknown_on_wire(bad_value):
+    schema = json.loads(_SCHEMA.read_text(encoding="utf-8"))
+    validator = Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/promptCache"})
+    raw = {"set": True, "mode": bad_value, "ttl": bad_value}
+    assert not validator.is_valid(raw)
+    projected = PromptCache.model_validate(raw).model_dump(mode="json")
+    assert projected == {"set": True, "mode": None, "ttl": None}
+    validator.validate(projected)
+    tokens = {"set": True, "mode": "in_memory", "ttl": "24h"}
+    assert PromptCache.model_validate(tokens).model_dump(mode="json") == tokens
+    validator.validate(tokens)
 
 
 @pytest.mark.parametrize("api", ["chat", "responses", "anthropic"])
