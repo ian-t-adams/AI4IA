@@ -51,8 +51,14 @@ Durable workflow step receipts retain their own trace IDs; the run receipt
 references the latest observed activity rather than combining unrelated traces.
 Summaries retain at most 32
 spans and may be trimmed further to preserve the receipt byte budget. Unknown
-counts and gateway metadata stay `null`; gateway response-header enrichment is
-reserved for the shared adapter.
+counts and gateway metadata stay `null`. The adapter uses the unmodified
+`ai4ia_api/_vendor/gwtrace.py` v1.0.0 collector and exchange helpers, pinned to
+`partyninja/dootz-n-mittenz@0961df8b25a64142c5cd269c1622c503a44b010f`
+by its adjacent provenance manifest and a byte-level SHA-256 test. AI4IA retains
+its stricter catalog, identifier, numeric, decision and receipt projections.
+Only metadata reaches the shared helpers; body/stream buffers and attribution
+headers remain unused. The shared `new_traceparent` formatter preserves the
+active OTel IDs while the standard propagator retains sampling flags/tracestate.
 
 Azure Monitor's batch endpoint must match the resource's region. API and Cosmos
 use `AI4IA_METRICS_ENDPOINT`; Search receives

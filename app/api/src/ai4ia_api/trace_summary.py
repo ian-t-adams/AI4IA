@@ -3,18 +3,19 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Annotated, Literal, Protocol, TypeVar
 
 from opentelemetry.trace import SpanContext, format_trace_id
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-TRACE_SUMMARY_SCHEMA = "gwtrace.summary/v1"
-MAX_SPANS = 32
+from ._vendor import gwtrace
+
+TRACE_SUMMARY_SCHEMA = gwtrace.SUMMARY_SCHEMA
+MAX_SPANS = gwtrace.MAX_SUMMARY_SPANS
+SERVICE_TIERS = frozenset({"auto", "default", "standard", "flex", "scale", "priority"})
 Outcome = Literal["success", "error", "cancelled", "unknown"]
 SpanKind = Literal["model", "tool", "mcp", "gateway", "decision", "other"]
 Surface = Literal["chat", "voice", "library", "agent", "workflow", "mcp", "job", "unknown"]
@@ -150,10 +151,6 @@ def timestamp(start_ns: int) -> datetime:
     return datetime.fromtimestamp(start_ns / 1_000_000_000, timezone.utc)
 
 
-def elapsed_ms(start_ns: int) -> int:
-    return max(0, (time.time_ns() - start_ns) // 1_000_000)
-
-
 def safe_run_id(value: str | None) -> str | None:
     return value if value is not None and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", value) else None
 
@@ -163,61 +160,56 @@ class TraceSummarySource(Protocol):
 
 
 class _RequestCollector:
-    def __init__(
-        self, name: str, root: SpanContext, started_ns: int, surface: Surface, job: str | None,
-    ) -> None:
-        self.name = name
-        self.root = root
-        self.started_ns = started_ns
-        self.surface: Surface = surface
-        self.job = job
-        self.entries: list[SummarySpan | None] = []
-        self.truncated = False
-        self.closed = False
+    """Strict receipt projection over the shared collector, not a second store."""
+
+    def __init__(self, collector: gwtrace.Collector) -> None:
+        self.collector = collector
 
     def reserve(self, context: SpanContext) -> int | None:
-        if self.closed or not context.is_valid or context.trace_id != self.root.trace_id:
+        if not context.is_valid or format_trace_id(context.trace_id) != self.collector.trace_id:
             return None
-        if len(self.entries) >= MAX_SPANS:
-            self.truncated = True
-            return None
-        self.entries.append(None)
-        return len(self.entries) - 1
+        index = len(self.collector.spans)
+        # Reserve in start order: CU's analyze root must precede its polls,
+        # and a long-running exchange must not be crowded out by decisions.
+        self.collector.add({"kind": "other"})
+        return index if len(self.collector.spans) > index else None
 
     def put(self, index: int, span: SummarySpan) -> None:
-        if not self.closed:
-            self.entries[index] = span
+        if index < len(self.collector.spans):
+            self.collector.spans[index] = span.model_dump(mode="json")
 
     def snapshot(self, outcome: Outcome) -> TraceSummary | None:
-        spans = [span for span in self.entries if span is not None]
-        if not spans:
+        body = self.collector.summary(outcome)
+        body["spans"] = [span for span in body["spans"] if "spanId" in span]
+        if not body["spans"]:
             return None
-        return TraceSummary(
-            schema=TRACE_SUMMARY_SCHEMA, traceId=format_trace_id(self.root.trace_id),
-            rootSpanName=self.name, startedAt=timestamp(self.started_ns),
-            durationMs=elapsed_ms(self.started_ns), outcome=outcome, spans=spans,
-            spansTruncated=self.truncated, surface=self.surface, job=self.job,
-        )
-
-
-_current: ContextVar[_RequestCollector | None] = ContextVar("trace_summary", default=None)
+        return TraceSummary.model_validate_json(gwtrace.to_json(body))
 
 
 @contextmanager
 def collect_trace(
     name: str, root: SpanContext, started_ns: int, surface: Surface, job: str | None,
 ) -> Iterator[None]:
-    collector = _RequestCollector(name, root, started_ns, surface, job)
-    token = _current.set(collector)
+    token = best_effort(lambda: gwtrace.begin(
+        name, trace_id=format_trace_id(root.trace_id), surface=surface, job=job,
+    ))
+    if token is None:
+        yield
+        return
+    collector = gwtrace.current()
+    if collector is not None:
+        collector.started_at = timestamp(started_ns).isoformat().replace("+00:00", "Z")
     try:
         yield
     finally:
-        collector.closed = True
-        _current.reset(token)
+        best_effort(lambda: gwtrace.end(token))
+        if collector is not None:
+            collector.spans.clear()
 
 
 def reserve_span(context: SpanContext) -> Callable[[SummarySpan], None] | None:
-    collector = _current.get()
+    shared = gwtrace.current()
+    collector = _RequestCollector(shared) if shared is not None else None
     if collector is None:
         return None
     index = collector.reserve(context)
@@ -227,7 +219,8 @@ def reserve_span(context: SpanContext) -> Callable[[SummarySpan], None] | None:
 
 
 def current_summary(outcome: Outcome) -> TraceSummary | None:
-    source: TraceSummarySource | None = _current.get()
+    shared = gwtrace.current()
+    source: TraceSummarySource | None = _RequestCollector(shared) if shared is not None else None
     return best_effort(lambda: source.snapshot(outcome)) if source is not None else None
 
 
