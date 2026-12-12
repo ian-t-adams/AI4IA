@@ -17,15 +17,15 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
-| `infra/modules/api-private-network.bicep` | `apiNsg` | `Microsoft.Network/networkSecurityGroups` | app | 18 / write | 18 / write |
-| `infra/modules/api-private-network.bicep` | `cosmosNsg` | `Microsoft.Network/networkSecurityGroups` | app | 27 / write | 27 / write |
-| `infra/modules/api-private-network.bicep` | `endpoint` | `Microsoft.Network/privateEndpoints` | app | 82 / write | 82 / write |
-| `infra/modules/api-private-network.bicep` | `environment` | `Microsoft.App/managedEnvironments` | app | 110 / write | 110 / write |
-| `infra/modules/api-private-network.bicep` | `link` | `Microsoft.Network/privateDnsZones/virtualNetworkLinks` | app | 72 / write | 72 / write |
-| `infra/modules/api-private-network.bicep` | `logs` | `Microsoft.OperationalInsights/workspaces` | app | 14 / existing | 14 / existing |
-| `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 36 / write |
-| `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 66 / write |
-| `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 100 / write |
+| `infra/modules/api-private-network.bicep` | `apiNsg` | `Microsoft.Network/networkSecurityGroups` | app | 18 / write | 19 / write |
+| `infra/modules/api-private-network.bicep` | `cosmosNsg` | `Microsoft.Network/networkSecurityGroups` | app | 27 / write | 28 / write |
+| `infra/modules/api-private-network.bicep` | `endpoint` | `Microsoft.Network/privateEndpoints` | app | 82 / write | 83 / write |
+| `infra/modules/api-private-network.bicep` | `environment` | `Microsoft.App/managedEnvironments` | app | 110 / write | 111 / write |
+| `infra/modules/api-private-network.bicep` | `link` | `Microsoft.Network/privateDnsZones/virtualNetworkLinks` | app | 72 / write | 73 / write |
+| `infra/modules/api-private-network.bicep` | `logs` | `Microsoft.OperationalInsights/workspaces` | app | 14 / existing | 15 / existing |
+| `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 37 / write |
+| `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 67 / write |
+| `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 101 / write |
 | `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 788 / write |
 | `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 889 / write |
 | `infra/modules/api.bicep` | `secretSource` | `Microsoft.App/containerApps` | app | 45 / existing | 48 / existing |
@@ -41,31 +41,36 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/apimcore.bicep` | `apimDiagnostics` | `Microsoft.Insights/diagnosticSettings` | gateway | 57 / write | removed |
 | `infra/modules/apimcore.bicep` | `mcpProduct` | `Microsoft.ApiManagement/service/products` | app | 74 / write | 50 / write |
 | `infra/modules/apimcore.bicep` | `mcpSubscription` | `Microsoft.ApiManagement/service/subscriptions` | app | 86 / write | 62 / write |
+| `infra/modules/blob-private-network.bicep` | `endpoint` | `Microsoft.Network/privateEndpoints` | app | removed | 30 / write |
+| `infra/modules/blob-private-network.bicep` | `link` | `Microsoft.Network/privateDnsZones/virtualNetworkLinks` | app | removed | 20 / write |
+| `infra/modules/blob-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | removed | 10 / existing |
+| `infra/modules/blob-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | removed | 14 / write |
+| `infra/modules/blob-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | removed | 49 / write |
 | `infra/modules/containerapps.bicep` | `acr` | `Microsoft.ContainerRegistry/registries` | app | 32 / write | 32 / write |
 | `infra/modules/containerapps.bicep` | `acrPullAssignments` | `Microsoft.Authorization/roleAssignments` | app | 47 / write | 47 / write |
 | `infra/modules/containerapps.bicep` | `containerEnv` | `Microsoft.App/managedEnvironments` | app | 57 / write | 57 / write |
 | `infra/modules/containerapps.bicep` | `logAnalytics` | `Microsoft.OperationalInsights/workspaces` | app | 28 / existing | 28 / existing |
 | `infra/modules/cost.bicep` | `budget` | `Microsoft.Consumption/budgets` | app | 30 / write | 30 / write |
-| `infra/modules/data.bicep` | `cosmos` | `Microsoft.DocumentDB/databaseAccounts` | app | 55 / write | 55 / write |
-| `infra/modules/data.bicep` | `cosmosContainers` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 187 / write | 187 / write |
-| `infra/modules/data.bicep` | `cosmosDataRole` | `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` | app | 280 / write | 293 / write |
-| `infra/modules/data.bicep` | `cosmosDb` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases` | app | 123 / write | 123 / write |
-| `infra/modules/data.bicep` | `cosmosDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 296 / write | 309 / write |
-| `infra/modules/data.bicep` | `cosmosMemoriesContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 206 / write | 219 / write |
-| `infra/modules/data.bicep` | `cosmosPhotoAvatarsContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 259 / write | 272 / write |
-| `infra/modules/data.bicep` | `documentBlobLifecycle` | `Microsoft.Storage/storageAccounts/managementPolicies` | app | 372 / write | 385 / write |
-| `infra/modules/data.bicep` | `documentBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 341 / write | 354 / write |
-| `infra/modules/data.bicep` | `documentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 347 / write | 360 / write |
-| `infra/modules/data.bicep` | `documentStorage` | `Microsoft.Storage/storageAccounts` | app | 320 / write | 333 / write |
-| `infra/modules/data.bicep` | `documentStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 422 / write | 435 / write |
-| `infra/modules/data.bicep` | `documentStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 407 / write | 420 / write |
-| `infra/modules/data.bicep` | `imageBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 467 / write | 480 / write |
-| `infra/modules/data.bicep` | `imageContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 473 / write | 486 / write |
-| `infra/modules/data.bicep` | `imageStorage` | `Microsoft.Storage/storageAccounts` | app | 446 / write | 459 / write |
-| `infra/modules/data.bicep` | `imageStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 501 / write | 514 / write |
-| `infra/modules/data.bicep` | `imageStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 489 / write | 502 / write |
-| `infra/modules/data.bicep` | `inlineAttachmentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 360 / write | 373 / write |
-| `infra/modules/data.bicep` | `photoAvatarContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 481 / write | 494 / write |
+| `infra/modules/data.bicep` | `cosmos` | `Microsoft.DocumentDB/databaseAccounts` | app | 55 / write | 58 / write |
+| `infra/modules/data.bicep` | `cosmosContainers` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 187 / write | 190 / write |
+| `infra/modules/data.bicep` | `cosmosDataRole` | `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` | app | 280 / write | 296 / write |
+| `infra/modules/data.bicep` | `cosmosDb` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases` | app | 123 / write | 126 / write |
+| `infra/modules/data.bicep` | `cosmosDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 296 / write | 312 / write |
+| `infra/modules/data.bicep` | `cosmosMemoriesContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 206 / write | 222 / write |
+| `infra/modules/data.bicep` | `cosmosPhotoAvatarsContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 259 / write | 275 / write |
+| `infra/modules/data.bicep` | `documentBlobLifecycle` | `Microsoft.Storage/storageAccounts/managementPolicies` | app | 372 / write | 388 / write |
+| `infra/modules/data.bicep` | `documentBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 341 / write | 357 / write |
+| `infra/modules/data.bicep` | `documentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 347 / write | 363 / write |
+| `infra/modules/data.bicep` | `documentStorage` | `Microsoft.Storage/storageAccounts` | app | 320 / write | 336 / write |
+| `infra/modules/data.bicep` | `documentStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 422 / write | 438 / write |
+| `infra/modules/data.bicep` | `documentStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 407 / write | 423 / write |
+| `infra/modules/data.bicep` | `imageBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 467 / write | 483 / write |
+| `infra/modules/data.bicep` | `imageContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 473 / write | 489 / write |
+| `infra/modules/data.bicep` | `imageStorage` | `Microsoft.Storage/storageAccounts` | app | 446 / write | 462 / write |
+| `infra/modules/data.bicep` | `imageStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 501 / write | 517 / write |
+| `infra/modules/data.bicep` | `imageStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 489 / write | 505 / write |
+| `infra/modules/data.bicep` | `inlineAttachmentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 360 / write | 376 / write |
+| `infra/modules/data.bicep` | `photoAvatarContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 481 / write | 497 / write |
 | `infra/modules/durabletask.bicep` | `dataContributorAssignments` | `Microsoft.Authorization/roleAssignments` | app | 91 / write | 91 / write |
 | `infra/modules/durabletask.bicep` | `scheduler` | `Microsoft.DurableTask/schedulers` | app | 58 / write | 58 / write |
 | `infra/modules/durabletask.bicep` | `taskHub` | `Microsoft.DurableTask/schedulers/taskHubs` | app | 83 / write | 83 / write |
@@ -183,8 +188,8 @@ These remain AI4IA-owned. They are not pending transfer to the gateway.
 
 | Writer | File:line | App operation |
 | --- | --- | --- |
-| AI4IA steady apps-lane API revision and traffic | `scripts/apps_gateway_release.py:565` | Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes. |
-| AI4IA retired API revision deactivation | `scripts/apps_gateway_release.py:848` | Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration. |
+| AI4IA steady apps-lane API revision and traffic | `scripts/apps_gateway_release.py:571` | Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes. |
+| AI4IA retired API revision deactivation | `scripts/apps_gateway_release.py:854` | Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration. |
 | AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:207` | Invoke the independently gated app-only steady gwon rollout/stage/promote/discard/rollback/retire lane, preserving its exact target and one-use dispatch checks. |
 | AI4IA skill reconciliation | `scripts/provision-foundry-toolbox.py:677` | Create AI4IA skill versions and activate their defaults on the existing Foundry project. |
 | AI4IA toolbox reconciliation | `scripts/provision-foundry-toolbox.py:840` | Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project. |

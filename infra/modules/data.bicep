@@ -28,6 +28,9 @@ param logAnalyticsWorkspaceId string
 @description('Provision the document library blob storage account + container. Gated on the document-understanding flag so nothing is created by default — zero regression.')
 param deployDocumentStorage bool = false
 
+@description('Keep document Blob public access disabled after private API cutover.')
+param documentStoragePrivate bool = false
+
 @description('Blob container holding the raw + parsed + chunk artifacts of the document library.')
 param documentBlobContainer string = 'documents'
 
@@ -343,7 +346,7 @@ resource documentStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (de
     allowSharedKeyAccess: false
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: documentStoragePrivate ? 'Disabled' : 'Enabled'
     networkAcls: {
       defaultAction: 'Allow'
       bypass: 'AzureServices'

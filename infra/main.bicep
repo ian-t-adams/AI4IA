@@ -491,6 +491,7 @@ module data 'modules/data.bicep' = {
     // Document library blob storage. Gated on the feature flag, so the
     // storage account + container + RBAC are created only when enabled — default OFF.
     deployDocumentStorage: documentUnderstandingEnabled
+    documentStoragePrivate: apiNetworkPhase == 'private'
     // Generated-image blob storage. Dedicated, independent of the
     // library account; gated on the image-generation flag — default OFF.
     deployImageStorage: imageGenerationEnabled
@@ -687,6 +688,7 @@ module apiPrivateNetwork 'modules/api-private-network.bicep' = if (apiNetworkPha
     environmentName: environmentName
     logAnalyticsName: monitoring.outputs.logAnalyticsName
     cosmosAccountId: data.outputs.cosmosId
+    documentStorageAccountId: data.outputs.documentStorageId
     vnetAddressPrefix: apiPrivateVnetPrefix
     apiSubnetPrefix: apiPrivateSubnetPrefix
     privateEndpointSubnetPrefix: cosmosPrivateEndpointSubnetPrefix
