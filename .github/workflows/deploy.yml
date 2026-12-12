@@ -18,7 +18,11 @@ name: deploy
 #   AZURE_ENV_NAME, AZURE_LOCATION, and optionally the
 #   AI4IA_CLAUDE_ORGANIZATION_NAME, AI4IA_CLAUDE_COUNTRY_CODE and
 #   AI4IA_CLAUDE_INDUSTRY Marketplace attestation values
-# Set AI4IA_DEPLOYMENT_ENABLED=false to disable deployment explicitly. Otherwise
+# Set AI4IA_DEPLOYMENT_ENABLED=false to disable deployment explicitly. While it
+# is false, the only admitted deploy-job runs are the separately gated private
+# image producers and a main-branch workflow_dispatch of the direct-module
+# Document Blob packet (operation=preview|deploy, private_step=blob,
+# provision=true); see docs/runbooks/deployment.md. Otherwise
 # the validation job below fails closed when any required identity/environment
 # variable is absent; a missing credential must not look like a successful skip.
 #
@@ -221,12 +225,14 @@ jobs:
     outputs:
       deployment_enabled: ${{ steps.validate.outputs.deployment_enabled }}
       private_image_producer_enabled: ${{ steps.validate.outputs.private_image_producer_enabled }}
+      blob_packet_admitted: ${{ steps.validate.outputs.blob_packet_admitted }}
     env:
       AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
       AI4IA_API_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_IMAGE_PRODUCER_ENABLED }}
       AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED }}
       AI4IA_RELEASE_OPERATION: ${{ inputs.operation }}
       AI4IA_RELEASE_PROVISION: ${{ toJSON(inputs.provision) }}
+      AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
       AI4IA_RELEASE_SOURCE_SHA: ${{ inputs.image_source_sha }}
       AI4IA_API_NETWORK_PHASE: ${{ vars.AI4IA_API_NETWORK_PHASE }}
       AI4IA_API_PRIVATE_VNET_PREFIX: ${{ vars.AI4IA_API_PRIVATE_VNET_PREFIX }}
@@ -320,9 +326,48 @@ jobs:
 
           case "${AI4IA_DEPLOYMENT_ENABLED,,}" in
             false)
+              # The only admission while deployment stays disabled: the reviewed
+              # direct-module Document Blob packet, which writes no gateway-owned
+              # resource. Its in-job preview/apply guards still decide execution.
+              blob_packet_admitted=false
+              if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] \
+                && { [ "${AI4IA_RELEASE_OPERATION:-}" = "preview" ] \
+                  || [ "${AI4IA_RELEASE_OPERATION:-}" = "deploy" ]; } \
+                && [ "${AI4IA_PRIVATE_STEP:-}" = "blob" ] \
+                && [ "${AI4IA_RELEASE_PROVISION:-}" = "true" ]; then
+                if [ "${AI4IA_API_NETWORK_PHASE:-}" != "private" ]; then
+                  echo "::error::The Document Blob packet requires AI4IA_API_NETWORK_PHASE=private."
+                  exit 1
+                fi
+                missing_blob=()
+                for name in \
+                  AZURE_CLIENT_ID \
+                  AZURE_TENANT_ID \
+                  AZURE_SUBSCRIPTION_ID \
+                  AZURE_ENV_NAME \
+                  AZURE_LOCATION \
+                  AI4IA_API_PRIVATE_VNET_PREFIX \
+                  AI4IA_API_PRIVATE_SUBNET_PREFIX \
+                  AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX
+                do
+                  if [ -z "${!name:-}" ]; then
+                    missing_blob+=("$name")
+                  fi
+                done
+                if [ "${#missing_blob[@]}" -ne 0 ]; then
+                  printf -v missing_names '%s, ' "${missing_blob[@]}"
+                  echo "::error::The Document Blob packet is missing required identity/network configuration: ${missing_names%, }."
+                  exit 1
+                fi
+                blob_packet_admitted=true
+              fi
               echo "deployment_enabled=false" >> "$GITHUB_OUTPUT"
               echo "private_image_producer_enabled=${private_image_producer_enabled}" >> "$GITHUB_OUTPUT"
+              echo "blob_packet_admitted=${blob_packet_admitted}" >> "$GITHUB_OUTPUT"
               echo "::notice::Deployment is explicitly disabled by AI4IA_DEPLOYMENT_ENABLED=false."
+              if [ "$blob_packet_admitted" = "true" ]; then
+                echo "::notice::Admitting only the direct-module private_step=blob ${AI4IA_RELEASE_OPERATION} packet while AI4IA_DEPLOYMENT_ENABLED=false; no root provisioning, app deployment or image build is admitted."
+              fi
               exit 0
               ;;
             ""|true)
@@ -380,7 +425,8 @@ jobs:
     if: >-
       !startsWith(inputs.operation, 'apps-') &&
       (needs.validate-deployment-configuration.outputs.deployment_enabled == 'true' ||
-      needs.validate-deployment-configuration.outputs.private_image_producer_enabled == 'true')
+      needs.validate-deployment-configuration.outputs.private_image_producer_enabled == 'true' ||
+      needs.validate-deployment-configuration.outputs.blob_packet_admitted == 'true')
     permissions:
       id-token: write
       contents: read
@@ -732,6 +778,23 @@ jobs:
       - name: Select observed private release operation
         id: release_mode
         run: python scripts/check-api-private-network.py --release-mode
+
+      - name: Confine the disabled-deployment Blob packet admission
+        if: ${{ needs.validate-deployment-configuration.outputs.blob_packet_admitted == 'true' }}
+        env:
+          RELEASE_KIND: ${{ steps.release_mode.outputs.operation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME:-}" != "workflow_dispatch" ] \
+            || [ "${GITHUB_REF:-}" != "refs/heads/main" ] \
+            || [ "${AI4IA_PRIVATE_STEP:-}" != "blob" ] \
+            || [ "${AI4IA_RELEASE_PROVISION:-}" != "true" ] \
+            || { [ "${RELEASE_KIND:-}" != "preview" ] && [ "${RELEASE_KIND:-}" != "deploy" ]; } \
+            || [ "${RELEASE_KIND:-}" != "${AI4IA_RELEASE_OPERATION:-}" ]; then
+            echo "::error::The disabled-deployment admission permits only the private_step=blob preview/deploy packet."
+            exit 1
+          fi
 
       - name: Resolve deploy principal ID for Foundry and API Center data-plane setup
         if: ${{ steps.release_mode.outputs.operation == 'ordinary' && (steps.reconciliation.outputs.provision == 'true') }}

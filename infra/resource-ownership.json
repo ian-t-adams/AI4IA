@@ -140,7 +140,7 @@
       "marker": "python scripts/apps_gateway_release.py",
       "operation": "Invoke the independently gated app-only steady gwon rollout/stage/promote/discard/rollback/retire lane, preserving its exact target and one-use dispatch checks.",
       "status": "app-owned",
-      "line": 207
+      "line": 211
     },
     {
       "name": "AI4IA skill reconciliation",
@@ -1060,7 +1060,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "750e5c81599ec043f929176446771669044e5766695445183e892bc978845321"
+      "sha256": "5e2ae9a3c22a5c51344710aafb6ab19d395789f0f050acae15c00d8b9924aca0"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1441,7 +1441,7 @@
       "operation": "Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member.",
       "followUp": "Keep app-only membership; never re-add a gateway-owned app.",
       "status": "pending gateway adoption",
-      "line": 939
+      "line": 1002
     },
     {
       "name": "Root reconciliation",
@@ -1450,7 +1450,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
       "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
       "status": "pending gateway adoption",
-      "line": 979
+      "line": 1042
     },
     {
       "name": "Content Understanding defaults",
