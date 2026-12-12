@@ -25,6 +25,7 @@ import httpx
 
 from .response_metadata import (
     gateway_dispatch_started, gateway_response_received, log_claude_gateway_response,
+    log_mistral_ocr_gateway_response,
 )
 from ..config import (
     SHARED_GATEWAY_SCOPES,
@@ -1451,6 +1452,7 @@ class ModelGatewayClient:
         gateway_url: str | None = None,
         scope: str | None = None,
         usage_verified: bool = True,
+        on_response: Callable[[httpx.Response], None] | None = None,
         **kwargs: Any,
     ) -> httpx.Response:
         if self._strict and gateway_url is None:
@@ -1530,6 +1532,8 @@ class ModelGatewayClient:
                             telemetry.http_response(response)
                         if self._apps_gateway:
                             gateway_response_received(response.status_code, response.headers)
+                        if on_response is not None:
+                            on_response(response)
                         if claude is not None:
                             deny_reason = log_claude_gateway_response(
                                 response.status_code, response.headers,
@@ -1550,6 +1554,8 @@ class ModelGatewayClient:
                         response = await client.post(url, **kwargs)
                         if telemetry is not None:
                             telemetry.http_response(response)
+                        if on_response is not None:
+                            on_response(response)
                 if self._apps_gateway and response.is_error:
                     if surface == "transcription":
                         raise TranscriptionGatewayError(
@@ -2204,6 +2210,16 @@ class ModelGatewayClient:
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
         telemetry = self._model_telemetry.start(deployment, "document", extended=True)
+        # Captured only when a provider/gateway HTTP response was actually
+        # received; a pure transport failure leaves this empty and nothing is
+        # logged, since there is no gateway metadata to report.
+        gw_response: dict[str, Any] = {}
+
+        def _capture_gw_response(resp: httpx.Response) -> None:
+            gw_response["status"] = resp.status_code
+            gw_response["headers"] = resp.headers
+
+        pages: int | None = None
         try:
             if shared_gateway_url is not None:
                 try:
@@ -2212,7 +2228,7 @@ class ModelGatewayClient:
                         payload=req.json, gateway_url=shared_gateway_url,
                         scope="document_ocr",
                         headers=req.headers, json=req.json, timeout=self._image_timeout,
-                        telemetry=telemetry,
+                        telemetry=telemetry, on_response=_capture_gw_response,
                     )
                 except (httpx.HTTPError, TimeoutError):
                     raise ModelGatewayError(
@@ -2225,6 +2241,7 @@ class ModelGatewayClient:
                     json=req.json,
                     timeout=self._image_timeout,
                     telemetry=telemetry,
+                    on_response=_capture_gw_response,
                 )
             if response.status_code >= 400:
                 # The provider body can echo the base64 document back at us, so
@@ -2255,12 +2272,19 @@ class ModelGatewayClient:
                     502, "malformed provider document response",
                     shared_gateway=True, provider_responded=True,
                 )
+            if isinstance(parsed, dict) and isinstance(parsed.get("pages"), list):
+                pages = len(parsed["pages"])
             telemetry.completed_response(parsed)
             return parsed
         except BaseException as exc:
             telemetry.error(exc)
             raise
         finally:
+            if "status" in gw_response:
+                log_mistral_ocr_gateway_response(
+                    gw_response["status"], gw_response.get("headers", {}),
+                    deployment=deployment, request_bytes=len(data), pages=pages,
+                )
             telemetry.finish()
             if owned:
                 await client.aclose()
