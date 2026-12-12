@@ -1918,6 +1918,94 @@ round trips are not required. Phase readiness never supplies permission. Set the
 approved candidate phase/prefixes before the first approved merge/deploy; an
 unset legacy default neither opens Cosmos nor claims restoration.
 
+### Document Blob private-path repair
+
+The private-Cosmos migration originally left document Blob public access
+`Enabled` in source and provisioned no Blob endpoint. Production storage is
+public-network `Disabled`: RBAC alone cannot provide a network route. Keep
+shared-key access disabled; do not restore public access or request a policy
+exception. The private root now declares document storage public access
+`Disabled` in phase `private` only; other phases retain their previous setting.
+`api-private-network.bicep` reuses `blob-private-network.bicep` whenever document
+storage is provisioned in a non-legacy phase.
+
+The direct **`private_step=blob`** packet repairs an already-private account after
+completed private cutover, including after the legacy API has been retired.
+It reads the serving private API's exact document account binding and refuses
+public/shared-key-enabled storage.
+
+**Apps-lane pinned-Multiple posture.** The apps gateway release lane keeps the
+web and private API in `Multiple` revision mode, each with exactly one revision
+at weight 100. Only for this admitted blob preview/deploy
+(`check-api-private-network.py` `blob_app_read_only`, separate from the
+registry-only producer flag), admission and the packet context accept that
+pinned posture as well as `Single` mode. The traffic must be exactly one row,
+`{revisionName, weight: 100}`, naming a revision. That revision must be active,
+`Healthy` and `Provisioned` with an exact ACR digest, and it must not change
+between reads. The document account binding comes from that serving revision,
+never from a newer staged app template. Split, partial, multi-row, unnamed,
+labelled, unhealthy, inactive or moving revisions refuse. The blob path emits no
+preserved web/API recovery images and captures no app template or rollback
+target. Do not change revision modes or traffic to run it. Every other
+`private_step`, ordinary, recovery and provisioning operation still requires
+`Single` mode exactly as before.
+
+It uses the existing non-delegated `cosmos`
+endpoint subnet, without writing the VNet, subnets, NSGs, managed environment,
+storage account, app configuration, identity, traffic, gateway or models.
+The expected what-if is **four Create resources only**: the `blob` private
+endpoint `pe-<workload>-<environment>-api-private-blob`,
+`privatelink.blob.core.windows.net`, its non-registering private-VNet link,
+and the endpoint's `default` DNS zone group. Modify/Delete or extra writes
+refuse. Existing resources must be proven source-identical before a no-op is
+accepted. The standard fresh binding, main-only OIDC, admission and frozen
+incremental-packet apply guards remain in force.
+
+After this source is reviewed and merged, with the existing phase `private` and
+model canary disabled, preview and then separately apply the reviewed binding:
+
+```powershell
+gh workflow run deploy.yml --ref main -f operation=preview -f provision=true -f private_step=blob
+gh workflow run deploy.yml --ref main -f operation=deploy -f provision=true -f private_step=blob -f preview_binding="<fresh reviewed blob preview binding>"
+```
+
+`provision=true` selects the exact direct-module ARM apply, **not** root azd
+provisioning. Do not select `foundation` (candidate-only), rerun cutover, change
+the phase, or reconcile the root merely to repair Blob.
+
+**Admission while deployment is disabled.** `AI4IA_DEPLOYMENT_ENABLED` stays
+`false`; do not change it for this repair. The validation job emits
+`blob_packet_admitted=true`, and the `deploy` job runs, only for a
+`workflow_dispatch` on `refs/heads/main` with `operation` `preview` or `deploy`,
+`private_step=blob`, `provision=true` and phase `private` (identity and private
+network variables present). Everything else stays skipped exactly as before
+while the flag is false: push-triggered runs, `auto`, `image`, every other
+`private_step`, `provision=false` and the `apps-*` lane. The private image
+producers keep their own separate gate. The job's
+"Confine the disabled-deployment Blob packet admission" step refuses any other
+observed release mode. On this path the root `azd provision`, `azd deploy`,
+image build/push, canary and Foundry handoff steps stay off because they require
+the `ordinary` or image execution modes. The Foundry assets workflow reacts only
+to push-triggered deploy runs, so it skips this dispatch.
+
+Expect one endpoint NIC
+and IP within the existing endpoint subnet, plus Blob DNS resolution changes
+within the linked API VNet. Private DNS affects Blob names resolved in that VNet;
+it creates a record for this document account, not the separate media account.
+No application image change is required. After a separately authorized apply,
+verify the connection is Approved and the account's normal Blob hostname resolves
+privately **from the API environment**, then repeat an authenticated library
+upload/read. A source build or what-if alone does not establish restored service.
+
+Document-account consumers are the API's document library (ingest, retrieval,
+downloads/exports and cleanup), inline attachment originals/deletion, and
+document-processing artifacts. They use the API managed identity in the private
+API environment. The browser/web server calls API routes and does not receive
+Blob URLs; Content Understanding receives binary bytes, not a Blob URL. The
+image/avatar store uses a separate account and is outside this repair. Recheck
+these bindings before applying if deployments have changed; stop if another
+consumer cannot use this VNet's private path.
+
 ### Trusted-main preview-first bootstrap
 
 The reviewed migration code must reach `main` before using production OIDC;

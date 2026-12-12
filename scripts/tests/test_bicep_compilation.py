@@ -131,6 +131,38 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             + "\n".join(diagnostics),
         )
 
+    def test_document_blob_private_path_is_gated_and_does_not_write_the_vnet(self) -> None:
+        resources = self.template["resources"]
+        data = resources["data"]["properties"]
+        self.assertEqual(data["parameters"]["documentStoragePrivate"]["value"],
+                         "[equals(parameters('apiNetworkPhase'), 'private')]")
+        storage = next(row for row in data["template"]["resources"]
+                       if row["type"] == "Microsoft.Storage/storageAccounts" and row["name"] == "[variables('documentStorageName')]")
+        self.assertEqual(storage["properties"]["publicNetworkAccess"],
+                         "[if(parameters('documentStoragePrivate'), 'Disabled', 'Enabled')]")
+        self.assertIs(storage["properties"]["allowSharedKeyAccess"], False)
+        network = resources["apiPrivateNetwork"]["properties"]
+        self.assertEqual(network["parameters"]["documentStorageAccountId"]["value"],
+                         "[reference('data').outputs.documentStorageId.value]")
+        document = next(row for row in network["template"]["resources"]
+                        if row["type"] == "Microsoft.Resources/deployments")
+        self.assertEqual(document["condition"], "[not(empty(parameters('documentStorageAccountId')))]")
+        rows = document["properties"]["template"]["resources"]
+        self.assertEqual(len(rows), 4)
+        blob = {row["type"]: row for row in rows}
+        self.assertEqual(set(blob), {
+            "Microsoft.Network/privateDnsZones", "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+            "Microsoft.Network/privateEndpoints", "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+        })
+        self.assertEqual(blob["Microsoft.Network/privateDnsZones"]["name"],
+                         "[format('privatelink.blob.{0}', environment().suffixes.storage)]")
+        self.assertIs(blob["Microsoft.Network/privateDnsZones/virtualNetworkLinks"]["properties"]["registrationEnabled"], False)
+        endpoint = blob["Microsoft.Network/privateEndpoints"]["properties"]
+        self.assertEqual(endpoint["privateLinkServiceConnections"][0]["properties"], {
+            "privateLinkServiceId": "[parameters('documentStorageAccountId')]", "groupIds": ["blob"],
+        })
+        self.assertIn("/subnets/cosmos", endpoint["subnet"]["id"])
+
     def test_location_allowlist_matches_catalog_primary_regions(self) -> None:
         models = json.loads(MODELS.read_text(encoding="utf-8"))
         expected = sorted(
@@ -494,9 +526,12 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         ]
         self.assertEqual(len(data), 3)
         for row in data:
+            expected = "Disabled" if row["type"] == "Microsoft.DocumentDB/databaseAccounts" else "Enabled"
+            if row["name"] == "[variables('documentStorageName')]":
+                expected = "[if(parameters('documentStoragePrivate'), 'Disabled', 'Enabled')]"
             self.assertEqual(
                 row["properties"]["publicNetworkAccess"],
-                "Disabled" if row["type"] == "Microsoft.DocumentDB/databaseAccounts" else "Enabled",
+                expected,
             )
             key = "disableLocalAuth" if row["type"] == "Microsoft.DocumentDB/databaseAccounts" else "allowSharedKeyAccess"
             self.assertIs(row["properties"][key], key == "disableLocalAuth")
@@ -520,6 +555,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         network = root["resources"]["apiPrivateNetwork"]
         self.assertEqual(network["condition"], "[not(equals(parameters('apiNetworkPhase'), 'legacy'))]")
         rows = network["properties"]["template"]["resources"]
+        rows = [row for row in rows if row["type"] != "Microsoft.Resources/deployments"]
         resources = dict(zip(
             ("apiNsg", "cosmosNsg", "vnet", "zone", "link", "endpoint", "zoneGroup", "environment"), rows, strict=True,
         ))
