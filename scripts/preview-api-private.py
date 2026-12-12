@@ -1117,9 +1117,13 @@ APP_SNAPSHOT = (
     "configuration:merge(properties.configuration,{secrets:properties.configuration.secrets[]."
     "{name:name,keyVaultUrl:keyVaultUrl,identity:identity}}),template:properties.template}}"
 )
+SERVING_REVISION = (
+    "{active:properties.active,healthState:properties.healthState,"
+    "provisioningState:properties.provisioningState,template:properties.template}"
+)
 
 
-def app_snapshot(env: dict[str, str], name: str, read=cloud_read) -> dict:
+def app_snapshot(env: dict[str, str], name: str, read=cloud_read, *, app_read_only: bool = False) -> dict:
     environment = env["AZURE_ENV_NAME"]
     require(name in (api_name(environment, "legacy"), api_name(environment, "private"), f"ca-web-{environment}"),
             "Application snapshot is outside the recovery scope.")
@@ -1132,13 +1136,29 @@ def app_snapshot(env: dict[str, str], name: str, read=cloud_read) -> dict:
         f"/providers/Microsoft.App/containerApps/{name}"
     ).casefold(), "Exact current application metadata is unavailable.")
     props = app["properties"]
-    revision = props.get("latestReadyRevisionName")
-    require(bool(revision) and revision == props.get("latestRevisionName"),
-            "Current application has an unsettled template.")
-    detail = read(["containerapp", "revision", "show", "--subscription", env["AZURE_SUBSCRIPTION_ID"],
-                   "-g", group, "-n", name, "--revision", revision, "--query", "properties.template"])
-    require(comparable(detail) == comparable(props["template"]) and read(args) == app,
-            "Current application changed during snapshot.")
+    if app_read_only and props.get("configuration", {}).get("activeRevisionsMode") == "Multiple":
+        # Apps-lane pinned posture: bind the revision that actually receives all
+        # traffic, never the newest (possibly staged or discarded) app template.
+        revision = ADMISSION.serving_revision(app, registry_only=False, app_read_only=True)
+        detail_args = ["containerapp", "revision", "show", "--subscription", env["AZURE_SUBSCRIPTION_ID"],
+                       "-g", group, "-n", name, "--revision", revision, "--query", SERVING_REVISION]
+        detail = read(detail_args)
+        require(isinstance(detail, dict) and detail.get("active") is True
+                and detail.get("healthState") == "Healthy" and detail.get("provisioningState") == "Provisioned"
+                and isinstance(detail.get("template"), dict),
+                "Serving revision is not active, healthy and provisioned.")
+        require(read(args) == app and read(detail_args) == detail, "Current application changed during snapshot.")
+        app = deepcopy(app)
+        app["properties"]["template"] = detail["template"]
+        props = app["properties"]
+    else:
+        revision = props.get("latestReadyRevisionName")
+        require(bool(revision) and revision == props.get("latestRevisionName"),
+                "Current application has an unsettled template.")
+        detail = read(["containerapp", "revision", "show", "--subscription", env["AZURE_SUBSCRIPTION_ID"],
+                       "-g", group, "-n", name, "--revision", revision, "--query", "properties.template"])
+        require(comparable(detail) == comparable(props["template"]) and read(args) == app,
+                "Current application changed during snapshot.")
     service = "web" if name == f"ca-web-{environment}" else "api"
     containers = props["template"].get("containers", [])
     require(len(containers) == 1 and isinstance(containers[0].get("image"), str)
@@ -1620,7 +1640,8 @@ def blob_compiled_context(env: dict[str, str], read: Callable) -> tuple[dict, di
     workload = env.get("AI4IA_WORKLOAD") or "ai4ia"
     group = f"rg-{workload}-{environment}"
     prefix = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/"
-    app = app_snapshot(env, api_name(environment, "private"), read)
+    app = app_snapshot(env, api_name(environment, "private"), read,
+                       app_read_only=ADMISSION.blob_app_read_only(env))
     rows = env_rows(app["properties"]["template"])
     account = re.fullmatch(r"https://([a-z0-9]{3,24})\.blob\.core\.windows\.net/?",
                           rows.get("AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", {}).get("value", ""))

@@ -221,8 +221,17 @@ def valid_apps_gateway_peering(peering: object, vnet: str) -> bool:
     )
 
 
-def serving_revision(app: dict, *, registry_only: bool) -> str:
-    """Return the exact serving revision; Multiple mode is producer-only evidence."""
+def blob_app_read_only(env) -> bool:
+    """The admitted Document Blob packet reads apps but never writes any app, revision or traffic."""
+    return (env.get("AI4IA_PRIVATE_STEP") == "blob"
+            and env.get("AI4IA_RELEASE_OPERATION") in ("preview", "deploy")
+            and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and env.get("AI4IA_RELEASE_PROVISION") == "true"
+            and (env.get("AI4IA_API_NETWORK_PHASE") or "legacy") == "private")
+
+
+def serving_revision(app: dict, *, registry_only: bool, app_read_only: bool = False) -> str:
+    """Return the exact serving revision; Multiple mode is producer or Blob-packet read-only evidence."""
     props = app["properties"]
     mode = props["configuration"].get("activeRevisionsMode")
     if mode == "Single":
@@ -230,7 +239,7 @@ def serving_revision(app: dict, *, registry_only: bool) -> str:
         require(bool(serving) and serving == props["latestRevisionName"],
                 "Serving revision is unsettled; cannot read its exact configuration.")
         return serving
-    require(registry_only and mode == "Multiple",
+    require((registry_only or app_read_only) and mode == "Multiple",
             "Private recovery requires stable Single-mode web image evidence.")
     traffic = (props["configuration"].get("ingress") or {}).get("traffic")
     row = traffic[0] if isinstance(traffic, list) and len(traffic) == 1 else None
@@ -274,6 +283,10 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     # Registry-only producers build/sign an image without touching any app, so
     # they read Multiple-mode serving state but never become recovery evidence.
     registry_only = preview and env.get("AI4IA_RELEASE_OPERATION") in REGISTRY_ONLY_OPERATIONS
+    # The Blob packet's apply writes only endpoint/DNS resources, so it may read
+    # the apps-lane pinned-Multiple posture; it never captures recovery images.
+    app_read_only = blob_app_read_only(env)
+    pinned = registry_only or app_read_only
     environment = env["AZURE_ENV_NAME"]
     target = api_name(environment, selected)
     subscription = env["AZURE_SUBSCRIPTION_ID"]
@@ -324,8 +337,8 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
         if selected != "private" or candidate is None:
             raise AdmissionError("Legacy API is absent before a completed private cutover.")
         source_name = private_name
-        legacy_revision = (serving_revision(candidate, registry_only=True) if registry_only
-                           else candidate["properties"].get("latestRevisionName"))
+        legacy_revision = (serving_revision(candidate, registry_only=registry_only, app_read_only=app_read_only)
+                           if pinned else candidate["properties"].get("latestRevisionName"))
     else:
         source_name = api_name(environment, "legacy")
         legacy_revision = legacy["properties"]["latestReadyRevisionName"]
@@ -348,7 +361,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
         name = f"ca-{service}-{environment}"
         query = ["containerapp", "show", *scope, "-n", name, "--query", APP_QUERY]
         app = read(query)
-        serving = serving_revision(app, registry_only=registry_only)
+        serving = serving_revision(app, registry_only=registry_only, app_read_only=app_read_only)
         detail = read(["containerapp", "revision", "show", *scope, "-n", name,
                        "--revision", serving, "--query", REVISION_QUERY])["properties"]
         require(detail.get("active") is True and detail.get("healthState") == "Healthy"
@@ -360,7 +373,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
         require(re.fullmatch(rf"[a-z0-9]+\.azurecr\.io/ai4ia/{service}-{re.escape(environment)}@sha256:[0-9a-f]{{64}}", image) is not None,
                 "Web must have an exact serving release digest.")
         require(read(query) == app, "Web changed during image capture.")
-        if not registry_only:
+        if not pinned:
             preserved[f"AI4IA_PRIVATE_{service.upper()}_IMAGE"] = image
     candidate_origin = None if candidate is None else "https://" + candidate["properties"]["configuration"]["ingress"]["fqdn"]
     legacy_origin = None if retired else "https://" + legacy["properties"]["configuration"]["ingress"]["fqdn"]
@@ -380,7 +393,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
                 "AI4IA_PRIVATE_MIGRATION_PENDING": "true", "AI4IA_PRIVATE_EXECUTION_BLOCKERS": "[]",
                 "AI4IA_PRIVATE_COSMOS_ENDPOINT": old_cosmos, "AI4IA_PRIVATE_API_ORIGIN": "", **preserved}
     props = candidate["properties"]
-    require(registry_only or props["configuration"].get("activeRevisionsMode") == "Single",
+    require(pinned or props["configuration"].get("activeRevisionsMode") == "Single",
             "Private API must retain Single revision mode.")
     expected_env = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.App/managedEnvironments/cae-{workload}-{environment}-api-private"
     require(props["managedEnvironmentId"].casefold() == expected_env.casefold(), "Candidate environment mismatch.")
@@ -396,8 +409,8 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
             and list(candidate_identity["userAssignedIdentities"]) == [identity.casefold()]
             and candidate_identity == legacy_identity,
             "Candidate must reuse only the existing API managed identity.")
-    revision = (serving_revision(candidate, registry_only=True) if registry_only
-                else props.get("latestRevisionName"))
+    revision = (serving_revision(candidate, registry_only=registry_only, app_read_only=app_read_only)
+                if pinned else props.get("latestRevisionName"))
     require(bool(revision), "Candidate revision is unknown.")
     detail = read(["containerapp", "revision", "show", *scope, "-n", private_name,
                    "--revision", revision, "--query", REVISION_QUERY])
@@ -418,7 +431,7 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     else:
         require(re.fullmatch(rf"[a-z0-9]+\.azurecr\.io/ai4ia/api-{re.escape(environment)}@sha256:[0-9a-f]{{64}}", image) is not None,
                 "Candidate image must be an immutable existing ACR release.")
-        require(registry_only or revision == props.get("latestReadyRevisionName"),
+        require(pinned or revision == props.get("latestReadyRevisionName"),
                 "Candidate has pending or unready revision.")
         require(current.get("active") is True and current.get("healthState") == "Healthy"
                 and current.get("provisioningState") == "Provisioned", "Candidate is not healthy/provisioned.")
