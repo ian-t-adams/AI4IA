@@ -53,8 +53,9 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Realtime/Voice Live, photo avatars and Code Interpreter are **not
    served (refused under apps-lane strict mode)**. The only accepted exceptions
    are direct non-model control/data planes
-   such as Content Understanding, WebIQ grounding, Azure Monitor, Key Vault,
-   Blob, Cosmos, and Azure AI Search. Startup refuses
+   such as WebIQ grounding, Azure Monitor, Key Vault,
+   Blob, Cosmos, and Azure AI Search (Content Understanding is direct only off
+   the apps lane). Startup refuses
    `AI4IA_APPS_GATEWAY_ENABLED=false` without a legacy model gateway URL, so a
    deleted path is never silently revived; flag-off is not a rollback.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
@@ -120,6 +121,14 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    disables it with no fallback. Only Whisper's #767 hold is lifted; app-origin
    acceptance remains candidate-not-qualified. Build bounded multipart with
    Content-Length, no model form field/query, and one attempt only.
+   On the apps lane, Content Understanding uses only the packaged exact
+   `contentUnderstandingPath` on the apps base with the lane identity/scope; the
+   retained direct `AI4IA_CU_BASE_URL` and key are ignored, never a fallback.
+   Issued operations are raw-body `:analyzeBinary`/`:analyzeBinaryInline`, the
+   exact rewritten `analyzerResults` poll and analyzer GET. Submit once (502/504/
+   timeout is outcome unknown), refuse foreign poll URLs before sending a token,
+   and cap library uploads at 44,040,192 bytes inclusive (GR-6) before egress.
+   Candidate-not-qualified until the one-attempt app-origin proof.
    The packaged `claudeMessages` capability is a separate exact model/placement
    allowlist. Only qualified placements are callable by default (Sonnet 5
    Global); the API's unqualified-placement opt-in remains off. Route only

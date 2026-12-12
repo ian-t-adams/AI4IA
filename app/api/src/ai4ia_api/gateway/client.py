@@ -863,6 +863,17 @@ class ModelGatewayClient:
             return get_bearer_token_provider(self._shared_credential, manifest.scope)
         return lambda: self._shared_token(manifest)
 
+    def apps_content_understanding_token_provider(self) -> Callable[[], Awaitable[str]]:
+        manifest = self._thin_manifest
+        if not self._apps_gateway or manifest is None or not manifest.content_understanding_path:
+            raise RuntimeError("Apps gateway Content Understanding authentication is unavailable.")
+        if self._shared_credential is not None:
+            from azure.identity.aio import get_bearer_token_provider
+
+            # Same lane credential and scope; the bearer policy refreshes before expiry.
+            return get_bearer_token_provider(self._shared_credential, manifest.scope)
+        return lambda: self._shared_token(manifest)
+
     def shared_gateway_options(
         self, deployment: str, api: str, *, scope: str, streaming: bool = False,
     ) -> dict[str, Any]:

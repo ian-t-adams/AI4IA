@@ -149,6 +149,40 @@ def test_upload_too_large_413():
         c.__exit__(None, None, None)
 
 
+def test_gateway_content_understanding_caps_uploads_inclusively_before_storage():
+    from ai4ia_api.content_understanding.models import (
+        CU_GATEWAY_MAX_UPLOAD_BYTES,
+        GATEWAY_TOO_LARGE_MESSAGE,
+    )
+
+    c = _client()
+    try:
+        settings = c.app.state.settings
+        assert settings.document_upload_limit_bytes == 50_000_000
+        # Simulate the apps-lane selection on the real upload route.
+        settings.apps_gateway_enabled = True
+        settings._apps_content_understanding = True
+        assert c.get("/api/attachments/capabilities").json()["maxBytes"] == CU_GATEWAY_MAX_UPLOAD_BYTES
+        stored: list[int] = []
+        ingestor = c.app.state.document_ingestor
+        original = ingestor.ingest
+
+        async def ingest(**kwargs):
+            stored.append(len(kwargs["data"]))
+            return await original(**kwargs)
+
+        ingestor.ingest = ingest
+        over = _upload(c, "big.bin", b"\0" * (CU_GATEWAY_MAX_UPLOAD_BYTES + 1), "application/pdf")
+        assert over.status_code == 413
+        assert over.json()["detail"] == GATEWAY_TOO_LARGE_MESSAGE
+        assert stored == []
+        exact = _upload(c, "edge.bin", b"\0" * CU_GATEWAY_MAX_UPLOAD_BYTES, "application/pdf")
+        assert exact.status_code == 201, exact.text
+        assert stored == [CU_GATEWAY_MAX_UPLOAD_BYTES]
+    finally:
+        c.__exit__(None, None, None)
+
+
 def test_upload_per_user_cap_409():
     c = _client(document_max_per_user=1)
     try:

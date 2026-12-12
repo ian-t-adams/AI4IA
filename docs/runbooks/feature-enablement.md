@@ -1058,6 +1058,16 @@ the tenancy mode or starting an automatic reindex.
 Keep rollout work open until configuration compatibility and the approved
 rollout's retrieval and source-access behavior are evidenced.
 
+**On the apps gateway lane** Content Understanding uses only the packaged
+manifest's `contentUnderstandingPath` on the apps base with the lane identity; the
+serving template's direct `AI4IA_CU_BASE_URL` and any key are ignored, so the apps
+release needs no environment change. Library uploads are capped at 44,040,192
+bytes (GR-6), submits are never resent, and a disabled gateway hold (503
+`content_understanding_disabled`) fails the document rather than going direct.
+Rollback is the gateway hold or restaging a prior producer receipt. See the
+[Content Understanding contract](gateway-ownership.md#content-understanding-contract)
+for the operation allowlist, error mapping, evidence and the one-attempt proof.
+
 Gaps: the web upload UI is document-centric, custom analyzer authoring is not
 surfaced, folder-level sharing is not implemented, and `public` documents remain
 tenant-walled rather than anonymous public links.

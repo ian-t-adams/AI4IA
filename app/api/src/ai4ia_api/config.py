@@ -476,6 +476,7 @@ class Settings(BaseSettings):
     # Legacy lane only: app-global APIM subscription key.
     official_mcp_subscription_key: str | None = None
     _apps_toolbox_mcp_endpoint: str | None = PrivateAttr(default=None)
+    _apps_content_understanding: bool = PrivateAttr(default=False)
     # Optional explicit path to the packaged catalog (tests/overrides). When unset
     # the loader uses the packaged copy, then the infra dev fallback.
     official_mcp_catalog_path: str | None = None
@@ -517,7 +518,8 @@ class Settings(BaseSettings):
     # poll), NOT an OpenAI deployment. Reached at
     # ``{cu_base_url}/contentunderstanding/...``. Default empty/OFF; only used when
     # document_understanding_enabled AND a base url is configured (enforced by
-    # validate_runtime outside local). api-version is verified GA on Microsoft
+    # validate_runtime outside local). On the apps gateway lane this value, the
+    # key and the auth mode are replaced by the issued apps route and lane token. api-version is verified GA on Microsoft
     # Learn. The production default remains GA; selected analyzer descriptors may
     # opt into the separately gated 2026-06-01-preview API.
     cu_base_url: str | None = None
@@ -1171,6 +1173,12 @@ class Settings(BaseSettings):
             manifest.base_url + manifest.foundry_toolbox_mcp_path
             if manifest and manifest.foundry_toolbox_mcp_path else None
         )
+        # Content Understanding rides the issued apps base. The retained direct
+        # AI4IA_CU_BASE_URL and any CU key are ignored, never a fallback.
+        self._apps_content_understanding = bool(manifest and manifest.content_understanding_path)
+        self.cu_base_url = manifest.base_url if self._apps_content_understanding and manifest else None
+        self.cu_api_key = None
+        self.cu_auth_mode = GatewayAuthMode.bearer
         if self.apps_gateway_transcription_enabled is None:
             from .thin_gateway_contract import TRANSCRIPTION_OPERATION_PATH
 
@@ -1196,6 +1204,24 @@ class Settings(BaseSettings):
     @property
     def apps_toolbox_mcp_endpoint(self) -> str | None:
         return self._apps_toolbox_mcp_endpoint if self.apps_gateway_enabled else None
+
+    @property
+    def apps_content_understanding_enabled(self) -> bool:
+        """Content Understanding goes only through the issued apps gateway route."""
+        return self.apps_gateway_enabled and self._apps_content_understanding
+
+    @property
+    def document_upload_limit_bytes(self) -> int:
+        """Library upload cap; GR-6 lowers it for the gateway Content Understanding route.
+
+        Every library upload not sent to Mistral (already capped at 30 MB) is
+        analyzed by Content Understanding, so the gateway limit is the library limit.
+        """
+        if self.apps_content_understanding_enabled:
+            from .content_understanding.models import CU_GATEWAY_MAX_UPLOAD_BYTES
+
+            return min(self.document_max_upload_bytes, CU_GATEWAY_MAX_UPLOAD_BYTES)
+        return self.document_max_upload_bytes
 
     def validate_shared_gateway(self) -> ThinGatewayManifest | None:
         """Validate the resolved, versioned shared gateway contract before selection."""
@@ -2083,6 +2109,17 @@ class Settings(BaseSettings):
                 "Document understanding requires the cosmos session store outside "
                 "local (set AI4IA_SESSION_STORE=cosmos), or disable it with "
                 "AI4IA_DOCUMENT_UNDERSTANDING_ENABLED=false."
+            )
+        if (
+            self.document_understanding_enabled
+            and self.apps_gateway_enabled
+            and not self.apps_content_understanding_enabled
+        ):
+            # The retained direct AI4IA_CU_BASE_URL is never a fallback on the apps lane.
+            raise RuntimeError(
+                "Document understanding on the apps gateway requires the manifest's "
+                "Content Understanding path; the direct AI4IA_CU_BASE_URL is ignored. "
+                "Disable it with AI4IA_DOCUMENT_UNDERSTANDING_ENABLED=false."
             )
         if (
             self.document_understanding_enabled

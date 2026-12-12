@@ -42,7 +42,7 @@ async def attachment_capabilities(
         settings = request.app.state.settings
         return AttachmentCapabilities(
             ingestPath="library",
-            maxBytes=settings.document_max_upload_bytes,
+            maxBytes=settings.document_upload_limit_bytes,
             maxPerUserDocuments=document_retention_cap(settings, user),
             maxPerSessionDocuments=MAX_LIBRARY_DOCUMENTS_PER_SESSION,
             extensions=[*_TEXT_EXTENSIONS, *_LIBRARY_MEDIA_EXTENSIONS],

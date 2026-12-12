@@ -178,6 +178,13 @@ def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch, ke
     )
     assert settings.official_mcp_gateway_url is None
     assert settings.official_mcp_subscription_key is None
+    # The retained direct CU URL is ignored; Content Understanding rides the apps route.
+    assert settings.apps_content_understanding_enabled
+    assert settings.cu_base_url == (
+        "https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia/v1"
+    )
+    assert settings.cu_api_key is None
+    assert settings.document_upload_limit_bytes == 44_040_192
     assert "model_gateway_url" not in settings.model_fields_set
     assert not (settings.realtime_enabled or settings.speech_voice_live_enabled
                 or settings.photo_avatars_enabled)
@@ -195,6 +202,22 @@ def test_missing_apps_toolbox_grant_cannot_fall_back_to_retained_apim(monkeypatc
     with pytest.raises(RuntimeError, match="Official MCP requires a Foundry toolbox MCP path"):
         settings.validate_runtime()
     settings.official_mcp_enabled = False
+    settings.validate_runtime()
+
+
+def test_missing_apps_cu_grant_cannot_fall_back_to_the_direct_cu_url(monkeypatch, tmp_path):
+    env = {k: v for k, v in LIVE_ENV.items() if k not in _legacy_env()}
+    current = _settings(monkeypatch, env)
+    manifest = json.loads(current.shared_gateway_activation_manifest)
+    del manifest["contentUnderstandingPath"]
+    path = tmp_path / "apps.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    settings = _settings(monkeypatch, {**env, "AI4IA_APPS_GATEWAY_CONFIG_PATH": str(path)})
+    assert settings.cu_base_url is None and not settings.apps_content_understanding_enabled
+    with pytest.raises(RuntimeError, match="manifest's Content Understanding path"):
+        settings.validate_runtime()
+    settings.document_understanding_enabled = False
+    settings.cu_preview_enabled = False
     settings.validate_runtime()
 
 

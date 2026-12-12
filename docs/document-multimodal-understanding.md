@@ -276,7 +276,9 @@ Ownership and sharing checks still apply to every read.
 `AI4IA_CU_BASE_URL` is validated at startup outside `local`: it must be `https`
 with no embedded credentials, query, or fragment. CU receives raw document bytes
 and a Cognitive Services token, so the endpoint is a confidentiality boundary
-rather than a connectivity setting.
+rather than a connectivity setting. On the apps gateway lane it is ignored: CU
+uses the packaged apps route and lane token, with a 44,040,192-byte upload cap
+(see the [Content Understanding contract](runbooks/gateway-ownership.md#content-understanding-contract)).
 
 ## Sharing and privacy
 
