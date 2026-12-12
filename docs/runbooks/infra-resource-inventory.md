@@ -188,6 +188,7 @@ read-only check for gateway-owned resource types.
 | --- | --- | --- |
 | `mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o` | `Microsoft.CognitiveServices/accounts` | `rg-ai4ia-slurmfactory` |
 | `mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o` | `Microsoft.CognitiveServices/accounts` | `rg-ai4ia-slurmfactory` |
+| `mf-aiforia-slurmfactory-westus-vypvgrncoed2o` | `Microsoft.CognitiveServices/accounts` | `rg-ai4ia-slurmfactory` |
 | `apim-pegw-eus2` | `Microsoft.ApiManagement/service` | `rg-planetexpress-gateway-eastus2` |
 
 ## Operational writers pending gateway adoption
