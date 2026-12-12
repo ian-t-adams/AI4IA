@@ -24,12 +24,10 @@ CASES = {
     "teardown.ps1": {
         "Subscription": SUBSCRIPTION,
         "ResourceGroups": ["rg-ai4ia-test"],
-        "CognitiveAccountNames": ["foundry-ai4ia-test"],
         "KeyVaultNames": ["kv-ai4ia-test"],
     },
     "purge-soft-deleted.ps1": {
         "Subscription": SUBSCRIPTION,
-        "CognitiveAccountNames": ["foundry-ai4ia-test"],
         "KeyVaultNames": ["kv-ai4ia-test"],
     },
     "capture-data-recovery-state.ps1": {
@@ -84,6 +82,10 @@ function global:az {
         Write-Output ('[{"name":"' + $fixtureName + '","properties":{"location":"eastus"}},{"name":"other-vault","properties":{"location":"eastus"}}]')
         return
     }
+    if ($env:AZ_STUB_RESOURCE_LIST -and $key.StartsWith('resource list ')) {
+        Write-Output $env:AZ_STUB_RESOURCE_LIST
+        return
+    }
     if ($key.StartsWith('cognitiveservices account list ') -and $args -contains 'tsv') {
         return
     }
@@ -117,6 +119,7 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
         purge_fixture: bool = False,
         same_name_fixture: bool = False,
         group_exists: bool = False,
+        resource_list: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[list[str]], set[str]]:
         with tempfile.TemporaryDirectory(prefix=".azure-cli-safety-", dir=ROOT) as directory:
             work = Path(directory)
@@ -141,6 +144,7 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
                     "AZ_STUB_PURGE_FIXTURE": "1" if purge_fixture else "0",
                     "AZ_STUB_SAME_NAME_FIXTURE": "1" if same_name_fixture else "0",
                     "AZ_STUB_GROUP_EXISTS": "true" if group_exists else "false",
+                    "AZ_STUB_RESOURCE_LIST": resource_list,
                     "SCRIPT_PARAMETERS": json.dumps(actual_parameters),
                     "TARGET_SCRIPT": str(SCRIPTS / script_name),
                 }
@@ -221,7 +225,7 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len([call for call in calls if "delete" in call]), 1)
-        self.assertEqual(len([call for call in calls if "purge" in call]), 2)
+        self.assertEqual(len([call for call in calls if "purge" in call]), 1)
 
     def test_force_does_not_bypass_whatif_for_teardown_or_purge(self) -> None:
         for script_name in ("teardown.ps1", "purge-soft-deleted.ps1"):
@@ -244,7 +248,7 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
                     script_name, parameters, group_exists=True, purge_fixture=True
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len([call for call in calls if "purge" in call]), 2)
+                self.assertEqual(len([call for call in calls if "purge" in call]), 1)
                 expected_deletes = 1 if script_name == "teardown.ps1" else 0
                 self.assertEqual(
                     len([call for call in calls if "delete" in call]), expected_deletes
@@ -300,7 +304,7 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
         self.assertEqual(len([call for call in calls if "delete" in call]), 2)
 
     def test_purge_rejects_wildcard_and_empty_names_before_azure(self) -> None:
-        for parameter in ("CognitiveAccountNames", "KeyVaultNames"):
+        for parameter in ("KeyVaultNames",):
             for unsafe_names in (["*"], ["?"], ["ai4ia*"], ["   "], []):
                 with self.subTest(parameter=parameter, names=unsafe_names):
                     parameters = dict(CASES["purge-soft-deleted.ps1"])
@@ -322,14 +326,14 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         purge_calls = [call for call in calls if "purge" in call]
-        self.assertEqual(len(purge_calls), 2)
+        self.assertEqual(len(purge_calls), 1)
         purged_names = [call[call.index("--name") + 1] for call in purge_calls]
-        self.assertEqual(purged_names, ["foundry-ai4ia-test", "kv-ai4ia-test"])
+        self.assertEqual(purged_names, ["kv-ai4ia-test"])
+        self.assertFalse([call for call in calls if call[:1] == ["cognitiveservices"]])
 
-    def test_same_name_approval_is_scoped_to_resource_type(self) -> None:
+    def test_same_name_vault_approval_is_exact(self) -> None:
         parameters = {
             "Subscription": SUBSCRIPTION,
-            "CognitiveAccountNames": ["foundry-ai4ia-test"],
             "KeyVaultNames": ["not-the-fixture-vault"],
             "Force": True,
         }
@@ -340,12 +344,124 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
             same_name_fixture=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        purge_calls = [call for call in calls if "purge" in call]
-        self.assertEqual(len(purge_calls), 1)
-        self.assertEqual(
-            purge_calls[0][purge_calls[0].index("--name") + 1],
-            "foundry-ai4ia-test",
+        self.assertFalse([call for call in calls if "purge" in call])
+
+    def test_cognitive_account_purge_is_refused_before_azure(self) -> None:
+        """Purging soft-deleted Foundry accounts is gateway-owned, never AI4IA's."""
+        for script_name in ("purge-soft-deleted.ps1", "teardown.ps1"):
+            with self.subTest(script=script_name):
+                parameters = {
+                    **CASES[script_name],
+                    "CognitiveAccountNames": ["foundry-ai4ia-test"],
+                    "Force": True,
+                    "Confirm": False,
+                }
+                if script_name == "teardown.ps1":
+                    parameters["AcknowledgeDataLoss"] = True
+                result, calls, _ = self.run_script(
+                    script_name, parameters, group_exists=True, purge_fixture=True
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("gateway-owned", result.stdout)
+                self.assertEqual(calls, [])
+
+    def test_teardown_refuses_group_with_live_gateway_resource(self) -> None:
+        listing = json.dumps(
+            [
+                {"name": "ca-web-test", "type": "Microsoft.App/containerApps"},
+                {"name": "mf-other-gw", "type": "Microsoft.CognitiveServices/accounts"},
+            ]
         )
+        for whatif in (False, True):
+            with self.subTest(whatif=whatif):
+                result, calls, _ = self.run_script(
+                    "teardown.ps1",
+                    {
+                        **CASES["teardown.ps1"],
+                        "ResourceGroups": ["rg-ai4ia-clean", "rg-ai4ia-test"],
+                        "Force": True,
+                        "AcknowledgeDataLoss": True,
+                        "Confirm": False,
+                        "WhatIf": whatif,
+                    },
+                    group_exists=True,
+                    purge_fixture=True,
+                    resource_list=listing,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Refusing teardown", result.stdout)
+                self.assertIn(
+                    "REFUSED rg-ai4ia-test", result.stdout
+                )
+                self.assertIn("mf-other-gw (Microsoft.CognitiveServices/accounts)", result.stdout)
+                self.assertNotIn("ca-web-test (", result.stdout)
+                self.assertFalse(
+                    [call for call in calls if "delete" in call or "purge" in call or "list-deleted" in call],
+                    "a refusal must delete and purge nothing, including other groups",
+                )
+
+    def test_teardown_refuses_apim_and_policy_declared_group(self) -> None:
+        apim = json.dumps([{"name": "apim-x", "type": "Microsoft.ApiManagement/service"}])
+        result, calls, _ = self.run_script(
+            "teardown.ps1",
+            {**CASES["teardown.ps1"], "Force": True, "AcknowledgeDataLoss": True, "Confirm": False},
+            group_exists=True,
+            resource_list=apim,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("apim-x (Microsoft.ApiManagement/service)", result.stdout)
+        self.assertFalse([call for call in calls if "delete" in call])
+
+        # rg-ai4ia-slurmfactory holds the gateway-owned mf-aiforia accounts per
+        # infra/resource-ownership.json, so it is refused even if the live list is empty.
+        result, calls, _ = self.run_script(
+            "teardown.ps1",
+            {
+                **CASES["teardown.ps1"],
+                "ResourceGroups": ["rg-ai4ia-slurmfactory"],
+                "Force": True,
+                "AcknowledgeDataLoss": True,
+                "Confirm": False,
+            },
+            group_exists=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("REFUSED rg-ai4ia-slurmfactory", result.stdout)
+        self.assertIn("ownership policy: mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o", result.stdout)
+        self.assertFalse([call for call in calls if "delete" in call or "purge" in call])
+
+    def test_teardown_refuses_when_live_listing_fails(self) -> None:
+        result, calls, _ = self.run_script(
+            "teardown.ps1",
+            {**CASES["teardown.ps1"], "Force": True, "AcknowledgeDataLoss": True, "Confirm": False},
+            group_exists=True,
+            fail_prefix="resource list",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("REFUSED rg-ai4ia-test", result.stdout)
+        self.assertIn("live resource listing failed (fail closed)", result.stdout)
+        self.assertFalse([call for call in calls if "delete" in call or "purge" in call])
+
+    def test_teardown_proceeds_for_clean_group_under_whatif(self) -> None:
+        listing = json.dumps([{"name": "ca-web-test", "type": "Microsoft.App/containerApps"}])
+        result, calls, _ = self.run_script(
+            "teardown.ps1",
+            {
+                **CASES["teardown.ps1"],
+                "Force": True,
+                "AcknowledgeDataLoss": True,
+                "WhatIf": True,
+            },
+            group_exists=True,
+            purge_fixture=True,
+            resource_list=listing,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Refusing teardown", result.stdout)
+        self.assertIn("What if:", result.stdout)
+        self.assertIn("rg-ai4ia-test", result.stdout)
+        self.assertTrue(any(call[:2] == ["resource", "list"] for call in calls))
+        self.assertFalse([call for call in calls if "delete" in call or "purge" in call])
 
     def test_inventory_all_success_reports_complete(self) -> None:
         result, _, captured_files = self.run_script(
@@ -426,8 +542,13 @@ class AzureCliSafetySourceTests(unittest.TestCase):
 
     def test_purge_selection_is_exact_not_pattern_based(self) -> None:
         text = (SCRIPTS / "purge-soft-deleted.ps1").read_text(encoding="utf-8")
-        self.assertIn("$CognitiveAccountNames -notcontains $c.name", text)
         self.assertIn("$KeyVaultNames -notcontains $v.name", text)
+        for script_name in ("purge-soft-deleted.ps1", "teardown.ps1"):
+            self.assertNotRegex(
+                (SCRIPTS / script_name).read_text(encoding="utf-8"),
+                r"cognitiveservices'?,?\s*'?account'?,?\s*'?(?:purge|list-deleted)",
+                f"{script_name} must not purge gateway-owned Cognitive Services accounts",
+            )
         self.assertNotIn("-like", text)
 
 

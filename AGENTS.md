@@ -1085,7 +1085,10 @@ Operational guards must distinguish a failed Azure read from a missing resource.
 The custom-domain preflight fails closed on inventory/query errors. Teardown
 requires explicit `-Force` plus data-loss acknowledgement, honors `-WhatIf`
 through nested purges, and rejects all protected groups before the first Azure
-call. Its behavioral tests must record stub calls even while preview mode is on.
+call. It refuses any target group holding a gateway-owned resource (ownership
+policy plus a live listing; a failed listing refuses) before deleting anything,
+and never purges Cognitive Services accounts, which is gateway-owned.
+Its behavioral tests must record stub calls even while preview mode is on.
 
 Runtime media gates must be explicit Booleans, not inferred from artifact-store
 construction or Blob URLs. Enabled image generation outside local requires

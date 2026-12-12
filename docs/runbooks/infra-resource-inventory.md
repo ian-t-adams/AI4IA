@@ -171,6 +171,25 @@ Existing references are reads, not ownership or proof of live adoption.
 | --- | --- | --- | --- |
 | Content Understanding defaults | gateway: Set primary mf-aiforia account modelDeployments defaults via manual REST, receipt-backed, until a gateway module exists. | `scripts/postprovision.ps1` | AI4IA only verifies with GET; ownership is not evidence that a live setting has been applied. |
 
+## Gateway-owned lifecycle operations
+
+AI4IA never performs these. The guard fails if an operational source contains a forbidden marker.
+
+| Operation | Owner / procedure | AI4IA boundary |
+| --- | --- | --- |
+| Soft-deleted Cognitive Services account purge | gateway: Purge soft-deleted Foundry/Cognitive Services accounts as a manual, coordinator-approved gateway lifecycle operation until a gateway procedure exists. | scripts/purge-soft-deleted.ps1 and scripts/teardown.ps1 refuse -CognitiveAccountNames and contain no Cognitive Services purge. |
+
+## Known gateway-owned resources
+
+`scripts/teardown.ps1` refuses any target resource group listed here, in addition to its live
+read-only check for gateway-owned resource types.
+
+| Resource | Type | Resource group |
+| --- | --- | --- |
+| `mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o` | `Microsoft.CognitiveServices/accounts` | `rg-ai4ia-slurmfactory` |
+| `mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o` | `Microsoft.CognitiveServices/accounts` | `rg-ai4ia-slurmfactory` |
+| `apim-pegw-eus2` | `Microsoft.ApiManagement/service` | `rg-planetexpress-gateway-eastus2` |
+
 ## Operational writers pending gateway adoption
 
 These named exceptions are retained, not authorized for execution. Retire or gate
@@ -183,11 +202,9 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | Model retirement reader setup | `scripts/setup-retirement-reader.py:173` | Create reporting UAMI, model-read custom role, assignments and federated trust via approved operator apply. | Transfer/gate model-reporting identity and role setup after gateway reporting adoption. |
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
 | Release custom-domain binding | `.github/workflows/deploy.yml:1143` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
-| Root reconciliation | `.github/workflows/deploy.yml:1183` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
+| Root reconciliation | `.github/workflows/deploy.yml:1183` | Invoke root Bicep and postprovision hooks; Bicep references gateway resources as existing and postprovision is read-only toward gateway resources (Content Understanding defaults are GET-only). | Retire after the gateway release review; blocked while AI4IA_DEPLOYMENT_ENABLED=false keeps releases disabled. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
 | Serving revision restoration | `scripts/post-deploy-verify.py:1045` | Restore selected serving Container App revision/traffic for the app-owned web and API services; the retired gateway proxy is no longer in the inventory. | Keep restoration app-only; never re-add a gateway-owned app. |
-| Resource group teardown | `scripts/teardown.ps1:104` | Delete selected workload resource groups, potentially containing retained gateway resources. | Require exact app-only inventory/gate before group deletion after gateway adoption. |
-| Cognitive account purge | `scripts/purge-soft-deleted.ps1:61` | Purge explicitly approved soft-deleted gateway Cognitive Services accounts. | Transfer/gate gateway account purge; preserve separate app Key Vault cleanup. |
 
 ## App-owned tool writers on gateway-owned parents
 

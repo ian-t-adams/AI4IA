@@ -256,10 +256,22 @@ preserved APIM principal grant to that account is not transfer approval.
 
 Operational writer retirement remains a **separate adoption blocker**. The
 hosted proxy service, image and APIM model APIs are removed from `azure.yaml`,
-`deploy.yml` and Bicep; postprovision defaults, model-capacity and other named helpers have gateway control
-plane mutations. The Bicep guard does not authorize or retire them. Do not run
+`deploy.yml` and Bicep; postprovision is now read-only toward gateway resources
+(Content Understanding defaults are verified with GET only), while model-capacity
+and other named helpers still have gateway control-plane mutations. The Bicep guard does not authorize or retire them. Do not run
 them to validate this PR. Before enabling releases, the coordinated gateway
 review must assign/retire each writer and verify the existing-resource outputs.
+
+Purging soft-deleted Cognitive Services (Foundry) accounts is a **gateway-owned
+lifecycle operation** (`gatewayOwnedOperations` in
+`infra/resource-ownership.json`): manual and coordinator-approved until a gateway
+procedure exists. AI4IA's `purge-soft-deleted.ps1` purges only approved AI4IA Key
+Vaults and refuses Cognitive Services names; the ownership guard fails if any
+operational source contains a Cognitive Services purge. `teardown.ps1` refuses any
+resource group holding a gateway-owned resource, from both the policy's
+`gatewayOwnedResources`/gateway types and a live read-only listing (a failed
+listing refuses), so it never deletes gateway resources. AI4IA therefore has no
+remaining Cognitive Services control-plane writer.
 The AI4IA toolbox/skill reconciler and its Foundry asset workflow stay app-owned,
 with their independent admission controls unchanged. Manual producer/Foundry
 gates are independent of the ordinary deployment flag; that flag alone is not

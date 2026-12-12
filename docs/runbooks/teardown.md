@@ -142,18 +142,14 @@ that profile are green.
 > step 0 capture first.
 
 ```powershell
-# Supply typed exact soft-deleted names approved for purge.
-$foundryNames = @('<exact-foundry-account-name>')
+# Supply exact soft-deleted AI4IA Key Vault names approved for purge.
 $vaultNames = @('<exact-key-vault-name>')
 
-# Dry run first (lists resources, deletes nothing):
-./scripts/teardown.ps1 -Subscription $sub -ResourceGroups $rg `
-  -CognitiveAccountNames $foundryNames -KeyVaultNames $vaultNames
+# Dry run first (lists resources, checks gateway ownership, deletes nothing):
+./scripts/teardown.ps1 -Subscription $sub -ResourceGroups $rg -KeyVaultNames $vaultNames
 
 # Execute:
-./scripts/teardown.ps1 -Subscription $sub -ResourceGroups $rg `
-  -CognitiveAccountNames $foundryNames -KeyVaultNames $vaultNames `
-  -Force -AcknowledgeDataLoss
+./scripts/teardown.ps1 -Subscription $sub -ResourceGroups $rg -KeyVaultNames $vaultNames -Force -AcknowledgeDataLoss
 ```
 
 `-Force` alone is refused (exit 2). `-Force` only ever acknowledged deleting the
@@ -167,10 +163,26 @@ Without `-Force`, teardown never deletes, even with `-Confirm:$false`.
 in the target list rejects the whole operation before Azure access, including
 every `DefaultResourceGroup-*` name.
 
-This deletes the resource group and purges only the exact, type-specific
-soft-deleted Cognitive/Key Vault names supplied. The purge lists are
-**subscription-wide**, so wildcard and empty selectors are rejected; an approval
-for one resource kind never applies to a same-named resource of the other kind.
+This deletes the resource group and purges only the exact soft-deleted Key Vault
+names supplied. The soft-delete list is **subscription-wide**, so wildcard and
+empty selectors are rejected.
+
+**Gateway-owned resources are never deleted or purged by AI4IA.** Before deleting
+anything, teardown checks every existing target group against
+`infra/resource-ownership.json` (`gatewayOwnedResources` resource groups and
+names, `gatewayTypePrefixes`, and the types of gateway-owned declarations) and a
+live read-only `az resource list` of the group. If any group holds a gateway-owned
+resource, such as a `Microsoft.CognitiveServices/accounts` or
+`Microsoft.ApiManagement/service` resource, the whole run is refused (exit 4),
+the refused groups are printed with the matching resource names and types, and
+nothing is deleted or purged. A failed or unparseable live listing refuses the
+group too (fail closed). `rg-ai4ia-slurmfactory` currently holds the gateway-owned
+`mf-aiforia` accounts, so teardown refuses it by design.
+
+Purging soft-deleted Cognitive Services (Foundry) accounts is a gateway-owned
+lifecycle operation: manual and coordinator-approved until a gateway procedure
+exists. `teardown.ps1` and `purge-soft-deleted.ps1` refuse `-CognitiveAccountNames`
+(exit 3) before any Azure call; request the purge from the gateway coordinator.
 
 ## 3. Rebuild as a greenfield environment
 

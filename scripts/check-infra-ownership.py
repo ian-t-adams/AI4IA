@@ -99,6 +99,31 @@ def main() -> int:
             ])
             for setting in policy["gatewayOwnedSettings"]:
                 lines.append(f"| {setting['name']} | {setting['owner']}: {setting['operation']} | `{setting['readinessConsumer']}` | {setting['note']} |")
+        if policy.get("gatewayOwnedOperations"):
+            lines.extend([
+                "",
+                "## Gateway-owned lifecycle operations",
+                "",
+                "AI4IA never performs these. The guard fails if an operational source contains a forbidden marker.",
+                "",
+                "| Operation | Owner / procedure | AI4IA boundary |",
+                "| --- | --- | --- |",
+            ])
+            for operation in policy["gatewayOwnedOperations"]:
+                lines.append(f"| {operation['name']} | {operation['owner']}: {operation['operation']} | {operation['ai4iaBoundary']} |")
+        if policy.get("gatewayOwnedResources"):
+            lines.extend([
+                "",
+                "## Known gateway-owned resources",
+                "",
+                "`scripts/teardown.ps1` refuses any target resource group listed here, in addition to its live",
+                "read-only check for gateway-owned resource types.",
+                "",
+                "| Resource | Type | Resource group |",
+                "| --- | --- | --- |",
+            ])
+            for resource in policy["gatewayOwnedResources"]:
+                lines.append(f"| `{resource['name']}` | `{resource['type']}` | `{resource['resourceGroup']}` |")
         lines.extend([
             "",
             "## Operational writers pending gateway adoption",

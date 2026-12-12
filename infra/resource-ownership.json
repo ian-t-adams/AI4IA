@@ -9,6 +9,38 @@
       "note": "AI4IA only verifies with GET; ownership is not evidence that a live setting has been applied."
     }
   ],
+  "gatewayOwnedOperations": [
+    {
+      "name": "Soft-deleted Cognitive Services account purge",
+      "owner": "gateway",
+      "operation": "Purge soft-deleted Foundry/Cognitive Services accounts as a manual, coordinator-approved gateway lifecycle operation until a gateway procedure exists.",
+      "ai4iaBoundary": "scripts/purge-soft-deleted.ps1 and scripts/teardown.ps1 refuse -CognitiveAccountNames and contain no Cognitive Services purge.",
+      "forbiddenMarkers": [
+        "cognitiveservices', 'account', 'purge",
+        "cognitiveservices account purge"
+      ]
+    }
+  ],
+  "gatewayOwnedResources": [
+    {
+      "name": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "resourceGroup": "rg-ai4ia-slurmfactory",
+      "subscription": "e852113b-6cb5-441c-ac68-26cff884e479"
+    },
+    {
+      "name": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "resourceGroup": "rg-ai4ia-slurmfactory",
+      "subscription": "e852113b-6cb5-441c-ac68-26cff884e479"
+    },
+    {
+      "name": "apim-pegw-eus2",
+      "type": "Microsoft.ApiManagement/service",
+      "resourceGroup": "rg-planetexpress-gateway-eastus2",
+      "subscription": "e852113b-6cb5-441c-ac68-26cff884e479"
+    }
+  ],
   "gatewayTypePrefixes": [
     "Microsoft.ApiManagement/",
     "Microsoft.CognitiveServices/"
@@ -1115,7 +1147,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "889e47f4f126edbaf46d88c9ff4451ad174fb7c4bdf7ea84b2a17e56ca60998b"
+      "sha256": "0f028b1499b2145cfbb31b0b499123c65651507965b24b6813201828f3ad90f8"
     },
     {
       "file": ".github/workflows/security-scan.yml",
@@ -1175,7 +1207,7 @@
     },
     {
       "file": "scripts/_infra_ownership.py",
-      "sha256": "9e1cc7d262354bdb987f28d595c232e3d8835df3d54c308cff4472e91f06187f"
+      "sha256": "2d508af120c6c2d308043e30e73d4ec48436fd3d8eed391235b85678a7abd64f"
     },
     {
       "file": "scripts/_json_transport.py",
@@ -1239,7 +1271,7 @@
     },
     {
       "file": "scripts/check-infra-ownership.py",
-      "sha256": "db9066286eff2ce054b8d475aa5bf3604969a454fe4ecce940494b2f7f0bf8ad"
+      "sha256": "175ba7f7d99e90ad1c99668c1c4d0d5419d58e3dfe435b2357dff3d646b45843"
     },
     {
       "file": "scripts/check-model-availability.py",
@@ -1375,7 +1407,7 @@
     },
     {
       "file": "scripts/purge-soft-deleted.ps1",
-      "sha256": "c5605379706249bbdaf5a2a3fb8c18c4bce783471dd98f2d2d72bb0d5f070973"
+      "sha256": "776c4238e8ecb55234baf83e7416a82654cd24ffdc8718c5aa60126e7ddd24d3"
     },
     {
       "file": "scripts/recommend-model-capacity.py",
@@ -1411,7 +1443,7 @@
     },
     {
       "file": "scripts/teardown.ps1",
-      "sha256": "1e2f6ba167024ea490742cedbb2e96aa35dad724677b4b2591a32ed25ccf404f"
+      "sha256": "bf798c91de78d937c346ac2c20b87be84782866ae1c9af560a37e1d4f2e2e015"
     },
     {
       "file": "scripts/uptime.py",
@@ -1470,8 +1502,8 @@
       "name": "Root reconciliation",
       "file": ".github/workflows/deploy.yml",
       "marker": "run: azd provision --no-prompt --no-state",
-      "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
-      "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
+      "operation": "Invoke root Bicep and postprovision hooks; Bicep references gateway resources as existing and postprovision is read-only toward gateway resources (Content Understanding defaults are GET-only).",
+      "followUp": "Retire after the gateway release review; blocked while AI4IA_DEPLOYMENT_ENABLED=false keeps releases disabled.",
       "status": "pending gateway adoption",
       "line": 1183
     },
@@ -1492,24 +1524,6 @@
       "followUp": "Keep restoration app-only; never re-add a gateway-owned app.",
       "status": "pending gateway adoption",
       "line": 1045
-    },
-    {
-      "name": "Resource group teardown",
-      "file": "scripts/teardown.ps1",
-      "marker": "Invoke-AzureCli -Arguments @('group', 'delete'",
-      "operation": "Delete selected workload resource groups, potentially containing retained gateway resources.",
-      "followUp": "Require exact app-only inventory/gate before group deletion after gateway adoption.",
-      "status": "pending gateway adoption",
-      "line": 104
-    },
-    {
-      "name": "Cognitive account purge",
-      "file": "scripts/purge-soft-deleted.ps1",
-      "marker": "'cognitiveservices', 'account', 'purge'",
-      "operation": "Purge explicitly approved soft-deleted gateway Cognitive Services accounts.",
-      "followUp": "Transfer/gate gateway account purge; preserve separate app Key Vault cleanup.",
-      "status": "pending gateway adoption",
-      "line": 61
     }
   ],
   "sourceBefore": "68aabacaaf83e12072160592124243d100971fc1",
