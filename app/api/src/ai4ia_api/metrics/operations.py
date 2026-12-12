@@ -115,17 +115,17 @@ AppEvents
     timingAvailable=tobool(Properties["timingAvailable"]),
     gatewayTimingAvailable=tobool(Properties["gatewayTimingAvailable"]),
     stream=tobool(Properties["stream"]), toolLoop=tobool(Properties["toolLoop"])
+| extend turnMsCond=iff(timingAvailable == true and isnotnull(turnTotalMs), turnTotalMs, long(null)),
+    gatewayMsCond=iff(gatewayTimingAvailable == true and isnotnull(gatewayMs), gatewayMs, long(null))
 | summarize requests=count(),
     timingCovered=countif(timingAvailable == true and isnotnull(turnTotalMs)),
     ttftCovered=countif(isnotnull(firstContentMs)),
-    p50TurnMs=percentileif(turnTotalMs, 50, timingAvailable == true and isnotnull(turnTotalMs)),
-    p95TurnMs=percentileif(turnTotalMs, 95, timingAvailable == true and isnotnull(turnTotalMs)),
-    p50FirstContentMs=percentileif(firstContentMs, 50, isnotnull(firstContentMs)),
-    p95FirstContentMs=percentileif(firstContentMs, 95, isnotnull(firstContentMs)),
-    p95GatewayMs=percentileif(gatewayMs, 95,
-      gatewayTimingAvailable == true and isnotnull(gatewayMs)),
-    p95PersistenceMs=percentileif(persistenceMs, 95, isnotnull(persistenceMs)),
-    p95FinalizationMs=percentileif(finalizationMs, 95, isnotnull(finalizationMs)),
+    p50TurnMs=percentile(turnMsCond, 50), p95TurnMs=percentile(turnMsCond, 95),
+    p50FirstContentMs=percentile(firstContentMs, 50),
+    p95FirstContentMs=percentile(firstContentMs, 95),
+    p95GatewayMs=percentile(gatewayMsCond, 95),
+    p95PersistenceMs=percentile(persistenceMs, 95),
+    p95FinalizationMs=percentile(finalizationMs, 95),
     sourceTimestamp=max(TimeGenerated)
   by stream, toolLoop
 | extend timingStatus=iff(timingCovered == 0, "unavailable",
