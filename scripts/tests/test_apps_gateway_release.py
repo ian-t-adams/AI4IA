@@ -250,6 +250,8 @@ class InventoryTests(unittest.TestCase):
             nextlink() + "#fragment", nextlink() + "#",
             nextlink() + "&unexpected=true", nextlink() + "&api-version=" + MODULE.API,
             nextlink() + "&skipToken=other", nextlink().replace("$skiptoken=1", "$skiptoken="),
+            nextlink().replace("&$skiptoken=1", ""),
+            nextlink().replace("&$skiptoken=1", "&pageSize=20"),
             nextlink().replace("/revisions?", "/revisions/other?"),
             nextlink().replace("/revisions?", "/%72evisions?"),
             nextlink().replace("https://", "https://\n"),
