@@ -103,7 +103,7 @@ def configure_logging(level: str = "INFO") -> None:
     access_logger.addFilter(SuccessfulHealthAccessFilter())
 
 
-def configure_telemetry(connection_string: str | None, *, gateway_tracing: bool = False) -> bool:
+def configure_telemetry(connection_string: str | None) -> bool:
     """Initialize Azure Monitor / OpenTelemetry export (idempotent, best-effort).
 
     No-op (returns ``False``) when ``connection_string`` is falsy, so local/dev
@@ -112,12 +112,9 @@ def configure_telemetry(connection_string: str | None, *, gateway_tracing: bool 
     first successful call configures the exporter. Never raises — telemetry must
     not break startup.
     """
-    global _telemetry_configured, _gateway_tracing
-    if not connection_string:
+    global _telemetry_configured
+    if not connection_string or _telemetry_configured:
         return _telemetry_configured
-    if _telemetry_configured:
-        _gateway_tracing = _gateway_tracing or gateway_tracing
-        return True
 
     try:
         from azure.monitor.opentelemetry import configure_azure_monitor
@@ -159,7 +156,6 @@ def configure_telemetry(connection_string: str | None, *, gateway_tracing: bool 
         )
 
     _telemetry_configured = True
-    _gateway_tracing = gateway_tracing
     return True
 
 
@@ -169,6 +165,11 @@ def telemetry_enabled() -> bool:
 
 def gateway_tracing_enabled() -> bool:
     return _telemetry_configured and _gateway_tracing
+
+
+def enable_gateway_tracing() -> None:
+    global _gateway_tracing
+    _gateway_tracing = _telemetry_configured
 
 
 def emit_custom_event(name: str, attributes: dict[str, object]) -> None:
