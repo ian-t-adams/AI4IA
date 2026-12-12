@@ -162,7 +162,9 @@ def test_gateway_content_understanding_caps_uploads_inclusively_before_storage()
         # Simulate the apps-lane selection on the real upload route.
         settings.apps_gateway_enabled = True
         settings._apps_content_understanding = True
-        assert c.get("/api/attachments/capabilities").json()["maxBytes"] == CU_GATEWAY_MAX_UPLOAD_BYTES
+        assert c.get("/api/library/summary").json()["maxUploadBytes"] == CU_GATEWAY_MAX_UPLOAD_BYTES
+        # The generic attachments capability keeps the unchanged general limit.
+        assert c.get("/api/attachments/capabilities").json()["maxBytes"] == 50_000_000
         stored: list[int] = []
         ingestor = c.app.state.document_ingestor
         original = ingestor.ingest

@@ -1212,10 +1212,12 @@ class Settings(BaseSettings):
 
     @property
     def document_upload_limit_bytes(self) -> int:
-        """Library upload cap; GR-6 lowers it for the gateway Content Understanding route.
+        """Library (Content Understanding entry) upload cap; GR-6 lowers it for the gateway route.
 
         Every library upload not sent to Mistral (already capped at 30 MB) is
         analyzed by Content Understanding, so the gateway limit is the library limit.
+        Generic attachment capabilities and other upload paths keep
+        ``document_max_upload_bytes`` unchanged.
         """
         if self.apps_content_understanding_enabled:
             from .content_understanding.models import CU_GATEWAY_MAX_UPLOAD_BYTES

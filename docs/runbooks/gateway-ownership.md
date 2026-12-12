@@ -124,6 +124,7 @@ Issued calls under `{baseUrl}/contentunderstanding/`:
   egress (re-analysis of an older, larger upload). On the apps lane the library
   cap is therefore 44,040,192 rather than 50,000,000; every non-Mistral upload is
   analyzed by Content Understanding and Mistral is already capped at 30 MB. The
+  library summary advertises this cap; the generic attachments capability, the
   10 MB session-upload path and all other limits are unchanged.
 - Submit is sent **once**. 502 `upstream_unavailable`, 504 `upstream_timeout` or a
   client timeout/transport failure after sending is *outcome unknown* and is never
