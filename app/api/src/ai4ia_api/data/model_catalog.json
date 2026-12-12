@@ -1788,6 +1788,7 @@
       "id": "tts-hd",
       "displayName": "tts-hd",
       "category": "tts",
+      "runtimeEnabled": false,
       "format": "OpenAI",
       "api": "chat",
       "requiredRealtimeProtocol": null,

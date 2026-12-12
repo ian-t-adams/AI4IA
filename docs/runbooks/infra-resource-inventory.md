@@ -13,7 +13,7 @@ Existing references are reads, not ownership or proof of live adoption.
 | infra/claude-access.bicep (file removed) | `inferenceRole` | `Microsoft.Authorization/roleDefinitions` | gateway | 24 / write | removed |
 | infra/claude-identity.bicep (file removed) | `identity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | 12 / write | removed |
 | infra/claude-target.bicep (file removed) | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 40 / write | removed |
-| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 405 / write |
+| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 408 / write |
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
@@ -26,9 +26,9 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 37 / write |
 | `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 67 / write |
 | `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 101 / write |
-| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 781 / write |
-| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 882 / write |
-| `infra/modules/api.bicep` | `secretSource` | `Microsoft.App/containerApps` | app | 45 / existing | 45 / existing |
+| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 788 / write |
+| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 889 / write |
+| `infra/modules/api.bicep` | `secretSource` | `Microsoft.App/containerApps` | app | 45 / existing | 48 / existing |
 | `infra/modules/apicenter.bicep` | `apiCenter` | `Microsoft.ApiCenter/services` | app | 47 / write | 47 / write |
 | `infra/modules/apicenter.bicep` | `apiCenterDataReaders` | `Microsoft.Authorization/roleAssignments` | app | 58 / write | 58 / write |
 | `infra/modules/apicenter.bicep` | `apimEnvironment` | `Microsoft.ApiCenter/services/workspaces/environments` | app | 77 / write | 77 / write |
@@ -53,24 +53,24 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/cost.bicep` | `budget` | `Microsoft.Consumption/budgets` | app | 30 / write | 30 / write |
 | `infra/modules/data.bicep` | `cosmos` | `Microsoft.DocumentDB/databaseAccounts` | app | 55 / write | 58 / write |
 | `infra/modules/data.bicep` | `cosmosContainers` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 187 / write | 190 / write |
-| `infra/modules/data.bicep` | `cosmosDataRole` | `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` | app | 280 / write | 283 / write |
+| `infra/modules/data.bicep` | `cosmosDataRole` | `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` | app | 280 / write | 296 / write |
 | `infra/modules/data.bicep` | `cosmosDb` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases` | app | 123 / write | 126 / write |
-| `infra/modules/data.bicep` | `cosmosDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 296 / write | 299 / write |
-| `infra/modules/data.bicep` | `cosmosMemoriesContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 206 / write | 209 / write |
-| `infra/modules/data.bicep` | `cosmosPhotoAvatarsContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 259 / write | 262 / write |
-| `infra/modules/data.bicep` | `documentBlobLifecycle` | `Microsoft.Storage/storageAccounts/managementPolicies` | app | 372 / write | 375 / write |
-| `infra/modules/data.bicep` | `documentBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 341 / write | 344 / write |
-| `infra/modules/data.bicep` | `documentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 347 / write | 350 / write |
-| `infra/modules/data.bicep` | `documentStorage` | `Microsoft.Storage/storageAccounts` | app | 320 / write | 323 / write |
-| `infra/modules/data.bicep` | `documentStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 422 / write | 425 / write |
-| `infra/modules/data.bicep` | `documentStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 407 / write | 410 / write |
-| `infra/modules/data.bicep` | `imageBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 467 / write | 470 / write |
-| `infra/modules/data.bicep` | `imageContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 473 / write | 476 / write |
-| `infra/modules/data.bicep` | `imageStorage` | `Microsoft.Storage/storageAccounts` | app | 446 / write | 449 / write |
-| `infra/modules/data.bicep` | `imageStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 501 / write | 504 / write |
-| `infra/modules/data.bicep` | `imageStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 489 / write | 492 / write |
-| `infra/modules/data.bicep` | `inlineAttachmentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 360 / write | 363 / write |
-| `infra/modules/data.bicep` | `photoAvatarContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 481 / write | 484 / write |
+| `infra/modules/data.bicep` | `cosmosDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 296 / write | 312 / write |
+| `infra/modules/data.bicep` | `cosmosMemoriesContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 206 / write | 222 / write |
+| `infra/modules/data.bicep` | `cosmosPhotoAvatarsContainer` | `Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers` | app | 259 / write | 275 / write |
+| `infra/modules/data.bicep` | `documentBlobLifecycle` | `Microsoft.Storage/storageAccounts/managementPolicies` | app | 372 / write | 388 / write |
+| `infra/modules/data.bicep` | `documentBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 341 / write | 357 / write |
+| `infra/modules/data.bicep` | `documentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 347 / write | 363 / write |
+| `infra/modules/data.bicep` | `documentStorage` | `Microsoft.Storage/storageAccounts` | app | 320 / write | 336 / write |
+| `infra/modules/data.bicep` | `documentStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 422 / write | 438 / write |
+| `infra/modules/data.bicep` | `documentStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 407 / write | 423 / write |
+| `infra/modules/data.bicep` | `imageBlobService` | `Microsoft.Storage/storageAccounts/blobServices` | app | 467 / write | 483 / write |
+| `infra/modules/data.bicep` | `imageContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 473 / write | 489 / write |
+| `infra/modules/data.bicep` | `imageStorage` | `Microsoft.Storage/storageAccounts` | app | 446 / write | 462 / write |
+| `infra/modules/data.bicep` | `imageStorageDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 501 / write | 517 / write |
+| `infra/modules/data.bicep` | `imageStorageRole` | `Microsoft.Authorization/roleAssignments` | app | 489 / write | 505 / write |
+| `infra/modules/data.bicep` | `inlineAttachmentContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 360 / write | 376 / write |
+| `infra/modules/data.bicep` | `photoAvatarContainer` | `Microsoft.Storage/storageAccounts/blobServices/containers` | app | 481 / write | 497 / write |
 | `infra/modules/durabletask.bicep` | `dataContributorAssignments` | `Microsoft.Authorization/roleAssignments` | app | 91 / write | 91 / write |
 | `infra/modules/durabletask.bicep` | `scheduler` | `Microsoft.DurableTask/schedulers` | app | 58 / write | 58 / write |
 | `infra/modules/durabletask.bicep` | `taskHub` | `Microsoft.DurableTask/schedulers/taskHubs` | app | 83 / write | 83 / write |
@@ -158,10 +158,10 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/search.bicep` | `apiSearchServiceRole` | `Microsoft.Authorization/roleAssignments` | app | 94 / write | 94 / write |
 | `infra/modules/search.bicep` | `search` | `Microsoft.Search/searchServices` | app | 63 / write | 63 / write |
 | `infra/modules/search.bicep` | `searchDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 107 / write | 107 / write |
-| `infra/modules/web.bicep` | `managedEnv` | `Microsoft.App/managedEnvironments` | app | 211 / existing | 176 / existing |
-| `infra/modules/web.bicep` | `webApp` | `Microsoft.App/containerApps` | app | 235 / write | 200 / write |
-| `infra/modules/web.bicep` | `webCert` | `Microsoft.App/managedEnvironments/managedCertificates` | app | 215 / write | 180 / write |
-| `infra/modules/web.bicep` | `webDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 292 / write | 257 / write |
+| `infra/modules/web.bicep` | `managedEnv` | `Microsoft.App/managedEnvironments` | app | 211 / existing | 183 / existing |
+| `infra/modules/web.bicep` | `webApp` | `Microsoft.App/containerApps` | app | 235 / write | 207 / write |
+| `infra/modules/web.bicep` | `webCert` | `Microsoft.App/managedEnvironments/managedCertificates` | app | 215 / write | 187 / write |
+| `infra/modules/web.bicep` | `webDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 292 / write | 264 / write |
 
 ## Operational writers pending gateway adoption
 
@@ -174,8 +174,8 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | --- | --- | --- | --- |
 | Model retirement reader setup | `scripts/setup-retirement-reader.py:173` | Create reporting UAMI, model-read custom role, assignments and federated trust via approved operator apply. | Transfer/gate model-reporting identity and role setup after gateway reporting adoption. |
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
-| Release custom-domain binding | `.github/workflows/deploy.yml:938` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
-| Root reconciliation | `.github/workflows/deploy.yml:978` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
+| Release custom-domain binding | `.github/workflows/deploy.yml:939` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
+| Root reconciliation | `.github/workflows/deploy.yml:979` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
 | Content Understanding defaults | `scripts/postprovision.ps1:755` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
 | Serving revision restoration | `scripts/post-deploy-verify.py:1045` | Restore selected serving Container App revision/traffic for the app-owned web and API services; the retired gateway proxy is no longer in the inventory. | Keep restoration app-only; never re-add a gateway-owned app. |
@@ -188,8 +188,8 @@ These remain AI4IA-owned. They are not pending transfer to the gateway.
 
 | Writer | File:line | App operation |
 | --- | --- | --- |
-| AI4IA steady apps-lane API revision and traffic | `scripts/apps_gateway_release.py:516` | Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes. |
-| AI4IA retired API revision deactivation | `scripts/apps_gateway_release.py:799` | Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration. |
+| AI4IA steady apps-lane API revision and traffic | `scripts/apps_gateway_release.py:571` | Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes. |
+| AI4IA retired API revision deactivation | `scripts/apps_gateway_release.py:854` | Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration. |
 | AI4IA apps gateway release workflow | `.github/workflows/deploy.yml:207` | Invoke the independently gated app-only steady gwon rollout/stage/promote/discard/rollback/retire lane, preserving its exact target and one-use dispatch checks. |
 | AI4IA skill reconciliation | `scripts/provision-foundry-toolbox.py:677` | Create AI4IA skill versions and activate their defaults on the existing Foundry project. |
 | AI4IA toolbox reconciliation | `scripts/provision-foundry-toolbox.py:840` | Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project. |

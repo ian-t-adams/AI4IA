@@ -37,6 +37,7 @@ from ..receipts import (
     ReceiptToolCall,
     build_receipt,
     enforce_receipt_budget,
+    with_trace_summary,
     json_payload,
 )
 from ..sessions.models import Message, MessageAttachment, Session
@@ -230,7 +231,7 @@ def build_edit_receipt(
         usage=result.usage,
         notes=["user_initiated_image_edit"],
     )
-    return enforce_receipt_budget(receipt)
+    return with_trace_summary(enforce_receipt_budget(receipt))
 
 
 def _edit_sizes(catalog: ModelCatalog, ids: list[str]) -> list[str]:

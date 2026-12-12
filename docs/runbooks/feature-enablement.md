@@ -17,6 +17,24 @@ feature posture.
 > modality outside that decision still requires review; an enabled gate is not
 > evidence that all safety signals are captured.
 
+## Owner-private Activity (ships dark)
+
+Leave `AI4IA_ACTIVITY_ENABLED=false` until reviewed rollout. The flag is shared
+by the API and web runtime, and disabled endpoints return 404. Enabling this
+read-only view does not enable metering, create a store, change retention or
+grant access to another owner. Historical ledger rows remain the billing source
+of truth even when metering is currently disabled.
+
+Before enabling, reconcile the source-defined composite `/createdAt DESC,
+/id DESC` indexes on the existing `messages`, `userDocuments` and `usage`
+containers and wait for index transformation to finish. The feature fails
+explicitly if a source read fails; it does not replace failed stores with empty
+data. Messages additionally re-check their parent session's owner/active state.
+Only retained data within the 90-day lookback is eligible; deletion and existing
+retention remain authoritative. No backfill is needed for receipts without a
+trace summary. Turn the flag off on both runtimes to hide the page and receipt
+links and refuse new Activity reads.
+
 ## Unmerged-branch canary image producer
 
 `.github/workflows/canary-image.yml` is a manual-only, build-only API producer,
@@ -179,7 +197,7 @@ release quota.
 | Image generation | `AI4IA_IMAGE_GENERATION_ENABLED` | server-advertised imagery controls | `imageGenerationEnabled` | Image-capable deployment and durable media Blob storage outside local; storage presence alone does not enable generation |
 | Image editing | `AI4IA_IMAGE_EDITING_ENABLED` | server-advertised `editingEnabled` from `/api/images/options` | `imageEditingEnabled` | Default `false`. **Not served (refused under apps-lane strict mode)**; forced off while the apps gateway is selected. Requires image generation (startup and preprovision refuse otherwise) and its durable storage. Advertisement and execution check both flags, the store and a runtime-enabled `imageEditing` catalog model together. See [Image editing](#image-editing) |
 | Custom MCP tools | `AI4IA_CUSTOM_TOOLS_ENABLED` | `CUSTOM_TOOLS_ENABLED` | `customToolsEnabled` | Cosmos, Key Vault URI, Entra auth outside local |
-| Official MCP plane | `AI4IA_OFFICIAL_MCP_ENABLED` | none | `enableOfficialMcp` | MCP-only product/subscription on the shared active Basic v2 APIM + ≥1 server in `infra/mcp-servers.json`; gateway URL + key auto-wired |
+| Official MCP plane | `AI4IA_OFFICIAL_MCP_ENABLED` | none | `enableOfficialMcp` | Apps lane: manifest-issued toolbox route with the app's managed identity. Legacy lane: MCP-only APIM product/subscription and ≥1 catalog entry. |
 | Foundry toolbox (bridge) | consumed via the official MCP plane (no dedicated flag) | none | `enableFoundryToolbox` (+ `enableOfficialMcp`) | Provisioned toolbox in the default Foundry project + a `foundry-toolbox` entry in `infra/mcp-servers.json`; grants APIM MI the project "Foundry User" role. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
 | Private tool catalog (API Center) | admin/IaC only (no app-runtime env) | none | `enablePrivateToolCatalog` | Requires `enableOfficialMcp`; IaC registers each official MCP server with an APIM-fronted deployment. Preview. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
 | Web IQ search tools | `AI4IA_WEB_SEARCH_ENABLED` | none | `webSearchEnabled` | Web IQ API key or Entra managed identity outside local |
@@ -394,7 +412,7 @@ loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, FLUX, legacy Claude,
-audio/TTS/transcription, Cohere embeddings and MAI
+audio chat/TTS, Cohere embeddings and MAI
 Thinking. Required follow-up operations must be qualified by the gateway owner,
 not restored through an app escape path. The only accepted non-gateway
 exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
@@ -402,6 +420,16 @@ inference) and Content Understanding (a non-model control plane). Search, Blob,
 Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
+
+Whisper transcription is selected by the packaged apps manifest and its
+owner-authorized snapshot operation delta. Gateway LIVE confirmation was received
+2026-12-11T21:58:13Z; app-origin acceptance is still candidate-not-qualified.
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults unset and follows exact
+manifest issuance, so **no env change is needed** when releasing on the serving
+template. Explicit `false` disables catalog availability and dispatch. Only the
+`#767` hold is lifted; every other hold is preserved. The app owner separately
+merges, releases and runs one acceptance call. See the
+[contract and activation details](gateway-ownership.md#whisper-transcription-contract).
 
 Synchronous OCR is mapped in the packaged apps manifest for `mistral-ocr-4-0`
 (preferred) and `mistral-document-ai-2512`. A reviewed consumer manifest must
@@ -1048,6 +1076,16 @@ the tenancy mode or starting an automatic reindex.
 Keep rollout work open until configuration compatibility and the approved
 rollout's retrieval and source-access behavior are evidenced.
 
+**On the apps gateway lane** Content Understanding uses only the packaged
+manifest's `contentUnderstandingPath` on the apps base with the lane identity; the
+serving template's direct `AI4IA_CU_BASE_URL` and any key are ignored, so the apps
+release needs no environment change. Library uploads are capped at 44,040,192
+bytes (GR-6), submits are never resent, and a disabled gateway hold (503
+`content_understanding_disabled`) fails the document rather than going direct.
+Rollback is the gateway hold or restaging a prior producer receipt. See the
+[Content Understanding contract](gateway-ownership.md#content-understanding-contract)
+for the operation allowlist, error mapping, evidence and the one-attempt proof.
+
 Gaps: the web upload UI is document-centric, custom analyzer authoring is not
 surfaced, folder-level sharing is not implemented, and `public` documents remain
 tenant-walled rather than anonymous public links.
@@ -1160,10 +1198,11 @@ To register a server and enable the plane:
 
 3. Set `enableOfficialMcp=true`.
 
-Provision creates/retains the shared `apim-mcp-*` Basic v2 APIM and, when enabled, exposes one governed MCP server per entry at
-`https://<mcp-apim>/<name>/mcp`, and wires the gateway URL + subscription key into
-the API (`AI4IA_OFFICIAL_MCP_GATEWAY_URL` plus a Container App secret). Startup
-fails closed if the plane is enabled without both. Official servers are
+On the apps lane the API uses the packaged `foundryToolboxMcpPath` and the
+existing apps managed identity. Both legacy MCP env settings are ignored, so no
+serving-template update is needed. Outside that lane, provision wires the
+legacy APIM gateway URL and subscription key; startup fails closed if either is
+missing. Official servers are
 admin-curated and marked trusted for discovery/attachment; that standing trust is
 **not invocation approval**. Interactive external/destructive calls on both
 official and BYO planes still use the exact-argument approval policy described
@@ -1174,9 +1213,9 @@ inherit an unattended approval bypass.
 ### Foundry Agent Service toolbox (bridge)
 
 A Foundry **toolbox** is itself an MCP endpoint, so AI4IA consumes it as a single
-entry in the official MCP plane above — **no new runtime code, no dedicated app
-flag**. This routes the toolbox tools (web/AI search, code interpreter, and tool
-search) through the same MCP APIM front door. **Activated in this
+entry in the official MCP plane above, with **no dedicated app flag**. This
+routes toolbox tools and skills through the apps gateway on the apps lane.
+**Activated in this
 repo:** `foundry/toolbox.manifest.json` is the canonical `ai4ia-toolbox` and
 `enableOfficialMcp`/`enableFoundryToolbox` are `true`.
 

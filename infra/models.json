@@ -1446,6 +1446,7 @@
       "name": "tts-hd",
       "format": "OpenAI",
       "category": "tts",
+      "runtimeEnabled": false,
       "deployments": [
         {
           "region": "swedencentral",

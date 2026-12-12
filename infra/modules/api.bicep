@@ -17,6 +17,9 @@ param appName string = 'ca-api-${environmentName}'
 param recoveryCandidate bool = false
 param privateCosmosRequired bool = false
 
+@description('Enable authenticated owner-private Activity metadata reads. Default OFF.')
+param activityEnabled bool = false
+
 @description('Default-off same-environment secret reuse for the private API only; never an arbitrary source resource selector.')
 @allowed([
   'none'
@@ -736,6 +739,10 @@ var hardQuotaEnv = [
 ]
 
 var apiEnv = concat([
+  {
+    name: 'AI4IA_ACTIVITY_ENABLED'
+    value: string(activityEnabled)
+  }
   {
     name: 'PORT'
     value: '8080'

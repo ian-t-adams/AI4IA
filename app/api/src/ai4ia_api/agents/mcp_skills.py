@@ -20,7 +20,7 @@ from typing import Protocol, Sequence
 from urllib.parse import parse_qs, urlparse
 
 from .consent import contract_hash
-from .mcp_client import McpResourceResult
+from .mcp_client import McpGatewayError, McpResourceResult
 from .mcp_health import is_quarantined
 from .mcp_servers import UserMcpServer
 from .tool_exec import ToolContext, ToolDefinition, ToolExecutionError
@@ -132,6 +132,8 @@ def build_load_skill_definition(
             raise ToolExecutionError("Requested skill is not available for this turn.")
         try:
             resource = await reader.read_resource(skill.server, skill.uri)
+        except McpGatewayError as exc:
+            raise ToolExecutionError(str(exc)) from exc
         except Exception as exc:
             raise ToolExecutionError("The selected skill could not be loaded.") from exc
         content_digest = hashlib.sha256(resource.text.encode("utf-8")).hexdigest()

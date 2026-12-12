@@ -8,7 +8,9 @@ per-user usage ledger so voice traffic counts toward rolling rate windows.
 - ``POST /api/voice/transcriptions`` — multipart audio upload -> ``{text}``
   (whisper). Audio bytes are size-capped and never logged.
 - ``POST /api/voice/speech`` — JSON ``{input, voice, format}`` -> audio bytes
-  (gpt-4o-mini-tts / tts-hd). Input length, voice and format are closed allowlists.
+  (gpt-4o-mini-tts). Input length, voice and format are closed allowlists, and
+  any other request field is refused. The retired ``tts-hd`` choice maps to
+  gpt-4o-mini-tts.
 
 Hardening mirrors the image endpoint: only audio-capable catalog models are
 accepted, inputs are hard-capped, and upstream gateway errors are sanitized
@@ -20,14 +22,19 @@ import logging
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
 from ..catalog import ModelCatalog
 from ..entitlements.service import EntitlementService
-from ..gateway.client import ModelGatewayClient, ModelGatewayError
+from ..gateway.client import ModelGatewayClient, ModelGatewayError, TranscriptionGatewayError
 from ..logging_setup import get_correlation_id
+from ..thin_gateway_contract import (
+    APPS_SPEECH_FORMATS,
+    APPS_SPEECH_MAX_INPUT_CHARS,
+    APPS_SPEECH_VOICES,
+)
 from ..voice_provider_catalog import (
     VoiceLiveRuntimeConfig,
     load_voice_provider_catalog,
@@ -41,18 +48,18 @@ router = APIRouter(prefix="/api/voice", tags=["voice"])
 
 # Categories whose models serve the audio REST endpoints. Only whisper
 # (category "transcription") serves /audio/transcriptions, and only the tts
-# family (gpt-4o-mini-tts, tts-hd; category "tts") serves /audio/speech.
+# family (gpt-4o-mini-tts; category "tts") serves /audio/speech.
 # gpt-audio (category "audio") is a chat-completions audio model and is NOT a
 # REST speech/transcription model, so it is deliberately excluded here.
 STT_CATEGORIES = {"transcription"}
 TTS_CATEGORIES = {"tts"}
+# tts-hd 001 deprecates 2027-01-20 and gets no gateway account; a saved or
+# selected tts-hd choice is served by its replacement.
+RETIRED_SPEECH_MODELS = {"tts-hd": "gpt-4o-mini-tts"}
 
-# --- Text-to-speech caps/allowlists ---
-MAX_TTS_INPUT_CHARS = 4000
-ALLOWED_VOICES = {
-    "alloy", "echo", "fable", "onyx", "nova", "shimmer",
-    "coral", "sage", "ash", "ballad", "verse", "marin", "cedar",
-}
+# --- Text-to-speech caps/allowlists (the apps-lane speech contract) ---
+MAX_TTS_INPUT_CHARS = APPS_SPEECH_MAX_INPUT_CHARS
+ALLOWED_VOICES = APPS_SPEECH_VOICES
 DEFAULT_VOICE = "alloy"
 # response_format -> media type. mp3 is the broadly-supported default.
 # opus is returned inside an OGG container (the bytes start with "OggS"), so it
@@ -104,6 +111,9 @@ MAX_LANGUAGE_LEN = 8  # ISO-639-1 plus a little slack
 
 
 class SpeechRequest(BaseModel):
+    # Unsupported speech fields (instructions, speed, stream, ...) are refused.
+    model_config = ConfigDict(extra="forbid")
+
     input: str = Field(min_length=1, max_length=MAX_TTS_INPUT_CHARS)
     model: str | None = None
     voice: str | None = None
@@ -181,6 +191,15 @@ def _sanitize_upstream(exc: ModelGatewayError, *, model_id: str, correlation_id:
         "%s upstream error (status=%s, model=%s, correlation_id=%s)",
         what, exc.status_code, model_id, correlation_id,
     )
+    if isinstance(exc, TranscriptionGatewayError):
+        return HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+            headers=(
+                {"Retry-After": str(exc.retry_after_seconds)}
+                if exc.retry_after_seconds is not None else None
+            ),
+        )
     if exc.status_code == 400:
         return HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -225,13 +244,16 @@ async def synthesize_speech(
             detail=f"Unsupported voice. Allowed: {', '.join(sorted(ALLOWED_VOICES))}.",
         )
     fmt = (body.format or DEFAULT_FORMAT).lower()
-    if fmt not in FORMAT_MEDIA_TYPE:
+    if fmt not in APPS_SPEECH_FORMATS:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Unsupported format. Allowed: {', '.join(sorted(FORMAT_MEDIA_TYPE))}.",
+            detail=f"Unsupported format. Allowed: {', '.join(sorted(APPS_SPEECH_FORMATS))}.",
         )
 
-    model_id, _ = _resolve_model(catalog, body.model, categories=TTS_CATEGORIES, kind="speech")
+    model_id, _ = _resolve_model(
+        catalog, RETIRED_SPEECH_MODELS.get(body.model or "", body.model),
+        categories=TTS_CATEGORIES, kind="speech",
+    )
     deployment = catalog.resolve_deployment(model_id, region=body.region, data_zone=body.dataZone)
     if deployment is None:
         raise HTTPException(

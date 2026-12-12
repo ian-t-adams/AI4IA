@@ -191,7 +191,7 @@ resource cosmosContainers 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/co
   parent: cosmosDb
   name: c.name
   properties: {
-    resource: {
+    resource: union({
       id: c.name
       partitionKey: {
         paths: [
@@ -200,7 +200,20 @@ resource cosmosContainers 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/co
         kind: 'Hash'
         version: 2
       }
-    }
+    }, contains(['messages', 'userDocuments', 'usage'], c.name) ? {
+        indexingPolicy: {
+          automatic: true
+          indexingMode: 'consistent'
+          includedPaths: [{ path: '/*' }]
+          excludedPaths: [{ path: '/"_etag"/?' }]
+          compositeIndexes: [
+            [
+              { path: '/createdAt', order: 'descending' }
+              { path: '/id', order: 'descending' }
+            ]
+          ]
+        }
+    } : {})
   }
 }]
 

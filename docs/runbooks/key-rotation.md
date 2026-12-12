@@ -11,9 +11,9 @@ identity and secrets) are deleted only through a separately approved, exact
 resource cleanup; this repository no longer writes them. The vendored
 proxy source and its dual-key accept tests have been removed.
 
-The remaining AI4IA APIM credential is the official MCP toolbox key
-(`AI4IA_OFFICIAL_MCP_GATEWAY_URL`, API `ai4ia-toolbox-mcp`); it is not a model
-inference credential.
+The apps lane also uses managed identity for official toolbox MCP. It ignores
+the legacy `AI4IA_OFFICIAL_MCP_GATEWAY_URL` and `AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY`;
+the key is only used outside the apps lane.
 
 ## Related
 

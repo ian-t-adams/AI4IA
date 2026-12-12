@@ -240,6 +240,9 @@ select = ["E4", "E7", "E9", "F"]
 include = ["src"]
 extraPaths = ["src"]
 exclude = ["**/__pycache__", ".venv", "tests"]
+# The upstream bytes are hash-pinned; type-check the adapter without patching
+# the shared module's two existing narrowing diagnostics.
+ignore = ["src/ai4ia_api/_vendor/gwtrace.py"]
 pythonVersion = "3.11"
 typeCheckingMode = "basic"
 # Most Azure SDKs (cosmos, search, identity, monitor, storage, keyvault) ship

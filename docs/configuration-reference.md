@@ -11,6 +11,39 @@ new feature flag. They expose only capabilities already enabled by the authorita
 API settings below; disabled library, memory, voice, or telemetry sources return an
 explicit disabled/unavailable state.
 
+## Owner-private Activity
+
+`AI4IA_ACTIVITY_ENABLED` maps to the `activityEnabled` Bicep parameter and the
+API and Next.js runtime setting of the same name. It defaults **false** in code,
+modules and azd parameters. The deployment workflow forwards the repository
+variable; the API is authoritative even if the web setting differs.
+
+When enabled, **Activity** (`#/activity`) lists only the signed-in owner's
+retained receipts and usage ledger entries from the last 90 days: chat, voice
+(Voice Live, published and avatar sessions) and workflow (interactive, durable
+and scheduled runs) receipts stored on assistant messages, library document
+records, and ledger entries. Each row carries its surface (`chat`, `voice`,
+`workflow`, `library` or `usage`). `GET /api/activity?limit=25&cursor=...` returns at most 50 entries
+with an opaque keyset cursor and fixed upper time boundary; detail is
+`GET /api/activity/{actionIdOrTraceId}`. Identity is derived solely from the
+validated token/session. Foreign or expired IDs return 404. There are no
+cross-user/admin modes and no new container or model calls.
+
+The drawer displays a bounded
+[`gwtrace.summary/v1`](schemas/trace-summary.v1.schema.json) summary. Stored
+summaries are validated against that contract, then projected more strictly:
+labels that are not short identifier tokens (span names may be
+`{operation} {model}`) become null, and unpriced span costs drop their amount.
+Older records without a conforming summary show available metadata and ledger
+evidence, not invented spans. Missing
+counts, prices and timings display **Unknown**, never zero. Prompt/response
+text, tool arguments/results, document names and user identity fields are
+excluded. Receipt reads do not reprice historical usage. Ledger amounts are the
+billing values; span costs are separately labelled by source and are not added
+to ledger costs. Ledger entries with no exact session/correlation receipt link
+remain visible as usage actions. Library history without a durable ledger link
+does not guess at attribution. This list is not an additive billing report.
+
 ## Resumable workflow automation
 
 | Input and runtime variable | Bicep parameter | Default | Runtime contract |
@@ -244,7 +277,7 @@ the container — those names are *outputs*, not knobs you set.
 | Atomic request-count admission | `AI4IA_HARD_QUOTA_ENABLED`, `AI4IA_HARD_QUOTA_ROLLOUT_ID` | `hardQuotaEnabled`, `hardQuotaRolloutId` | `AI4IA_HARD_QUOTA_ENABLED`, `AI4IA_HARD_QUOTA_ROLLOUT_ID` | **Defaults `false` and empty.** Outside the explicitly seeded local test fake it requires Entra, Cosmos and an approved `hard_quota_rollout_v1` record selected by the id; API startup validates that record, single-write Session consistency and the no-TTL `usage` container, and refuses otherwise. Request-count scope only: token/USD caps, durable execution and workflow automation stay refused, API startup refuses while any global default token/USD cap (API-only `AI4IA_DEFAULT_TOKENS_PER_DAY`, `AI4IA_DEFAULT_COST_PER_DAY_MICRO_USD`, `AI4IA_DEFAULT_TOKENS_PER_MONTH`, `AI4IA_DEFAULT_COST_PER_MONTH_MICRO_USD`) is set, and owners without an operator-bootstrapped document (including new sign-ups) are refused. Group-policy spend limits stay soft. A flag/id is not proof of writer drain. See [hard admission](hard-quota-admission.md#request-count-activation-contract) before activation. |
 | Voice provider allowlist / default | n/a (server-authoritative) | `voiceProviderAllowlist`, `voiceDefaultProvider` | `AI4IA_VOICE_PROVIDER_ALLOWLIST` (default `azure_openai`), `AI4IA_VOICE_DEFAULT_PROVIDER` (default `azure_openai`) | Allowlist must always include `azure_openai`; default provider must be an allowlist member. The browser may only select an advertised, allowlisted provider. |
 | Data residency | API-only setting; not mapped through azd/CI | n/a (API setting) | `AI4IA_DATA_RESIDENCY` (default `global`) | `global` \| `zonal` \| `us` \| `eu`. Restricts model routing by processing boundary. The available model set depends on the current catalog, not a fixed count; see [Data residency](#data-residency). |
-| Document library / Content Understanding | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED` | `documentUnderstandingEnabled` | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED`, `DOCUMENT_LIBRARY_ENABLED` | Profile default `true`. Outside local, requires Cosmos, Blob, CU, configured Search and a catalog-resolved embedding deployment. Preprovision requires `searchEnabled=true`. CU endpoint defaults to the primary Foundry endpoint unless overridden. |
+| Document library / Content Understanding | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED` | `documentUnderstandingEnabled` | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED`, `DOCUMENT_LIBRARY_ENABLED` | Profile default `true`. Outside local, requires Cosmos, Blob, CU, configured Search and a catalog-resolved embedding deployment. Preprovision requires `searchEnabled=true`. CU endpoint defaults to the primary Foundry endpoint unless overridden. On the apps lane the packaged `contentUnderstandingPath` replaces that endpoint and any CU key with the apps route and lane identity, and caps library uploads at 44,040,192 bytes; see the [Content Understanding contract](runbooks/gateway-ownership.md#content-understanding-contract). |
 | Content Understanding preview | `AI4IA_CU_PREVIEW_ENABLED` | `cuPreviewEnabled` | `AI4IA_CU_PREVIEW_ENABLED` | Profile default `true`. Enables only explicitly selected `2026-06-01-preview` capabilities. Production keeps the automatic/default analyzer on GA `2025-11-01`; synchronous Read/Layout are the preview choices exposed when this is true. `AI4IA_CU_API_VERSION` is **not** the preview switch: it pins the automatic path and `validate_runtime` fails startup if it is set to anything but `2025-11-01`, because preview analyzers carry their own API version. Turning preview off while a preview-analyzed document is awaiting enrichment fails that document (`The selected analyzer is not currently available.`) rather than silently re-analyzing it with the default analyzer. |
 | Content Understanding Agentic analyzer | `AI4IA_CU_AGENTIC_ANALYZER_ID` | `cuAgenticAnalyzerId` | `AI4IA_CU_AGENTIC_ANALYZER_ID` | Existing, operator-created analyzer whose resolved `config.workflow` is `agentic.*`. Empty means unavailable. Provision validation requires preview and at least 400K TPM on the effective primary GPT-5.2 deployment. The portable 50K baseline is insufficient; a maximum profile is not a substitute for configuring and validating the analyzer. |
 | Azure AI Search | `AI4IA_SEARCH_ENABLED`, `AI4IA_SEARCH_LOCATION`, `AI4IA_SEARCH_SKU`, `AI4IA_SEARCH_SEMANTIC_PLAN`, `AI4IA_SEARCH_INDEX_PER_USER` | `searchEnabled`, `searchLocation`, `searchSku`, `searchSemanticPlan`, `searchIndexPerUser` | `AI4IA_SEARCH_ENDPOINT` and `AI4IA_SEARCH_INDEX_PER_USER` when provisioned | Profile default `true`; `AI4IA_SEARCH_LOCATION` profile default `eastus` (the raw Bicep default is empty, meaning "use the primary location"), and the region must have Search SKU capacity. Retrieval is hybrid vector + BM25, with the L2 semantic reranker on top when semantic ranking is on. `AI4IA_SEARCH_INDEX_NAME` (default `ai4ia-doc-chunks`) and `AI4IA_SEARCH_SEMANTIC_RANKING` (default `true`) are **API-side defaults that Bicep does not emit** — change them in code, not by setting a container env var, which a deploy would replace. **`AI4IA_SEARCH_INDEX_PER_USER=true` gives each user their own index** (`<AI4IA_SEARCH_INDEX_NAME>-u<hash>`), so the index name is a *prefix* in that mode; the per-user `user_id` filter is applied on every query either way, so isolation never rests on index routing alone. The trade is that the tier's index limit becomes a ceiling on **users** — 15 basic / **50 standard S1** / 200 S2-S3 — and the user past it cannot upload; that is raised as a named quota error, not a bare 400. Set `AI4IA_SEARCH_INDEX_PER_USER=false` for one shared index. Switching this value **strands existing chunks in the previous index** and needs a reindex (see [deployment runbook](runbooks/deployment.md#switching-the-search-index-tenancy-model)). Defaults are SKU `standard` (S1) and the **`standard` semantic plan**, which is billed per query (~$1 per 1,000) and has no monthly cap. Setting `AI4IA_SEARCH_SEMANTIC_PLAN=free` reverts to the free plan's 1,000 semantic queries/month, past which every semantic query fails, retrieval degrades to plain hybrid, and the store suppresses further semantic attempts for a cooldown that starts at 5 minutes, doubles per consecutive failure to a 1-hour cap, and clears on the first success. That breaker is retained on the paid plan too — only service-level failures (403/408/429/5xx/transport) open it; a request-specific rejection falls back for that query alone. Set `AI4IA_SEARCH_SEMANTIC_RANKING=false` to force plain hybrid. **`AI4IA_SEARCH_SKU` is not applied to an existing service by `azd provision`** — re-tier it explicitly with `az search service update --sku`, then align this value (see [deployment runbook](runbooks/deployment.md#changing-the-azure-ai-search-tier)). |
@@ -257,7 +290,7 @@ the container — those names are *outputs*, not knobs you set.
 | Operator policy mapping | `AI4IA_GROUP_POLICY_JSON` | `groupPolicyJsonBase64` (decoded to `groupPolicyJson`) | `AI4IA_GROUP_POLICY_JSON` | Empty/unconfigured by default; at most 64 KiB. Version-1 strict JSON with domain defaults, exact claim mappings, optional spend limits, and a default-empty mapped-admin ceiling. Execution-actor markers may opt into restriction-only model categories and soft limits without changing ordinary defaults; see [group policy](runbooks/feature-enablement.md#group-policy-and-reviewed-publishing). No credentials or directory lookups. Set the raw JSON; `main.parameters.json` reads its derived `AI4IA_GROUP_POLICY_JSON_B64` transport, and the API still receives the raw value (see [JSON-valued variables](#json-valued-variables)). |
 | Reviewed asset publishing | `AI4IA_ASSET_PUBLISHING_ENABLED` | `assetPublishingEnabled` | `AI4IA_ASSET_PUBLISHING_ENABLED`; availability read from the API | Default `false`. Requires group policy, Entra, one tenant, and Cosmos outside local. Uses existing owner partitions; no migration, container, role assignment or publication is created by enabling the source gate. |
 | Resumable conversation deletion | `AI4IA_SESSION_DELETION_ENABLED`, `AI4IA_SESSION_DELETION_ROLLOUT_ID` | `sessionDeletionEnabled`, `sessionDeletionRolloutId` | Same API env names; status read from the API | Defaults `false` and empty. New conversations only; no automatic enrollment or background cleanup. Outside local requires Entra, Cosmos, an approved durable cutover/recovery record, single-write-region semantics and compatible no-TTL partitions. A flag/id is not proof that old workers drained. See the [deletion runbook](runbooks/conversation-deletion.md) before activation. |
-| Official MCP plane (APIM-fronted) | `AI4IA_ENABLE_OFFICIAL_MCP` | `enableOfficialMcp` | `AI4IA_OFFICIAL_MCP_ENABLED`, `AI4IA_OFFICIAL_MCP_GATEWAY_URL`, `AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY` (secret) | Profile default `true`. Requires the MCP-only product/subscription on shared APIM plus at least one `infra/mcp-servers.json` entry; enabled-without-gateway config fails closed at startup. |
+| Official MCP plane | `AI4IA_ENABLE_OFFICIAL_MCP` | `enableOfficialMcp` | `AI4IA_OFFICIAL_MCP_ENABLED`; legacy only: `AI4IA_OFFICIAL_MCP_GATEWAY_URL`, `AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY` (secret) | Profile default `true`. The apps lane requires the packaged `foundryToolboxMcpPath` and `ai4ia-toolbox` catalog entry, uses the existing apps managed identity, and ignores both legacy settings. Outside the apps lane, the legacy APIM URL and key are required when enabled. |
 | Foundry toolbox (bridge) | `AI4IA_ENABLE_FOUNDRY_TOOLBOX` | `enableFoundryToolbox` (+ `enableOfficialMcp`) | consumed via the official MCP plane; `AZURE_FOUNDRY_PROJECT_ENDPOINT` output feeds `scripts/provision-foundry-toolbox.py` | Profile default `true`, but the toolbox asset itself is provisioned separately. The flag grants project-scoped Foundry User to the MCP APIM identity and deployment principal. See [`foundry-toolbox.md`](foundry-toolbox.md). |
 | Private tool catalog (API Center) | `AI4IA_ENABLE_PRIVATE_TOOL_CATALOG`, `AI4IA_API_CENTER_LOCATION` | `enablePrivateToolCatalog`, `apiCenterLocation` | IaC creates MCP APIs, versions, definitions, an APIM environment, and active deployments | Profile default `true`; requires `enableOfficialMcp`. Every deployment uses the APIM consumer URL, never a raw upstream. Preview. |
 | WebIQ search and retrieval | `AI4IA_WEB_SEARCH_ENABLED`, `AI4IA_WEBIQ_API_KEY` (secret), `AI4IA_WEBIQ_BASE_URL` | `webSearchEnabled`, `webIqApiKey`, `webIqBaseUrl` | Same names; `AI4IA_WEBIQ_USE_ENTRA=true` is derived when enabled without a key | Profile default `true`. Eleven tools use fixed WebIQ v3 routes through the official SDK's public auth/transport. Empty base URL uses `https://api.microsoft.ai/v3`. API key or entitled managed identity required; individual endpoints, especially beta autosuggest, may require additional upstream access. No new Azure resources. |
@@ -414,6 +447,18 @@ admits only that Entra object ID, and only for health checks,
 main FQDN and custom domain ignore it; see the
 [staged proof procedure](runbooks/deployment.md#staged-proof-apps-stage-apps-promote-apps-discard).
 
+The API-only `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults **unset** and
+follows exact Whisper issuance in the resolved apps manifest. The packaged
+manifest selects `"whisper": "whisper"` with
+`"/deployments/{deployment}/audio/transcriptions"` in `modelOperations`, so
+**no production environment change is required** after release. Explicit `false`
+disables the model and transport; `true` cannot bypass the manifest, gateway
+enabled-operation intersection or any remaining release hold. The strict apps
+lane is required; no grant is injected. Only Whisper's `#767` hold is lifted.
+The gateway owner confirmed LIVE on 2026-12-11; app-origin acceptance remains
+`candidate-not-qualified` until the owner runs the separately approved proof.
+See the [Whisper contract and provenance](runbooks/gateway-ownership.md#whisper-transcription-contract).
+
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to unset: on the apps lane it follows issuance of an OCR operation in
 the resolved manifest. The packaged manifest issues OCR, so no new environment
@@ -428,6 +473,19 @@ The gateway-issued consumer manifest must separately map the catalog OCR model
 to its canonical name and explicitly allow
 `/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
 Missing model/operation bindings or snapshot enablement refuse startup or dispatch.
+
+The packaged manifest also maps `gpt-4o-mini-tts` with only `/audio/speech`
+(gateway workstream C). `POST /api/voice/speech` sends `POST <baseUrl>/audio/speech`
+with the apps-lane managed identity and a body of exactly `model`, `input`
+(nonblank, at most 4,000 characters), `voice` and `response_format`. Voices are
+`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`,
+`onyx`, `sage`, `shimmer` and `verse`; formats are `aac`, `flac`, `mp3`, `opus`
+and `wav` (no `pcm`). The API refuses any other field, including `instructions`,
+`speed`, `stream_format` and `stream`, before egress, makes one attempt and
+passes the binary audio through unchanged. The mapping is source-callable but
+not runtime-qualified until a live app-origin acceptance. `tts-hd` is retired
+(`runtimeEnabled: false`, deployment row retained): a saved or selected
+`tts-hd` choice is served by `gpt-4o-mini-tts`.
 The packaged bindings are `mistral-ocr-4-0` (preferred) and
 `mistral-document-ai-2512`: both URL deployment and body `model` use that manifest-owned
 name, never a legacy regional catalog deployment. Legacy non-shared routing is
@@ -486,8 +544,9 @@ unavailable; there is no direct or legacy fallback.
 Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
-FLUX, MAI Thinking, Cohere embeddings, audio, transcription
-and TTS have no eligible model route. Saved choices are refused, not aliased.
+FLUX, MAI Thinking, Cohere embeddings, audio chat
+and TTS have no eligible model route. Whisper transcription is manifest-selected.
+Other saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/
 Cosmos services and toolbox MCP through APIM are not inference routing.

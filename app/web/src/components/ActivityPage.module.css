@@ -1,0 +1,14 @@
+.tableScroll { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; text-align: left; }
+.table caption { text-align: left; color: var(--fg-muted); padding: 12px 0; }
+.table th, .table td { border-bottom: 1px solid var(--border); padding: 12px; }
+.drawer { position: absolute; inset: 0 0 0 auto; width: min(760px, 100%); overflow-y: auto; background: var(--bg); color: var(--fg); padding: 24px; box-shadow: -12px 0 32px var(--scrim); }
+.header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.fields { display: grid; gap: 10px; }
+.fields > div { display: grid; grid-template-columns: minmax(100px, 1fr) 2fr; gap: 12px; }
+.fields dt { color: var(--fg-muted); }
+.fields dd { margin: 0; overflow-wrap: anywhere; }
+.spans { padding-left: 24px; }
+.span { padding: 12px 0; border-top: 1px solid var(--border); }
+.track { display: flex; background: var(--bg-elevated); min-height: 20px; overflow: hidden; border: 1px solid var(--border); }
+.track > span { display: block; min-height: 20px; background: var(--accent); }

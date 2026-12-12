@@ -52,10 +52,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    `openai` model API and their generated policies are removed from source.
    Realtime/Voice Live, photo avatars and Code Interpreter are **not
    served (refused under apps-lane strict mode)**. The only accepted exceptions
-   are not inference: toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API
-   (`AI4IA_OFFICIAL_MCP_GATEWAY_URL`) and direct non-model control/data planes
-   such as Content Understanding, WebIQ grounding, Azure Monitor, Key Vault,
-   Blob, Cosmos, and Azure AI Search. Startup refuses
+   are direct non-model control/data planes
+   such as WebIQ grounding, Azure Monitor, Key Vault,
+   Blob, Cosmos, and Azure AI Search (Content Understanding is direct only off
+   the apps lane). Startup refuses
    `AI4IA_APPS_GATEWAY_ENABLED=false` without a legacy model gateway URL, so a
    deleted path is never silently revived; flag-off is not a rollback.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
@@ -92,7 +92,11 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Explicit false retains the OCR 1 MiB cap; true raises only that scope.
    It neither issues a route nor authorizes activation; all other scopes remain
    at 1 MiB. The packaged manifest maps both issued Mistral OCR models; snapshot
-   enablement remains an independent dispatch gate.
+   enablement remains an independent dispatch gate. It also maps
+   `gpt-4o-mini-tts` to `/audio/speech` only: the body is exactly model, input,
+   voice and optional response_format within the closed voice/format allowlists;
+   every other field is refused before egress. `tts-hd` is retired and a saved
+   tts-hd choice is served by gpt-4o-mini-tts.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent
@@ -110,6 +114,21 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    by restaging a prior known-good producer receipt. Unmapped models and operations
    are open requirements in `docs/apps-gateway-requirements.json`: fail closed,
    never add a hidden direct path.
+   Whisper transcription uses only the packaged manifest's exact
+   `/deployments/{deployment}/audio/transcriptions` operation and the
+   owner-published gateway snapshot delta. Unset
+   `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows issuance; explicit false
+   disables it with no fallback. Only Whisper's #767 hold is lifted; app-origin
+   acceptance remains candidate-not-qualified. Build bounded multipart with
+   Content-Length, no model form field/query, and one attempt only.
+   On the apps lane, Content Understanding uses only the packaged exact
+   `contentUnderstandingPath` on the apps base with the lane identity/scope; the
+   retained direct `AI4IA_CU_BASE_URL` and key are ignored, never a fallback.
+   Issued operations are raw-body `:analyzeBinary`/`:analyzeBinaryInline`, the
+   exact rewritten `analyzerResults` poll and analyzer GET. Submit once (502/504/
+   timeout is outcome unknown), refuse foreign poll URLs before sending a token,
+   and cap library uploads at 44,040,192 bytes inclusive (GR-6) before egress.
+   Candidate-not-qualified until the one-attempt app-origin proof.
    The packaged `claudeMessages` capability is a separate exact model/placement
    allowlist. Only qualified placements are callable by default (Sonnet 5
    Global); the API's unqualified-placement opt-in remains off. Route only
@@ -479,10 +498,15 @@ Content-free GenAI model spans reuse `logging_setup`'s exporter gate and observe
 post-admission adapted requests/native responses, including streamed Responses
 and Claude. Keep the pinned development-semantic contract and its fixed
 `gen_ai.system` exporter-compatibility alias across telemetry dependency upgrades.
-No payload, URL, identity, event, exception message or provider-internal reasoning
-belongs on these spans. Cumulative usage is recorded once per logical model call,
+No payload, URL, identity, exception message or provider-internal reasoning belongs
+on these spans. Only fixed governance decisions may be emitted as events under the
+default-off gateway tracing flag. Cumulative usage is recorded once per logical model call,
 not added across chunks or copied onto parent spans. The SDK/exporter capture
 controls and existing offline no-export controls must stay non-vacuous.
+The request-local `TraceSummarySource` projection is independent of export sampling.
+Keep `gwtrace.summary/v1` bounded and content-free; save it only inside existing
+owner records, never in a new store. Extend its wire shape additively and do not
+enable gateway identity headers or raw gateway response enrichment.
 
 Request spans instrument the actual `create_app` instance through the public
 FastAPI instrumentor, not the distro's replacement of a prebound constructor.
@@ -1362,6 +1386,14 @@ Four rules follow:
   packaged Foundry Toolbox selects November after a live initialize response
   reported that version. `2026-07-28` remains an explicit per-server stateless
   opt-in, never an error-triggered downgrade/upgrade policy.
+- On the apps lane, the official toolbox uses only the exact
+  `foundryToolboxMcpPath` in the apps manifest, the existing apps-lane managed
+  identity, and the trusted gateway HTTP client. Do not consult legacy APIM
+  settings, add a direct fallback, or weaken the BYO public-IP/DNS checks.
+  Send one JSON-RPC message per POST (1 MiB max) with the stateful version and
+  session headers, no query or routing mirrors, and no automatic replay or
+  cancellation notification. The toolbox manifest digest and tool governance
+  remain independent of the transport.
 - Verify wire contracts against the official versioned specification/schema.
   Stateful initialization must confirm the exact selected version; subsequent
   requests and notifications retain that version and session. The APIM stateful

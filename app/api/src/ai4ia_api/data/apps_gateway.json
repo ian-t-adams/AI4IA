@@ -3,6 +3,8 @@
   "audience": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256",
   "scope": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default",
   "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc",
+  "foundryToolboxMcpPath": "/foundry/toolboxes/ai4ia-toolbox/mcp",
+  "contentUnderstandingPath": "/contentunderstanding",
   "claudeMessages": {
     "claude-sonnet-5": {"global": true, "us-data-zone": false},
     "claude-sonnet-5-5": {"global": false, "us-data-zone": false},
@@ -41,7 +43,9 @@
     "MAI-Image-2.6-Flash": "mai-image-2-6-flash",
     "text-embedding-3-large": "text-embedding-3-large",
     "mistral-ocr-4-0": "mistral-ocr-4-0",
-    "mistral-document-ai-2512": "mistral-document-ai-2512"
+    "mistral-document-ai-2512": "mistral-document-ai-2512",
+    "whisper": "whisper",
+    "gpt-4o-mini-tts": "gpt-4o-mini-tts"
   },
   "modelOperations": {
     "gpt-6-astra": ["/responses"],
@@ -74,6 +78,8 @@
     "MAI-Image-2.6-Flash": ["/mai/images/generations"],
     "text-embedding-3-large": ["/embeddings"],
     "mistral-ocr-4-0": ["/deployments/{deployment}/document/ocr"],
-    "mistral-document-ai-2512": ["/deployments/{deployment}/document/ocr"]
+    "mistral-document-ai-2512": ["/deployments/{deployment}/document/ocr"],
+    "whisper": ["/deployments/{deployment}/audio/transcriptions"],
+    "gpt-4o-mini-tts": ["/audio/speech"]
   }
 }
