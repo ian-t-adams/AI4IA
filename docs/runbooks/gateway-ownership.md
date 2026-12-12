@@ -223,7 +223,11 @@ this guard admits is the reviewed direct-module Document Blob packet
 (`workflow_dispatch` on main, `operation` `preview` or `deploy`,
 `private_step=blob`, `provision=true`). It writes only the app-owned Blob private
 endpoint, `privatelink.blob` zone, VNet link and zone group, and no gateway-owned
-resource. See "Document Blob private-path repair" in `deployment.md`.
+resource. See "Document Blob private-path repair" in `deployment.md`. Its
+read-only companion, `private_step=blob-verify` (`operation=preview`,
+`provision=false`), runs only an ARM what-if of the same packet and applies
+nothing; it is the repeatable proof that resource-group-scoped deploy rights
+still cover the packet.
 
 Before any actual handoff, the gateway owner collects exact subscription/RG,
 names/IDs and import/adoption order for the legacy proxy, APIM parent/model APIs,

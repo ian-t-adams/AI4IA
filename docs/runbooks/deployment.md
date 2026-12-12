@@ -1997,6 +1997,68 @@ verify the connection is Approved and the account's normal Blob hostname resolve
 privately **from the API environment**, then repeat an authenticated library
 upload/read. A source build or what-if alone does not establish restored service.
 
+#### Repeatable post-apply idempotency check (`private_step=blob-verify`)
+
+The blob preview above admits only the four **Create** rows, so once the packet
+has been applied (#779 applied it at 15:24Z on 2026-12-12) it can no longer be repeated (run
+49004388065 refused with "Blob resource properties are missing."). Use the
+separate read-only lane instead, for example to prove that the deploy identity's
+resource-group-scoped rights on `rg-<workload>-<environment>` still suffice
+after a subscription-scope role is removed:
+
+```powershell
+gh workflow run deploy.yml --ref main -f operation=preview -f provision=false -f private_step=blob-verify
+```
+
+The validation job emits `blob_verify_admitted=true` (and `deployment_enabled`,
+`private_image_producer_enabled`, `blob_packet_admitted` all `false`) only for a
+`workflow_dispatch` on `refs/heads/main` with `operation=preview`,
+`private_step=blob-verify`, `provision=false`, phase `private` and the identity
+and private-network variables present. It does so whatever
+`AI4IA_DEPLOYMENT_ENABLED` says; any other `blob-verify` combination fails
+closed, and every other admission is unchanged. Only the dedicated
+`blob-verify` job runs: checkout, pinned Bicep 0.45.15, the deploy identity's
+OIDC `azure/login`, then `scripts/verify-blob-private-network.py`. That job runs no
+`azd`, sets no `execution`/`image_execution`, issues and accepts no preview
+binding, and never calls `deployment group create`.
+
+The verifier repeats the read-only release admission (`check-api-private-network.py`,
+which must observe a completed private cutover), builds the frozen
+`blob-private-network.bicep` packet with exactly the parameters the `blob`
+preview builds, and runs `az deployment group what-if --validation-level Provider`
+at resource-group scope. It **passes** only when each of the four packet
+resources is `NoChange`, or `Modify` whose every delta row is on this allowlist
+of server-defaulted/response-only paths. Each rule also pins the live value, so
+a real change to that property still fails:
+
+| Packet resource | Allowlisted delta | Required live (`before`) value |
+| --- | --- | --- |
+| `privateDnsZones/virtualNetworkLinks` | `properties.resolutionPolicy`, `Delete` | `"Default"` |
+| `privateEndpoints` (`-blob`) | `properties.isIPv6EnabledPrivateEndpoint`, `Delete` | `false` |
+| `privateEndpoints/privateDnsZoneGroups/default` | `properties.privateDnsZoneConfigs` `Array` -> `[n]` `Modify` -> only `etag`, `id`, `type`, `properties.provisioningState`, each `Delete` | response-only strings |
+
+Evidence: a read-only what-if of the applied packet on `rg-ai4ia-slurmfactory`
+(2026-12-12) returned exactly these three `Modify` rows plus the zone as
+`NoChange` (its snapshot carries no `properties`), with all other rows
+`Ignore`. The desired-state snapshots must also match the frozen packet body,
+accepting only the owning-resource-group echo beside the VNet/subnet references
+(as the `blob` preview does).
+
+The job **fails** with a distinct category:
+
+- `drift`: any packet `Create` or `Delete`, a non-allowlisted `Modify`, a changed
+  desired-state body, or a non-`Ignore` row outside the packet.
+- `incomplete`: a packet resource missing or `Ignore`d, `Deploy`/`Unsupported`/unknown
+  rows, ARM diagnostics, a failed or malformed what-if, or no completed cutover.
+- `permission`: an `AuthorizationFailed`/`LinkedAuthorizationFailed`/`Forbidden`
+  denial on any admission read or on the what-if itself.
+
+`Ignore` rows for other resources in the group are expected and only counted.
+The content-free `blob-verify-<run>-<attempt>` artifact (`report.json`) records
+the category, reason, each packet resource's role and `changeType`, the
+allowlisted paths it used and the allowlist itself; no subscription, resource
+names, account or provider values. The step summary shows the same table.
+
 Document-account consumers are the API's document library (ingest, retrieval,
 downloads/exports and cleanup), inline attachment originals/deletion, and
 document-processing artifacts. They use the API managed identity in the private

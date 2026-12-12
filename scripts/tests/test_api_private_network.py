@@ -561,6 +561,16 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
         self.assertFalse(MODULE.blob_app_read_only({**self.blob_env(), "AI4IA_API_NETWORK_PHASE": "activate"}))
         self.assertTrue(MODULE.blob_app_read_only(self.blob_env("deploy")))
 
+    def test_blob_verify_reads_pinned_apps_only_as_a_provision_false_preview(self):
+        verify = self.blob_env(AI4IA_PRIVATE_STEP="blob-verify", AI4IA_RELEASE_PROVISION="false")
+        self.assertTrue(MODULE.blob_app_read_only(verify))
+        result = self.admit(self.multiple(self.cloud(), *self.PINNED), verify, preview=True)
+        self.assertEqual(result["AI4IA_PRIVATE_MIGRATION_PENDING"], "false")
+        for update in ({"AI4IA_RELEASE_PROVISION": "true"}, {"AI4IA_RELEASE_OPERATION": "deploy"},
+                       {"GITHUB_EVENT_NAME": "push"}, {"AI4IA_API_NETWORK_PHASE": "activate"}):
+            with self.subTest(update=update):
+                self.assertFalse(MODULE.blob_app_read_only({**verify, **update}))
+
     def test_peered_registry_operation_still_needs_exact_prefixes_and_completed_state(self):
         with self.assertRaisesRegex(ValueError, "standalone address plan"):
             self.admit(self.cloud(prefixes=("10.241.0.0/24",)), self.env())

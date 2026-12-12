@@ -521,32 +521,69 @@ def rejected_report(raw: Any, bound: dict) -> dict:
     return report
 
 
-def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
-    """The repair may only add its four resources, never reconcile the foundation."""
-    require(raw.get("status") == "Succeeded" and not raw.get("error")
-            and raw.get("diagnostics") in (None, []), "ARM Blob preview is incomplete.")
+BLOB_ROLES = ("privateDnsZone", "virtualNetworkLink", "privateEndpoint", "privateDnsZoneGroup")
+
+
+def blob_expected(binding: dict, params: dict) -> dict[str, tuple[str, str | None, dict]]:
+    """The four frozen Blob packet resources: casefolded id -> (role, Region, writable body)."""
     prefix = f"/subscriptions/{binding['subscription']}/resourceGroups/{binding['resourceGroup']}/providers/"
     suffix = f"{binding['workload']}-{binding['environment']}-api-private"
     vnet = prefix + f"Microsoft.Network/virtualNetworks/vnet-{suffix}"
     zone = prefix + "Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
     endpoint = prefix + f"Microsoft.Network/privateEndpoints/pe-{suffix}-blob"
     expected = {
-        zone: ("global", {}),
-        zone + f"/virtualNetworkLinks/{suffix}": ("global", {
+        zone: ("privateDnsZone", "global", {}),
+        zone + f"/virtualNetworkLinks/{suffix}": ("virtualNetworkLink", "global", {
             "registrationEnabled": False, "virtualNetwork": {"id": vnet},
         }),
-        endpoint: (binding["location"], {
+        endpoint: ("privateEndpoint", binding["location"], {
             "subnet": {"id": vnet + "/subnets/cosmos"},
             "privateLinkServiceConnections": [{"name": "document-blob", "properties": {
                 "privateLinkServiceId": params["documentStorageAccountId"]["value"],
                 "groupIds": ["blob"],
             }}],
         }),
-        endpoint + "/privateDnsZoneGroups/default": (None, {
+        endpoint + "/privateDnsZoneGroups/default": ("privateDnsZoneGroup", None, {
             "privateDnsZoneConfigs": [{"name": "document-blob", "properties": {"privateDnsZoneId": zone}}],
         }),
     }
-    expected = {key.casefold(): value for key, value in expected.items()}
+    return {key.casefold(): value for key, value in expected.items()}
+
+
+def blob_check_after(rid: str, after: Any, binding: dict, expected: dict, *, empty_zone: bool) -> None:
+    """Compare a what-if desired-state snapshot with the frozen packet body (rid is casefolded)."""
+    require(isinstance(after, dict) and after.get("id", "").casefold() == rid,
+            "Blob resource snapshot is incomplete.")
+    segments = rid.split("/providers/")[1].split("/")
+    require(after.get("type", "").casefold() == "/".join([segments[0], *segments[1::2]]),
+            "Blob resource type changed.")
+    role, location, properties = expected[rid]
+    if location is not None:
+        require(after.get("location") == location, "Blob resource Region changed.")
+    require("SecurityControl" not in after.get("tags", {}), "Blob packet cannot add a policy exemption.")
+    # Compare the declared writable body; response-only metadata must not mask
+    # extra connections, subnet attachments or DNS configurations.
+    observed = {} if empty_zone and role == "privateDnsZone" and "properties" not in after else deepcopy(after.get("properties"))
+    if not isinstance(observed, dict):
+        raise PreviewError("Blob resource properties are missing.")
+    observed.pop("provisioningState", None)
+    # ARM what-if (FullResourcePayloads) echoes the owning resource group beside
+    # the id of exactly these two references; accept only this packet's group.
+    reference = {"virtualNetworkLink": "virtualNetwork", "privateEndpoint": "subnet"}.get(role)
+    target = observed.get(reference) if reference else None
+    if isinstance(target, dict) and "resourceGroup" in target:
+        group = target["resourceGroup"]
+        require(isinstance(group, str) and group.casefold() == binding["resourceGroup"].casefold(),
+                "Blob endpoint or DNS reference is outside the packet resource group.")
+        observed[reference] = {key: value for key, value in target.items() if key != "resourceGroup"}
+    require(observed == properties, "Blob endpoint or DNS configuration changed.")
+
+
+def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
+    """The repair may only add its four resources, never reconcile the foundation."""
+    require(raw.get("status") == "Succeeded" and not raw.get("error")
+            and raw.get("diagnostics") in (None, []), "ARM Blob preview is incomplete.")
+    expected = blob_expected(binding, params)
     changes = raw.get("changes")
     if not isinstance(changes, list) or not 0 < len(changes) <= 2048:
         raise PreviewError("ARM Blob coverage is missing.")
@@ -562,33 +599,7 @@ def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
             continue
         require(rid in expected and kind in ("Create", "NoChange"), "Blob packet permits only its four resource adds.")
         after = row.get("after")
-        require(isinstance(after, dict) and after.get("id", "").casefold() == rid,
-                "Blob resource snapshot is incomplete.")
-        segments = rid.split("/providers/")[1].split("/")
-        require(after.get("type", "").casefold() == "/".join([segments[0], *segments[1::2]]),
-                "Blob resource type changed.")
-        location, properties = expected[rid]
-        if location is not None:
-            require(after.get("location") == location, "Blob resource Region changed.")
-        require("SecurityControl" not in after.get("tags", {}), "Blob packet cannot add a policy exemption.")
-        # Compare the declared writable body; response-only metadata must not mask
-        # extra connections, subnet attachments or DNS configurations.
-        empty_zone_create = kind == "Create" and rid == zone.casefold() and "properties" not in after
-        observed = {} if empty_zone_create else deepcopy(after.get("properties"))
-        if not isinstance(observed, dict):
-            raise PreviewError("Blob resource properties are missing.")
-        observed.pop("provisioningState", None)
-        # ARM what-if (FullResourcePayloads) echoes the owning resource group beside
-        # the id of exactly these two references; accept only this packet's group.
-        reference = {(zone + f"/virtualNetworkLinks/{suffix}").casefold(): "virtualNetwork",
-                     endpoint.casefold(): "subnet"}.get(rid)
-        target = observed.get(reference) if reference else None
-        if isinstance(target, dict) and "resourceGroup" in target:
-            group = target["resourceGroup"]
-            require(isinstance(group, str) and group.casefold() == binding["resourceGroup"].casefold(),
-                    "Blob endpoint or DNS reference is outside the packet resource group.")
-            observed[reference] = {key: value for key, value in target.items() if key != "resourceGroup"}
-        require(observed == properties, "Blob endpoint or DNS configuration changed.")
+        blob_check_after(rid, after, binding, expected, empty_zone=kind == "Create")
         report.append({"resourceId": rid, "changeType": kind, "fields": created_fields(after)})
     require(set(expected) <= seen, "ARM preview omitted required Blob resources.")
     return {"changes": sorted(report, key=lambda row: row["resourceId"]), "nsgComparisons": [],

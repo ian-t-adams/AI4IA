@@ -140,7 +140,7 @@
       "marker": "python scripts/apps_gateway_release.py",
       "operation": "Invoke the independently gated app-only steady gwon rollout/stage/promote/discard/rollback/retire lane, preserving its exact target and one-use dispatch checks.",
       "status": "app-owned",
-      "line": 211
+      "line": 214
     },
     {
       "name": "AI4IA skill reconciliation",
@@ -1058,7 +1058,7 @@
   "operationalSourceInventory": [
     {
       "file": ".github/workflows/app-ci.yml",
-      "sha256": "a2f072cd9741b521da549bf8ecd915e9216b8152f00cc919805cc1a9254b386e"
+      "sha256": "404f4349c9f28de3db82e06e9310a951244befe9ee098f61ae9bc5c44f22193b"
     },
     {
       "file": ".github/workflows/canary-image.yml",
@@ -1070,7 +1070,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "5e2ae9a3c22a5c51344710aafb6ab19d395789f0f050acae15c00d8b9924aca0"
+      "sha256": "58c770399af0db3f3ae748938a445d622b82851043cccf92dc65fdccb68ac382"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1090,7 +1090,7 @@
     },
     {
       "file": ".github/workflows/infra-validate.yml",
-      "sha256": "c9662da03307edc7b79810ff53f6fac3eb54decd0a45ef1bbed2ae0bbcb23bf8"
+      "sha256": "2fa846cf7d3786da7655a635c271da37f322d1e03d417f70fbe196108f981ddd"
     },
     {
       "file": ".github/workflows/model-retirements.yml",
@@ -1222,7 +1222,7 @@
     },
     {
       "file": "scripts/check-api-private-network.py",
-      "sha256": "934e98e5f8c61bad2f86e4cdb04194446bd38294fdad15547dccbd5c07244048"
+      "sha256": "b4bf39eb40d128fb71f9df4ded972c8a26fa6f9a8404830c81c0dcea5002f047"
     },
     {
       "file": "scripts/check-base-image-drift.py",
@@ -1350,7 +1350,7 @@
     },
     {
       "file": "scripts/preview-api-private.py",
-      "sha256": "2189dfa08a2209f9a915a72d780db5e75abcb81ab6572cf558fb4d54e75269bd"
+      "sha256": "0d78a4aa20861c15e7aa458921f4db071c8251839f883ddcd67ac8876e726e08"
     },
     {
       "file": "scripts/provision-entra-apps.ps1",
@@ -1417,6 +1417,10 @@
       "sha256": "f010789f4df491a2bee69c49b9e8232ba5970be4027738b781634dccf949f504"
     },
     {
+      "file": "scripts/verify-blob-private-network.py",
+      "sha256": "03da45e1629806475cf76bc202e49a564c60105e576c125e5f1f558236cfafa5"
+    },
+    {
       "file": "scripts/verify-image-provenance.py",
       "sha256": "9f9934776d539f92c230b4f2d9936aa1a5e40902923fb975c255edb35d3b6964"
     },
@@ -1451,7 +1455,7 @@
       "operation": "Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member.",
       "followUp": "Keep app-only membership; never re-add a gateway-owned app.",
       "status": "pending gateway adoption",
-      "line": 1002
+      "line": 1143
     },
     {
       "name": "Root reconciliation",
@@ -1460,7 +1464,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations.",
       "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
       "status": "pending gateway adoption",
-      "line": 1042
+      "line": 1183
     },
     {
       "name": "Content Understanding defaults",

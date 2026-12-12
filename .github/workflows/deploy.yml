@@ -22,7 +22,10 @@ name: deploy
 # is false, the only admitted deploy-job runs are the separately gated private
 # image producers and a main-branch workflow_dispatch of the direct-module
 # Document Blob packet (operation=preview|deploy, private_step=blob,
-# provision=true); see docs/runbooks/deployment.md. Otherwise
+# provision=true); see docs/runbooks/deployment.md. Independently of the
+# posture, a main-branch workflow_dispatch with operation=preview,
+# private_step=blob-verify, provision=false runs only the blob-verify job: a
+# read-only ARM what-if that proves the applied Blob packet is unchanged. Otherwise
 # the validation job below fails closed when any required identity/environment
 # variable is absent; a missing credential must not look like a successful skip.
 #
@@ -87,7 +90,7 @@ on:
       private_step:
         description: "One reviewed direct-module recovery packet (no automatic phase advancement)"
         type: choice
-        options: [foundation, candidate, activate, cutover, blob]
+        options: [foundation, candidate, activate, cutover, blob, blob-verify]
         default: foundation
       api_image_receipt:
         description: "Exact registry-only API producer receipt, including original SPDX fingerprint"
@@ -226,6 +229,7 @@ jobs:
       deployment_enabled: ${{ steps.validate.outputs.deployment_enabled }}
       private_image_producer_enabled: ${{ steps.validate.outputs.private_image_producer_enabled }}
       blob_packet_admitted: ${{ steps.validate.outputs.blob_packet_admitted }}
+      blob_verify_admitted: ${{ steps.validate.outputs.blob_verify_admitted }}
     env:
       AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
       AI4IA_API_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_IMAGE_PRODUCER_ENABLED }}
@@ -325,6 +329,55 @@ jobs:
           fi
 
           case "${AI4IA_DEPLOYMENT_ENABLED,,}" in
+            ""|true|false) ;;
+            *)
+              echo "::error::AI4IA_DEPLOYMENT_ENABLED must be true, false, or unset; got '${AI4IA_DEPLOYMENT_ENABLED}'."
+              exit 1
+              ;;
+          esac
+
+          # Post-apply Document Blob idempotency check: a what-if-only preview that
+          # routes solely to the blob-verify job (never to deploy), whatever the
+          # deployment posture. Any other blob-verify combination fails closed.
+          if [ "${AI4IA_PRIVATE_STEP:-}" = "blob-verify" ]; then
+            if [ "${GITHUB_EVENT_NAME:-}" != "workflow_dispatch" ] \
+              || [ "${AI4IA_RELEASE_OPERATION:-}" != "preview" ] \
+              || [ "${AI4IA_RELEASE_PROVISION:-}" != "false" ] \
+              || [ "${AI4IA_API_NETWORK_PHASE:-}" != "private" ]; then
+              echo "::error::private_step=blob-verify requires workflow_dispatch, operation=preview, provision=false and AI4IA_API_NETWORK_PHASE=private."
+              exit 1
+            fi
+            missing_verify=()
+            for name in \
+              AZURE_CLIENT_ID \
+              AZURE_TENANT_ID \
+              AZURE_SUBSCRIPTION_ID \
+              AZURE_ENV_NAME \
+              AZURE_LOCATION \
+              AI4IA_API_PRIVATE_VNET_PREFIX \
+              AI4IA_API_PRIVATE_SUBNET_PREFIX \
+              AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX
+            do
+              if [ -z "${!name:-}" ]; then
+                missing_verify+=("$name")
+              fi
+            done
+            if [ "${#missing_verify[@]}" -ne 0 ]; then
+              printf -v missing_names '%s, ' "${missing_verify[@]}"
+              echo "::error::The Document Blob verification is missing required identity/network configuration: ${missing_names%, }."
+              exit 1
+            fi
+            {
+              echo "deployment_enabled=false"
+              echo "private_image_producer_enabled=false"
+              echo "blob_packet_admitted=false"
+              echo "blob_verify_admitted=true"
+            } >> "$GITHUB_OUTPUT"
+            echo "::notice::Admitting only the read-only private_step=blob-verify what-if; nothing is applied, bound or deployed."
+            exit 0
+          fi
+
+          case "${AI4IA_DEPLOYMENT_ENABLED,,}" in
             false)
               # The only admission while deployment stays disabled: the reviewed
               # direct-module Document Blob packet, which writes no gateway-owned
@@ -419,6 +472,94 @@ jobs:
 
           echo "deployment_enabled=true" >> "$GITHUB_OUTPUT"
           echo "private_image_producer_enabled=${private_image_producer_enabled}" >> "$GITHUB_OUTPUT"
+
+  blob-verify:
+    name: verify Document Blob packet idempotency
+    needs: validate-deployment-configuration
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.operation == 'preview' && inputs.private_step == 'blob-verify' &&
+      needs.validate-deployment-configuration.outputs.blob_verify_admitted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Same environment as deploy: the deploy identity's federated credential is
+    # environment-scoped. This job never applies, binds or runs azd.
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AI4IA_WORKLOAD: ${{ vars.AI4IA_WORKLOAD }}
+      AI4IA_API_NETWORK_PHASE: ${{ vars.AI4IA_API_NETWORK_PHASE }}
+      AI4IA_API_PRIVATE_VNET_PREFIX: ${{ vars.AI4IA_API_PRIVATE_VNET_PREFIX }}
+      AI4IA_API_PRIVATE_SUBNET_PREFIX: ${{ vars.AI4IA_API_PRIVATE_SUBNET_PREFIX }}
+      AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX: ${{ vars.AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX }}
+      AI4IA_RELEASE_OPERATION: ${{ inputs.operation }}
+      AI4IA_RELEASE_PROVISION: ${{ toJSON(inputs.provision) }}
+      AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
+      # Any supplied binding makes the verifier refuse; it never issues one.
+      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+    steps:
+      - name: Confine the blob-verify admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME:-}" != "workflow_dispatch" ] \
+            || [ "${GITHUB_REF:-}" != "refs/heads/main" ] \
+            || [ "${AI4IA_PRIVATE_STEP:-}" != "blob-verify" ] \
+            || [ "${AI4IA_RELEASE_OPERATION:-}" != "preview" ] \
+            || [ "${AI4IA_RELEASE_PROVISION:-}" != "false" ] \
+            || [ -n "${AI4IA_PRIVATE_PREVIEW_BINDING:-}" ]; then
+            echo "::error::Only the main workflow_dispatch blob-verify preview (provision=false, no binding) may run here."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the same pinned Bicep as infra validation
+        env:
+          BICEP_VERSION: 0.45.15
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/blob-verify-tools"
+          curl -sSfLo "${RUNNER_TEMP}/blob-verify-tools/bicep" \
+            "https://github.com/Azure/bicep/releases/download/v${BICEP_VERSION}/bicep-linux-x64"
+          chmod +x "${RUNNER_TEMP}/blob-verify-tools/bicep"
+          "${RUNNER_TEMP}/blob-verify-tools/bicep" --version
+          echo "${RUNNER_TEMP}/blob-verify-tools" >> "$GITHUB_PATH"
+
+      - name: Log in to Azure CLI (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify the applied Blob packet with a read-only what-if
+        id: blob_verify
+        run: python scripts/verify-blob-private-network.py
+
+      - name: Retain content-free Blob verification report
+        if: ${{ always() && steps.blob_verify.outcome != 'skipped' && steps.blob_verify.outcome != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blob-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ai4ia-blob-verify/report.json
+          if-no-files-found: error
+          retention-days: 30
 
   deploy:
     needs: validate-deployment-configuration
