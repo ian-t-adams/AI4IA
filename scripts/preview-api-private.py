@@ -578,6 +578,16 @@ def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
         if not isinstance(observed, dict):
             raise PreviewError("Blob resource properties are missing.")
         observed.pop("provisioningState", None)
+        # ARM what-if (FullResourcePayloads) echoes the owning resource group beside
+        # the id of exactly these two references; accept only this packet's group.
+        reference = {(zone + f"/virtualNetworkLinks/{suffix}").casefold(): "virtualNetwork",
+                     endpoint.casefold(): "subnet"}.get(rid)
+        target = observed.get(reference) if reference else None
+        if isinstance(target, dict) and "resourceGroup" in target:
+            group = target["resourceGroup"]
+            require(isinstance(group, str) and group.casefold() == binding["resourceGroup"].casefold(),
+                    "Blob endpoint or DNS reference is outside the packet resource group.")
+            observed[reference] = {key: value for key, value in target.items() if key != "resourceGroup"}
         require(observed == properties, "Blob endpoint or DNS configuration changed.")
         report.append({"resourceId": rid, "changeType": kind, "fields": created_fields(after)})
     require(set(expected) <= seen, "ARM preview omitted required Blob resources.")
