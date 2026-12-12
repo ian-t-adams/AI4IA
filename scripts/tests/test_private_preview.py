@@ -312,6 +312,49 @@ class PreviewTests(unittest.TestCase):
                 with self.assertRaises(PREVIEW.PreviewError):
                     PREVIEW.scope_preview(changed, bound, params)
 
+    def test_blob_preview_accepts_arm_reference_resource_group_only_for_the_packet_group(self):
+        bound, raw, params = self.blob_fixture()
+        observed = deepcopy(raw)
+        # Real FullResourcePayloads shape: the empty zone omits properties and both
+        # references echo the owning resource group beside their id.
+        del observed["changes"][0]["after"]["properties"]
+        observed["changes"][1]["after"]["properties"]["virtualNetwork"]["resourceGroup"] = "RG-ai4ia-test"
+        observed["changes"][2]["after"]["properties"]["subnet"]["resourceGroup"] = "rg-ai4ia-test"
+        report = PREVIEW.scope_preview(observed, bound, params)
+        self.assertEqual([row["changeType"] for row in report["changes"]], ["Create"] * 4)
+        refusals = {
+            "foreign link group": (lambda r: r["changes"][1]["after"]["properties"]["virtualNetwork"].update(
+                resourceGroup="rg-foreign"), "outside the packet resource group"),
+            "foreign subnet group": (lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(
+                resourceGroup="rg-foreign"), "outside the packet resource group"),
+            "non-string group": (lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(
+                resourceGroup=None), "outside the packet resource group"),
+            "extra link reference key": (lambda r: r["changes"][1]["after"]["properties"]["virtualNetwork"].update(
+                name="vnet"), "configuration changed"),
+            "extra subnet reference key": (lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(
+                subscriptionId="x"), "configuration changed"),
+            "group on connection target": (lambda r: r["changes"][2]["after"]["properties"]
+                ["privateLinkServiceConnections"][0]["properties"].update(resourceGroup="rg-ai4ia-test"),
+                "configuration changed"),
+            "group on DNS zone config": (lambda r: r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"][0]
+                ["properties"].update(resourceGroup="rg-ai4ia-test"), "configuration changed"),
+            "extra connection": (lambda r: r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"].append(
+                deepcopy(r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"][0])),
+                "configuration changed"),
+            "extra DNS config": (lambda r: r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"].append(
+                deepcopy(r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"][0])),
+                "configuration changed"),
+            "modify": (lambda r: r["changes"][2].update(changeType="Modify"), "four resource adds"),
+            "extra row": (lambda r: r["changes"].append({"resourceId": params["documentStorageAccountId"]["value"],
+                                                        "changeType": "Create"}), "four resource adds"),
+        }
+        for label, (mutate, message) in refusals.items():
+            with self.subTest(label):
+                changed = deepcopy(observed)
+                mutate(changed)
+                with self.assertRaisesRegex(PREVIEW.PreviewError, message):
+                    PREVIEW.scope_preview(changed, bound, params)
+
     def test_blob_context_uses_serving_private_api_not_retired_legacy(self):
         bound, _, params = self.blob_fixture()
         env = {**ENV, "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_PRIVATE_STEP": "blob",

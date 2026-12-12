@@ -1340,7 +1340,7 @@
     },
     {
       "file": "scripts/preview-api-private.py",
-      "sha256": "94e1b58b7a28f483882c79ab1c8bc671fc30cc9ba7704333b8e3f2c4a2ed9663"
+      "sha256": "2189dfa08a2209f9a915a72d780db5e75abcb81ab6572cf558fb4d54e75269bd"
     },
     {
       "file": "scripts/provision-entra-apps.ps1",
