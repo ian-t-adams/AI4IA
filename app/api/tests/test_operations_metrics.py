@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from ai4ia_api.metrics.operations import (
     DOCUMENTS_KQL,
     MEMORY_KQL,
     SECURITY_KQL,
+    USAGE_KQL,
     OperationsMetricsService,
 )
 from tests.conftest import make_settings
@@ -121,6 +123,37 @@ def test_chat_latency_query_reports_historical_gaps_as_unavailable_not_nan():
     assert "isnotnull(turnTotalMs)" in CHAT_LATENCY_KQL
     assert "gatewayTimingAvailable == true" in CHAT_LATENCY_KQL
     assert "NaN" not in CHAT_LATENCY_KQL
+
+
+def test_chat_latency_query_uses_only_valid_kql_percentiles():
+    for column in (
+        "p50TurnMs",
+        "p95TurnMs",
+        "p50FirstContentMs",
+        "p95FirstContentMs",
+        "p95GatewayMs",
+        "p95PersistenceMs",
+        "p95FinalizationMs",
+    ):
+        assert f"{column}=percentile(" in CHAT_LATENCY_KQL
+    assert "long(null)" in CHAT_LATENCY_KQL
+    assert "percentile(turnMsCond, 95)" in CHAT_LATENCY_KQL
+    assert "percentile(gatewayMsCond, 95)" in CHAT_LATENCY_KQL
+
+
+def test_operations_queries_do_not_use_nonexistent_kql_aggregates():
+    # KQL has countif/sumif/avgif/dcountif but no percentileif (SEM0260).
+    valid_if = {"countif", "sumif", "avgif", "dcountif", "minif", "maxif", "iff"}
+    for query in (
+        CHAT_LATENCY_KQL,
+        SECURITY_KQL,
+        DOCUMENTS_KQL,
+        MEMORY_KQL,
+        USAGE_KQL,
+    ):
+        assert "percentileif" not in query
+        used = set(re.findall(r"\b([a-z]+if)\(", query))
+        assert used <= valid_if, used - valid_if
 
 
 @pytest.mark.asyncio
