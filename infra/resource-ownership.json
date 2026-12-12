@@ -956,9 +956,19 @@
     },
     {
       "file": "infra/modules/monitoring.bicep",
+      "symbol": "genAIContentTable",
+      "type": "Microsoft.OperationalInsights/workspaces/tables",
+      "line": 37,
+      "existing": false,
+      "scope": "logAnalytics",
+      "nameExpression": "'AppGenAIContent'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/monitoring.bicep",
       "symbol": "appInsights",
       "type": "Microsoft.Insights/components",
-      "line": 32,
+      "line": 48,
       "existing": false,
       "scope": null,
       "nameExpression": "'appi-${workload}-${environmentName}'",
