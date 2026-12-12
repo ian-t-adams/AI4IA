@@ -267,6 +267,34 @@ class InventoryTests(unittest.TestCase):
                      nextlink().replace("$skiptoken=1", "$skiptoken=opaque%2B%2F%3D")):
             self.assertEqual(self.inventory([{"value": [], "nextLink": link}, {"value": []}])[0], [])
 
+    def test_live_page_size_shape_is_accepted_and_only_canonical_sizes_pass(self):
+        live = ("https://management.azure.com" + MODULE.APP_ID
+                + f"/revisions?api-version={MODULE.API}&pageSize=20&skipToken=" + "A" * 220)
+        self.assertEqual(MODULE.revision_nextlink(live), live)
+        for size in ("1", "100"):
+            link = live.replace("pageSize=20", "pageSize=" + size)
+            self.assertEqual(MODULE.revision_nextlink(link), link)
+        for size in ("0", "101", "-1", "+20", "020", "abc", "", "２０"):
+            with self.subTest(size=size), self.assertRaisesRegex(
+                    MODULE.Refused, "revision-inventory-nextlink-out-of-scope"):
+                MODULE.revision_nextlink(live.replace("pageSize=20", "pageSize=" + size))
+        with self.assertRaisesRegex(MODULE.Refused, "revision-inventory-nextlink-out-of-scope"):
+            MODULE.revision_nextlink(live + "&pageSize=20")
+
+    def test_multi_page_inventory_follows_page_size_continuations(self):
+        rows = list(Cloud(older=True).revisions.values())
+
+        def link(token):
+            return ("https://management.azure.com" + MODULE.APP_ID
+                    + f"/revisions?api-version={MODULE.API}&pageSize=1&skipToken={token}")
+
+        pages = [{"value": [row], "nextLink": link(index)} for index, row in enumerate(rows[:-1])]
+        pages.append({"value": rows[-1:]})
+        inventory, azure = self.inventory(pages)
+        self.assertEqual(inventory, rows)
+        self.assertEqual(azure.get.call_args_list, [mock.call(MODULE.APP_ID + "/revisions")]
+                         + [mock.call(link(index)) for index in range(len(rows) - 1)])
+
     def test_loop_refuses_without_repeating_a_get(self):
         azure = mock.Mock()
         azure.get.return_value = ({"value": [], "nextLink": nextlink()}, None)
