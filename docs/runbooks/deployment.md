@@ -1932,7 +1932,25 @@ storage is provisioned in a non-legacy phase.
 The direct **`private_step=blob`** packet repairs an already-private account after
 completed private cutover, including after the legacy API has been retired.
 It reads the serving private API's exact document account binding and refuses
-public/shared-key-enabled storage. It uses the existing non-delegated `cosmos`
+public/shared-key-enabled storage.
+
+**Apps-lane pinned-Multiple posture.** The apps gateway release lane keeps the
+web and private API in `Multiple` revision mode, each with exactly one revision
+at weight 100. Only for this admitted blob preview/deploy
+(`check-api-private-network.py` `blob_app_read_only`, separate from the
+registry-only producer flag), admission and the packet context accept that
+pinned posture as well as `Single` mode. The traffic must be exactly one row,
+`{revisionName, weight: 100}`, naming a revision. That revision must be active,
+`Healthy` and `Provisioned` with an exact ACR digest, and it must not change
+between reads. The document account binding comes from that serving revision,
+never from a newer staged app template. Split, partial, multi-row, unnamed,
+labelled, unhealthy, inactive or moving revisions refuse. The blob path emits no
+preserved web/API recovery images and captures no app template or rollback
+target. Do not change revision modes or traffic to run it. Every other
+`private_step`, ordinary, recovery and provisioning operation still requires
+`Single` mode exactly as before.
+
+It uses the existing non-delegated `cosmos`
 endpoint subnet, without writing the VNet, subnets, NSGs, managed environment,
 storage account, app configuration, identity, traffic, gateway or models.
 The expected what-if is **four Create resources only**: the `blob` private

@@ -344,7 +344,12 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(context["packet"], "blob")
             self.assertEqual(expected, actual)
             self.assertIsNone(baseline)
-            snapshot.assert_called_once_with(env, "ca-api-private-test", read)
+            snapshot.assert_called_once_with(env, "ca-api-private-test", read, app_read_only=False)
+            snapshot.reset_mock()
+            blob_env = {**env, "GITHUB_EVENT_NAME": "workflow_dispatch", "AI4IA_RELEASE_OPERATION": "deploy",
+                        "AI4IA_RELEASE_PROVISION": "true"}
+            PREVIEW.compiled_context(blob_env, read)
+            snapshot.assert_called_once_with(blob_env, "ca-api-private-test", read, app_read_only=True)
             for key, value in (("publicNetworkAccess", "Enabled"), ("allowSharedKeyAccess", True)):
                 changed = deepcopy(storage)
                 storage[key] = value
@@ -358,6 +363,92 @@ class PreviewTests(unittest.TestCase):
             for pending in ("true", ""):
                 with self.assertRaisesRegex(PREVIEW.PreviewError, "completed private cutover"):
                     PREVIEW.compiled_context({**env, "AI4IA_PRIVATE_MIGRATION_PENDING": pending}, read)
+
+    def pinned_snapshot_cloud(self, *, mode="Multiple", traffic=None, detail=None):
+        name = "ca-api-private-test"
+        app_id = f"/subscriptions/{ENV['AZURE_SUBSCRIPTION_ID']}/resourceGroups/rg-ai4ia-test/providers/Microsoft.App/containerApps/{name}"
+        serving = {"containers": [{"image": "synthetic.azurecr.io/ai4ia/api-test@sha256:" + "1" * 64, "env": [
+            {"name": "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", "value": "https://stserving.blob.core.windows.net/"}]}],
+                   "scale": {"minReplicas": 1, "maxReplicas": 1}}
+        newest = {"containers": [{"image": "synthetic.azurecr.io/ai4ia/api-test@sha256:" + "2" * 64, "env": [
+            {"name": "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", "value": "https://stnewest.blob.core.windows.net/"}]}],
+                  "scale": {"minReplicas": 1, "maxReplicas": 1}}
+        state = {
+            "app": {"id": app_id, "location": "eastus2", "tags": {}, "properties": {
+                "latestRevisionName": name + "--newer",
+                "latestReadyRevisionName": name + "--newer" if mode == "Multiple" else name + "--ready",
+                "configuration": {"activeRevisionsMode": mode, "ingress": {"traffic": traffic if traffic is not None
+                                  else [{"revisionName": name + "--ready", "weight": 100}]}},
+                "template": newest,
+            }},
+            "detail": detail if detail is not None else {
+                "active": True, "healthState": "Healthy", "provisioningState": "Provisioned", "template": serving},
+            "calls": [],
+        }
+
+        def read(args):
+            state["calls"].append(args)
+            if args[:2] == ["containerapp", "show"]:
+                return deepcopy(state["app"])
+            self.assertEqual(args[:3], ["containerapp", "revision", "show"])
+            self.assertEqual(args[args.index("--revision") + 1], name + "--ready")
+            self.assertEqual(args[args.index("--query") + 1], PREVIEW.SERVING_REVISION)
+            return deepcopy(state["detail"])
+        return name, state, read
+
+    def test_blob_snapshot_binds_the_pinned_serving_revision_not_the_newest_template(self):
+        name, state, read = self.pinned_snapshot_cloud()
+        app = PREVIEW.app_snapshot(ENV, name, read, app_read_only=True)
+        self.assertEqual(app["properties"]["template"], state["detail"]["template"])
+        self.assertEqual(sum(call[:2] == ["containerapp", "show"] for call in state["calls"]), 2)
+        self.assertEqual(sum(call[:3] == ["containerapp", "revision", "show"] for call in state["calls"]), 2)
+        # Every other packet keeps the Single-mode settled-template requirement.
+        _, state, read = self.pinned_snapshot_cloud()
+        state["app"]["properties"]["latestReadyRevisionName"] = name + "--ready"
+        with self.assertRaisesRegex(PREVIEW.PreviewError, "unsettled template"):
+            PREVIEW.app_snapshot(ENV, name, read)
+
+    def test_blob_snapshot_refuses_unpinned_unhealthy_or_moving_serving_revisions(self):
+        name = "ca-api-private-test"
+        for traffic in ([], [{"revisionName": name + "--ready", "weight": 50},
+                             {"revisionName": name + "--newer", "weight": 50}],
+                        [{"revisionName": name + "--ready", "weight": 99}],
+                        [{"latestRevision": True, "weight": 100}]):
+            with self.subTest(traffic=traffic):
+                _, _, read = self.pinned_snapshot_cloud(traffic=traffic)
+                with self.assertRaisesRegex(ValueError, "exactly one named revision"):
+                    PREVIEW.app_snapshot(ENV, name, read, app_read_only=True)
+        healthy = {"active": True, "healthState": "Healthy", "provisioningState": "Provisioned",
+                   "template": {"containers": []}}
+        for field, value in (("active", False), ("healthState", "Unhealthy"),
+                             ("provisioningState", "Failed"), ("template", None)):
+            with self.subTest(field=field):
+                _, _, read = self.pinned_snapshot_cloud(detail={**healthy, field: value})
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "active, healthy and provisioned"):
+                    PREVIEW.app_snapshot(ENV, name, read, app_read_only=True)
+        for target in ("app", "detail"):
+            with self.subTest(moved=target):
+                _, state, inner = self.pinned_snapshot_cloud()
+
+                def moving(args, state=state, inner=inner, target=target):
+                    result = inner(args)
+                    if target == "app" and args[:2] == ["containerapp", "show"]:
+                        state["app"]["properties"]["configuration"]["ingress"]["traffic"][0]["revisionName"] += "x"
+                    if target == "detail" and args[:3] == ["containerapp", "revision", "show"]:
+                        state["detail"]["healthState"] = "Degraded"
+                    return result
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "changed during snapshot"):
+                    PREVIEW.app_snapshot(ENV, name, moving, app_read_only=True)
+        # Single mode is still accepted for the Blob packet through the unchanged settled path.
+        _, state, read = self.pinned_snapshot_cloud(mode="Single")
+        state["app"]["properties"]["latestReadyRevisionName"] = name + "--newer"
+
+        def single(args, state=state):
+            state.setdefault("calls", []).append(args)
+            if args[:2] == ["containerapp", "show"]:
+                return deepcopy(state["app"])
+            return deepcopy(state["app"]["properties"]["template"])
+        self.assertEqual(PREVIEW.app_snapshot(ENV, name, single, app_read_only=True), state["app"])
 
     def test_blob_prepare_never_routes_to_activation_patch(self):
         with tempfile.TemporaryDirectory() as directory:

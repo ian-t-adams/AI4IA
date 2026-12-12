@@ -1212,7 +1212,7 @@
     },
     {
       "file": "scripts/check-api-private-network.py",
-      "sha256": "818b3bff582da3e3678f39138f6a3d553b3326f3013a9deb2eed64eeaf42396d"
+      "sha256": "934e98e5f8c61bad2f86e4cdb04194446bd38294fdad15547dccbd5c07244048"
     },
     {
       "file": "scripts/check-base-image-drift.py",
@@ -1340,7 +1340,7 @@
     },
     {
       "file": "scripts/preview-api-private.py",
-      "sha256": "0ecbcba847019552b524de8c0de9fbe0ef2fbc46873243420029ac4da814b8cc"
+      "sha256": "94e1b58b7a28f483882c79ab1c8bc671fc30cc9ba7704333b8e3f2c4a2ed9663"
     },
     {
       "file": "scripts/provision-entra-apps.ps1",

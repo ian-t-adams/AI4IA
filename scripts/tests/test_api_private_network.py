@@ -475,6 +475,92 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.admit(cloud, self.env("private-image"))
 
+    def blob_env(self, operation="preview", **overrides):
+        return self.env(operation, **{"AI4IA_PRIVATE_STEP": "blob", "AI4IA_RELEASE_PROVISION": "true", **overrides})
+
+    PINNED = ("ca-web-test", "ca-api-private-test")
+
+    def test_blob_packet_accepts_pinned_multiple_and_single_without_recovery_evidence(self):
+        for operation in ("preview", "deploy"):
+            # Release selection reads with preview=True; the apply-time re-admission with preview=False.
+            for preview in (True, False):
+                for names in (self.PINNED, ("ca-web-test",), ("ca-api-private-test",), ()):
+                    with self.subTest(operation=operation, preview=preview, names=names):
+                        cloud = self.multiple(self.cloud(), *names)
+                        result = self.admit(cloud, self.blob_env(operation), preview=preview)
+                        self.assertEqual((result["AI4IA_PRIVATE_MIGRATION_PENDING"],
+                                          result["AI4IA_PRIVATE_EXECUTION_BLOCKERS"]), ("false", "[]"))
+                        self.assertEqual(result["AI4IA_PRIVATE_API_ORIGIN"],
+                                         "https://ca-api-private-test.synthetic.azurecontainerapps.io")
+                        self.assertFalse([key for key in result
+                                          if key.startswith("AI4IA_PRIVATE_") and key.endswith("_IMAGE")])
+                        revisions = [call[call.index("--revision") + 1] for call in cloud.calls
+                                     if call[:3] == ["containerapp", "revision", "show"]]
+                        self.assertTrue(revisions)
+                        # The pinned traffic row, never the newer latestRevisionName, is read.
+                        self.assertFalse([name for name in revisions if name.endswith("--newer")])
+
+    def test_blob_packet_refuses_unpinned_unhealthy_or_moving_serving_revisions(self):
+        for name in self.PINNED:
+            for traffic in ([], [{"revisionName": name + "--ready", "weight": 50},
+                                 {"revisionName": name + "--newer", "weight": 50}],
+                            [{"revisionName": name + "--ready", "weight": 99}],
+                            [{"latestRevision": True, "weight": 100}],
+                            [{"revisionName": "", "weight": 100}],
+                            [{"revisionName": name + "--ready", "weight": 100, "label": "x"}]):
+                with self.subTest(name=name, traffic=traffic):
+                    cloud = self.multiple(self.cloud(), *self.PINNED)
+                    cloud.apps[name]["properties"]["configuration"]["ingress"]["traffic"] = traffic
+                    with self.assertRaisesRegex(ValueError, "exactly one named revision"):
+                        self.admit(cloud, self.blob_env())
+            for field, value in (("healthState", "Unhealthy"), ("active", False),
+                                 ("provisioningState", "Provisioning")):
+                with self.subTest(name=name, field=field):
+                    cloud = self.multiple(self.cloud(), *self.PINNED)
+                    cloud.details[name]["properties"][field] = value
+                    with self.assertRaisesRegex(ValueError, "not healthy"):
+                        self.admit(cloud, self.blob_env())
+            with self.subTest(name=name, moved=True):
+                cloud = self.multiple(self.cloud(), *self.PINNED)
+                original = cloud.read
+                seen = []
+
+                def moving(args, *, absent=False, timeout=45, name=name, cloud=cloud, original=original,
+                           seen=seen):
+                    result = original(args, absent=absent, timeout=timeout)
+                    if args[:2] == ["containerapp", "show"] and args[args.index("-n") + 1] == name:
+                        seen.append(1)
+                        if len(seen) == 1:
+                            cloud.apps[name]["properties"]["configuration"]["ingress"]["traffic"] = [
+                                {"revisionName": name + "--newer", "weight": 100}]
+                    return result
+                with self.assertRaisesRegex(ValueError, "changed during"):
+                    MODULE.admission(self.blob_env(), moving, lambda _: True, preview=True)
+
+    def test_every_non_blob_operation_still_refuses_multiple_mode(self):
+        cases = [
+            self.env("deploy", AI4IA_RELEASE_PROVISION="true"),
+            self.env("preview", AI4IA_RELEASE_PROVISION="true"),
+            self.env("auto"),
+            self.blob_env(AI4IA_PRIVATE_STEP="cutover"),
+            self.blob_env(AI4IA_PRIVATE_STEP="foundation"),
+            self.blob_env(AI4IA_PRIVATE_STEP=None),
+            self.blob_env(AI4IA_RELEASE_PROVISION="false"),
+            self.blob_env(GITHUB_EVENT_NAME="push"),
+            self.blob_env("auto"),
+            self.blob_env("image"),
+        ]
+        for name, message in (("ca-web-test", "Private recovery requires stable Single-mode web image evidence."),
+                              ("ca-api-private-test", "Private API must retain Single revision mode.")):
+            for index, env in enumerate(cases):
+                for preview in (True, False):
+                    with self.subTest(name=name, case=index, preview=preview):
+                        cloud = self.multiple(self.cloud(), name)
+                        with self.assertRaisesRegex(ValueError, message):
+                            self.admit(cloud, env, preview=preview)
+        self.assertFalse(MODULE.blob_app_read_only({**self.blob_env(), "AI4IA_API_NETWORK_PHASE": "activate"}))
+        self.assertTrue(MODULE.blob_app_read_only(self.blob_env("deploy")))
+
     def test_peered_registry_operation_still_needs_exact_prefixes_and_completed_state(self):
         with self.assertRaisesRegex(ValueError, "standalone address plan"):
             self.admit(self.cloud(prefixes=("10.241.0.0/24",)), self.env())
