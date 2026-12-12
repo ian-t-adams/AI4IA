@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from . import logging_setup
+from ._vendor import gwtrace
 from .catalog import load_catalog
 from .config import Settings
 from .gateway_tracing import GatewaySpan, count, gateway_http_scope, inject_trace_headers
 from .model_evidence import _parameters
-from .trace_summary import CostEvidence, PromptCache, TokenEvidence, best_effort
+from .trace_summary import SERVICE_TIERS, CostEvidence, PromptCache, TokenEvidence, best_effort
 from .usage.native import GatewayUsage
 
 if TYPE_CHECKING:
@@ -58,7 +59,6 @@ _CATALOG_PROVIDERS = {
     "Microsoft": "azure.ai.inference",
     "Mistral AI": "mistral_ai",
 }
-_SERVICE_TIERS = frozenset({"auto", "default", "standard", "flex", "scale", "priority"})
 _RESPONSE_ID = re.compile(r"(?:chatcmpl-|resp_|msg_)[A-Za-z0-9]{1,96}")
 
 
@@ -172,23 +172,31 @@ class ModelSpan:
                 self.request_attributes[name] = value
         self.request_attributes["gen_ai.request.stream"] = body.get("stream") is True
         if logging_setup.gateway_tracing_enabled():
+            facts_body: dict[str, Any] = {"stream": body.get("stream") is True}
             tools = body.get("tools")
             if isinstance(tools, list) and len(tools) <= 64:
-                kinds: set[str] = set()
-                for tool in tools:
-                    if not isinstance(tool, dict):
-                        continue
-                    kind = tool.get("type", "function" if self.api == "anthropic" else None)
-                    if isinstance(kind, str) and kind in _TOOL_KINDS:
-                        kinds.add(kind)
-                self._trace.tool_kinds = sorted(kinds)
+                facts_body["tools"] = [
+                    {"type": tool.get("type", "function" if self.api == "anthropic" else None)}
+                    for tool in tools if isinstance(tool, dict)
+                ]
             retention = body.get("prompt_cache_retention")
             cache_key = body.get("prompt_cache_key")
             if isinstance(cache_key, str) and cache_key or retention in ("in_memory", "24h"):
-                self._trace.prompt_cache = PromptCache(
-                    set=True, mode="in_memory" if retention == "in_memory"
+                facts_body["prompt_cache_options"] = {
+                    "mode": "in_memory" if retention == "in_memory"
                     else "extended" if retention == "24h" else None,
-                    ttl="24h" if retention == "24h" else None,
+                    "ttl": "24h" if retention == "24h" else None,
+                }
+            elif isinstance(body.get("prompt_cache_options"), dict):
+                facts_body["prompt_cache_options"] = body["prompt_cache_options"]
+            facts = best_effort(lambda: gwtrace.request_attributes(facts_body))
+            if facts is None:
+                return
+            if "gateway.request.tool_kinds" in facts:
+                self._trace.tool_kinds = [kind for kind in facts["gateway.request.tool_kinds"] if kind in _TOOL_KINDS]
+            if facts.get("gateway.prompt_cache.set"):
+                self._trace.prompt_cache = PromptCache(
+                    set=True, mode=facts.get("gateway.prompt_cache.mode"), ttl=facts.get("gateway.prompt_cache.ttl"),
                 )
 
     def response_metadata(self, body: dict[str, Any]) -> None:
@@ -201,7 +209,7 @@ class ModelSpan:
             response = body["message"]
         if logging_setup.gateway_tracing_enabled():
             tier = response.get("service_tier")
-            if isinstance(tier, str) and tier in _SERVICE_TIERS:
+            if isinstance(tier, str) and tier in SERVICE_TIERS:
                 self._trace.service_tier = tier
             response_id = response.get("id")
             if isinstance(response_id, str) and len(response_id) <= 105 and _RESPONSE_ID.fullmatch(response_id):
@@ -265,16 +273,24 @@ class ModelSpan:
         if self.api != "anthropic":
             self.cached_tokens = self.reasoning_tokens = None
         if isinstance(raw, dict):
-            input_tokens = count(raw.get("prompt_tokens", raw.get("input_tokens")))
-            output_tokens = count(raw.get("completion_tokens", raw.get("output_tokens")))
-            self.counts = (input_tokens, output_tokens)
+            prompt = raw.get("prompt_tokens_details", raw.get("input_tokens_details"))
+            completion = raw.get("completion_tokens_details", raw.get("output_tokens_details"))
+            facts = best_effort(lambda: gwtrace.usage_attributes({
+                "input_tokens": count(raw.get("prompt_tokens", raw.get("input_tokens"))),
+                "output_tokens": count(raw.get("completion_tokens", raw.get("output_tokens"))),
+                "input_tokens_details": {
+                    "cached_tokens": count(prompt.get("cached_tokens")) if isinstance(prompt, dict) else None,
+                },
+                "output_tokens_details": {
+                    "reasoning_tokens": count(completion.get("reasoning_tokens")) if isinstance(completion, dict) else None,
+                },
+            }))
+            if facts is None:
+                return
+            self.counts = (facts.get("gen_ai.usage.input_tokens"), facts.get("gen_ai.usage.output_tokens"))
             if logging_setup.gateway_tracing_enabled() and self.api != "anthropic":
-                prompt = raw.get("prompt_tokens_details", raw.get("input_tokens_details"))
-                completion = raw.get("completion_tokens_details", raw.get("output_tokens_details"))
-                self.cached_tokens = count(prompt.get("cached_tokens")) if isinstance(prompt, dict) else None
-                self.reasoning_tokens = (
-                    count(completion.get("reasoning_tokens")) if isinstance(completion, dict) else None
-                )
+                self.cached_tokens = facts.get("gen_ai.usage.cache_read.input_tokens")
+                self.reasoning_tokens = facts.get("gen_ai.usage.reasoning.output_tokens")
                 if isinstance(raw, GatewayUsage) and raw.native.api == "responses":
                     self.cached_tokens = raw.native.values.get("input_tokens_details.cached_tokens")
 

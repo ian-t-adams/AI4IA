@@ -17,22 +17,21 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import logging_setup
+from ._vendor import gwtrace
 from .trace_summary import (
+    SERVICE_TIERS,
     CostEvidence,
     Decision,
     DecisionOutcome,
     DecisionType,
-    GatewayEvidence,
     Outcome,
     PromptCache,
     SpanKind,
     SummarySpan,
     Surface,
-    TimingEvidence,
     TokenEvidence,
     best_effort,
     collect_trace,
-    elapsed_ms,
     reserve_span,
     timestamp,
 )
@@ -66,7 +65,19 @@ def inject_trace_headers(
         return headers
     carrier: dict[str, str] = {}
     context = trace.set_span_in_context(span) if span is not None else None
-    best_effort(lambda: _PROPAGATOR.inject(carrier, context=context))
+
+    def inject() -> None:
+        _PROPAGATOR.inject(carrier, context=context)
+        active = trace.get_current_span(context).get_span_context()
+        if active.is_valid:
+            # The shared helper formats IDs; the existing OTel propagator owns
+            # sampling flags and tracestate, including sampled-out requests.
+            parent = gwtrace.new_traceparent(
+                trace.format_trace_id(active.trace_id), trace.format_span_id(active.span_id),
+            )
+            carrier["traceparent"] = parent[:-2] + f"{active.trace_flags:02x}"
+
+    best_effort(inject)
     return {**headers, **carrier}
 
 
@@ -79,8 +90,35 @@ def gateway_http_scope(enabled: bool) -> Iterator[None]:
         yield
 
 
-def _enrich_gateway_response(_span: GatewaySpan, _response: httpx.Response) -> None:
-    """Reserved seam for the shared gateway response-header enricher."""
+def _enrich_gateway_response(span: GatewaySpan, response: httpx.Response) -> None:
+    from .gateway.response_metadata import gateway_header_values
+
+    exchange = span._exchange
+    if exchange is None:
+        return
+    held = {"x-gw-end-user", "x-gw-session", "x-gw-feature"}
+    allowed = tuple(
+        name for name in (*gwtrace.STRING_HEADERS, *gwtrace.INT_HEADERS, *gwtrace.USAGE_HEADERS)
+        if name not in held
+    )
+    headers = gateway_header_values(
+        response.headers, additional=(*allowed, "x-gw-service-tier", "x-gw-cost-micro-usd"),
+    )
+    for name in (*gwtrace.S7P_TIMING_HEADERS, "server-timing"):
+        if (value := response.headers.get(name)) is not None and len(value) <= 1024:
+            headers[name] = value
+    error = response.headers.get("x-gw-error")
+    if error in _GATEWAY_ERROR_CODES:
+        headers["x-gw-error"] = error
+    # Header-only facts: never feed response bodies or stream frames into the
+    # vendor's optional body buffers.
+    headers["content-type"] = response.headers.get("content-type", "")
+    attributes = exchange.observe_response(response.status_code, headers)
+    for name, value in attributes.items():
+        if isinstance(value, (str, bool)) or (
+            type(value) in (int, float) and 0 <= value < 2**53
+        ):
+            span.attribute(name, value)
 
 
 class GatewaySpan:
@@ -104,20 +142,16 @@ class GatewaySpan:
         self.response_model: str | None = None
         self.started_ns = time.time_ns()
         self.http_status: int | None = None
-        self.gateway = GatewayEvidence()
-        self.gw_error: str | None = None
         self.tool_kinds: list[str] | None = None
         self.service_tier: str | None = None
         self.response_id: str | None = None
-        self.bytes_in: int | None = None
-        self.bytes_out: int | None = None
         self.prompt_cache: PromptCache | None = None
-        self.timing: TimingEvidence | None = None
         self.cost: CostEvidence | None = None
         self.decisions: list[Decision] = []
         self.usage = TokenEvidence()
         self.outcome: Outcome = "unknown"
         self._collect = None
+        self._exchange: gwtrace.Exchange | None = None
         self._parent = trace.INVALID_SPAN_CONTEXT
         self._outbound = False
         self._apim = False
@@ -128,7 +162,14 @@ class GatewaySpan:
                 kind=trace.SpanKind.INTERNAL if kind in {"other", "decision"} else trace.SpanKind.CLIENT,
             ))
             if self.span is not None and kind != "other" and logging_setup.gateway_tracing_enabled():
-                self._collect = reserve_span(self.span.get_span_context())
+                active = self.span.get_span_context()
+                self._exchange = best_effort(lambda: gwtrace.Exchange(
+                    trace_id=trace.format_trace_id(active.trace_id),
+                    span_id=trace.format_span_id(active.span_id),
+                ))
+                if self._exchange is not None:
+                    self._exchange.started_at = timestamp(self.started_ns).isoformat().replace("+00:00", "Z")
+                    self._collect = best_effort(lambda: reserve_span(active))
 
     def target(self, url: str) -> None:
         if self.span is None or not logging_setup.gateway_tracing_enabled():
@@ -156,25 +197,15 @@ class GatewaySpan:
             return
 
         def annotate() -> None:
-            from .gateway.response_metadata import gateway_header_values
-
             self.http_status = response.status_code
             self._apim = bool(response.headers.get("apim-request-id"))
             self.attribute("http.response.status_code", response.status_code)
-            self.bytes_out = _byte_length(response.headers.get("content-length"))
-            try:
-                self.bytes_in = _byte_length(response.request.headers.get("content-length"))
-            except RuntimeError:  # httpx.Response can have no attached request
-                self.bytes_in = None
-            known = gateway_header_values(response.headers, additional=("x-gw-operation", "x-gw-attempts"))
-            self.gateway = GatewayEvidence(
-                xGwRequestId=known.get("x-gw-request-id"), apimRequestId=known.get("apim-request-id"),
-                xGwPartition=known.get("x-gw-partition"), xGwModel=known.get("x-gw-model"),
-                xGwOperation=known.get("x-gw-operation"),
-                xGwAttempts=_byte_length(known.get("x-gw-attempts")),
-            )
-            error = response.headers.get("x-gw-error")
-            self.gw_error = error if error in _GATEWAY_ERROR_CODES else None
+            if self._exchange is not None:
+                self._exchange.bytes_out = _byte_length(response.headers.get("content-length"))
+                try:
+                    self._exchange.bytes_in = _byte_length(response.request.headers.get("content-length"))
+                except RuntimeError:  # httpx.Response can have no attached request
+                    self._exchange.bytes_in = None
             _enrich_gateway_response(self, response)
 
         best_effort(annotate)
@@ -211,24 +242,56 @@ class GatewaySpan:
         if span is None:
             return
         if self._collect is not None:
-            context = span.get_span_context()
             write = self._collect
-            best_effort(lambda: write(SummarySpan(
-                spanId=trace.format_span_id(context.span_id),
-                parentSpanId=trace.format_span_id(self._parent.span_id) if self._parent.is_valid else None,
-                name=self.name, kind=self.kind, operation=self.operation,
-                model=self.model or self.response_model,
-                startedAt=timestamp(self.started_ns), durationMs=elapsed_ms(self.started_ns),
-                status=self.outcome, httpStatus=self.http_status, gwError=self.gw_error,
-                gateway=self.gateway, usage=self.usage, decisions=self.decisions,
-                toolKinds=self.tool_kinds, serviceTier=self.service_tier, responseId=self.response_id,
-                bytesIn=self.bytes_in, bytesOut=self.bytes_out, promptCache=self.prompt_cache,
-                timing=self.timing, cost=self.cost,
-                errorLayer=("apim_or_backend" if self._apim else "s7p_or_ingress")
-                if self._outbound and self.outcome == "error" else None,
-            )))
+            best_effort(lambda: write(self._summary_span()))
         best_effort(span.end)
         self.span = None
+
+    def _summary_span(self) -> SummarySpan:
+        exchange = self._exchange
+        if exchange is None:
+            raise RuntimeError("No shared exchange for a collected span.")
+        values = {
+            "input_tokens": self.usage.inputTokens, "output_tokens": self.usage.outputTokens,
+            "input_tokens_details": {"cached_tokens": self.usage.cachedTokens},
+            "cache_write_tokens": self.usage.cacheWriteTokens,
+            "output_tokens_details": {"reasoning_tokens": self.usage.reasoningTokens},
+        }
+        exchange.attributes.update(gwtrace.usage_attributes(values, self.service_tier))
+        exchange.response_id = self.response_id
+        exchange.finish(outcome=self.outcome)
+        # finish() consumes only vendor-owned response state; AI4IA already
+        # validated the provider response ID without retaining any body.
+        exchange.response_id = self.response_id
+        body = exchange.summary_span(
+            name=self.name,
+            parent_span_id=trace.format_span_id(self._parent.span_id) if self._parent.is_valid else None,
+        )
+        body.update({
+            "kind": self.kind, "operation": self.operation, "model": self.model or self.response_model,
+            "decisions": [decision.model_dump() for decision in self.decisions],
+            "toolKinds": self.tool_kinds,
+            "serviceTier": self.service_tier or (
+                body["serviceTier"] if body["serviceTier"] in SERVICE_TIERS else None
+            ),
+            "promptCache": self.prompt_cache.model_dump() if self.prompt_cache is not None else None,
+            "errorLayer": ("apim_or_backend" if self._apim else "s7p_or_ingress")
+            if self._outbound and self.outcome == "error" else None,
+        })
+        if body["cost"]["status"] not in {"priced", "unpriced", "unknown"}:
+            body["cost"] = self.cost.model_dump() if self.cost is not None else None
+        body["usage"] = {name: count(value) for name, value in body["usage"].items()}
+        body["gateway"]["xGwAttempts"] = count(body["gateway"]["xGwAttempts"])
+        if body["cost"] is not None:
+            body["cost"]["microUsd"] = count(body["cost"]["microUsd"])
+        if body["timing"] is not None:
+            body["timing"] = {
+                name: value if name == "upstreamIncomplete" else (
+                    int(value) if type(value) in (int, float) and 0 <= value < 2**53 else None
+                )
+                for name, value in body["timing"].items()
+            }
+        return SummarySpan.model_validate(body)
 
 
 @contextmanager
