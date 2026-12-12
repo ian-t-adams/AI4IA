@@ -753,7 +753,10 @@ Operator scripts such as `inventory.ps1`,
 `capture-data-recovery-state.ps1`, `teardown.ps1`,
 `purge-soft-deleted.ps1`, and `seed-models.ps1` require explicit targets. Keep
 using those target arguments during migration; never rely on an old local Azure
-context.
+context. Teardown refuses any resource group that still holds gateway-owned
+resources (for example the shared Foundry accounts or APIM), and neither script
+purges soft-deleted Cognitive Services accounts: that is a gateway-owned,
+coordinator-approved manual operation.
 
 ## First-standup failures
 
