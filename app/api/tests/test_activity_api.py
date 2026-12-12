@@ -31,6 +31,9 @@ def seed(client, user="alice", count=1, *, old=False, surface="chat"):
             role=MessageRole.assistant, content="private response", createdAt=now,
             source="voice" if surface == "voice" else "chat",
             workflowRunId="run-1" if surface == "workflow" else None,
+            workflowStepReceipts=[ExecutionReceipt(
+                prompt=[ReceiptPromptMessage(role="user", content=text_payload("private step"))],
+            )] if surface == "workflow" else None,
             executionReceipt=ExecutionReceipt(
                 correlationId=f"corr-{user}-{i}", runtime=ReceiptRuntime(modelId="historical-model"),
                 prompt=[ReceiptPromptMessage(role="system", content=text_payload("private system prompt"))],
@@ -88,11 +91,49 @@ def test_retention_and_absent_evidence_are_unknown(client):
 
 
 @pytest.mark.parametrize("surface", ["voice", "workflow"])
-def test_non_chat_message_surfaces_remain_owner_scoped(client, surface):
-    _, headers = seed(client, surface=surface)
-    row = client.get("/api/activity", headers=headers).json()["items"][0]
-    assert row["surface"] == surface
-    assert client.get("/api/activity/message:m-alice-0", headers={"X-Dev-User": "bob"}).status_code == 404
+def test_voice_and_workflow_receipts_are_listed_and_detailed_owner_only(client, surface):
+    session, headers = seed(client, surface=surface)
+    _, bob = seed(client, "bob", surface=surface)
+    client.portal.call(client.app.state.activity.usage.record, UsageRecord(
+        id=f"usage-{surface}", userId=session["userId"], sessionId=session["id"],
+        model="historical-model", correlationId="corr-alice-0",
+        usageKnown=True, promptTokens=7, completionTokens=3, totalTokens=10,
+        costKnown=True, estCostMicroUsd=45,
+    ))
+    listed = client.get("/api/activity", headers=headers).json()["items"]
+    assert [(row["id"], row["surface"]) for row in listed] == [("message:m-alice-0", surface)]
+    detail = client.get("/api/activity/message:m-alice-0", headers=headers)
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["surface"] == surface
+    assert body["model"] == "historical-model"
+    assert body["ledger"] == {
+        "source": "usage ledger", "records": 1, "truncated": False, "inputTokens": 7,
+        "outputTokens": 3, "totalTokens": 10, "usageComplete": True,
+        "costMicroUsd": 45, "currency": "USD",
+    }
+    assert "private" not in detail.text
+    assert "workflowStepReceipts" not in detail.text
+    assert "workflowRunId" not in detail.text
+    assert client.get("/api/activity/message:m-alice-0", headers=bob).status_code == 404
+    assert [row["id"] for row in client.get(
+        f"/api/activity?userId={session['userId']}", headers=bob,
+    ).json()["items"]] == ["message:m-bob-0"]
+
+
+def test_message_surface_classifies_voice_and_workflow_receipts():
+    now = datetime.now(timezone.utc)
+
+    def surface(**raw):
+        return receipt_row({"id": "m", "createdAt": now, **raw}, "message").surface
+
+    assert surface() == "chat"
+    assert surface(source="voice") == "voice"
+    assert surface(workflowRunId="run") == "workflow"
+    assert surface(hasWorkflowSteps=True) == "workflow"
+    assert surface(executionReceipt={"runtime": {"workflowConfigSha256": "a" * 64}}) == "workflow"
+    assert receipt_row({"id": "d", "createdAt": now}, "library").surface == "library"
+    assert receipt_row({"id": "u", "createdAt": now}, "ledger").surface == "usage"
 
 
 def test_library_metadata_is_private_and_never_exposes_document_content(client):

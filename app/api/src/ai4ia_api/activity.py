@@ -16,7 +16,11 @@ from .usage.repository import UsageRepository
 
 ACTIVITY_DAYS = 90
 LEDGER_LIMIT = 100
+# Container-backed sources. Voice (Voice Live / published / avatar sessions) and
+# workflow (interactive, durable and scheduled runs) receipts are persisted as
+# assistant messages, so the "message" source covers chat, voice and workflow.
 Source = Literal["message", "library", "ledger"]
+Surface = Literal["chat", "voice", "workflow", "library", "usage"]
 Count = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
 
 
@@ -192,9 +196,8 @@ class SourceRow(BaseModel):
 
     id: str = Field(max_length=256, pattern=r"^(message|library|ledger):[A-Za-z0-9_.:-]+$")
     createdAt: datetime
+    surface: Surface = "chat"
     sessionId: str | None = None
-    source: str | None = None
-    workflowRunId: str | None = None
     model: str | None = None
     status: str | None = None
     correlationId: str | None = None
@@ -202,17 +205,27 @@ class SourceRow(BaseModel):
     visible: bool = True
 
 
+def message_surface(raw: dict[str, Any]) -> Surface:
+    """Classify an assistant-message receipt as a workflow, voice or chat record."""
+    runtime = (raw.get("executionReceipt") or {}).get("runtime") or {}
+    if (
+        raw.get("workflowRunId") or raw.get("workflowStepReceipts") or raw.get("hasWorkflowSteps")
+        or runtime.get("workflowConfigSha256")
+    ):
+        return "workflow"
+    return "voice" if raw.get("source") == "voice" else "chat"
+
+
 def receipt_row(raw: dict[str, Any], source: Source) -> SourceRow:
     receipt = raw.get("executionReceipt") or {}
     runtime = receipt.get("runtime") or {}
     analysis = raw.get("analysis") or {}
+    surface: Surface = (
+        message_surface(raw) if source == "message" else "library" if source == "library" else "usage"
+    )
     return SourceRow(
-        id=f"{source}:{raw['id']}", createdAt=raw["createdAt"],
-        sessionId=raw.get("sessionId"), source=raw.get("source"),
-        workflowRunId=raw.get("workflowRunId") or (
-            "recorded" if runtime.get("workflowConfigSha256") or raw.get("workflowStepReceipts")
-            or raw.get("hasWorkflowSteps") else None
-        ),
+        id=f"{source}:{raw['id']}", createdAt=raw["createdAt"], surface=surface,
+        sessionId=raw.get("sessionId"),
         model=safe_label(runtime.get("modelId") or raw.get("model") or analysis.get("model") or raw.get("analysisModel")),
         status=safe_label(receipt.get("status") or raw.get("status")),
         correlationId=receipt.get("correlationId") or raw.get("correlationId"),
@@ -302,7 +315,12 @@ class LocalActivityReader:
 
 
 class CosmosActivityReader:
-    """Only existing stores; projections never retrieve prompt/tool payloads."""
+    """Only existing stores; projections never retrieve prompt/tool payloads.
+
+    ``messages`` holds chat, voice and workflow (interactive, durable and
+    scheduled) receipts; ``userDocuments`` holds library records; ``usage`` is
+    the billing ledger.
+    """
 
     def __init__(self, endpoint: str, database: str, sessions: SessionRepository) -> None:
         from azure.cosmos.aio import CosmosClient
@@ -465,12 +483,8 @@ async def action_for(
         records = await reader.ledger(user_id, since, through, correlation=row.correlationId)
         records = [record for record in records if record.sessionId == row.sessionId]
     trace = row.traceSummary
-    surface = (
-        "library" if row.id.startswith("library:") else "usage" if row.id.startswith("ledger:")
-        else "workflow" if row.workflowRunId else safe_label(row.source) or "chat"
-    )
     return ActivityAction(
-        id=row.id, createdAt=row.createdAt, surface=trace.surface if trace and trace.surface else surface,
+        id=row.id, createdAt=row.createdAt, surface=row.surface,
         model=row.model, operation=trace.rootSpanName if trace else None,
         status=trace.outcome if trace else row.status,
         durationMs=trace.durationMs if trace else None, traceSummary=trace,

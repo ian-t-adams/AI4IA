@@ -19,8 +19,11 @@ modules and azd parameters. The deployment workflow forwards the repository
 variable; the API is authoritative even if the web setting differs.
 
 When enabled, **Activity** (`#/activity`) lists only the signed-in owner's
-retained message receipts, library records and usage ledger entries from the
-last 90 days. `GET /api/activity?limit=25&cursor=...` returns at most 50 entries
+retained receipts and usage ledger entries from the last 90 days: chat, voice
+(Voice Live, published and avatar sessions) and workflow (interactive, durable
+and scheduled runs) receipts stored on assistant messages, library document
+records, and ledger entries. Each row carries its surface (`chat`, `voice`,
+`workflow`, `library` or `usage`). `GET /api/activity?limit=25&cursor=...` returns at most 50 entries
 with an opaque keyset cursor and fixed upper time boundary; detail is
 `GET /api/activity/{actionIdOrTraceId}`. Identity is derived solely from the
 validated token/session. Foreign or expired IDs return 404. There are no

@@ -79,6 +79,42 @@ async def test_production_reader_binds_owner_and_projects_metadata_with_stable_c
 
 
 @pytest.mark.asyncio
+async def test_production_reader_returns_voice_and_workflow_message_receipts():
+    now = datetime.now(timezone.utc)
+    trace = {"schema": "ai4ia.traceSummary/v1", "traceId": "c" * 32, "spans": []}
+    messages = Container([
+        {
+            "id": "voice", "userId": "alice", "sessionId": "active", "source": "voice",
+            "createdAt": now.isoformat(), "receiptModel": "realtime", "receiptTrace": trace,
+        },
+        {
+            "id": "workflow", "userId": "alice", "sessionId": "active",
+            "workflowRunId": "run-1", "hasWorkflowSteps": True,
+            "createdAt": (now - timedelta(seconds=1)).isoformat(), "receiptModel": "model",
+        },
+        {
+            "id": "scheduled", "userId": "alice", "sessionId": "active",
+            "workflowConfigSha256": "a" * 64,
+            "createdAt": (now - timedelta(seconds=2)).isoformat(),
+        },
+    ])
+    reader = object.__new__(CosmosActivityReader)
+    reader.containers = {"message": messages, "library": Container(), "ledger": Container()}
+    reader.sessions = Parents()
+    rows = await reader.rows("alice", now - timedelta(days=1), now, limit=5)
+    assert [(row.id, row.surface) for row in rows] == [
+        ("message:voice", "voice"), ("message:workflow", "workflow"),
+        ("message:scheduled", "workflow"),
+    ]
+    assert rows[0].traceSummary.traceId == "c" * 32
+    query = messages.calls[0]["query"]
+    assert "c.source" in query and "c.workflowRunId" in query
+    assert "IS_ARRAY(c.workflowStepReceipts) AS hasWorkflowSteps" in query
+    assert "c.workflowStepReceipts," not in query
+    assert "c.steps" not in query
+
+
+@pytest.mark.asyncio
 async def test_detail_and_ledger_queries_never_use_foreign_owner_or_interpolated_id():
     now = datetime.now(timezone.utc)
     reader = object.__new__(CosmosActivityReader)
