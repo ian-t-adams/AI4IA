@@ -35,9 +35,9 @@ import httpx
 # excluded; see the module docstring.
 IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Transient upstream statuses worth a retry: rate limiting (429) plus the
+# Default transient upstream statuses: rate limiting (429) plus the
 # gateway/load-balancer "try again" family (502/503/504). No other 4xx is ever
-# retried — a 400/401/403/404/409 is a deterministic client/permission/shape
+# retried by this default — a 400/401/403/404/409 is a deterministic client/permission/shape
 # error that a retry would only repeat.
 RETRYABLE_STATUS = frozenset({429, 502, 503, 504})
 
@@ -63,6 +63,8 @@ class RetryPolicy:
     all attempts + backoff so a dead dependency fails fast. The backoff fields
     bound the jittered exponential delay between attempts; ``retry_after_cap_
     seconds`` caps how long an upstream ``Retry-After`` can make us wait.
+    ``retryable_status`` permits a service-specific read policy without changing
+    the default status set used by other callers.
     """
 
     max_attempts: int = 3
@@ -163,7 +165,7 @@ async def request_with_retry(
 
     Retries happen only when ``method`` is idempotent and the failure is
     transient — a :data:`RETRYABLE_EXCEPTIONS` transport error or a
-    :data:`RETRYABLE_STATUS` response. Backoff honors ``Retry-After`` when the
+    response in the policy's ``retryable_status`` set. Backoff honors ``Retry-After`` when the
     server sends one, else uses capped exponential backoff with full jitter, and
     never exceeds the policy's total ``deadline_seconds``. For non-idempotent
     methods (or a single-attempt policy) ``send`` runs exactly once and its
