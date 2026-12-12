@@ -71,8 +71,13 @@ def template(suffix, image="d"):
     }
 
 
+def nextlink(page=1):
+    return "https://management.azure.com" + MODULE.APP_ID + f"/revisions?api-version={MODULE.API}&$skiptoken={page}"
+
+
 class Cloud:
-    def __init__(self, *, older=False):
+    def __init__(self, *, older=False, page_size=None):
+        self.page_size = page_size
         serving = template(SERVING[len(MODULE.APP) + 2:])
         self.app = {
             "id": MODULE.APP_ID, "location": "eastus2", "tags": {"owner": "synthetic"},
@@ -134,8 +139,17 @@ class Cloud:
                     self.app["properties"]["configuration"]["ingress"]["traffic"] = self.pending_traffic
                     self.pending_traffic = None
             result = self.app
-        elif path == MODULE.APP_ID + "/revisions":
-            result = {"value": list(self.revisions.values())}
+        elif path == MODULE.APP_ID + "/revisions" or path.startswith(
+            "https://management.azure.com" + MODULE.APP_ID + "/revisions?"
+        ):
+            rows = list(self.revisions.values())
+            start = 0 if path == MODULE.APP_ID + "/revisions" else int(
+                dict(MODULE.parse_qsl(MODULE.urlsplit(path).query))["$skiptoken"],
+            )
+            end = start + self.page_size if self.page_size else len(rows)
+            result = {"value": rows[start:end]}
+            if end < len(rows):
+                result["nextLink"] = nextlink(end)
         elif path == MODULE.NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings":
             result = {"value": [{
                 "id": self.peer["id"],
@@ -190,6 +204,125 @@ class Base(unittest.TestCase):
                 Path(directory) / "execution.json", dry_run=dry_run,
                 verifier=lambda value, _: {"receipt": value}, health_read=lambda _: HEALTH,
             )
+
+
+class InventoryTests(unittest.TestCase):
+    def inventory(self, pages):
+        azure = mock.Mock()
+        azure.get.side_effect = [(page, None) for page in pages]
+        return MODULE.inventory(azure), azure
+
+    def test_single_and_multiple_pages_have_the_same_complete_inventory(self):
+        cloud = Cloud(older=True)
+        rows = list(cloud.revisions.values())
+        single, _ = self.inventory([{"value": rows}])
+        multiple, azure = self.inventory([
+            {"value": rows[:1], "nextLink": nextlink()},
+            {"value": rows[1:], "nextLink": None},
+        ])
+        self.assertEqual(single, rows)
+        self.assertEqual(multiple, rows)
+        self.assertEqual(azure.get.call_args_list, [
+            mock.call(MODULE.APP_ID + "/revisions"), mock.call(nextlink()),
+        ])
+
+    def test_identical_duplicate_is_deduplicated_but_conflicting_content_refuses(self):
+        row = Cloud().revisions[SERVING]
+        duplicate = deepcopy(row)
+        for conflict in (False, True):
+            with self.subTest(conflict=conflict):
+                duplicate["properties"]["active"] = not conflict
+                pages = [{"value": [row], "nextLink": nextlink()}, {"value": [duplicate]}]
+                if conflict:
+                    with self.assertRaisesRegex(MODULE.Refused, "revision-inventory-duplicate-conflict"):
+                        self.inventory(pages)
+                else:
+                    self.assertEqual(self.inventory(pages)[0], [row])
+
+    def test_out_of_scope_links_refuse_before_another_get(self):
+        links = [
+            nextlink().replace("management.azure.com", "example.com"),
+            nextlink().replace(MODULE.APP, "ca-other"),
+            nextlink().replace(MODULE.API, "2024-05-01"),
+            nextlink().replace("https:", "http:"),
+            nextlink().replace("management.azure.com", "user@management.azure.com"),
+            nextlink().replace("management.azure.com", "management.azure.com:443"),
+            nextlink() + "#fragment", nextlink() + "#",
+            nextlink() + "&unexpected=true", nextlink() + "&api-version=" + MODULE.API,
+            nextlink() + "&skipToken=other", nextlink().replace("$skiptoken=1", "$skiptoken="),
+            nextlink().replace("/revisions?", "/revisions/other?"),
+            nextlink().replace("/revisions?", "/%72evisions?"),
+            nextlink().replace("https://", "https://\n"),
+            nextlink() + "&broken", "", 42,
+        ]
+        for link in links:
+            with self.subTest(link=link):
+                azure = mock.Mock()
+                azure.get.return_value = ({"value": [], "nextLink": link}, None)
+                with self.assertRaisesRegex(MODULE.Refused, "revision-inventory-nextlink-out-of-scope"):
+                    MODULE.inventory(azure)
+                self.assertEqual(azure.get.call_count, 1)
+        for link in (nextlink(), nextlink().replace("$skiptoken", "skipToken"),
+                     nextlink().replace(MODULE.APP_ID, MODULE.APP_ID.upper()),
+                     nextlink().replace("$skiptoken=1", "$skiptoken=opaque%2B%2F%3D")):
+            self.assertEqual(self.inventory([{"value": [], "nextLink": link}, {"value": []}])[0], [])
+
+    def test_loop_refuses_without_repeating_a_get(self):
+        azure = mock.Mock()
+        azure.get.return_value = ({"value": [], "nextLink": nextlink()}, None)
+        with self.assertRaisesRegex(MODULE.Refused, "revision-inventory-nextlink-loop"):
+            MODULE.inventory(azure)
+        self.assertEqual(azure.get.call_count, 2)
+
+    def test_page_cap_includes_the_terminal_page(self):
+        pages = [{"value": [], "nextLink": nextlink(page)} for page in range(1, 17)]
+        with self.assertRaisesRegex(MODULE.Refused, "revision-inventory-incomplete"):
+            self.inventory(pages)
+        pages[-1] = {"value": []}
+        self.assertEqual(self.inventory(pages)[0], [])
+
+    def test_total_row_cap_counts_rows_across_pages_including_duplicates(self):
+        row = Cloud().revisions[SERVING]
+        for count in (127, 128):
+            with self.subTest(count=count):
+                pages = [{"value": [row] * 64, "nextLink": nextlink()},
+                         {"value": [row] * (count - 64)}]
+                if count == 128:
+                    with self.assertRaisesRegex(MODULE.Refused, "revision-inventory-incomplete"):
+                        self.inventory(pages)
+                else:
+                    self.assertEqual(self.inventory(pages)[0], [row])
+
+    def test_every_page_requires_the_existing_shape(self):
+        for page in ({}, {"value": {}}, {"value": [], "extra": True},
+                     {"value": [None]}, {"value": [{"name": 1, "properties": {}}]},
+                     {"value": [{"name": "revision", "properties": []}]}, []):
+            with self.subTest(page=page), self.assertRaisesRegex(
+                MODULE.Refused, "revision-inventory-incomplete",
+            ):
+                self.inventory([{"value": [], "nextLink": nextlink()}, page])
+
+    def test_transport_allows_only_validated_continuation_gets(self):
+        azure = MODULE.Azure.__new__(MODULE.Azure)
+        azure.token = "token"
+        with patch.object(MODULE.transport, "http_request", return_value=(200, {}, b'{"value":[]}')) as http:
+            self.assertEqual(azure.get(nextlink()), ({"value": []}, None))
+            args, kwargs = http.call_args
+            self.assertEqual(args, ("GET", nextlink()))
+            self.assertEqual(kwargs["hosts"], {"management.azure.com"})
+            self.assertEqual((kwargs["limit"], kwargs["timeout"]), (524288, 30))
+            self.assertEqual(kwargs["headers"], {"Authorization": "Bearer token"})
+            http.reset_mock()
+            for method, path, body in (
+                ("GET", nextlink().replace("management.azure.com", "example.com"), None),
+                ("GET", nextlink().replace(MODULE.API, "wrong"), None),
+                ("GET", nextlink().replace(MODULE.APP, "ca-other"), None),
+                ("POST", nextlink(), None), ("PATCH", nextlink(), {"properties": {}}),
+                ("GET", nextlink(), {}),
+            ):
+                with self.subTest(method=method, path=path), self.assertRaises(MODULE.Refused):
+                    azure.call(method, path, body)
+            http.assert_not_called()
 
 
 class RolloutTests(Base):
@@ -356,6 +489,16 @@ class RolloutTests(Base):
 
 
 class RollbackTests(Base):
+    def test_rollback_finds_and_checks_all_targets_across_pages(self):
+        cloud = Cloud(older=True, page_size=1)
+        self.assertEqual(self.release(cloud, "rollback")["revision"], OLDER)
+        cloud = Cloud(older=True, page_size=1)
+        third = MODULE.APP + "--gwon-7654321-47700000001"
+        cloud.revisions[third] = Cloud.revision(third, template("gwon-7654321-47700000001"))
+        with self.assertRaisesRegex(MODULE.Refused, "rollback-target-ambiguous"):
+            self.release(cloud, "rollback")
+        self.assertEqual(cloud.writes, [])
+
     def test_rollback_swaps_and_rerun_rolls_forward(self):
         cloud = Cloud()
         self.release(cloud)
@@ -399,6 +542,19 @@ class RollbackTests(Base):
 
 
 class RetireTests(Base):
+    def test_retire_includes_later_pages_and_refuses_foreign_targets_before_writes(self):
+        cloud = Cloud(older=True, page_size=1)
+        self.assertEqual(self.release(cloud, "retire")["retired"], [OLDER])
+        self.assertEqual(cloud.writes, [{"deactivate": OLDER}])
+        self.assertTrue(cloud.revisions[SERVING]["properties"]["active"])
+        self.assertFalse(cloud.revisions[OLDER]["properties"]["active"])
+        cloud = Cloud(older=True, page_size=1)
+        foreign = MODULE.APP + "--manual-1"
+        cloud.revisions[foreign] = Cloud.revision(foreign, template("manual-1"))
+        with self.assertRaisesRegex(MODULE.Refused, "retire-target-out-of-scope"):
+            self.release(cloud, "retire")
+        self.assertEqual(cloud.writes, [])
+
     def test_retire_deactivates_every_other_active_revision(self):
         cloud = Cloud(older=True)
         c3 = MODULE.APP + "--c3-d6f03ff-82642864"
@@ -474,6 +630,14 @@ STAGED = [{"revisionName": SERVING, "weight": 100},
 
 
 class StageTests(Base):
+    def test_stage_guard_includes_active_revisions_on_later_pages(self):
+        cloud = Cloud(older=True, page_size=1)
+        with self.assertRaisesRegex(MODULE.Refused, "stage-requires-retired-lane"):
+            self.stage(cloud)
+        self.assertEqual(cloud.writes, [])
+        cloud.revisions[OLDER]["properties"]["active"] = False
+        self.assertEqual(self.stage(cloud)["revision"], NEW)
+
     def stage(self, cloud, **env):
         return self.release(cloud, "stage", AI4IA_APPS_PROOF_OWNER_OID=OWNER, **env)
 
@@ -692,7 +856,7 @@ class StageTests(Base):
 
     def test_discard_refuses_ambiguous_or_mismatched_proof_identity(self):
         cases = (
-            ("staged-revision-identity-ambiguous", "duplicate-inventory"),
+            ("revision-inventory-duplicate-conflict", "duplicate-inventory"),
             ("staged-revision-identity-ambiguous", "revision-response-mismatch"),
             ("staged-revision-owner-ambiguous", "missing-owner"),
             ("staged-image-mismatch", "changed-image"),
