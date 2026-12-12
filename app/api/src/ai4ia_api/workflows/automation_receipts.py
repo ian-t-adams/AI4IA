@@ -87,6 +87,7 @@ def project_message(state: WorkflowCheckpoint, previous: Message | None = None) 
     receipt = workflow_receipt(
         WorkflowRunResult(ok=ok, text=content, steps=evidence_steps, usage=usage, cancelled=cancelled),
         runtime=runtime,
+        run_id=state.runId,
     ) if bundle else ExecutionReceipt(runtime=runtime, status="cancelled", partial=True)
     if state.status not in TERMINAL_STATES:
         receipt.status = "incomplete"

@@ -17,6 +17,15 @@ _CLAUDE_DENY_REASONS = {
 }
 
 
+def gateway_header_values(
+    headers: Mapping[str, str], *, additional: tuple[str, ...] = (),
+) -> dict[str, str]:
+    return {
+        name: value for name in (*_HEADERS, *additional)
+        if (value := headers.get(name)) is not None and _VALUE.fullmatch(value)
+    }
+
+
 def log_claude_gateway_response(
     status: int, headers: Mapping[str, str], *, model: str, placement: str,
 ) -> str | None:
@@ -51,10 +60,7 @@ class GatewayResponseMetadata:
         if self.dispatches != 1:
             return
         self.status = status
-        for name in _HEADERS:
-            value = headers.get(name)
-            if value is not None and _VALUE.fullmatch(value):
-                self.headers[name] = value
+        self.headers.update(gateway_header_values(headers))
 
     def response_headers(self) -> dict[str, str]:
         if not self.dispatches:

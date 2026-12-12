@@ -1363,8 +1363,10 @@ class ModelGatewayClient:
                     execution.dispatched = True
                     with telemetry.http_scope():
                         async with client.stream(
-                            "POST", url, headers=headers, json=admission.payload, follow_redirects=False,
+                            "POST", url, headers=telemetry.headers(headers, url),
+                            json=admission.payload, follow_redirects=False,
                         ) as response:
+                            telemetry.http_response(response)
                             execution.provider_completed = response.status_code == 200
                             if shared_gateway_url is not None and 300 <= response.status_code < 400:
                                 raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
@@ -1405,6 +1407,7 @@ class ModelGatewayClient:
                     } if usage.known else None
                     admission.report(native_usage)
                     telemetry.usage(native_usage, completed=True)
+                    telemetry.response_metadata(raw)
                     return {
                         "reportedModel": model, "answers": answers,
                         "usage": {
@@ -1508,6 +1511,8 @@ class ModelGatewayClient:
                     kwargs.pop("json", None)
                     kwargs["content"] = attempt.body
                     kwargs["follow_redirects"] = False
+                if telemetry is not None:
+                    kwargs["headers"] = telemetry.headers(kwargs.get("headers", {}), url)
                 with telemetry.http_scope() if telemetry is not None else nullcontext():
                     if self._apps_gateway:
                         gateway_dispatch_started()
@@ -1521,6 +1526,8 @@ class ModelGatewayClient:
                         response = await stack.enter_async_context(
                             client.stream("POST", url, **kwargs)
                         )
+                        if telemetry is not None:
+                            telemetry.http_response(response)
                         if self._apps_gateway:
                             gateway_response_received(response.status_code, response.headers)
                         if claude is not None:
@@ -1541,6 +1548,8 @@ class ModelGatewayClient:
                                 deployment,
                             )
                         response = await client.post(url, **kwargs)
+                        if telemetry is not None:
+                            telemetry.http_response(response)
                 if self._apps_gateway and response.is_error:
                     if surface == "transcription":
                         raise TranscriptionGatewayError(
@@ -1628,6 +1637,8 @@ class ModelGatewayClient:
                     client = await stack.enter_async_context(bounded_http_client(self._timeout))
                     headers = attempt.claim(admission.payload, headers)
                     body_args = {"content": attempt.body, "follow_redirects": False}
+                if telemetry is not None:
+                    headers = telemetry.headers(headers, url)
                 with telemetry.http_scope() if telemetry is not None else nullcontext():
                     if self._chat_pilot_isolation and api == "chat":
                         self._require_chat_pilot_dispatch_output_tokens(
@@ -1637,6 +1648,8 @@ class ModelGatewayClient:
                     response = await stack.enter_async_context(client.stream(
                         "POST", url, headers=headers, **body_args,
                     ))
+                if telemetry is not None:
+                    telemetry.http_response(response)
                 if attempt is not None:
                     attempt.check_response(response)
                 if gateway_url is not None and 300 <= response.status_code < 400:
@@ -1969,6 +1982,7 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "image", extended=True)
         try:
             if shared_gateway_url is not None:
                 try:
@@ -1976,6 +1990,7 @@ class ModelGatewayClient:
                         client, surface="image", deployment=deployment, payload=req.json,
                         url=req.url, gateway_url=shared_gateway_url,
                         headers=req.headers, json=req.json, timeout=self._image_timeout,
+                        telemetry=telemetry,
                     )
                 except (httpx.HTTPError, TimeoutError):
                     raise ModelGatewayError(
@@ -1984,7 +1999,8 @@ class ModelGatewayClient:
             else:
                 resp = await self._post(
                     client, surface="image", deployment=deployment, payload=req.json,
-                    url=req.url, headers=req.headers, json=req.json, timeout=self._image_timeout
+                    url=req.url, headers=req.headers, json=req.json, timeout=self._image_timeout,
+                    telemetry=telemetry,
                 )
             if resp.status_code >= 400:
                 raise ModelGatewayError(
@@ -1995,7 +2011,9 @@ class ModelGatewayClient:
                     shared_gateway=shared_gateway_url is not None,
                 )
             if shared_gateway_url is None:
-                return resp.json()
+                result = resp.json()
+                telemetry.completed_response(result)
+                return result
             try:
                 result = resp.json()
             except ValueError:
@@ -2006,8 +2024,13 @@ class ModelGatewayClient:
                 raise ModelGatewayError(
                     502, _REQUEST_FAILED, shared_gateway=True, provider_responded=True,
                 )
+            telemetry.completed_response(result)
             return result
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2081,12 +2104,14 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "image_edits", extended=True)
         try:
             try:
                 resp = await self._post(
                     client, url, surface="image", deployment=deployment, payload=payload,
                     gateway_url=shared_gateway_url,
                     headers=headers, data=data, files=files, timeout=self._image_timeout,
+                    telemetry=telemetry,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2100,14 +2125,20 @@ class ModelGatewayClient:
                     shared_gateway=shared_gateway_url is not None,
                 )
             try:
-                return resp.json()
+                result = resp.json()
+                telemetry.completed_response(result)
+                return result
             except ValueError:
                 if shared_gateway_url is None:
                     raise
                 # A 200 the provider answered stays a provider-completed outcome
                 # (ImageEditService meters it); only the decoder detail is dropped.
                 raise ValueError(_REQUEST_FAILED) from None
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2172,6 +2203,7 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "document", extended=True)
         try:
             if shared_gateway_url is not None:
                 try:
@@ -2180,6 +2212,7 @@ class ModelGatewayClient:
                         payload=req.json, gateway_url=shared_gateway_url,
                         scope="document_ocr",
                         headers=req.headers, json=req.json, timeout=self._image_timeout,
+                        telemetry=telemetry,
                     )
                 except (httpx.HTTPError, TimeoutError):
                     raise ModelGatewayError(
@@ -2191,6 +2224,7 @@ class ModelGatewayClient:
                     headers=req.headers,
                     json=req.json,
                     timeout=self._image_timeout,
+                    telemetry=telemetry,
                 )
             if response.status_code >= 400:
                 # The provider body can echo the base64 document back at us, so
@@ -2221,8 +2255,13 @@ class ModelGatewayClient:
                     502, "malformed provider document response",
                     shared_gateway=True, provider_responded=True,
                 )
+            telemetry.completed_response(parsed)
             return parsed
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2294,12 +2333,13 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._audio_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "speech", extended=True)
         try:
             try:
                 resp = await self._post(
                     client, req.url, surface="speech", deployment=deployment, payload=req.json,
                     gateway_url=shared_gateway_url, headers=req.headers, json=req.json,
-                    timeout=self._audio_timeout,
+                    timeout=self._audio_timeout, telemetry=telemetry,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2313,8 +2353,13 @@ class ModelGatewayClient:
                     shared_gateway=shared_gateway_url is not None,
                 )
             # Binary audio passes through byte-for-byte on either route.
+            telemetry.completed_response()
             return resp.content
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2387,6 +2432,7 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._audio_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "transcription", extended=True)
         try:
             try:
                 resp = await self._post(
@@ -2394,7 +2440,7 @@ class ModelGatewayClient:
                     payload={**metadata, "audioDigest": hashlib.sha256(audio).hexdigest(),
                              "filename": filename, "contentType": content_type},
                     gateway_url=shared_gateway_url,
-                    timeout=self._audio_timeout, **post_kwargs,
+                    timeout=self._audio_timeout, telemetry=telemetry, **post_kwargs,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2414,6 +2460,7 @@ class ModelGatewayClient:
                 result = resp.json()
             except ValueError:
                 if response_format == "text":
+                    telemetry.completed_response()
                     return {"text": resp.text}
                 raise ModelGatewayError(
                     502, "Unexpected non-JSON transcription response",
@@ -2424,12 +2471,18 @@ class ModelGatewayClient:
                     502, "Transcription returned no text.", shared_gateway=True,
                 )
             if shared_gateway_url is None or isinstance(result, dict):
+                telemetry.completed_response(result)
                 return result
             if response_format == "text":
+                telemetry.completed_response()
                 return {"text": resp.text}
             # Legacy returns any JSON value; the shared lane accepts only an object.
             raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2598,7 +2651,7 @@ class ModelGatewayClient:
             telemetry.error(exc)
             raise
         finally:
-            telemetry.finish()
+            telemetry.finish(evidence)
             if timing is not None and timing_started is not None:
                 timing.gateway_finished(timing_started)
             if owned:
@@ -2624,22 +2677,30 @@ class ModelGatewayClient:
             sku=options.get("shared_gateway_sku"),
         )
         client, owned = self._client()
+        telemetry = self._model_telemetry.start(deployment, "embedding", extended=True)
         try:
             resp = await self._post(
                 client, req.url, surface="embedding", deployment=deployment, payload=req.json,
                 headers=req.headers, json=req.json,
                 gateway_url=shared_gateway_url,
+                telemetry=telemetry,
             )
             if resp.status_code >= 400:
                 raise ModelGatewayError(
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
                     shared_gateway=shared_gateway_url is not None,
                 )
-            data = resp.json().get("data") or []
+            body = resp.json()
+            data = body.get("data") or []
             # The API may not guarantee order; sort by the declared index.
             ordered = sorted(data, key=lambda item: item.get("index", 0))
+            telemetry.completed_response(body)
             return [item.get("embedding") or [] for item in ordered]
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2693,6 +2754,7 @@ class ModelGatewayClient:
         client: httpx.AsyncClient | None = None
         owned = False
         telemetry: ModelSpan | None = None
+        evidence: CapturedModelCall | None = None
         try:
             resolved_api = _resolved_api(api, deployment)
             self._guard_thin_params(deployment, resolved_api, params)
@@ -2835,7 +2897,7 @@ class ModelGatewayClient:
             raise
         finally:
             if telemetry is not None:
-                telemetry.finish()
+                telemetry.finish(evidence)
             if timing is not None and timing_started is not None:
                 timing.gateway_finished(timing_started)
             if owned and client is not None:

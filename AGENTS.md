@@ -498,10 +498,15 @@ Content-free GenAI model spans reuse `logging_setup`'s exporter gate and observe
 post-admission adapted requests/native responses, including streamed Responses
 and Claude. Keep the pinned development-semantic contract and its fixed
 `gen_ai.system` exporter-compatibility alias across telemetry dependency upgrades.
-No payload, URL, identity, event, exception message or provider-internal reasoning
-belongs on these spans. Cumulative usage is recorded once per logical model call,
+No payload, URL, identity, exception message or provider-internal reasoning belongs
+on these spans. Only fixed governance decisions may be emitted as events under the
+default-off gateway tracing flag. Cumulative usage is recorded once per logical model call,
 not added across chunks or copied onto parent spans. The SDK/exporter capture
 controls and existing offline no-export controls must stay non-vacuous.
+The request-local `TraceSummarySource` projection is independent of export sampling.
+Keep `gwtrace.summary/v1` bounded and content-free; save it only inside existing
+owner records, never in a new store. Extend its wire shape additively and do not
+enable gateway identity headers or raw gateway response enrichment.
 
 Request spans instrument the actual `create_app` instance through the public
 FastAPI instrumentor, not the distro's replacement of a prebound constructor.
