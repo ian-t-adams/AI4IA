@@ -35,6 +35,12 @@
       "subscription": "e852113b-6cb5-441c-ac68-26cff884e479"
     },
     {
+      "name": "mf-aiforia-slurmfactory-westus-vypvgrncoed2o",
+      "type": "Microsoft.CognitiveServices/accounts",
+      "resourceGroup": "rg-ai4ia-slurmfactory",
+      "subscription": "e852113b-6cb5-441c-ac68-26cff884e479"
+    },
+    {
       "name": "apim-pegw-eus2",
       "type": "Microsoft.ApiManagement/service",
       "resourceGroup": "rg-planetexpress-gateway-eastus2",
