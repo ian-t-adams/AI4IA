@@ -12,18 +12,20 @@ import httpx
 from . import logging_setup
 from .catalog import load_catalog
 from .config import Settings
+from .gateway_tracing import GatewaySpan, count, gateway_http_scope, inject_trace_headers
 from .model_evidence import _parameters
+from .trace_summary import CostEvidence, PromptCache, TokenEvidence, best_effort
+from .usage.native import GatewayUsage
 
 if TYPE_CHECKING:
-    from opentelemetry.trace import Span
     from .catalog import ModelCatalog
+    from .model_evidence import CapturedModelCall
 
 INSTRUMENTATION_NAME = "ai4ia_api.genai"
 CONTRACT_VERSION = "1.0.0"
 # GenAI moved out of semantic-conventions after v1.43. This development snapshot
 # has no published schema URL; do not label it as a released/stable OTel schema.
 SEMCONV_REVISION = "0c87594975195608dc91b3f702e250a7b240c151"
-_MAX_COUNT = 2**53 - 1
 _FINISH_REASONS = frozenset({
     "stop", "length", "tool_calls", "function_call", "content_filter", "end_turn",
     "max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal",
@@ -37,12 +39,34 @@ ATTRIBUTE_NAMES = frozenset({
     "ai4ia.gen_ai.http_attempts", "ai4ia.gen_ai.usage.coverage",
     "ai4ia.gen_ai.semconv_revision", "error.type",
 })
+_OPERATIONS = {
+    "responses": "generate_content",
+    "decision": "decision",
+    "embedding": "embeddings",
+    "image": "generate_image",
+    "image_edits": "edit_image",
+    "speech": "text_to_speech",
+    "transcription": "speech_to_text",
+    "document": "analyze_document",
+}
+_TOOL_KINDS = frozenset({
+    "function", "file_search", "web_search", "web_search_preview", "code_interpreter", "mcp",
+})
+_CATALOG_PROVIDERS = {
+    "Black Forest Labs": "black_forest_labs",
+    "Cohere": "cohere",
+    "Microsoft": "azure.ai.inference",
+    "Mistral AI": "mistral_ai",
+}
+_SERVICE_TIERS = frozenset({"auto", "default", "standard", "flex", "scale", "priority"})
+_RESPONSE_ID = re.compile(r"(?:chatcmpl-|resp_|msg_)[A-Za-z0-9]{1,96}")
 
 
 class ModelTelemetry:
     def __init__(self, settings: Settings, *, apps_catalog: ModelCatalog | None = None) -> None:
         self.enabled = bool(settings.applicationinsights_connection_string)
         self.models: dict[str, frozenset[str]] = {}
+        self.providers: dict[str, str] = {}
         if self.enabled:
             catalog = load_catalog(
                 settings.model_catalog_path, settings.data_residency, settings.claude_enabled,
@@ -57,40 +81,43 @@ class ModelTelemetry:
                         name for name in (entry.id, option.deploymentName)
                         if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", name)
                     )
+                    if (provider := _CATALOG_PROVIDERS.get(entry.format)) is not None:
+                        self.providers[option.deploymentName] = provider
 
-    def start(self, deployment: str, api: str) -> ModelSpan:
+    def start(self, deployment: str, api: str, *, extended: bool = False) -> ModelSpan:
         return ModelSpan(
-            enabled=self.enabled and logging_setup.telemetry_enabled(),
+            enabled=self.enabled and (
+                logging_setup.gateway_tracing_enabled() if extended else logging_setup.telemetry_enabled()
+            ),
             deployment=deployment, api=api, models=self.models.get(deployment, frozenset()),
+            provider=self.providers.get(deployment) if extended else None,
         )
 
 
 class ModelSpan:
     def __init__(
         self, *, enabled: bool, deployment: str, api: str, models: frozenset[str],
+        provider: str | None = None,
     ) -> None:
-        self.span: Span | None = None
         self.models = models
         self.api = api
         self.attempts = 0
         self.completed = False
         self.failed = False
-        self.counts: tuple[int, int] | None = None
+        self.counts: tuple[int | None, int | None] | None = None
+        self.cached_tokens: int | None = None
+        self.cache_write_tokens: int | None = None
+        self.reasoning_tokens: int | None = None
         self.response_model: str | None = None
         self.model_conflict = False
         self.reasons: dict[int, str] = {}
         self.request_attributes: dict[str, str | int | float | bool] = {}
-        if not enabled:
-            return
-        from opentelemetry import trace
-        from opentelemetry.instrumentation.utils import is_instrumentation_enabled
-
-        if not is_instrumentation_enabled():
-            return
-        operation = "decision" if api == "decision" else "generate_content" if api == "responses" else "chat"
-        provider = (
+        operation = _OPERATIONS.get(api, "chat")
+        provider = provider or (
             "azure.ai.inference" if api in {"mai", "decision"}
-            else "anthropic" if api == "anthropic" else "openai"
+            else "anthropic" if api == "anthropic"
+            else "mistral_ai" if api == "document"
+            else "openai"
         )
         attributes: dict[str, str] = {
             "gen_ai.operation.name": operation,
@@ -105,30 +132,35 @@ class ModelSpan:
         model = deployment if deployment in models else None
         if model is not None:
             attributes["gen_ai.request.model"] = model
-        self.span = trace.get_tracer(
-            INSTRUMENTATION_NAME, CONTRACT_VERSION,
-        ).start_span(
+        self._trace = GatewaySpan(
             f"{operation} {model}" if model else operation,
-            kind=trace.SpanKind.CLIENT, attributes=attributes,
+            "model", attributes, enabled=enabled,
+            instrumentation=INSTRUMENTATION_NAME, version=CONTRACT_VERSION,
         )
 
     @contextmanager
     def http_scope(self) -> Iterator[None]:
         # Never keep an OTel ContextVar token across an async-generator yield:
         # ASGI disconnect cleanup can close it in a different task.
-        if not logging_setup.telemetry_enabled():
+        enabled = self.api in {"chat", "responses", "anthropic", "decision", "mai"}
+        with gateway_http_scope(logging_setup.telemetry_enabled() and (enabled or self._trace.span is not None)):
             yield
-            return
-        from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
-        with suppress_http_instrumentation():
-            yield
+    def headers(self, headers: dict[str, str], url: str) -> dict[str, str]:
+        self._trace.target(url)
+        return inject_trace_headers(headers, self._trace.span)
+
+    def http_response(self, response: httpx.Response) -> None:
+        self._trace.response(response)
 
     def request(self, body: dict[str, Any]) -> None:
-        if self.span is None:
+        if self._trace.span is None:
             return
         self.attempts += 1
-        parameters, _ = _parameters(body)
+        parsed = best_effort(lambda: _parameters(body))
+        if parsed is None:
+            return
+        parameters, _ = parsed
         self.request_attributes = {}
         for name, value in (
             ("gen_ai.request.max_tokens", parameters.maxOutputTokens),
@@ -139,15 +171,49 @@ class ModelSpan:
             if value is not None:
                 self.request_attributes[name] = value
         self.request_attributes["gen_ai.request.stream"] = body.get("stream") is True
+        if logging_setup.gateway_tracing_enabled():
+            tools = body.get("tools")
+            if isinstance(tools, list) and len(tools) <= 64:
+                kinds: set[str] = set()
+                for tool in tools:
+                    if not isinstance(tool, dict):
+                        continue
+                    kind = tool.get("type", "function" if self.api == "anthropic" else None)
+                    if isinstance(kind, str) and kind in _TOOL_KINDS:
+                        kinds.add(kind)
+                self._trace.tool_kinds = sorted(kinds)
+            retention = body.get("prompt_cache_retention")
+            cache_key = body.get("prompt_cache_key")
+            if isinstance(cache_key, str) and cache_key or retention in ("in_memory", "24h"):
+                self._trace.prompt_cache = PromptCache(
+                    set=True, mode="in_memory" if retention == "in_memory"
+                    else "extended" if retention == "24h" else None,
+                    ttl="24h" if retention == "24h" else None,
+                )
 
     def response_metadata(self, body: dict[str, Any]) -> None:
-        if self.span is None:
+        if self._trace.span is None:
             return
         response = body
         if self.api == "responses" and isinstance(body.get("response"), dict):
             response = body["response"]
         elif self.api == "anthropic" and isinstance(body.get("message"), dict):
             response = body["message"]
+        if logging_setup.gateway_tracing_enabled():
+            tier = response.get("service_tier")
+            if isinstance(tier, str) and tier in _SERVICE_TIERS:
+                self._trace.service_tier = tier
+            response_id = response.get("id")
+            if isinstance(response_id, str) and len(response_id) <= 105 and _RESPONSE_ID.fullmatch(response_id):
+                self._trace.response_id = response_id
+            usage = response.get("usage")
+            if self.api == "anthropic" and isinstance(usage, dict):
+                if "cache_read_input_tokens" in usage:
+                    self.cached_tokens = count(usage.get("cache_read_input_tokens"))
+                if "cache_creation_input_tokens" in usage:
+                    self.cache_write_tokens = count(usage.get("cache_creation_input_tokens"))
+            if self.api == "responses" and body.get("type") in ("response.refusal.delta", "response.refusal.done"):
+                self._record_refusal()
         if isinstance(response.get("error"), dict) and response["error"]:
             self._fail("provider")
         model = response.get("model")
@@ -171,6 +237,13 @@ class ModelSpan:
                 for index, choice in enumerate(choices):
                     if isinstance(choice, dict):
                         self._reason(choice.get("index", index), choice.get("finish_reason"))
+                        message = choice.get("message") or choice.get("delta")
+                        if isinstance(message, dict) and isinstance(message.get("refusal"), str):
+                            self._record_refusal()
+
+    def _record_refusal(self) -> None:
+        if logging_setup.gateway_tracing_enabled() and not self._trace.decisions:
+            self._trace.decision("safety", "blocked")
 
     def _reason(self, index: object, value: object) -> None:
         if (
@@ -178,23 +251,40 @@ class ModelSpan:
             and isinstance(value, str) and value in _FINISH_REASONS
         ):
             self.reasons[index] = value
+            if value in {"content_filter", "refusal"}:
+                self._record_refusal()
 
     def usage(self, raw: object, *, completed: bool) -> None:
-        if self.span is None:
+        if self._trace.span is None:
             return
         self.completed = self.completed or completed
         if raw is None:
             return
         # Stream usage is cumulative: replace, never sum repeated reports.
         self.counts = None
-        if isinstance(raw, dict) and all(
-            type(raw.get(key)) is int and 0 <= raw[key] <= _MAX_COUNT
-            for key in ("prompt_tokens", "completion_tokens")
-        ):
-            self.counts = (raw["prompt_tokens"], raw["completion_tokens"])
+        if self.api != "anthropic":
+            self.cached_tokens = self.reasoning_tokens = None
+        if isinstance(raw, dict):
+            input_tokens = count(raw.get("prompt_tokens", raw.get("input_tokens")))
+            output_tokens = count(raw.get("completion_tokens", raw.get("output_tokens")))
+            self.counts = (input_tokens, output_tokens)
+            if logging_setup.gateway_tracing_enabled() and self.api != "anthropic":
+                prompt = raw.get("prompt_tokens_details", raw.get("input_tokens_details"))
+                completion = raw.get("completion_tokens_details", raw.get("output_tokens_details"))
+                self.cached_tokens = count(prompt.get("cached_tokens")) if isinstance(prompt, dict) else None
+                self.reasoning_tokens = (
+                    count(completion.get("reasoning_tokens")) if isinstance(completion, dict) else None
+                )
+                if isinstance(raw, GatewayUsage) and raw.native.api == "responses":
+                    self.cached_tokens = raw.native.values.get("input_tokens_details.cached_tokens")
+
+    def completed_response(self, body: object = None) -> None:
+        if isinstance(body, dict):
+            self.response_metadata(body)
+        self.usage(body.get("usage") if isinstance(body, dict) else None, completed=True)
 
     def error(self, exc: BaseException) -> None:
-        if self.span is None or self.failed:
+        if self._trace.span is None or self.failed:
             return
         if self.completed and isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
             # Consumers normally close on the terminal chunk instead of asking
@@ -217,34 +307,63 @@ class ModelSpan:
         self._fail(category)
 
     def _fail(self, category: str) -> None:
-        from opentelemetry.trace import Status, StatusCode
+        self.failed = True
+        self._trace.error(category)
 
-        if self.span is not None:
-            self.failed = True
-            self.span.set_attribute("error.type", category)
-            self.span.set_status(Status(StatusCode.ERROR))
-
-    def finish(self) -> None:
-        if self.span is None:
+    def finish(self, evidence: CapturedModelCall | None = None) -> None:
+        if self._trace.span is None:
             return
         if not self.completed and not self.failed:
             self._fail("incomplete_stream")
-        known = self.counts is not None and self.completed and not self.failed
+        if not self.failed:
+            self._trace.outcome = "success"
+        partial_allowed = logging_setup.gateway_tracing_enabled()
+        input_tokens, output_tokens = (
+            self.counts if self.counts is not None and self.completed and not self.failed else (None, None)
+        )
+        known = input_tokens is not None and output_tokens is not None
         for name, value in self.request_attributes.items():
-            self.span.set_attribute(name, value)
-        self.span.set_attribute("ai4ia.gen_ai.http_attempts", self.attempts)
-        self.span.set_attribute("ai4ia.gen_ai.usage.coverage", "known" if known else "unknown")
-        if known and self.counts is not None:
-            self.span.set_attribute("gen_ai.usage.input_tokens", self.counts[0])
-            self.span.set_attribute("gen_ai.usage.output_tokens", self.counts[1])
+            self._trace.attribute(name, value)
+        self._trace.attribute("ai4ia.gen_ai.http_attempts", self.attempts)
+        self._trace.attribute("ai4ia.gen_ai.usage.coverage", "known" if known else "unknown")
+        if known or partial_allowed:
+            cache = self.cached_tokens if not self.failed and self.completed else None
+            cache_write = self.cache_write_tokens if not self.failed and self.completed else None
+            reasoning = self.reasoning_tokens if not self.failed and self.completed else None
+            for name, value in (
+                ("gen_ai.usage.input_tokens", input_tokens),
+                ("gen_ai.usage.output_tokens", output_tokens),
+                ("gen_ai.usage.cache_read.input_tokens", cache),
+                ("gen_ai.usage.cache_write.input_tokens", cache_write),
+                ("gen_ai.usage.reasoning.output_tokens", reasoning),
+            ):
+                if value is not None:
+                    self._trace.attribute(name, value)
+            self._trace.usage = TokenEvidence(
+                inputTokens=input_tokens, outputTokens=output_tokens,
+                cachedTokens=cache, reasoningTokens=reasoning, cacheWriteTokens=cache_write,
+            )
+        if partial_allowed:
+            if self._trace.response_id is not None:
+                self._trace.attribute("gen_ai.response.id", self._trace.response_id)
+            if evidence is not None:
+                self._trace.cost = best_effort(lambda: _estimated_cost(evidence))
         if self.response_model is not None and not self.model_conflict:
-            self.span.set_attribute("gen_ai.response.model", self.response_model)
+            self._trace.response_model = self.response_model
+            self._trace.attribute("gen_ai.response.model", self.response_model)
         if self.reasons:
-            self.span.set_attribute(
+            self._trace.attribute(
                 "gen_ai.response.finish_reasons",
                 tuple(self.reasons[index] for index in sorted(self.reasons)),
             )
-        # No events, links, exception recording, status description, ambient
-        # baggage, or content attributes. OTel timestamps provide duration.
-        self.span.end()
-        self.span = None
+        self._trace.finish()
+
+
+def _estimated_cost(evidence: CapturedModelCall) -> CostEvidence:
+    call = evidence.snapshot()
+    cost = call.cost
+    return CostEvidence(
+        microUsd=cost.estCostMicroUsd if cost.coverage == "known" else None,
+        status="priced" if cost.coverage == "known" else "unpriced" if call.usageKnown else "unknown",
+        reason=cost.reason, pricingId=cost.priceVersion, source="app_estimate",
+    )

@@ -37,6 +37,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ..gateway_tracing import GatewaySpan, client_operation, count, gateway_http_scope, inject_trace_headers
+from ..trace_summary import TokenEvidence, best_effort
+
 from ..hard_quota.dispatch import admitted_dispatch
 
 from ..config import GatewayAuthMode, Settings
@@ -267,6 +270,7 @@ class ContentUnderstandingClient:
 
     async def _post_document(
         self, client: httpx.AsyncClient, url: str, *, headers: dict[str, str], data: bytes,
+        telemetry: GatewaySpan,
     ) -> httpx.Response:
         if self._gateway:
             self._check_gateway_document(data, headers.get("Content-Type", ""))
@@ -280,9 +284,12 @@ class ContentUnderstandingClient:
                 # Exactly one attempt: an accepted analyze may be billed, so a lost
                 # answer is unknown, never a reason to resend.
                 try:
-                    response = await client.post(
-                        url, headers=headers, content=data, follow_redirects=False,
-                    )
+                    with gateway_http_scope(telemetry.span is not None):
+                        response = await client.post(
+                            url, headers=inject_trace_headers(headers, telemetry.span),
+                            content=data, follow_redirects=False,
+                        )
+                    telemetry.response(response)
                 except httpx.TimeoutException as exc:
                     raise ContentUnderstandingError(
                         504, "gateway request timed out; outcome unknown, not resent",
@@ -463,12 +470,14 @@ class ContentUnderstandingClient:
         data: bytes,
         content_type: str,
         api_version: str | None = None,
+        *,
+        telemetry: GatewaySpan,
     ) -> str:
         url = self.submit_url(analyzer_id, api_version=api_version)
         if self._gateway:
             self._check_gateway_document(data, content_type or "application/octet-stream")
         headers = await self._auth_headers(content_type or "application/octet-stream")
-        resp = await self._post_document(client, url, headers=headers, data=data)
+        resp = await self._post_document(client, url, headers=headers, data=data, telemetry=telemetry)
         if self._gateway:
             return self._gateway_submitted(resp, len(data))
         if resp.status_code >= 400:
@@ -526,27 +535,38 @@ class ContentUnderstandingClient:
             )
         return resp.json(), _retry_after_seconds(resp)
 
-    async def _gateway_get(self, client: httpx.AsyncClient, url: str) -> httpx.Response:
-        async def send() -> httpx.Response:
-            # A fresh token per attempt; idempotent GETs may be retried.
-            headers = await self._auth_headers()
-            return await client.get(url, headers=headers, follow_redirects=False)
+    async def _gateway_get(
+        self, client: httpx.AsyncClient, url: str, *, operation: str,
+    ) -> httpx.Response:
+        with client_operation(
+            operation, "gateway", url, {"gen_ai.operation.name": operation}, enabled=self._gateway,
+        ) as telemetry:
+            async def send() -> httpx.Response:
+                # A fresh token per attempt; idempotent GETs may be retried.
+                headers = await self._auth_headers()
+                with gateway_http_scope(telemetry.span is not None):
+                    return await client.get(
+                        url, headers=inject_trace_headers(headers, telemetry.span), follow_redirects=False,
+                    )
 
-        try:
-            resp = await request_with_retry(send, method="GET", policy=self._retry_policy)
-        except httpx.TimeoutException as exc:
-            raise ContentUnderstandingError(504, "gateway request timed out") from exc
-        except httpx.TransportError as exc:
-            raise ContentUnderstandingError(502, "gateway transport failed") from exc
-        if resp.is_redirect:
-            raise ContentUnderstandingError(502, "gateway redirect refused")
-        return resp
+            try:
+                resp = await request_with_retry(send, method="GET", policy=self._retry_policy)
+            except httpx.TimeoutException as exc:
+                raise ContentUnderstandingError(504, "gateway request timed out") from exc
+            except httpx.TransportError as exc:
+                raise ContentUnderstandingError(502, "gateway transport failed") from exc
+            telemetry.response(resp)
+            if self._gateway and resp.status_code >= 400:
+                telemetry.error(str(resp.status_code))
+            if resp.is_redirect:
+                raise ContentUnderstandingError(502, "gateway redirect refused")
+            return resp
 
     async def _gateway_poll(
         self, client: httpx.AsyncClient, operation_url: str
     ) -> tuple[dict[str, Any], float | None, httpx.Response]:
         url = self.gateway_poll_url(operation_url)
-        resp = await self._gateway_get(client, url)
+        resp = await self._gateway_get(client, url, operation="content_understanding.poll")
         if resp.status_code >= 400:
             error = _gateway_error(resp, submitted=False)
             self._record("poll", resp, error=error.gateway_code or "provider")
@@ -571,9 +591,10 @@ class ContentUnderstandingClient:
         """POST the bytes and return the ``Operation-Location`` poll URL."""
         client, owned = self._client()
         try:
-            return await self._submit_binary(
-                client, analyzer_id, data, content_type, api_version
-            )
+            with self._analysis_span() as telemetry:
+                return await self._submit_binary(
+                    client, analyzer_id, data, content_type, api_version, telemetry=telemetry,
+                )
         finally:
             if owned:
                 await client.aclose()
@@ -594,7 +615,7 @@ class ContentUnderstandingClient:
         try:
             url = self.get_analyzer_url(analyzer_id, api_version=api_version)
             if self._gateway:
-                resp = await self._gateway_get(client, url)
+                resp = await self._gateway_get(client, url, operation="content_understanding.get_analyzer")
                 if resp.status_code >= 400:
                     raise _gateway_error(resp, submitted=False)
             else:
@@ -627,6 +648,18 @@ class ContentUnderstandingClient:
         api_version: str = CU_PREVIEW_API_VERSION,
         allow_input_truncation: bool | None = None,
     ) -> CUResult:
+        with self._analysis_span() as telemetry:
+            result = await self._analyze_inline(
+                analyzer_id, data, content_type, api_version=api_version,
+                allow_input_truncation=allow_input_truncation, telemetry=telemetry,
+            )
+            self._record_analysis(telemetry, result)
+            return result
+
+    async def _analyze_inline(
+        self, analyzer_id: str, data: bytes, content_type: str, *,
+        api_version: str, allow_input_truncation: bool | None, telemetry: GatewaySpan,
+    ) -> CUResult:
         client, owned = self._client()
         try:
             url = self.inline_url(
@@ -637,7 +670,7 @@ class ContentUnderstandingClient:
             if self._gateway:
                 self._check_gateway_document(data, media_type)
             headers = await self._auth_headers(media_type)
-            resp = await self._post_document(client, url, headers=headers, data=data)
+            resp = await self._post_document(client, url, headers=headers, data=data, telemetry=telemetry)
             if resp.status_code >= 400:
                 if self._gateway:
                     error = _gateway_error(resp, submitted=True)
@@ -684,10 +717,67 @@ class ContentUnderstandingClient:
         poll budget (``cu_max_poll_seconds``) is exhausted. One ``httpx`` client
         (and TLS connection) is reused across the submit + every poll.
         """
+        with self._analysis_span() as telemetry:
+            result = await self._analyze(
+                analyzer_id, data, content_type, api_version=api_version, sleep=sleep, telemetry=telemetry,
+            )
+            self._record_analysis(telemetry, result)
+            return result
+
+    def _analysis_span(self):
+        provider = "azure.ai.content_understanding"
+        return client_operation(
+            "analyze", "model", self._base, {
+                "gen_ai.operation.name": "analyze", "gen_ai.provider.name": provider,
+                "gen_ai.system": provider,
+            }, enabled=self._gateway,
+        )
+
+    @staticmethod
+    def _record_analysis(telemetry: GatewaySpan, result: CUResult) -> None:
+        if telemetry.span is None:
+            return
+        if result.status.lower() == "failed":
+            telemetry.error("provider")
+        elif result.status.lower() in {"cancelled", "canceled"}:
+            telemetry.error("cancelled")
+
+        def record_usage() -> None:
+            tokens = result.usage.get("tokens")
+            if not isinstance(tokens, dict) or not 1 <= len(tokens) <= 64:
+                return
+            inputs, outputs = [], []
+            for name, value in tokens.items():
+                if not isinstance(name, str):
+                    continue
+                if name.endswith("-output"):
+                    outputs.append(count(value))
+                elif name.endswith("-input"):
+                    inputs.append(count(value))
+
+            def total(values: list[int | None]) -> int | None:
+                return count(sum(value for value in values if value is not None)) if (
+                    values and None not in values
+                ) else None
+
+            telemetry.usage = TokenEvidence(inputTokens=total(inputs), outputTokens=total(outputs))
+            for name, value in (
+                ("gen_ai.usage.input_tokens", telemetry.usage.inputTokens),
+                ("gen_ai.usage.output_tokens", telemetry.usage.outputTokens),
+            ):
+                if value is not None:
+                    telemetry.attribute(name, value)
+
+        best_effort(record_usage)
+
+    async def _analyze(
+        self, analyzer_id: str, data: bytes, content_type: str, *,
+        api_version: str | None, sleep: Callable[[float], Awaitable[None]], telemetry: GatewaySpan,
+    ) -> CUResult:
         client, owned = self._client()
         try:
             operation_url = await self._submit_binary(
-                client, analyzer_id, data, content_type, api_version
+                client, analyzer_id, data, content_type, api_version, telemetry=telemetry,
             )
             deadline = time.monotonic() + self._max_poll
             polls = 0

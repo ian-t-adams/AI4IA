@@ -1,6 +1,8 @@
 """Authenticated owner propagation and the common pre-egress admission seam."""
 from __future__ import annotations
 
+from ..gateway_tracing import record_decision
+
 import asyncio
 import json
 import uuid
@@ -199,6 +201,7 @@ async def _quota_dispatch(
     )
     if context is None:
         if required:
+            record_decision("quota", "denied")
             raise QuotaError("Hard quota dispatch has no authenticated owner.")
         await authorize_dispatch(
             surface, deployment=deployment, required=policy_required, payload=frozen, final=True,
@@ -206,11 +209,16 @@ async def _quota_dispatch(
         yield DispatchLease(payload=frozen)
         return
     if required and not context.controller.enabled:
+        record_decision("quota", "denied")
         raise QuotaError("Hard quota dispatch has incompatible coordination.")
     # Snapshot before the first policy/store await. The transport sends this
     # exact snapshot, so concurrent caller mutations cannot change an admitted
     # tool argument or model request behind its immutable digest/bound.
-    record = await context.controller.claim(context, surface, frozen, deployment, target)
+    try:
+        record = await context.controller.claim(context, surface, frozen, deployment, target)
+    except QuotaError:
+        record_decision("quota", "denied")
+        raise
     lease = DispatchLease(reservation=record, payload=frozen)
     evidence_index = None
     if record is not None:
@@ -227,6 +235,8 @@ async def _quota_dispatch(
             expected_owner=context.owner, service=context.controller.policy,
             payload=lease.payload, final=True,
         )
+        if record is not None:
+            record_decision("quota", "admitted")
         yield lease
     except asyncio.CancelledError:
         lease.outcome = "cancelled"
@@ -265,6 +275,7 @@ async def admitted_dispatch(
         if owner is None or current_attempt_envelope(
             surface, payload, deployment=deployment, target=target, owner=owner,
         ) is None:
+            record_decision("quota", "denied")
             raise QuotaError("This dispatch has no verified gateway attempt binding.")
 
     workflow = current_workflow_scope()

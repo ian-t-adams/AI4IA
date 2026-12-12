@@ -154,7 +154,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings.log_level)
     # Configure the shared exporter first; instrument the actual app instance
     # below, not the FastAPI class bound when this module was imported.
-    configure_telemetry(settings.applicationinsights_connection_string)
+    configure_telemetry(
+        settings.applicationinsights_connection_string,
+        gateway_tracing=settings.gateway_tracing_enabled,
+    )
     if not settings.chat_pilot_isolation_enabled:
         settings.validate_runtime()
 
@@ -732,6 +735,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_usage_router.router)
     from .request_telemetry import instrument_app
 
+    if settings.gateway_tracing_enabled and settings.applicationinsights_connection_string:
+        from .gateway_tracing import TraceSummaryMiddleware
+
+        app.add_middleware(TraceSummaryMiddleware)
     instrument_app(app, settings.applicationinsights_connection_string)
     return app
 
