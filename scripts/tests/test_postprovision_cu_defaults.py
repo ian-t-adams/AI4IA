@@ -1,4 +1,4 @@
-"""Execute Content Understanding postprovision reconciliation with every edge stubbed.
+"""Execute Content Understanding postprovision readiness with every edge stubbed.
 
 These tests use PowerShell's parser to load the real function, replace Azure and
 HTTP with process-local functions, and prove the azd output contract without
@@ -19,7 +19,9 @@ GREENFIELD = REPO / "docs" / "runbooks" / "greenfield-standup.md"
 def _run(
     *,
     overrides: dict[str, str | None] | None = None,
-    patch_failures: int = 0,
+    get_failures: int = 0,
+    model_overrides: dict[str, str | None] | None = None,
+    failure_status: int = 403,
     token: str | None = "fake-cognitive-token",
     request_seconds: int = 0,
     token_seconds: int = 0,
@@ -43,6 +45,18 @@ def _run(
         for name, value in values.items()
     )
     token_literal = "$null" if token is None else _ps_literal(token)
+    models = {
+        "gpt-5.2": "completion-from-bicep-output",
+        "prebuilt-analyzer-completion-mini": "completion-from-bicep-output",
+        "prebuilt-analyzer-completion": "completion-from-bicep-output",
+        "text-embedding-3-large": "embedding-from-bicep-output",
+        "prebuilt-analyzer-embedding": "embedding-from-bicep-output",
+    }
+    models.update(model_overrides or {})
+    model_entries = "\n".join(
+        f"      {_ps_literal(key)} = {_ps_literal(value)}"
+        for key, value in models.items() if value is not None
+    )
     command = rf"""
 $tokens = $null
 $errors = $null
@@ -60,14 +74,14 @@ Invoke-Expression $fn.Extent.Text
 
 $script:Results = @()
 $script:Captured = $null
-$script:PatchCalls = 0
+$script:DefaultsCalls = 0
 $script:GetCalls = 0
 $script:TokenCalls = 0
 $script:SleepSeconds = [System.Collections.Generic.List[int]]::new()
 $script:NowSeconds = 0
 $script:RequestSeconds = {request_seconds}
 $script:TokenSeconds = {token_seconds}
-$script:FailuresRemaining = {patch_failures}
+$script:FailuresRemaining = {get_failures}
 function Add-Result {{
   param([string]$Name, [string]$Status, [string]$Detail)
   $script:Results += [pscustomobject]@{{ name=$Name; status=$Status; detail=$Detail }}
@@ -93,9 +107,23 @@ function Start-Sleep {{
 }}
 function Get-MonotonicTime {{ return [double]$script:NowSeconds }}
 function Invoke-RestMethod {{
-  param($Method, $Uri, $Headers, $Body, $TimeoutSec)
+  param($Method, $Uri, $Headers, $TimeoutSec)
+  if ("$Method" -ne 'Get') {{ throw 'unexpected write' }}
   if ("$Method" -eq 'Get') {{
     $script:GetCalls++
+    if ($Uri -like '*contentunderstanding/defaults?*') {{
+      $script:DefaultsCalls++
+      $script:NowSeconds += [Math]::Min($script:RequestSeconds, $TimeoutSec)
+      if ($script:FailuresRemaining -gt 0) {{
+        $script:FailuresRemaining--
+        $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]{failure_status})
+        throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('GET failed', $response)
+      }}
+      $script:Captured = [pscustomobject]@{{ method = "$Method"; uri = "$Uri"; headers = $Headers }}
+      return @{{ modelDeployments = @{{
+{model_entries}
+      }} }}
+    }}
     if ($Uri -like '*prebuilt-documentSearch*') {{
       return @{{ supportedModels = @{{
         completion = @('gpt-5.2')
@@ -107,26 +135,13 @@ function Invoke-RestMethod {{
     }}
     return @{{ config = @{{ workflow = 'standard.2026-06-01-preview' }} }}
   }}
-  $script:PatchCalls++
-  $script:NowSeconds += [Math]::Min($script:RequestSeconds, $TimeoutSec)
-  if ($script:FailuresRemaining -gt 0) {{
-    $script:FailuresRemaining--
-    throw 'RBAC has not propagated'
-  }}
-  $script:Captured = [pscustomobject]@{{
-    method = "$Method"
-    uri = "$Uri"
-    headers = $Headers
-    body = ($Body | ConvertFrom-Json)
-  }}
-  return @{{}}
 }}
 
 Register-ContentUnderstandingDefault
 [pscustomobject]@{{
   results = $script:Results
   captured = $script:Captured
-  patchCalls = $script:PatchCalls
+  defaultsCalls = $script:DefaultsCalls
   getCalls = $script:GetCalls
   tokenCalls = $script:TokenCalls
   sleepSeconds = $script:SleepSeconds
@@ -144,27 +159,38 @@ class ContentUnderstandingPostprovisionTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertIn("account=mf-example-sweden", result["detail"])
         self.assertIn("region=swedencentral", result["detail"])
-        self.assertEqual(captured["method"], "Patch")
+        self.assertEqual(captured["method"], "Get")
         self.assertEqual(
             captured["uri"],
             "https://mf-example-sweden.cognitiveservices.azure.com/"
             "contentunderstanding/defaults?api-version=2025-11-01",
         )
         self.assertEqual(captured["headers"]["Authorization"], "Bearer fake-cognitive-token")
-        self.assertEqual(
-            captured["headers"]["Content-Type"], "application/merge-patch+json"
-        )
-        self.assertEqual(
-            captured["body"]["modelDeployments"],
-            {
-                "prebuilt-analyzer-completion-mini": "completion-from-bicep-output",
-                "prebuilt-analyzer-completion": "completion-from-bicep-output",
-                "prebuilt-analyzer-embedding": "embedding-from-bicep-output",
-                "gpt-5.2": "completion-from-bicep-output",
-                "text-embedding-3-large": "embedding-from-bicep-output",
-            },
-        )
-        self.assertEqual(payload["getCalls"], 8)
+        self.assertEqual(payload["getCalls"], 9)
+
+    def test_script_contains_no_defaults_write(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8").lower()
+        self.assertNotIn("patch", source)
+        self.assertNotIn("merge-patch", source)
+
+    def test_missing_or_wrong_defaults_fail_immediately_with_keys_only(self) -> None:
+        for key in (
+            "gpt-5.2", "prebuilt-analyzer-completion-mini",
+            "prebuilt-analyzer-completion", "text-embedding-3-large",
+            "prebuilt-analyzer-embedding",
+        ):
+            for value in (None, "wrong-deployment", "COMPLETION-from-bicep-output"):
+                with self.subTest(key=key, value=value):
+                    payload = _run(model_overrides={key: value})
+                    result = payload["results"][0]
+                    self.assertEqual(result["status"], "FAIL")
+                    self.assertIn(f"keys: {key};", result["detail"])
+                    self.assertIn("defaults are owned by the gateway; ask the gateway to set them", result["detail"])
+                    self.assertNotIn("wrong-deployment", result["detail"])
+                    self.assertNotIn("from-bicep-output", result["detail"])
+                    self.assertEqual(payload["defaultsCalls"], 1)
+                    self.assertEqual(payload["getCalls"], 1)
+                    self.assertEqual(payload["sleepSeconds"], [])
 
     def test_disabled_content_understanding_is_the_only_skip_path(self) -> None:
         payload = _run(
@@ -176,7 +202,7 @@ class ContentUnderstandingPostprovisionTests(unittest.TestCase):
             }
         )
         self.assertEqual(payload["results"][0]["status"], "SKIP")
-        self.assertEqual(payload["patchCalls"], 0)
+        self.assertEqual(payload["defaultsCalls"], 0)
 
     def test_missing_enabled_output_fails_closed(self) -> None:
         payload = _run(overrides={"AZURE_CONTENT_UNDERSTANDING_ENABLED": None})
@@ -198,20 +224,20 @@ class ContentUnderstandingPostprovisionTests(unittest.TestCase):
                 payload = _run(overrides={name: None})
                 self.assertEqual(payload["results"][0]["status"], "FAIL")
                 self.assertIn(name, payload["results"][0]["detail"])
-                self.assertEqual(payload["patchCalls"], 0)
+                self.assertEqual(payload["defaultsCalls"], 0)
 
     def test_missing_cognitive_services_token_fails_closed(self) -> None:
         payload = _run(token=None)
         self.assertEqual(payload["results"][0]["status"], "FAIL")
         self.assertIn("token", payload["results"][0]["detail"])
-        self.assertEqual(payload["patchCalls"], 0)
+        self.assertEqual(payload["defaultsCalls"], 0)
 
     def test_ga_only_mode_checks_document_search_but_skips_preview_analyzers(self) -> None:
         payload = _run(
             overrides={"AZURE_CONTENT_UNDERSTANDING_PREVIEW_ENABLED": "false"}
         )
         self.assertEqual(payload["results"][0]["status"], "PASS")
-        self.assertEqual(payload["getCalls"], 1)
+        self.assertEqual(payload["getCalls"], 2)
 
     def test_agentic_configuration_requires_400k_completion_capacity(self) -> None:
         payload = _run(
@@ -222,7 +248,7 @@ class ContentUnderstandingPostprovisionTests(unittest.TestCase):
         )
         self.assertEqual(payload["results"][0]["status"], "FAIL")
         self.assertIn("400K TPM", payload["results"][0]["detail"])
-        self.assertEqual(payload["patchCalls"], 0)
+        self.assertEqual(payload["defaultsCalls"], 0)
 
     def test_agentic_configuration_is_verified_when_capacity_is_sufficient(self) -> None:
         payload = _run(
@@ -232,38 +258,50 @@ class ContentUnderstandingPostprovisionTests(unittest.TestCase):
             }
         )
         self.assertEqual(payload["results"][0]["status"], "PASS")
-        self.assertEqual(payload["getCalls"], 9)
+        self.assertEqual(payload["getCalls"], 10)
 
     def test_retries_through_role_assignment_propagation(self) -> None:
-        payload = _run(patch_failures=2)
+        payload = _run(get_failures=2)
         self.assertEqual(payload["results"][0]["status"], "PASS")
-        self.assertEqual(payload["patchCalls"], 3)
+        self.assertEqual(payload["defaultsCalls"], 3)
         self.assertEqual(payload["tokenCalls"], 3)
         self.assertEqual(payload["sleepSeconds"], [30, 30])
 
-    def test_patch_exhaustion_is_a_hard_failure(self) -> None:
-        payload = _run(patch_failures=99)
+    def test_get_exhaustion_is_a_hard_failure(self) -> None:
+        payload = _run(get_failures=99)
         self.assertEqual(payload["results"][0]["status"], "FAIL")
         self.assertIn("900-second budget", payload["results"][0]["detail"])
-        self.assertEqual(payload["patchCalls"], 30)
+        self.assertEqual(payload["defaultsCalls"], 30)
         self.assertEqual(payload["tokenCalls"], 30)
         self.assertEqual(payload["sleepSeconds"], [30] * 30)
         self.assertEqual(payload["elapsedSeconds"], 900)
 
     def test_full_timeout_requests_never_exceed_wall_clock_budget(self) -> None:
-        payload = _run(patch_failures=99, request_seconds=60)
+        payload = _run(get_failures=99, request_seconds=60)
         self.assertEqual(payload["results"][0]["status"], "FAIL")
         self.assertLessEqual(payload["elapsedSeconds"], 900)
         self.assertEqual(payload["elapsedSeconds"], 900)
-        self.assertEqual(payload["patchCalls"], 10)
+        self.assertEqual(payload["defaultsCalls"], 10)
         self.assertEqual(payload["tokenCalls"], 10)
 
     def test_full_timeout_token_refreshes_never_exceed_wall_clock_budget(self) -> None:
-        payload = _run(patch_failures=99, token_seconds=60)
+        payload = _run(get_failures=99, token_seconds=60)
         self.assertEqual(payload["results"][0]["status"], "FAIL")
         self.assertLessEqual(payload["elapsedSeconds"], 900)
         self.assertEqual(payload["elapsedSeconds"], 900)
         self.assertEqual(payload["tokenCalls"], 10)
+
+    def test_transient_http_errors_retry_but_permanent_errors_fail_immediately(self) -> None:
+        for status in (401, 408, 429, 500, 503):
+            with self.subTest(status=status):
+                payload = _run(get_failures=1, failure_status=status)
+                self.assertEqual(payload["results"][0]["status"], "PASS")
+                self.assertEqual(payload["defaultsCalls"], 2)
+                self.assertEqual(payload["sleepSeconds"], [30])
+        payload = _run(get_failures=1, failure_status=400)
+        self.assertEqual(payload["results"][0]["status"], "FAIL")
+        self.assertEqual(payload["defaultsCalls"], 1)
+        self.assertEqual(payload["sleepSeconds"], [])
 
     def test_function_does_not_read_endpoint_array_or_runtime_catalog(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
@@ -335,7 +373,7 @@ class ContentUnderstandingProvisioningWiringTests(unittest.TestCase):
         self.assertIn("principal/object id", first_provision)
         self.assertIn("`AZURE_PRINCIPAL_ID`", first_provision)
         self.assertIn("never treating the\nclient id as an object id", first_provision)
-        self.assertIn("Cognitive Services Content Understanding Contributor", first_provision)
+        self.assertIn("gateway owns and sets", first_provision)
         self.assertNotIn("\nazd up\n", first_provision)
         self.assertIn("Content Understanding defaults | PASS", runbook)
         self.assertIn("fails the provision", runbook)

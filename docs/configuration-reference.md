@@ -139,6 +139,15 @@ validation and cause Bicep evaluation to fail even if that validation is bypasse
 The primary-region Content Understanding completion and embedding deployments
 remain required by unconditional infrastructure outputs even when document
 understanding is disabled; preflight rejects opting either required row out.
+The gateway alone sets primary-account Content Understanding defaults using
+receipt-backed manual REST until a gateway module exists. AI4IA postprovision
+only GETs defaults (`2025-11-01`) and analyzer readiness. The `gpt-5.2`,
+`prebuilt-analyzer-completion-mini` and `prebuilt-analyzer-completion` keys must
+exactly match `AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT`;
+`text-embedding-3-large` and `prebuilt-analyzer-embedding` must exactly match
+`AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT`. Missing/wrong keys fail
+immediately by key name only and require gateway correction. Only transient/auth
+GET errors retry, refreshing the token within a 15-minute budget.
 This is a desired-template
 opt-out, not deletion: the current incremental deployment mode does not delete an
 already-deployed resource when it is omitted. Physical cleanup requires a separate

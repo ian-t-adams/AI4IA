@@ -93,7 +93,10 @@ fails precisely rather than allowing a partial paid/shared-resource deployment.
 Lifecycle checks inventory the target Foundry deployments: an exact existing
 `Succeeded` deployment warns and reconciles, while greenfield/absent/drifted records block.
 Postprovision then hard-gates model state and
-enabled Content Understanding defaults.
+enabled Content Understanding defaults with read-only GETs. The gateway alone
+sets those defaults through receipt-backed manual REST until a gateway module
+exists. Mismatches fail immediately with affected key names; only transient/auth
+GET errors retry.
 
 The first release must use the repository deploy workflow after its GitHub
 variables and OIDC trust are configured. Do not run standalone `azd provision`

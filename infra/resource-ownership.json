@@ -1,5 +1,14 @@
 {
   "version": 1,
+  "gatewayOwnedSettings": [
+    {
+      "name": "Content Understanding defaults",
+      "owner": "gateway",
+      "operation": "Set primary mf-aiforia account modelDeployments defaults via manual REST, receipt-backed, until a gateway module exists.",
+      "readinessConsumer": "scripts/postprovision.ps1",
+      "note": "AI4IA only verifies with GET; ownership is not evidence that a live setting has been applied."
+    }
+  ],
   "gatewayTypePrefixes": [
     "Microsoft.ApiManagement/",
     "Microsoft.CognitiveServices/"
@@ -1230,7 +1239,7 @@
     },
     {
       "file": "scripts/check-infra-ownership.py",
-      "sha256": "48c9ead1fce523d058da97c28088d6321fe25cd2f9ba179b4d93a2b7638c835e"
+      "sha256": "db9066286eff2ce054b8d475aa5bf3604969a454fe4ecce940494b2f7f0bf8ad"
     },
     {
       "file": "scripts/check-model-availability.py",
@@ -1346,7 +1355,7 @@
     },
     {
       "file": "scripts/postprovision.ps1",
-      "sha256": "c4dc0ef08f03951a63cca5cbf4d0ec3eb883b08929531e14bd4fd7deb509d2de"
+      "sha256": "3edd15cd91286f7893a2c659ccfb1b41b47457be3dc7f94e9b26769ace52db6e"
     },
     {
       "file": "scripts/preview-api-private.py",
@@ -1465,15 +1474,6 @@
       "followUp": "Gate/retire gateway hooks after adoption before re-enabling releases.",
       "status": "pending gateway adoption",
       "line": 1183
-    },
-    {
-      "name": "Content Understanding defaults",
-      "file": "scripts/postprovision.ps1",
-      "marker": "Invoke-RestMethod -Method Patch",
-      "operation": "PATCH primary AIServices account Content Understanding model defaults.",
-      "followUp": "Transfer default reconciliation to gateway; retain app readiness read.",
-      "status": "pending gateway adoption",
-      "line": 755
     },
     {
       "name": "Model capacity catalog recorder",

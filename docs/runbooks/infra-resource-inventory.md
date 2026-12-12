@@ -165,6 +165,12 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/web.bicep` | `webCert` | `Microsoft.App/managedEnvironments/managedCertificates` | app | 215 / write | 187 / write |
 | `infra/modules/web.bicep` | `webDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 292 / write | 264 / write |
 
+## Gateway-owned operational settings
+
+| Setting | Writer / operation | AI4IA read-only consumer | Evidence boundary |
+| --- | --- | --- | --- |
+| Content Understanding defaults | gateway: Set primary mf-aiforia account modelDeployments defaults via manual REST, receipt-backed, until a gateway module exists. | `scripts/postprovision.ps1` | AI4IA only verifies with GET; ownership is not evidence that a live setting has been applied. |
+
 ## Operational writers pending gateway adoption
 
 These named exceptions are retained, not authorized for execution. Retire or gate
@@ -178,7 +184,6 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
 | Release custom-domain binding | `.github/workflows/deploy.yml:1143` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
 | Root reconciliation | `.github/workflows/deploy.yml:1183` | Invoke root Bicep and postprovision hooks; Bicep becomes references, hooks retain gateway mutations. | Gate/retire gateway hooks after adoption before re-enabling releases. |
-| Content Understanding defaults | `scripts/postprovision.ps1:755` | PATCH primary AIServices account Content Understanding model defaults. | Transfer default reconciliation to gateway; retain app readiness read. |
 | Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
 | Serving revision restoration | `scripts/post-deploy-verify.py:1045` | Restore selected serving Container App revision/traffic for the app-owned web and API services; the retired gateway proxy is no longer in the inventory. | Keep restoration app-only; never re-add a gateway-owned app. |
 | Resource group teardown | `scripts/teardown.ps1:104` | Delete selected workload resource groups, potentially containing retained gateway resources. | Require exact app-only inventory/gate before group deletion after gateway adoption. |

@@ -113,8 +113,12 @@ Issued calls under `{baseUrl}/contentunderstanding/`:
 - Analyzer IDs match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; exactly one
   `api-version` from `2025-11-01`/`2026-06-01-preview`. Analyzer creation, list,
   delete and JSON `:analyze` are not issued (404 `operation_not_enabled`); the app
-  runtime makes none of them. The provision-time `Register-ContentUnderstandingDefault`
-  defaults PATCH is an operator data-plane step, not this route.
+  runtime makes none of them. The gateway is the only Content Understanding
+  defaults writer (receipt-backed manual REST until a gateway module exists).
+  AI4IA's provision-time `Register-ContentUnderstandingDefault` only GETs the
+  primary account defaults and analyzer readiness, outside this runtime route.
+  Missing/wrong default keys fail immediately and require gateway correction;
+  only transient/auth GET errors retry within the 15-minute budget.
 - Raw file body with its own `Content-Type` (no multipart), explicit
   `Content-Length`, no chunked transfer or `Content-Encoding`, no redirects or
   ambient proxy.

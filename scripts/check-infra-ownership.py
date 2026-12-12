@@ -89,6 +89,16 @@ def main() -> int:
             # A removed file is historical evidence, not a live path citation.
             file_cell = f"`{row['file']}`" if row["file"] in sources else f"{row['file']} (file removed)"
             lines.append(f"| {file_cell} | `{row['symbol']}` | `{row['type']}` | {row['owner']} | {position(old)} | {position(new)} |")
+        if policy.get("gatewayOwnedSettings"):
+            lines.extend([
+                "",
+                "## Gateway-owned operational settings",
+                "",
+                "| Setting | Writer / operation | AI4IA read-only consumer | Evidence boundary |",
+                "| --- | --- | --- | --- |",
+            ])
+            for setting in policy["gatewayOwnedSettings"]:
+                lines.append(f"| {setting['name']} | {setting['owner']}: {setting['operation']} | `{setting['readinessConsumer']}` | {setting['note']} |")
         lines.extend([
             "",
             "## Operational writers pending gateway adoption",

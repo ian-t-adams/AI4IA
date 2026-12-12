@@ -15,7 +15,7 @@
   fail-closed only when the resource SHOULD exist):
 
     1. Model deployments (HARD GATE). The Foundry/OpenAI accounts and their model
-       deployments are created by `azd provision` itself, so immediately after
+       deployments are gateway-owned existing resources, so immediately after
        provision they MUST exist and report provisioningState == 'Succeeded'.
        Queried via the ARM REST API with a token from `azd auth token` (falls back
        to `az account get-access-token`). Missing outputs or credentials are FAIL:
@@ -34,14 +34,13 @@
        outside Azure (external registrar, propagation lag) so a miss is a WARN.
 
     4. Content Understanding defaults (HARD GATE WHEN ENABLED). Consumes explicit
-       primary account/region/endpoint/deployment outputs from Bicep and PATCHes
-       the documented resource defaults. Missing outputs/token or exhausted RBAC
-       retries fail the provision. Disabled CU remains an explicit SKIP.
+       primary account/region/endpoint/deployment outputs from Bicep and verifies
+       the gateway-owned resource defaults with GET. Mismatches fail immediately;
+       transient/auth errors retry within a budget. Disabled CU is an explicit SKIP.
 
   Cross-platform: uses .NET (HttpClient, System.Net.Dns) instead of Windows-only
   cmdlets so the same script runs under Windows PowerShell 5.1 and pwsh 7 on the
-  Linux CI runner. Idempotent and safe to re-run; its only writes are the documented
-  Content Understanding defaults reconciliation.
+  Linux CI runner. Read-only and safe to re-run.
 #>
 [CmdletBinding()]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RequireApiHealth',
@@ -651,8 +650,8 @@ $script:AzdEnv = Get-AzdEnvMap
 function Register-ContentUnderstandingDefault {
   # Content Understanding will not run an analyzer until the resource has a
   # `modelDeployments` default mapping. Without it every analyze job returns
-  # `status=Failed` with innererror `ResourceError`, and nothing in Bicep can
-  # set it: it is a data-plane PATCH on the account, not an ARM property.
+  # `status=Failed` with innererror `ResourceError`. The gateway owns and sets
+  # these account defaults; AI4IA only verifies readiness.
   #
   # Bicep emits the selected primary account, region, endpoint, and exact model
   # deployment names. Never choose a region here and never rebuild names from a
@@ -726,16 +725,16 @@ function Register-ContentUnderstandingDefault {
       return
     }
 
-    $body = @{ modelDeployments = @{
+    $expectedModels = @{
         'gpt-5.2'                         = $completion
         'text-embedding-3-large'          = $embedding
         'prebuilt-analyzer-completion-mini' = $completion
         'prebuilt-analyzer-completion'      = $completion
         'prebuilt-analyzer-embedding'       = $embedding
-      } } | ConvertTo-Json -Depth 5
-      $base = $endpoint.TrimEnd('/')
-      $lastError = $null
-      $attempt = 0
+    }
+    $base = $endpoint.TrimEnd('/')
+    $lastError = $null
+    $attempt = 0
     $retrySeconds = 30
     while ($true) {
       $remaining = $budgetSeconds - ((Get-MonotonicTime) - $startedAt)
@@ -752,12 +751,21 @@ function Register-ContentUnderstandingDefault {
       if ($remaining -lt 1) { break }
       $requestTimeout = [Math]::Max(1, [Math]::Min(60, [Math]::Floor($remaining)))
       try {
-        Invoke-RestMethod -Method Patch -Uri "$base/contentunderstanding/defaults?api-version=2025-11-01" `
-          -Headers @{ Authorization = "Bearer $token"; 'Content-Type' = 'application/merge-patch+json' } -Body $body -TimeoutSec $requestTimeout | Out-Null
+        $defaults = Invoke-RestMethod -Method Get -Uri "$base/contentunderstanding/defaults?api-version=2025-11-01" `
+          -Headers @{ Authorization = "Bearer $token" } -TimeoutSec $requestTimeout
+        $mismatchedKeys = @($expectedModels.Keys | Where-Object {
+          $actual = $defaults.modelDeployments.$_
+          $actual -isnot [string] -or -not [string]::Equals($actual, $expectedModels[$_], [System.StringComparison]::Ordinal)
+        } | Sort-Object)
+        if ($mismatchedKeys.Count -gt 0) {
+          Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail "missing or wrong modelDeployments keys: $($mismatchedKeys -join ', '); defaults are owned by the gateway; ask the gateway to set them"
+          return
+        }
         $gaAnalyzer = Invoke-RestMethod -Method Get -Uri "$base/contentunderstanding/analyzers/prebuilt-documentSearch?api-version=2025-11-01" `
           -Headers @{ Authorization = "Bearer $token" } -TimeoutSec $requestTimeout
         if (@($gaAnalyzer.supportedModels.completion) -notcontains 'gpt-5.2' -or @($gaAnalyzer.supportedModels.embedding) -notcontains 'text-embedding-3-large') {
-          throw 'prebuilt-documentSearch does not advertise the configured GPT-5.2 and embedding models'
+          Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail 'prebuilt-documentSearch does not advertise the configured GPT-5.2 and embedding models'
+          return
         }
         if ($previewEnabled) {
           foreach ($analyzerId in @(
@@ -777,13 +785,27 @@ function Register-ContentUnderstandingDefault {
           $agentic = Invoke-RestMethod -Method Get -Uri "$base/contentunderstanding/analyzers/$agenticAnalyzerId`?api-version=2026-06-01-preview" `
             -Headers @{ Authorization = "Bearer $token" } -TimeoutSec $requestTimeout
           if (-not ([string]$agentic.config.workflow).StartsWith('agentic.')) {
-            throw "Configured analyzer '$agenticAnalyzerId' is not an agentic workflow"
+            Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail "Configured analyzer '$agenticAnalyzerId' is not an agentic workflow"
+            return
           }
         }
         Add-Result -Name 'Content Understanding defaults' -Status 'PASS' -Detail "account=$account region=$region completion=$completion preview=$previewEnabled"
         return
       } catch {
         $lastError = $_.Exception.Message
+        $statusCode = $null
+        if ($_.Exception.Response) { $statusCode = [int]$_.Exception.Response.StatusCode }
+        $transient = $statusCode -in @(401, 403, 408, 429) -or ($statusCode -ge 500 -and $statusCode -le 599)
+        if ($null -eq $statusCode) {
+          $transient = $_.Exception -is [System.Net.Http.HttpRequestException] -or
+            $_.Exception -is [System.Net.WebException] -or
+            $_.Exception -is [System.TimeoutException] -or
+            $_.Exception -is [System.Threading.Tasks.TaskCanceledException]
+        }
+        if (-not $transient) {
+          Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail "readiness GET failed: $lastError"
+          return
+        }
         # Azure RBAC documents up to 10 minutes for role changes; keep a
         # 15-minute budget for the data-plane check and refresh the token above.
         $remaining = $budgetSeconds - ((Get-MonotonicTime) - $startedAt)
@@ -792,9 +814,9 @@ function Register-ContentUnderstandingDefault {
         if ($sleepSeconds -gt 0) { Start-Sleep -Seconds $sleepSeconds }
       }
     }
-    Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail "PATCH failed within the ${budgetSeconds}-second budget after $attempt attempt(s): $lastError"
+    Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail "readiness GET failed within the ${budgetSeconds}-second budget after $attempt attempt(s): $lastError"
   } catch {
-    Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail "PATCH prerequisite/setup failed: $($_.Exception.Message)"
+    Add-Result -Name 'Content Understanding defaults' -Status 'FAIL' -Detail "readiness prerequisite/setup failed: $($_.Exception.Message)"
   }
 }
 
