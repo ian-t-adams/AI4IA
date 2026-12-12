@@ -339,6 +339,7 @@ class Settings(BaseSettings):
     # When true, each completed chat turn is metered and written to a per-user
     # ledger. Best-effort: a ledger write failure never breaks a chat response.
     usage_metering_enabled: bool = True
+    activity_enabled: bool = False
 
     # --- Entitlement enforcement ---
     # The mechanism is present but ships effectively UNLIMITED: with no per-user
@@ -1839,6 +1840,8 @@ class Settings(BaseSettings):
 
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""
+        if self.activity_enabled and self.session_store == SessionStoreKind.cosmos and not self.cosmos_endpoint:
+            raise RuntimeError("AI4IA_ACTIVITY_ENABLED requires AI4IA_COSMOS_ENDPOINT for the Cosmos store.")
         self.validate_chat_pilot_isolation()
         self.validate_shared_gateway()
         if self.claude_external_enabled and self.claude_gateway_enabled:

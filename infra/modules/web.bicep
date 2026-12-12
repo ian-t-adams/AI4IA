@@ -81,6 +81,9 @@ param customToolsEnabled bool = false
 @description('Enable the text-only chat-pilot UI compatibility path. Default OFF; the API target is configured separately.')
 param chatPilotUiEnabled bool = false
 
+@description('Show the Activity page and trace links; API independently enforces the same gate.')
+param activityEnabled bool = false
+
 @description('Exact API hostname allowed for the pilot web proxy.')
 param chatPilotApiAllowedHost string = ''
 
@@ -152,6 +155,10 @@ var chatPilotUiEnv = chatPilotUiEnabled ? [
 ] : []
 
 var webEnv = concat([
+  {
+    name: 'AI4IA_ACTIVITY_ENABLED'
+    value: string(activityEnabled)
+  }
   {
     name: 'PORT'
     value: '8080'
