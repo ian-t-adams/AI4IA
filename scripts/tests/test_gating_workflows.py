@@ -341,6 +341,8 @@ class WindowsModelGateCoverageTests(unittest.TestCase):
                 loader.assert_called_once_with([
                     "scripts.tests.test_postprovision_hard_gates.ModelDeploymentHardGateTests",
                     "scripts.tests.test_postprovision_hard_gates.WindowsPowerShell51ModelDeploymentTests",
+                    "scripts.tests.test_azure_cli_safety.TeardownGatewayGuardTests",
+                    "scripts.tests.test_azure_cli_safety.WindowsPowerShell51TeardownGatewayGuardTests",
                 ])
 
     def test_quality_runs_both_actual_shell_suites_without_skips(self) -> None:
@@ -357,6 +359,7 @@ class WindowsModelGateCoverageTests(unittest.TestCase):
         command = step["run"]
         self.assertIn("ModelDeploymentHardGateTests", command)
         self.assertIn("WindowsPowerShell51ModelDeploymentTests", command)
+        self.assertIn("WindowsPowerShell51TeardownGatewayGuardTests", command)
         self.assertIn("result.wasSuccessful()", command)
         self.assertIn("result.testsRun > 0", command)
         self.assertIn("not result.skipped", command)

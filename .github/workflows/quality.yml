@@ -149,6 +149,8 @@ jobs:
           suites = [
               "scripts.tests.test_postprovision_hard_gates.ModelDeploymentHardGateTests",
               "scripts.tests.test_postprovision_hard_gates.WindowsPowerShell51ModelDeploymentTests",
+              "scripts.tests.test_azure_cli_safety.TeardownGatewayGuardTests",
+              "scripts.tests.test_azure_cli_safety.WindowsPowerShell51TeardownGatewayGuardTests",
           ]
           suite = unittest.defaultTestLoader.loadTestsFromNames(suites)
           result = unittest.TextTestRunner(verbosity=2).run(suite)

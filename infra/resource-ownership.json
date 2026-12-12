@@ -1147,7 +1147,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "0f028b1499b2145cfbb31b0b499123c65651507965b24b6813201828f3ad90f8"
+      "sha256": "cb09bedfb5aecf63ee08f5d3ba3de795c6727c75e9e3eab8120bdda71eed2334"
     },
     {
       "file": ".github/workflows/security-scan.yml",
@@ -1443,7 +1443,7 @@
     },
     {
       "file": "scripts/teardown.ps1",
-      "sha256": "bf798c91de78d937c346ac2c20b87be84782866ae1c9af560a37e1d4f2e2e015"
+      "sha256": "fd7871f803ef8e338642d08ad3f5cc42839e713feaa05320e61f722e5255bc58"
     },
     {
       "file": "scripts/uptime.py",

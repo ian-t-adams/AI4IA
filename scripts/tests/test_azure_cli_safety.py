@@ -107,8 +107,11 @@ if (-not $?) {
 """
 
 
-@unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
-class AzureCliSafetyExecutionTests(unittest.TestCase):
+class _ScriptRunner(unittest.TestCase):
+    """Runs a real operator script with ``az`` stubbed; defines no tests itself."""
+
+    powershell: list[str] = ["pwsh"]
+
     def run_script(
         self,
         script_name: str,
@@ -150,7 +153,7 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
                 }
             )
             result = subprocess.run(
-                ["pwsh", "-NoProfile", "-File", str(runner)],
+                [*self.powershell, "-NoProfile", "-File", str(runner)],
                 cwd=ROOT,
                 text=True,
                 capture_output=True,
@@ -167,6 +170,10 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
             } if (work / "output").exists() else set()
             return result, calls, captured_files
 
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
+class AzureCliSafetyExecutionTests(_ScriptRunner):
     def test_every_script_refuses_wrong_subscription_before_other_azure_calls(self) -> None:
         for script_name, parameters in CASES.items():
             with self.subTest(script=script_name):
@@ -346,6 +353,63 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse([call for call in calls if "purge" in call])
 
+    def test_inventory_all_success_reports_complete(self) -> None:
+        result, _, captured_files = self.run_script(
+            "inventory.ps1",
+            CASES["inventory.ps1"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Inventory complete:", result.stdout)
+        self.assertNotIn("Inventory INCOMPLETE:", result.stdout)
+        self.assertIn("resources.json", captured_files)
+
+    def test_inventory_failed_section_reports_incomplete_and_keeps_successes(self) -> None:
+        result, _, captured_files = self.run_script(
+            "inventory.ps1",
+            CASES["inventory.ps1"],
+            fail_prefix="resource list",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Inventory INCOMPLETE:", result.stdout)
+        self.assertNotIn("Inventory complete:", result.stdout)
+        self.assertIn(
+            "cognitive-accounts.json",
+            captured_files,
+            "a later successful section must remain captured",
+        )
+
+    def test_inventory_enumeration_failure_keeps_independent_captures(self) -> None:
+        result, calls, captured_files = self.run_script(
+            "inventory.ps1",
+            CASES["inventory.ps1"],
+            fail_prefix=(
+                "cognitiveservices account list --resource-group rg-ai4ia-test "
+                "--query"
+            ),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Inventory INCOMPLETE:", result.stdout)
+        self.assertIn("cognitive-account-names", result.stdout + result.stderr)
+        self.assertIn("keyvaults.json", captured_files)
+        self.assertIn("soft-deleted-cognitive.json", captured_files)
+        self.assertIn("soft-deleted-keyvaults.json", captured_files)
+        self.assertFalse(
+            any(name.startswith("deployments-") for name in captured_files)
+        )
+        failed_index = next(
+            index
+            for index, call in enumerate(calls)
+            if "--query" in call and call[:3] == ["cognitiveservices", "account", "list"]
+        )
+        self.assertTrue(
+            any(call[:2] == ["keyvault", "list"] for call in calls[failed_index + 1 :])
+        )
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
+class TeardownGatewayGuardTests(_ScriptRunner):
+    """Gateway-ownership refusal and Cognitive purge refusal for teardown/purge."""
+
     def test_cognitive_account_purge_is_refused_before_azure(self) -> None:
         """Purging soft-deleted Foundry accounts is gateway-owned, never AI4IA's."""
         for script_name in ("purge-soft-deleted.ps1", "teardown.ps1"):
@@ -463,57 +527,23 @@ class AzureCliSafetyExecutionTests(unittest.TestCase):
         self.assertTrue(any(call[:2] == ["resource", "list"] for call in calls))
         self.assertFalse([call for call in calls if "delete" in call or "purge" in call])
 
-    def test_inventory_all_success_reports_complete(self) -> None:
-        result, _, captured_files = self.run_script(
-            "inventory.ps1",
-            CASES["inventory.ps1"],
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Inventory complete:", result.stdout)
-        self.assertNotIn("Inventory INCOMPLETE:", result.stdout)
-        self.assertIn("resources.json", captured_files)
 
-    def test_inventory_failed_section_reports_incomplete_and_keeps_successes(self) -> None:
-        result, _, captured_files = self.run_script(
-            "inventory.ps1",
-            CASES["inventory.ps1"],
-            fail_prefix="resource list",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Inventory INCOMPLETE:", result.stdout)
-        self.assertNotIn("Inventory complete:", result.stdout)
-        self.assertIn(
-            "cognitive-accounts.json",
-            captured_files,
-            "a later successful section must remain captured",
-        )
+@unittest.skipUnless(os.name == "nt", "Windows PowerShell 5.1 requires Windows")
+class WindowsPowerShell51TeardownGatewayGuardTests(TeardownGatewayGuardTests):
+    """The same guard under Windows PowerShell 5.1, which operators may still use.
 
-    def test_inventory_enumeration_failure_keeps_independent_captures(self) -> None:
-        result, calls, captured_files = self.run_script(
-            "inventory.ps1",
-            CASES["inventory.ps1"],
-            fail_prefix=(
-                "cognitiveservices account list --resource-group rg-ai4ia-test "
-                "--query"
-            ),
+    Pins 5.1-only differences: multi-segment ``Join-Path`` is pwsh-only, and 5.1's
+    ``ConvertFrom-Json`` emits a JSON array as a single object.
+    """
+
+    def setUp(self) -> None:
+        executable = (
+            Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell"
+            / "v1.0" / "powershell.exe"
         )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Inventory INCOMPLETE:", result.stdout)
-        self.assertIn("cognitive-account-names", result.stdout + result.stderr)
-        self.assertIn("keyvaults.json", captured_files)
-        self.assertIn("soft-deleted-cognitive.json", captured_files)
-        self.assertIn("soft-deleted-keyvaults.json", captured_files)
-        self.assertFalse(
-            any(name.startswith("deployments-") for name in captured_files)
-        )
-        failed_index = next(
-            index
-            for index, call in enumerate(calls)
-            if "--query" in call and call[:3] == ["cognitiveservices", "account", "list"]
-        )
-        self.assertTrue(
-            any(call[:2] == ["keyvault", "list"] for call in calls[failed_index + 1 :])
-        )
+        if not executable.is_file():
+            self.skipTest("Windows PowerShell 5.1 is unavailable")
+        self.powershell = [str(executable), "-ExecutionPolicy", "Bypass"]
 
 
 class AzureCliSafetySourceTests(unittest.TestCase):

@@ -99,7 +99,7 @@ if ($protectedTargets.Count -gt 0) {
 
 # Offline ownership policy, read before any Azure call. A missing or unreadable
 # policy throws: without it the gateway guard cannot be evaluated.
-$ownershipPath = Join-Path $PSScriptRoot '..' 'infra' 'resource-ownership.json'
+$ownershipPath = [System.IO.Path]::Combine($PSScriptRoot, '..', 'infra', 'resource-ownership.json')
 $ownership = Get-Content -LiteralPath $ownershipPath -Raw -Encoding utf8 | ConvertFrom-Json
 $gatewayTypePrefixes = @($ownership.gatewayTypePrefixes | Where-Object { $_ })
 $gatewayTypes = @($ownership.declarations | Where-Object { $_.owner -eq 'gateway' } | ForEach-Object { $_.type } | Sort-Object -Unique)
@@ -139,7 +139,13 @@ foreach ($rg in $ResourceGroups) {
             'resource', 'list', '--resource-group', $rg,
             '--query', '[].{name:name, type:type}', '--output', 'json'
         )
-        $resources = @(($listing -join "`n") | ConvertFrom-Json)
+        $listingText = ($listing -join "`n").Trim()
+        if (-not $listingText.StartsWith('[')) {
+            throw "unexpected resource listing output"
+        }
+        # Windows PowerShell 5.1 emits a JSON array as one object; enumerate it so
+        # each resource is checked on its own under both 5.1 and pwsh 7.
+        $resources = @($listingText | ConvertFrom-Json | ForEach-Object { $_ })
     } catch {
         $reasons.Add("live resource listing failed (fail closed): $($_.Exception.Message)")
     }
