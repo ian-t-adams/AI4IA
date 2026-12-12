@@ -14,11 +14,19 @@ from typing import Protocol, runtime_checkable
 import httpx
 from pydantic import BaseModel, Field
 
+from ..http_retry import RetryPolicy, request_with_retry
 from .models import MetricPoint, MetricRequest
 
 logger = logging.getLogger(__name__)
 ARM_ENDPOINT = "https://management.azure.com"
 METRICS_API_VERSION = "2023-10-01"
+_REQUEST_TIMEOUT_SECONDS = 300
+_METRICS_RETRY_POLICY = RetryPolicy(
+    max_attempts=3,
+    deadline_seconds=_REQUEST_TIMEOUT_SECONDS,
+    retry_after_cap_seconds=5,
+    retryable_status=frozenset({408, 429, 500, 502, 503, 504}),
+)
 
 
 @runtime_checkable
@@ -103,7 +111,9 @@ class AzureMonitorQuerier:
 
         self._credential = DefaultAzureCredential()
         # Azure SDK's former aiohttp transport defaults to 300s connect/read.
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(300), follow_redirects=False)
+        self._client = httpx.AsyncClient(
+            timeout=httpx.Timeout(_REQUEST_TIMEOUT_SECONDS), follow_redirects=False,
+        )
         self._concurrency = asyncio.Semaphore(4)
 
     async def query(
@@ -129,19 +139,26 @@ class AzureMonitorQuerier:
         group_errors: dict[str, str] = {}
         for aggregation, group_requests in groups.items():
             try:
-                async with self._concurrency:
+                async with asyncio.timeout(_REQUEST_TIMEOUT_SECONDS), self._concurrency:
                     token = await self._credential.get_token(f"{ARM_ENDPOINT}/.default")
-                    response = await self._client.get(
-                        f"{ARM_ENDPOINT}{resource_id.rstrip('/')}/providers/Microsoft.Insights/metrics",
-                        headers={"Authorization": f"Bearer {token.token}"},
-                        params={
-                            "api-version": METRICS_API_VERSION,
-                            "metricnamespace": namespace,
-                            "metricnames": ",".join(r.name for r in group_requests),
-                            "timespan": f"{start.isoformat()}/{end.isoformat()}",
-                            "interval": f"PT{granularity_minutes}M",
-                            "aggregation": aggregation.capitalize(),
-                        },
+
+                    async def send() -> httpx.Response:
+                        return await self._client.get(
+                            f"{ARM_ENDPOINT}{resource_id.rstrip('/')}"
+                            "/providers/Microsoft.Insights/metrics",
+                            headers={"Authorization": f"Bearer {token.token}"},
+                            params={
+                                "api-version": METRICS_API_VERSION,
+                                "metricnamespace": namespace,
+                                "metricnames": ",".join(r.name for r in group_requests),
+                                "timespan": f"{start.isoformat()}/{end.isoformat()}",
+                                "interval": f"PT{granularity_minutes}M",
+                                "aggregation": aggregation.capitalize(),
+                            },
+                        )
+
+                    response = await request_with_retry(
+                        send, method="GET", policy=_METRICS_RETRY_POLICY,
                     )
                     response.raise_for_status()
                     result = _MetricsResponse.model_validate(response.json())

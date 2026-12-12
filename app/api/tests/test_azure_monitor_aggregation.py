@@ -16,6 +16,19 @@ from ai4ia_api.metrics.service import PANEL_SPECS
 RESOURCE = "/subscriptions/x/resourceGroups/rg/providers/Microsoft.DocumentDB/databaseAccounts/c"
 
 
+@pytest.fixture
+def fast_retries(monkeypatch):
+    from ai4ia_api.http_retry import request_with_retry
+
+    sleep = AsyncMock()
+
+    async def retry(send, **kwargs):
+        return await request_with_retry(send, **kwargs, sleep=sleep)
+
+    monkeypatch.setattr("ai4ia_api.metrics.azure_monitor.request_with_retry", retry)
+    return sleep
+
+
 def metric(name, **fields):
     return {"name": {"value": name}, **fields}
 
@@ -216,3 +229,86 @@ async def test_resource_fanout_is_bounded_and_credentials_close():
     await querier.close()
     assert querier._client.is_closed
     querier._credential.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
+async def test_retry_then_success_preserves_value(status, fast_retries):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(status)
+        return httpx.Response(200, json={"value": [
+            metric("Foo", timeseries=[{"data": [{"total": 42}]}]),
+        ]})
+
+    querier = querier_with(handler)
+    (point,) = await query(querier, [MetricRequest(name="Foo", label="Foo", aggregation="total")])
+    assert calls == 2 and point.value == 42 and point.error is None
+    (delay,) = fast_retries.await_args.args
+    assert 0 <= delay <= 0.5
+    await querier.close()
+
+
+@pytest.mark.parametrize("connection_failure", [False, True])
+async def test_three_attempt_exhaustion_is_unknown_not_zero(connection_failure, fast_retries):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        if connection_failure:
+            raise httpx.ConnectError("private connection detail", request=request)
+        return httpx.Response(503, headers={"Retry-After": "60"})
+
+    querier = querier_with(handler)
+    (point,) = await query(querier, [MetricRequest(name="Foo", label="Foo", aggregation="total")])
+    assert calls == 3
+    assert point.value is None
+    assert point.error == ("query failed" if connection_failure else "HTTP 503")
+    assert fast_retries.await_count == 2
+    delays = [call.args[0] for call in fast_retries.await_args_list]
+    if connection_failure:
+        assert 0 <= delays[0] <= 0.5 and 0 <= delays[1] <= 1
+    else:
+        assert delays == [5, 5]
+    await querier.close()
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+async def test_deterministic_4xx_is_never_retried(status, fast_retries):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(status)
+
+    querier = querier_with(handler)
+    (point,) = await query(querier, [MetricRequest(name="Foo", label="Foo", aggregation="total")])
+    assert calls == 1 and point.value is None and point.error == f"HTTP {status}"
+    fast_retries.assert_not_awaited()
+    await querier.close()
+
+
+async def test_overall_deadline_cancels_a_slow_attempt_and_stays_unknown(monkeypatch):
+    monkeypatch.setattr("ai4ia_api.metrics.azure_monitor._REQUEST_TIMEOUT_SECONDS", 0.01)
+    cancelled = False
+
+    async def handler(request):
+        nonlocal cancelled
+        try:
+            await asyncio.sleep(1)
+        finally:
+            cancelled = True
+        return httpx.Response(200, json={"value": []})
+
+    querier = querier_with(handler)
+    (point,) = await asyncio.wait_for(
+        query(querier, [MetricRequest(name="Foo", label="Foo", aggregation="total")]), timeout=1,
+    )
+    assert cancelled
+    assert point.value is None and point.error == "query failed"
+    await querier.close()

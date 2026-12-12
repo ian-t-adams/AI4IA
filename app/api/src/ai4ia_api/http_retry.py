@@ -70,6 +70,7 @@ class RetryPolicy:
     backoff_max_seconds: float = 8.0
     deadline_seconds: float = 20.0
     retry_after_cap_seconds: float = 10.0
+    retryable_status: frozenset[int] = RETRYABLE_STATUS
 
 
 def _backoff_delay(attempt: int, policy: RetryPolicy) -> float:
@@ -186,7 +187,7 @@ async def request_with_retry(
             await sleep(delay)
             continue
 
-        if response.status_code in RETRYABLE_STATUS and attempt < policy.max_attempts:
+        if response.status_code in policy.retryable_status and attempt < policy.max_attempts:
             delay = _retry_after_delay(response, policy)
             if delay is None:
                 delay = _backoff_delay(attempt, policy)

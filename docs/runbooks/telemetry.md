@@ -87,8 +87,11 @@ Legacy `AI4IA_METRICS_ENDPOINT` and `AI4IA_METRICS_SEARCH_ENDPOINT` remain accep
 but are ignored. The one-hour window, per-panel time grains, aggregation grouping,
 latest non-null bucket and response shape are unchanged. A failed aggregation or
 metric remains unknown with an error; healthy siblings remain available. No
-datapoint is never converted to zero. ARM GETs make one attempt with a 300-second
-connect/read timeout (the former SDK transport default).
+datapoint is never converted to zero. ARM GETs retry transient 408/429/500/502/503/504
+and connection/timeout failures, with at most three attempts total, exponential
+full jitter and `Retry-After` capped at five seconds. Connect/read timeouts retain
+the former SDK's 300-second default; each aggregation group also has a 300-second
+wall-clock deadline covering credential acquisition, concurrency wait and retries.
 
 This is a source-only narrowing: the existing live subscription role assignment
 `033aa08d...` must remain until the separately approved retirement phase. Neither
