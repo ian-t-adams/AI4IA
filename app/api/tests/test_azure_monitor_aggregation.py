@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -46,7 +46,10 @@ async def query(querier, requests):
 
 
 @pytest.mark.parametrize("aggregation", ["count", "total", "average", "maximum"])
-async def test_aggregation_mapping_and_exact_arm_request(aggregation):
+async def test_aggregation_mapping_and_exact_arm_request(aggregation, monkeypatch):
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 12, 0, 30, 24, 839408, tzinfo=timezone.utc)
+    monkeypatch.setattr("ai4ia_api.metrics.azure_monitor.datetime", clock)
     calls = []
 
     def handler(request):
@@ -63,6 +66,17 @@ async def test_aggregation_mapping_and_exact_arm_request(aggregation):
     assert str(call.url).split("?")[0] == (
         f"{ARM_ENDPOINT}{RESOURCE}/providers/Microsoft.Insights/metrics"
     )
+    assert call.url.query == (
+        b"api-version=2023-10-01"
+        b"&metricnamespace=Microsoft.DocumentDB%2FdatabaseAccounts"
+        b"&metricnames=Foo"
+        b"&timespan=2026-12-11T23%3A30%3A24Z%2F2026-12-12T00%3A30%3A24Z"
+        b"&interval=PT60M"
+        b"&aggregation=" + aggregation.capitalize().encode("ascii")
+    )
+    for forbidden in (b"+", b"%2B", b" ", b"%20"):
+        assert forbidden not in call.url.query.upper()
+    clock.now.assert_called_once_with(timezone.utc)
     assert dict(call.url.params) == {
         "api-version": "2023-10-01",
         "metricnamespace": "Microsoft.DocumentDB/databaseAccounts",
@@ -92,6 +106,8 @@ async def test_panels_split_only_by_aggregation_and_preserve_order(key, expected
 
     def handler(request):
         params = request.url.params
+        for forbidden in (b"+", b"%2B", b" ", b"%20"):
+            assert forbidden not in request.url.query.upper()
         calls.append(dict(params))
         aggregation = params["aggregation"].lower()
         return httpx.Response(200, json={"value": [
