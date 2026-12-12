@@ -124,7 +124,7 @@
       "marker": "azure.patch(plan, fresh_etag)",
       "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 565
+      "line": 571
     },
     {
       "name": "AI4IA retired API revision deactivation",
@@ -132,7 +132,7 @@
       "marker": "azure.deactivate(name, current)",
       "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration.",
       "status": "app-owned",
-      "line": 848
+      "line": 854
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -906,9 +906,19 @@
     },
     {
       "file": "infra/modules/monitoring.bicep",
+      "symbol": "genAIContentTable",
+      "type": "Microsoft.OperationalInsights/workspaces/tables",
+      "line": 37,
+      "existing": false,
+      "scope": "logAnalytics",
+      "nameExpression": "'AppGenAIContent'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/monitoring.bicep",
       "symbol": "appInsights",
       "type": "Microsoft.Insights/components",
-      "line": 32,
+      "line": 48,
       "existing": false,
       "scope": null,
       "nameExpression": "'appi-${workload}-${environmentName}'",

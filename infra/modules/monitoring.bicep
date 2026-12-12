@@ -29,6 +29,22 @@ resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   }
 }
 
+// Application Insights routes generative AI prompts/responses to AppGenAIContent.
+// Protected makes reads deny-by-default (preview); protectionLevel exists only from
+// api-version 2026-03-01. Plan and retention pin the live values; no schema is declared.
+// The pinned CI Bicep CLI has no 2026-03-01 type yet; the compiled-ARM test pins the body.
+#disable-next-line BCP081
+resource genAIContentTable 'Microsoft.OperationalInsights/workspaces/tables@2026-03-01' = {
+  parent: logAnalytics
+  name: 'AppGenAIContent'
+  properties: {
+    protectionLevel: 'Protected'
+    plan: 'Analytics'
+    retentionInDays: 90
+    totalRetentionInDays: 90
+  }
+}
+
 resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
   name: 'appi-${workload}-${environmentName}'
   location: location

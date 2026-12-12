@@ -410,6 +410,20 @@ not wholesale framework instrumentation. Framework documentation may demonstrate
 [opt-in content recording](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-agent-framework);
 those examples are not authorization to enable it in AI4IA.
 
+## Protected `AppGenAIContent` table
+
+`infra/modules/monitoring.bicep` declares the workspace's `AppGenAIContent` table
+with `protectionLevel: 'Protected'` at `Microsoft.OperationalInsights/workspaces/tables`
+api-version `2026-03-01`; earlier versions silently ignore the property. The table is
+deny-by-default ([protected tables, preview](https://learn.microsoft.com/azure/azure-monitor/logs/protected-tables-configure)):
+standard read and custom roles no longer see its rows. Reads require
+**Privileged Monitoring Data Reader** (or an equivalent ABAC-conditioned custom role),
+and AI4IA makes no such grant. Plan `Analytics` and 90/90-day retention are pinned to
+the live values so provisioning changes nothing else; no schema is declared.
+`DataActionsOnly` mode, role assignments, alerts and other tables are unchanged.
+Today the table holds only tool definitions; AI4IA content capture stays off, and
+protection is not authorization to enable it.
+
 ## Behavioral evaluations are not production telemetry
 
 The [offline behavioral evaluator](../behavioral-evaluations.md) exercises real
@@ -422,7 +436,8 @@ The dormant live authored-synthetic client and its schedule are retired; the
 API's configured actor denials and owner cleanup remain, as documented in the
 [evaluation guide](../behavioral-evaluations.md#retired-live-client-and-retained-identity-safeguards).
 A paid judge and
-production-content ingestion remain disabled. No `AppGenAIContent` routing,
+production-content ingestion remain disabled. Apart from the
+[protected `AppGenAIContent` table](#protected-appgenaicontent-table), no routing,
 RBAC, retention or consent policy is established by source tests or by running
 the offline evaluator. Keep the telemetry compatibility pair and no-content
 export contract intact.
