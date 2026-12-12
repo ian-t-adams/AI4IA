@@ -3,6 +3,7 @@
 Monitoring Reader on the containing resource group is sufficient. Mixed
 aggregations remain separate requests, so an unsupported aggregation or a failed
 group cannot discard healthy siblings. Missing datapoints remain unknown.
+Timespans use UTC Z timestamps to avoid ARM misreading '+' offsets as spaces.
 """
 from __future__ import annotations
 
@@ -151,7 +152,9 @@ class AzureMonitorQuerier:
                                 "api-version": METRICS_API_VERSION,
                                 "metricnamespace": namespace,
                                 "metricnames": ",".join(r.name for r in group_requests),
-                                "timespan": f"{start.isoformat()}/{end.isoformat()}",
+                                "timespan": (
+                                    f"{start:%Y-%m-%dT%H:%M:%SZ}/{end:%Y-%m-%dT%H:%M:%SZ}"
+                                ),
                                 "interval": f"PT{granularity_minutes}M",
                                 "aggregation": aggregation.capitalize(),
                             },
