@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import time
+from urllib.parse import parse_qsl, urlsplit
 
 import hosted_gateway_release as transport
 
@@ -36,6 +37,8 @@ ACTIONS = ("rollout", "rollback", "retire", "stage", "promote", "discard")
 # A staged proof revision holds weight 0 under this single traffic label only.
 PROOF_LABEL = "proof"
 API = "2024-10-02-preview"
+MAX_REVISION_PAGES = 16
+MAX_REVISION_ROWS = 128  # Total rows received, including identical duplicates, must be below this.
 # Env rows the retired app-local proxy/realtime/voice/code-interpreter lanes left
 # on the serving template (#750 removed them from infra/modules/api.bicep). The
 # apps lane forces their features off, so a new revision drops them.
@@ -73,6 +76,29 @@ class Refused(ValueError):
 def require(value: bool, reason: str) -> None:
     if not value:
         raise Refused(reason)
+
+
+def revision_nextlink(value: object) -> str:
+    reason = "revision-inventory-nextlink-out-of-scope"
+    require(isinstance(value, str) and bool(value), reason)
+    if not isinstance(value, str):
+        raise Refused(reason)
+    require(not any(char.isspace() or ord(char) < 32 for char in value)
+            and "\\" not in value and "#" not in value, reason)
+    try:
+        url = urlsplit(value)
+        query = parse_qsl(url.query, keep_blank_values=True, strict_parsing=True, errors="strict")
+    except (ValueError, UnicodeError):
+        raise Refused(reason) from None
+    require(url.scheme == "https" and url.netloc.casefold() == "management.azure.com"
+            and url.path.casefold() == (APP_ID + "/revisions").casefold()
+            and not url.fragment and url.username is None and url.password is None, reason)
+    keys = [key for key, _ in query]
+    require(len(keys) == len(set(keys)) and set(keys) <= {"api-version", "$skiptoken", "skipToken"}
+            and dict(query).get("api-version") == API
+            and not {"$skiptoken", "skipToken"} <= set(keys)
+            and all(bool(item) for _, item in query), reason)
+    return value
 
 
 def digest(value: object) -> str:
@@ -153,10 +179,18 @@ class Azure:
         require(bool(self.token) and "\n" not in self.token and "\r" not in self.token, "arm-token-invalid")
 
     def call(self, method: str, path: str, body: dict | None = None, etag: str | None = None):
-        require(path in (APP_ID, APP_ID + "/revisions") or path.startswith(APP_ID + "/revisions/")
-                or method == "GET" and path == NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings",
-                "target-out-of-scope")
         require(method in ("GET", "PATCH", "POST"), "method-out-of-scope")
+        continuation = not path.startswith("/")
+        if continuation:
+            require(method == "GET" and body is None, "target-out-of-scope")
+            url = revision_nextlink(path)
+        else:
+            require(path in (APP_ID, APP_ID + "/revisions") or path.startswith(APP_ID + "/revisions/")
+                    or method == "GET" and path == NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings",
+                    "target-out-of-scope")
+            url = transport.Arm.url(
+                path, api="2024-05-01" if "virtualNetworkPeerings" in path else API,
+            )
         if etag is not None:
             require(isinstance(etag, str) and bool(etag), "etag-invalid")
         if method == "PATCH":
@@ -178,9 +212,7 @@ class Azure:
             headers["Content-Type"] = "application/json"
             encoded = json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
         status, response_headers, raw = transport.http_request(
-            method, transport.Arm.url(
-                path, api="2024-05-01" if "virtualNetworkPeerings" in path else API,
-            ), hosts={"management.azure.com"},
+            method, url, hosts={"management.azure.com"},
             headers=headers, body=encoded, limit=524288, timeout=30,
         )
         require(status == 200 if method == "GET" else status in (200, 201, 202, 204),
@@ -362,14 +394,31 @@ def container_image(revision: dict) -> object:
 
 
 def inventory(azure) -> list:
-    existing, _ = azure.get(APP_ID + "/revisions")
-    require(set(existing) <= {"value", "nextLink"} and existing.get("nextLink") is None
-            and isinstance(existing.get("value"), list)
-            and len(existing["value"]) < 128
-            and all(isinstance(row, dict) and isinstance(row.get("name"), str)
-                    and isinstance(row.get("properties"), dict) for row in existing["value"]),
-            "revision-inventory-incomplete")
-    return existing["value"]
+    path = APP_ID + "/revisions"
+    seen = set()
+    revisions = {}
+    total = 0
+    for _ in range(MAX_REVISION_PAGES):
+        existing, _ = azure.get(path)
+        require(isinstance(existing, dict) and set(existing) <= {"value", "nextLink"}
+                and isinstance(existing.get("value"), list)
+                and all(isinstance(row, dict) and isinstance(row.get("name"), str)
+                        and isinstance(row.get("properties"), dict) for row in existing["value"]),
+                "revision-inventory-incomplete")
+        total += len(existing["value"])
+        require(total < MAX_REVISION_ROWS, "revision-inventory-incomplete")
+        for row in existing["value"]:
+            previous = revisions.get(row["name"])
+            require(previous is None or digest(previous) == digest(row),
+                    "revision-inventory-duplicate-conflict")
+            revisions[row["name"]] = row
+        nextlink = existing.get("nextLink")
+        if nextlink is None:
+            return list(revisions.values())
+        path = revision_nextlink(nextlink)
+        require(path not in seen, "revision-inventory-nextlink-loop")
+        seen.add(path)
+    raise Refused("revision-inventory-incomplete")
 
 
 def check_peering(azure) -> None:
