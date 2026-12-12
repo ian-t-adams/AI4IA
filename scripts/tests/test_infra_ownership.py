@@ -91,6 +91,9 @@ resource grant 'Microsoft.Authorization/roleAssignments@2022-04-01' existing = {
         }
         sources = {"scripts/retained.ps1": text}
         self.assertEqual(inspect_operations(sources, policy)[1], [])
+        retired_policy = {**policy, "pendingGatewayAdoptionWriters": []}
+        self.assertEqual(inspect_operations(sources, retired_policy)[1], [])
+        self.assertTrue(inspect_operations({"scripts/retained.ps1": text + "az apim delete\n"}, retired_policy)[1])
         self.assertTrue(inspect_operations({**sources, "scripts/new.ps1": text}, policy)[1])
         self.assertTrue(inspect_operations({"scripts/retained.ps1": text + "az apim delete\n"}, policy)[1])
         self.assertTrue(inspect_operations({}, policy)[1])

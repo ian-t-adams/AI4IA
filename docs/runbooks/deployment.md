@@ -1105,6 +1105,12 @@ Content Understanding's `gpt-5.2`,
 memory/Code Interpreter's `gpt-5.4-mini`, `text-embedding-3-large` and its
 3072-dimensional vectors, the `gpt-5-mini` canary, preview `gpt-realtime`,
 explicit Mistral analyzer names remain unchanged.
+The gateway alone owns and sets primary-account Content Understanding defaults
+through receipt-backed manual REST until a gateway module exists. AI4IA's
+postprovision hook only verifies the exact completion/embedding mappings and
+analyzer readiness with GET. Missing/wrong defaults fail immediately with the
+affected key names: ask the gateway to set them. Only transient/auth GET errors
+retry within the 15-minute budget; AI4IA never repairs defaults.
 The subsequent December 6, 2026 source cleanup removes `o3-deep-research` and
 Microsoft-Decision-1 after their gateway-owned deployments were deleted.
 Neither is desired inventory or runtime-selectable; Decision remains unavailable
