@@ -152,7 +152,8 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/models.bicep` | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 23 / existing | 26 / existing |
 | `infra/modules/models.bicep` | `modelDeployments` | `Microsoft.CognitiveServices/accounts/deployments` | gateway | 28 / write | 31 / existing |
 | `infra/modules/monitoring-reader-sub.bicep` | `apiMonitoringReaderSub` | `Microsoft.Authorization/roleAssignments` | app | 20 / write | 20 / write |
-| `infra/modules/monitoring.bicep` | `appInsights` | `Microsoft.Insights/components` | app | 32 / write | 32 / write |
+| `infra/modules/monitoring.bicep` | `appInsights` | `Microsoft.Insights/components` | app | 32 / write | 48 / write |
+| `infra/modules/monitoring.bicep` | `genAIContentTable` | `Microsoft.OperationalInsights/workspaces/tables` | app | removed | 37 / write |
 | `infra/modules/monitoring.bicep` | `logAnalytics` | `Microsoft.OperationalInsights/workspaces` | app | 17 / write | 17 / write |
 | `infra/modules/search.bicep` | `apiSearchIndexDataRole` | `Microsoft.Authorization/roleAssignments` | app | 84 / write | 84 / write |
 | `infra/modules/search.bicep` | `apiSearchServiceRole` | `Microsoft.Authorization/roleAssignments` | app | 94 / write | 94 / write |

@@ -174,6 +174,21 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertIn("swedencentral", actual)
 
+    def test_genai_content_table_declares_only_live_protection_and_retention(self) -> None:
+        monitoring = self.template["resources"]["monitoring"]["properties"]["template"]
+        resources = monitoring["resources"]
+        rows = list(resources.values() if isinstance(resources, dict) else resources)
+        tables = [row for row in rows if row["type"] == "Microsoft.OperationalInsights/workspaces/tables"]
+        self.assertEqual(len(tables), 1)
+        table = tables[0]
+        # protectionLevel is ignored by earlier api-versions; this is the only one that applies it.
+        self.assertEqual(table["apiVersion"], "2026-03-01")
+        self.assertTrue(table["name"].endswith("'AppGenAIContent')]"))
+        self.assertEqual(
+            table["properties"],
+            {"protectionLevel": "Protected", "plan": "Analytics", "retentionInDays": 90, "totalRetentionInDays": 90},
+        )
+
     def test_toolbox_regional_dial_host_and_account_host_reach_mcp_policy(self) -> None:
         template = self.template
         self.assertIs(template["parameters"]["foundryToolboxUseRegionalHost"]["defaultValue"], True)
