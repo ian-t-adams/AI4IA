@@ -1093,8 +1093,9 @@ durable storage. Video generation, clip playback and the Sora desired deployment
 are removed; stored `kind: "video"` attachments render as an inert unavailable
 notice with no serve route or Blob configuration. Do not delete retained clips,
 records or cloud resources without separate approval.
-Regional batch metrics must follow each resource's location;
-Search may differ from the API/Cosmos region. Preprovision naming validation
+Platform metrics use single-resource ARM GETs and Monitoring Reader on the app
+resource group, not the subscription batch API. Regional metrics endpoint settings
+are retained for compatibility but ignored. Preprovision naming validation
 preserves the full uniqueness suffix without renaming existing resources.
 
 The provider preflight derives deployed namespaces from Bicep and also carries the

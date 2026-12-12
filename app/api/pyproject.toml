@@ -75,30 +75,19 @@ dependencies = [
     # AI4IA_WEB_SEARCH_ENABLED=true and a search actually runs) so the app/tests
     # boot without it wired and the default-OFF path constructs nothing.
     "webiq>=0.1.5",
-    # Azure Monitor metrics BATCH data plane (azure-monitor-querymetrics'
-    # MetricsClient, the metrics:getBatch API) for the admin dashboard's resource
-    # panels — AI Search / Postgres / Cosmos / Container Apps platform metrics.
-    # Reached via the api managed identity, which needs Monitoring Reader at
-    # SUBSCRIPTION scope (per-resource is NOT sufficient for the batch API; the grant
-    # lives in infra/main.bicep). The client targets a regional endpoint supplied by
-    # AI4IA_METRICS_ENDPOINT. Imported lazily (only when the endpoint + a resource id
-    # are configured and a panel is requested) so the app/tests boot without it wired
-    # and unconfigured panels degrade to "unavailable"; unit tests inject a fake
-    # querier. It carries ONLY the metrics client: azure-monitor-query 2.0 removed
-    # MetricsQueryClient, so the metrics half of that package moved here permanently.
-    "azure-monitor-querymetrics>=1,<2",
+    # Platform metrics use the existing httpx + azure-identity dependencies for
+    # single-resource ARM reads, authorized by Monitoring Reader on the app RG.
     # Read-only Log Analytics queries for the admin operations/security dashboard.
     # Fixed server-owned KQL only; no user-supplied query text.
     #
-    # STILL REQUIRED, despite the metrics split above: metrics/log_analytics.py
+    # REQUIRED independently of platform metrics: metrics/log_analytics.py
     # imports LogsQueryClient from this package. Do not drop it. The import is lazy
     # and the unit tests inject a fake querier, so removing the dependency would not
     # fail a test — it would surface as an ImportError the first time an admin opened
     # the operations panel. (An earlier revision of this comment claimed the package
     # was unused and dropped; it never was.)
     #
-    # The old `<2` ceiling existed only to hold MetricsQueryClient, which is now
-    # sourced from azure-monitor-querymetrics, so the reason for it is gone. Every
+    # The old `<2` ceiling existed only to hold MetricsQueryClient. Every
     # attribute log_analytics.py touches was verified present on 2.0.0 before the
     # bump: LogsQueryClient(credential) in .aio, query_workspace(workspace_id, query,
     # timespan=, server_timeout=), LogsQueryStatus.PARTIAL, and .status / .tables /

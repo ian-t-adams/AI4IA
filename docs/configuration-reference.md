@@ -85,8 +85,10 @@ See [memory architecture](memory.md) for the API and concurrency contract.
 
 `infra/modules/monitoring.bicep` exports the existing workspace customer id and
 `infra/modules/api.bicep` supplies both values to the API Container App. No workspace
-or RBAC resource is added. The existing subscription-scope Monitoring Reader posture
-is reused; if it cannot query the workspace, panels return `unavailable`.
+is added. Monitoring Reader on the app resource group covers the existing workspace
+and single-resource ARM metrics; if it cannot query the workspace, panels return
+`unavailable`. Legacy `AI4IA_METRICS_ENDPOINT` and `AI4IA_METRICS_SEARCH_ENDPOINT`
+are accepted but ignored by platform metrics; no regional endpoint is required.
 The operations queries consume metadata-only custom events in the existing
 workspace `AppEvents` table. No additional workspace, diagnostic setting, or role
 assignment is created.

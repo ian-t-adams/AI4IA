@@ -441,15 +441,12 @@ var apiIdentity = filter(identity.outputs.identities, x => x.service == 'api')[0
 // The web identity runs the Next.js frontend container (ACR pull only).
 var webIdentity = filter(identity.outputs.identities, x => x.service == 'web')[0]
 // The api managed identity reads Azure Monitor platform metrics for the admin
-// dashboard's resource panels via the batch metrics API (metrics:getBatch), which
-// requires Monitoring Reader at SUBSCRIPTION scope — per-resource grants are not
-// sufficient. This single read-only assignment replaces the four former
-// per-resource Monitoring Reader grants; it is acceptable because Monitoring Reader
-// is read-only and this subscription is dedicated to AI4IA. It lives in a
-// subscription-scoped module so the assignment name (a guid over the principalId)
-// is calculable at deployment start (BCP120 — principalId must cross as a param).
-module apiMonitoringReaderSub 'modules/monitoring-reader-sub.bicep' = {
-  name: 'apiMonitoringReaderSub'
+// dashboard via single-resource ARM GETs. All metric targets are in the app RG;
+// this read-only grant does not write any gateway-owned resources. The former
+// live subscription grant is retired separately, never by this template/runtime.
+module apiMonitoringReaderRg 'modules/monitoring-reader-rg.bicep' = {
+  name: 'apiMonitoringReaderRg'
+  scope: rg
   params: {
     principalId: apiIdentity.principalId
   }
@@ -780,8 +777,7 @@ module api 'modules/api.bicep' = {
     searchEndpoint: search.outputs.searchEndpoint
     searchIndexPerUser: searchIndexPerUser
     // Admin resource-metric panels: ARM ids of the provisioned resources the api
-    // reads Azure Monitor metrics from via the batch metrics API (Monitoring Reader
-    // is granted once at subscription scope above, as the batch API requires).
+    // reads via single-resource ARM metrics GETs (Monitoring Reader on rg above).
     // Empty when a resource is not deployed -> that panel stays 'unavailable'.
     metricsSearchResourceId: search.outputs.searchId
     metricsSearchLocation: effectiveSearchLocation

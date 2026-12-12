@@ -131,6 +131,41 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             + "\n".join(diagnostics),
         )
 
+    def test_metrics_reader_is_only_at_app_resource_group_scope(self) -> None:
+        resources = self.template["resources"]
+        self.assertNotIn("apiMonitoringReaderSub", resources)
+        module = resources["apiMonitoringReaderRg"]
+        self.assertEqual(module["resourceGroup"], "[variables('resourceGroupName')]")
+        self.assertNotIn("condition", module)  # same unconditional grant as before
+        properties = module["properties"]
+        self.assertEqual(properties["parameters"]["principalId"]["value"],
+                         "[filter(reference('identity').outputs.identities.value, "
+                         "lambda('x', equals(lambdaVariables('x').service, 'api')))[0].principalId]")
+        template = properties["template"]
+        role = "43d0d8ad-25c7-4714-9337-8ba259a9fe05"
+        self.assertEqual(template["variables"]["monitoringReaderRoleId"], role)
+        (assignment,) = template["resources"]
+        self.assertEqual(assignment["name"],
+                         "[guid(resourceGroup().id, parameters('principalId'), "
+                         "variables('monitoringReaderRoleId'))]")
+        self.assertEqual(assignment["properties"]["roleDefinitionId"],
+                         "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', "
+                         "variables('monitoringReaderRoleId'))]")
+        self.assertEqual(assignment["properties"]["principalType"], "ServicePrincipal")
+
+        def inspect(template, subscription_scope):
+            rows = template.get("resources", {})
+            for row in rows.values() if isinstance(rows, dict) else rows:
+                if row["type"] == "Microsoft.Authorization/roleAssignments":
+                    if subscription_scope:
+                        self.assertNotIn(role, json.dumps(row))
+                        self.assertNotIn("monitoringReaderRoleId", json.dumps(row))
+                child = row.get("properties", {}).get("template")
+                if child:
+                    inspect(child, "resourceGroup" not in row and subscription_scope)
+
+        inspect(self.template, True)
+
     def test_document_blob_private_path_is_gated_and_does_not_write_the_vnet(self) -> None:
         resources = self.template["resources"]
         data = resources["data"]["properties"]

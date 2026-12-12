@@ -318,7 +318,7 @@
       "file": "infra/modules/api.bicep",
       "symbol": "apiApp",
       "type": "Microsoft.App/containerApps",
-      "line": 788,
+      "line": 789,
       "existing": false,
       "scope": null,
       "nameExpression": "apiAppName",
@@ -328,7 +328,7 @@
       "file": "infra/modules/api.bicep",
       "symbol": "apiDiagnostics",
       "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 889,
+      "line": 890,
       "existing": false,
       "scope": "apiApp",
       "nameExpression": "'to-log-analytics'",
@@ -935,13 +935,13 @@
       "owner": "gateway"
     },
     {
-      "file": "infra/modules/monitoring-reader-sub.bicep",
-      "symbol": "apiMonitoringReaderSub",
+      "file": "infra/modules/monitoring-reader-rg.bicep",
+      "symbol": "apiMonitoringReader",
       "type": "Microsoft.Authorization/roleAssignments",
-      "line": 20,
+      "line": 9,
       "existing": false,
       "scope": null,
-      "nameExpression": "guid(subscription().id, principalId, monitoringReaderRoleId)",
+      "nameExpression": "guid(resourceGroup().id, principalId, monitoringReaderRoleId)",
       "owner": "app"
     },
     {

@@ -244,7 +244,7 @@ param searchIndexPerUser bool = true
 @description('ARM resource id of the Azure AI Search service for the admin Search resource panel (empty when search is not deployed).')
 param metricsSearchResourceId string = ''
 
-@description('Azure AI Search resource location for its regional batch-metrics endpoint. Empty uses the API location for same-region callers.')
+@description('Legacy Search metrics endpoint location, retained for env compatibility; ARM metrics reads ignore regional endpoints.')
 param metricsSearchLocation string = ''
 
 @description('Existing Log Analytics workspace customer id (GUID) for fixed admin operations queries.')
@@ -600,7 +600,8 @@ var searchEnv = !empty(searchEndpoint) ? [
 var apiAppName = inheritsSecrets ? 'ca-api-private-${environmentName}' : appName
 var apiAppResourceId = resourceId('Microsoft.App/containerApps', apiAppName)
 
-// Admin dashboard resource-metric panels. The regional batch-metrics endpoint and
+// Admin dashboard resource-metric panels. Legacy regional endpoints are retained
+// for env compatibility but ignored by the single-resource ARM metrics client;
 // the container-app and Cosmos ids always resolve; the search id is only emitted
 // when that resource is deployed (empty -> the api leaves that env var unset and
 // the panel stays 'unavailable').

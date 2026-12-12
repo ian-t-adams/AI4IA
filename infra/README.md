@@ -23,7 +23,7 @@ the official MCP APIM plane, and optional feature resources.
 |---|---|
 | `identity.bicep` | User-assigned managed identities |
 | `monitoring.bicep` | Log Analytics and workspace-based Application Insights |
-| `monitoring-reader-sub.bicep` | Subscription-scoped Monitoring Reader assignment for the API |
+| `monitoring-reader-rg.bicep` | App resource-group-scoped Monitoring Reader for API metrics and existing workspace reads |
 | `keyvault.bicep` | RBAC-mode Key Vault and its audit diagnostics |
 | `foundry.bicep` / `models.bicep` | Foundry account/project references and `existing` (non-writing) catalog deployment references |
 | `data.bicep` | Cosmos (canonical state) plus document/media/blob containers; PostgreSQL was retired and deleted |
