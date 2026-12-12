@@ -102,7 +102,7 @@ def revision_nextlink(value: object) -> str:
             and set(keys) <= {"api-version", "pageSize", "$skiptoken", "skipToken"}
             and dict(query).get("api-version") == API
             and dict(query).get("pageSize", "1") in PAGE_SIZES
-            and not {"$skiptoken", "skipToken"} <= set(keys)
+            and len({"$skiptoken", "skipToken"} & set(keys)) == 1
             and all(bool(item) for _, item in query), reason)
     return value
 
