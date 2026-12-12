@@ -11,6 +11,32 @@ new feature flag. They expose only capabilities already enabled by the authorita
 API settings below; disabled library, memory, voice, or telemetry sources return an
 explicit disabled/unavailable state.
 
+## Owner-private Activity
+
+`AI4IA_ACTIVITY_ENABLED` maps to the `activityEnabled` Bicep parameter and the
+API and Next.js runtime setting of the same name. It defaults **false** in code,
+modules and azd parameters. The deployment workflow forwards the repository
+variable; the API is authoritative even if the web setting differs.
+
+When enabled, **Activity** (`#/activity`) lists only the signed-in owner's
+retained message receipts, library records and usage ledger entries from the
+last 90 days. `GET /api/activity?limit=25&cursor=...` returns at most 50 entries
+with an opaque keyset cursor and fixed upper time boundary; detail is
+`GET /api/activity/{actionIdOrTraceId}`. Identity is derived solely from the
+validated token/session. Foreign or expired IDs return 404. There are no
+cross-user/admin modes and no new container or model calls.
+
+The drawer displays a bounded `gwtrace.summary/v1` summary (also reads the
+earlier `ai4ia.traceSummary/v1` identifier). Older records without a summary
+show available metadata and ledger evidence, not invented spans. Missing
+counts, prices and timings display **Unknown**, never zero. Prompt/response
+text, tool arguments/results, document names and user identity fields are
+excluded. Receipt reads do not reprice historical usage. Ledger amounts are the
+billing values; span costs are separately labelled by source and are not added
+to ledger costs. Ledger entries with no exact session/correlation receipt link
+remain visible as usage actions. Library history without a durable ledger link
+does not guess at attribution. This list is not an additive billing report.
+
 ## Resumable workflow automation
 
 | Input and runtime variable | Bicep parameter | Default | Runtime contract |

@@ -30,6 +30,10 @@ class UsageRecordConflict(RuntimeError):
 
 @runtime_checkable
 class UsageRepository(Protocol):
+    async def list_for_user(
+        self, user_id: str, *, since: datetime, through: datetime,
+    ) -> list[UsageRecord]: ...
+
     async def record(self, record: UsageRecord) -> None: ...
 
     async def record_once(self, record: UsageRecord) -> bool:

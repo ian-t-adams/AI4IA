@@ -69,6 +69,8 @@ from .logging_setup import (
     set_correlation_id,
 )
 from .routers import agents as agents_router
+from .routers import activity as activity_router
+from .activity import CosmosActivityReader, LocalActivityReader
 from .routers import attachments as attachments_router
 from .routers import admin_usage as admin_usage_router
 from .routers import catalog as catalog_router
@@ -290,6 +292,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # ledger repo, behind require_admin. It shares the repo instance with the
         # metering service (which owns close()), so this service never closes it.
         app.state.admin_usage = AdminUsageService(usage_repo)
+        app.state.activity = (
+            CosmosActivityReader(settings.cosmos_endpoint, settings.cosmos_database, app.state.session_repo)
+            if settings.activity_enabled and settings.session_store.value == "cosmos" and settings.cosmos_endpoint
+            else LocalActivityReader(app.state.session_repo, app.state.document_library, usage_repo)
+        )
         # Admin resource metrics. Best-effort Azure Monitor panels for
         # AI Search / Postgres / Cosmos / Container Apps. Degrades to "unavailable"
         # when resource ids / the SDK / Monitor data are absent, so it ships before
@@ -518,6 +525,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ("resource_metrics", "close", "resource metrics"),
                 ("operations_metrics", "close", "operations metrics"),
                 ("usage", "close", "usage service"),
+                ("activity", "close", "activity reader"),
                 ("hard_quota_binding", "close", "hard quota coordination"),
                 ("session_repo", "close", "session repo"),
                 ("document_library", "close", "document library"),
@@ -724,6 +732,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(voice_router.router)
     app.include_router(realtime_router.router)
     app.include_router(usage_router.router)
+    app.include_router(activity_router.router)
     app.include_router(entitlements_router.self_router)
     app.include_router(entitlements_router.admin_router)
     app.include_router(publications_router.router)

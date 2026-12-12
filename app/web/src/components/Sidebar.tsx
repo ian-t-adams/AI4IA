@@ -48,6 +48,7 @@ export function Sidebar({
   view = "chat",
   onNavigate,
   libraryAvailable = false,
+  activityAvailable = false,
   photoAvatarsAvailable = false,
   decisionsAvailable = false,
   decisionsAvailabilityError = false,
@@ -77,6 +78,7 @@ export function Sidebar({
   onNavigate?: (view: WorkspaceView) => void;
   /** Present only while the deployment offers the document library. */
   libraryAvailable?: boolean;
+  activityAvailable?: boolean;
   /** Present only while the server reports photo avatars enabled. */
   photoAvatarsAvailable?: boolean;
   /** Present only while the authenticated Decision options offer a model. */
@@ -175,6 +177,9 @@ export function Sidebar({
     { view: "studio", label: "Studio", icon: "studio", lockable: true },
   ];
   const resources: Destination[] = chatOnly ? [] : [
+    ...(activityAvailable
+      ? [{ view: "activity" as const, label: "Activity", icon: "chat" as const, lockable: false }]
+      : []),
     ...(libraryAvailable
       ? [{ view: "library" as const, label: "Document library", icon: "library" as const, lockable: true }]
       : []),

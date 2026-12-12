@@ -37,6 +37,24 @@ _USAGE_ONLY = (
 
 
 class CosmosUsageRepository:
+    async def list_for_user(
+        self, user_id: str, *, since: datetime, through: datetime,
+    ) -> list[UsageRecord]:
+        query = (
+            f"SELECT * FROM c WHERE {_USAGE_ONLY} AND c.userId = @uid "
+            "AND c.createdAt >= @since AND c.createdAt <= @through ORDER BY c.createdAt DESC"
+        )
+        return [
+            UsageRecord.model_validate(raw)
+            async for raw in self._usage.query_items(
+                query=query, partition_key=user_id, parameters=[
+                    {"name": "@uid", "value": user_id},
+                    {"name": "@since", "value": since.isoformat()},
+                    {"name": "@through", "value": through.isoformat()},
+                ],
+            )
+        ]
+
     def __init__(self, endpoint: str, database: str) -> None:
         from azure.cosmos.aio import CosmosClient
         from azure.identity.aio import DefaultAzureCredential
