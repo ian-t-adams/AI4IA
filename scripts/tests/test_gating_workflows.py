@@ -1653,6 +1653,112 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
                                             text=True, env={**os.environ, **base, **update})
                     self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
+    BLOB_VERIFY_CONFIG = {**BLOB_CONFIG, "AI4IA_PRIVATE_STEP": "blob-verify", "AI4IA_RELEASE_PROVISION": "false"}
+    BLOB_VERIFY_ADMITTED = ["deployment_enabled=false", "private_image_producer_enabled=false",
+                            "blob_packet_admitted=false", "blob_verify_admitted=true"]
+
+    def test_blob_verify_dispatch_is_admitted_only_to_its_own_job(self) -> None:
+        for posture in ("false", "FALSE", "", "true"):
+            with self.subTest(posture=posture):
+                result, output = self.run_validation(
+                    posture=posture, missing=self.BLOB_MISSING_NORMAL, extra=self.BLOB_VERIFY_CONFIG,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(output.strip().splitlines(), self.BLOB_VERIFY_ADMITTED)
+                self.assertIn("read-only private_step=blob-verify", result.stdout)
+
+        refused: list[tuple[dict[str, str], tuple[str, ...]]] = [
+            ({"GITHUB_EVENT_NAME": "push"}, ()), ({"AI4IA_RELEASE_PROVISION": "true"}, ()),
+            ({"AI4IA_RELEASE_PROVISION": "null"}, ()), ({"AI4IA_API_NETWORK_PHASE": "candidate"}, ()),
+            ({"AI4IA_API_NETWORK_PHASE": ""}, ()), ({}, ("AZURE_CLIENT_ID",)),
+            ({}, ("AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX",)),
+        ]
+        refused += [({"AI4IA_RELEASE_OPERATION": operation}, ()) for operation in (
+            "", "auto", "deploy", "image", "private-image", "private-pair", "apps-preview", "apps-rollout")]
+        for update, missing in refused:
+            with self.subTest(update=update, missing=missing):
+                result, output = self.run_validation(
+                    posture="false", missing=self.BLOB_MISSING_NORMAL + missing,
+                    extra={**self.BLOB_VERIFY_CONFIG, **update},
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "")
+
+        result, output = self.run_validation(
+            posture="disabled", missing=self.BLOB_MISSING_NORMAL, extra=self.BLOB_VERIFY_CONFIG,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output, "")
+
+        result, output = self.run_validation(
+            ref="refs/heads/release", posture="false", missing=self.BLOB_MISSING_NORMAL,
+            extra=self.BLOB_VERIFY_CONFIG,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output, "")
+
+        # Disabled pushes and every other dispatch keep their unchanged outputs.
+        for extra in ({}, {**self.BLOB_CONFIG, "AI4IA_PRIVATE_STEP": "cutover"}):
+            result, output = self.run_validation(posture="false", missing=self.BLOB_MISSING_NORMAL, extra=extra)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(output.strip().splitlines(), self.DISABLED_SKIP)
+
+    def test_blob_verify_job_is_preview_only_and_never_reaches_deploy(self) -> None:
+        job = self.jobs["blob-verify"]
+        self.assertEqual(job["needs"], "validate-deployment-configuration")
+        condition = " ".join(job["if"].split())
+        self.assertEqual(condition, (
+            "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && "
+            "inputs.operation == 'preview' && inputs.private_step == 'blob-verify' && "
+            "needs.validate-deployment-configuration.outputs.blob_verify_admitted == 'true'"
+        ))
+        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(job["environment"], "production")
+        triggers = self.document.get("on", self.document.get(True))
+        self.assertIn("blob-verify", triggers["workflow_dispatch"]["inputs"]["private_step"]["options"])
+        # The validation branch emits deployment_enabled/producer/blob=false, so deploy stays skipped.
+        prefix = "needs.validate-deployment-configuration.outputs."
+        deploy = " ".join(self.jobs["deploy"]["if"].split())
+        self.assertFalse(PrivatePreviewWorkflowTests.expression(deploy, {
+            "!startsWith(inputs.operation, 'apps-')": True,
+            prefix + "deployment_enabled": "false", prefix + "private_image_producer_enabled": "false",
+            prefix + "blob_packet_admitted": "false",
+        }))
+        self.assertNotIn("blob_verify_admitted", self.jobs["apps-gateway-release"]["if"])
+        steps = job["steps"]
+        ids = {step.get("id") for step in steps}
+        self.assertFalse(ids & {"execution", "image_execution", "private_apply", "private_preview", "provision"})
+        commands = "\n".join(step.get("run", "") for step in steps)
+        for forbidden in ("azd", "deployment group create", "preview-api-private.py", "--confirm-with-what-if",
+                          "GITHUB_ENV"):
+            self.assertNotIn(forbidden, commands)
+        self.assertIn("python scripts/verify-blob-private-network.py", commands)
+        self.assertIn("BICEP_VERSION", next(s for s in steps if "bicep" in s.get("run", ""))["env"])
+        self.assertEqual(next(s for s in steps if "bicep" in s.get("run", ""))["env"]["BICEP_VERSION"], "0.45.15")
+        upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/ai4ia-blob-verify/report.json")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+
+    def test_blob_verify_confinement_step_refuses_any_other_dispatch(self) -> None:
+        step = self.jobs["blob-verify"]["steps"][0]
+        self.assertEqual(step["name"], "Confine the blob-verify admission")
+        base = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+                "AI4IA_PRIVATE_STEP": "blob-verify", "AI4IA_RELEASE_PROVISION": "false",
+                "AI4IA_RELEASE_OPERATION": "preview", "AI4IA_PRIVATE_PREVIEW_BINDING": ""}
+        cases = [({}, True), ({"AI4IA_RELEASE_OPERATION": "deploy"}, False),
+                 ({"AI4IA_PRIVATE_STEP": "blob"}, False), ({"AI4IA_RELEASE_PROVISION": "true"}, False),
+                 ({"GITHUB_EVENT_NAME": "push"}, False), ({"GITHUB_REF": "refs/heads/release"}, False),
+                 ({"AI4IA_PRIVATE_PREVIEW_BINDING": "1:abc"}, False)]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "confine.sh"
+            script.write_text(step["run"], encoding="utf-8", newline="\n")
+            for update, allowed in cases:
+                with self.subTest(update=update):
+                    assert BASH is not None
+                    result = subprocess.run([BASH, str(script)], cwd=ROOT, capture_output=True,
+                                            text=True, env={**os.environ, **base, **update})
+                    self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
+
     def test_azd_is_pinned_and_verified(self) -> None:
         steps = self.jobs["deploy"]["steps"]
         setup = next(step for step in steps if step.get("name") == "Install azd")

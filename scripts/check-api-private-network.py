@@ -222,11 +222,15 @@ def valid_apps_gateway_peering(peering: object, vnet: str) -> bool:
 
 
 def blob_app_read_only(env) -> bool:
-    """The admitted Document Blob packet reads apps but never writes any app, revision or traffic."""
-    return (env.get("AI4IA_PRIVATE_STEP") == "blob"
-            and env.get("AI4IA_RELEASE_OPERATION") in ("preview", "deploy")
+    """The admitted Document Blob packet reads apps but never writes any app, revision or traffic.
+
+    The post-apply blob-verify lane is a what-if-only preview with provision=false.
+    """
+    step, operation, provision = (env.get("AI4IA_PRIVATE_STEP"), env.get("AI4IA_RELEASE_OPERATION"),
+                                  env.get("AI4IA_RELEASE_PROVISION"))
+    return (((step == "blob" and operation in ("preview", "deploy") and provision == "true")
+             or (step == "blob-verify" and operation == "preview" and provision == "false"))
             and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-            and env.get("AI4IA_RELEASE_PROVISION") == "true"
             and (env.get("AI4IA_API_NETWORK_PHASE") or "legacy") == "private")
 
 
