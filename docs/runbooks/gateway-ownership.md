@@ -218,7 +218,12 @@ references preserve current default names, endpoint derivation and consumed
 outputs; they require those resources to exist already. Conditional features
 still require their corresponding existing APIs/subscriptions/projects. No
 existing resource, assignment or data is deleted by removing a declaration.
-`AI4IA_DEPLOYMENT_ENABLED=false` must remain unchanged.
+`AI4IA_DEPLOYMENT_ENABLED=false` must remain unchanged. The single exception
+this guard admits is the reviewed direct-module Document Blob packet
+(`workflow_dispatch` on main, `operation` `preview` or `deploy`,
+`private_step=blob`, `provision=true`). It writes only the app-owned Blob private
+endpoint, `privatelink.blob` zone, VNet link and zone group, and no gateway-owned
+resource. See "Document Blob private-path repair" in `deployment.md`.
 
 Before any actual handoff, the gateway owner collects exact subscription/RG,
 names/IDs and import/adoption order for the legacy proxy, APIM parent/model APIs,

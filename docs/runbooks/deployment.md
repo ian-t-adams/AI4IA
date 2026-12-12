@@ -1953,7 +1953,24 @@ gh workflow run deploy.yml --ref main -f operation=deploy -f provision=true -f p
 
 `provision=true` selects the exact direct-module ARM apply, **not** root azd
 provisioning. Do not select `foundation` (candidate-only), rerun cutover, change
-the phase, or reconcile the root merely to repair Blob. Expect one endpoint NIC
+the phase, or reconcile the root merely to repair Blob.
+
+**Admission while deployment is disabled.** `AI4IA_DEPLOYMENT_ENABLED` stays
+`false`; do not change it for this repair. The validation job emits
+`blob_packet_admitted=true`, and the `deploy` job runs, only for a
+`workflow_dispatch` on `refs/heads/main` with `operation` `preview` or `deploy`,
+`private_step=blob`, `provision=true` and phase `private` (identity and private
+network variables present). Everything else stays skipped exactly as before
+while the flag is false: push-triggered runs, `auto`, `image`, every other
+`private_step`, `provision=false` and the `apps-*` lane. The private image
+producers keep their own separate gate. The job's
+"Confine the disabled-deployment Blob packet admission" step refuses any other
+observed release mode. On this path the root `azd provision`, `azd deploy`,
+image build/push, canary and Foundry handoff steps stay off because they require
+the `ordinary` or image execution modes. The Foundry assets workflow reacts only
+to push-triggered deploy runs, so it skips this dispatch.
+
+Expect one endpoint NIC
 and IP within the existing endpoint subnet, plus Blob DNS resolution changes
 within the linked API VNet. Private DNS affects Blob names resolved in that VNet;
 it creates a record for this document account, not the separate media account.
