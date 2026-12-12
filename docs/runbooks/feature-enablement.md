@@ -17,6 +17,24 @@ feature posture.
 > modality outside that decision still requires review; an enabled gate is not
 > evidence that all safety signals are captured.
 
+## Owner-private Activity (ships dark)
+
+Leave `AI4IA_ACTIVITY_ENABLED=false` until reviewed rollout. The flag is shared
+by the API and web runtime, and disabled endpoints return 404. Enabling this
+read-only view does not enable metering, create a store, change retention or
+grant access to another owner. Historical ledger rows remain the billing source
+of truth even when metering is currently disabled.
+
+Before enabling, reconcile the source-defined composite `/createdAt DESC,
+/id DESC` indexes on the existing `messages`, `userDocuments` and `usage`
+containers and wait for index transformation to finish. The feature fails
+explicitly if a source read fails; it does not replace failed stores with empty
+data. Messages additionally re-check their parent session's owner/active state.
+Only retained data within the 90-day lookback is eligible; deletion and existing
+retention remain authoritative. No backfill is needed for receipts without a
+trace summary. Turn the flag off on both runtimes to hide the page and receipt
+links and refuse new Activity reads.
+
 ## Unmerged-branch canary image producer
 
 `.github/workflows/canary-image.yml` is a manual-only, build-only API producer,

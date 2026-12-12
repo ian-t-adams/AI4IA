@@ -27,6 +27,7 @@ import { msToTimecode } from "@/lib/citations";
 import { DOCS_INDEX_URL, STATUS_URL, USER_GUIDE_URL } from "@/lib/docs";
 import { DialogFrame } from "./DialogFrame";
 import { Icon, type IconName } from "./Icon";
+import { ActivityTraceLink } from "./ActivityPage";
 
 export interface EmptyAction {
   label: string;
@@ -687,7 +688,10 @@ function Bubble({
             <WorkflowStepReceiptPanels receipts={msg.workflowStepReceipts} />
           ) : null}
           {!msg.pending && msg.executionReceipt ? (
-            <ExecutionReceiptPanel receipt={msg.executionReceipt} />
+            <>
+              <ExecutionReceiptPanel receipt={msg.executionReceipt} />
+              <ActivityTraceLink messageId={msg.id} />
+            </>
           ) : null}
         </div>
       </div>

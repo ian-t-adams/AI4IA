@@ -174,6 +174,9 @@ param apiTrafficRevisionName string = ''
 @description('Enable the default-off text-only chat-pilot UI compatibility path. This does not select or verify the API target.')
 param chatPilotUiEnabled bool = false
 
+@description('Owner-private Activity page and metadata-only receipt/ledger reads. Default OFF.')
+param activityEnabled bool = false
+
 @description('Exact API hostname allowed for the pilot web proxy; required when the pilot UI is enabled.')
 param chatPilotApiAllowedHost string = ''
 
@@ -711,6 +714,7 @@ module api 'modules/api.bicep' = {
     apiIdentityClientId: apiIdentity.clientId
     acrLoginServer: platform.outputs.acrLoginServer
     sharedGatewayEnabled: sharedGatewayEnabled
+    activityEnabled: activityEnabled
     sharedGatewayConsumerMode: sharedGatewayConsumerMode
     sharedGatewayStrict: sharedGatewayStrict
     appsGatewayEnabled: appsGatewayEnabled
@@ -825,6 +829,7 @@ module web 'modules/web.bicep' = {
     acrLoginServer: platform.outputs.acrLoginServer
     apiBaseUrl: servingApiUrl
     chatPilotUiEnabled: chatPilotUiEnabled
+    activityEnabled: activityEnabled
     chatPilotApiAllowedHost: chatPilotApiAllowedHost
     appEnvironment: appEnvironment
     // Dev user only matters while the api runs the dev auth provider.
