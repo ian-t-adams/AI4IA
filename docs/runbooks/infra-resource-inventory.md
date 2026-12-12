@@ -26,8 +26,8 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/api-private-network.bicep` | `vnet` | `Microsoft.Network/virtualNetworks` | app | 36 / write | 37 / write |
 | `infra/modules/api-private-network.bicep` | `zone` | `Microsoft.Network/privateDnsZones` | app | 66 / write | 67 / write |
 | `infra/modules/api-private-network.bicep` | `zoneGroup` | `Microsoft.Network/privateEndpoints/privateDnsZoneGroups` | app | 100 / write | 101 / write |
-| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 788 / write |
-| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 889 / write |
+| `infra/modules/api.bicep` | `apiApp` | `Microsoft.App/containerApps` | app | 1176 / write | 789 / write |
+| `infra/modules/api.bicep` | `apiDiagnostics` | `Microsoft.Insights/diagnosticSettings` | app | 1277 / write | 890 / write |
 | `infra/modules/api.bicep` | `secretSource` | `Microsoft.App/containerApps` | app | 45 / existing | 48 / existing |
 | `infra/modules/apicenter.bicep` | `apiCenter` | `Microsoft.ApiCenter/services` | app | 47 / write | 47 / write |
 | `infra/modules/apicenter.bicep` | `apiCenterDataReaders` | `Microsoft.Authorization/roleAssignments` | app | 58 / write | 58 / write |
@@ -151,7 +151,8 @@ Existing references are reads, not ownership or proof of live adoption.
 | `infra/modules/mcpgateway.bicep` | `mcpProductApis` | `Microsoft.ApiManagement/service/products/apis` | app | 124 / write | 122 / write |
 | `infra/modules/models.bicep` | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 23 / existing | 26 / existing |
 | `infra/modules/models.bicep` | `modelDeployments` | `Microsoft.CognitiveServices/accounts/deployments` | gateway | 28 / write | 31 / existing |
-| `infra/modules/monitoring-reader-sub.bicep` | `apiMonitoringReaderSub` | `Microsoft.Authorization/roleAssignments` | app | 20 / write | 20 / write |
+| `infra/modules/monitoring-reader-rg.bicep` | `apiMonitoringReader` | `Microsoft.Authorization/roleAssignments` | app | removed | 9 / write |
+| infra/modules/monitoring-reader-sub.bicep (file removed) | `apiMonitoringReaderSub` | `Microsoft.Authorization/roleAssignments` | app | 20 / write | removed |
 | `infra/modules/monitoring.bicep` | `appInsights` | `Microsoft.Insights/components` | app | 32 / write | 32 / write |
 | `infra/modules/monitoring.bicep` | `logAnalytics` | `Microsoft.OperationalInsights/workspaces` | app | 17 / write | 17 / write |
 | `infra/modules/search.bicep` | `apiSearchIndexDataRole` | `Microsoft.Authorization/roleAssignments` | app | 84 / write | 84 / write |

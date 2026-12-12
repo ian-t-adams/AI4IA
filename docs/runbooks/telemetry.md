@@ -60,12 +60,39 @@ Only metadata reaches the shared helpers; body/stream buffers and attribution
 headers remain unused. The shared `new_traceparent` formatter preserves the
 active OTel IDs while the standard propagator retains sampling flags/tracestate.
 
-Azure Monitor's batch endpoint must match the resource's region. API and Cosmos
-use `AI4IA_METRICS_ENDPOINT`; Search receives
-`AI4IA_METRICS_SEARCH_ENDPOINT`, derived from the same location used to deploy
-Search. The service reuses clients for identical endpoints. A Search service in
-East US must not be queried through the API's East US 2 endpoint; no resource
-move or additional role is needed to correct that routing.
+Platform panels use [Metrics - List (2023-10-01)](https://learn.microsoft.com/en-us/rest/api/monitor/metrics/list?view=rest-monitor-2023-10-01):
+`GET https://management.azure.com/{resourceId}/providers/Microsoft.Insights/metrics`.
+The API identity inherits Monitoring Reader from the app resource group; it does
+not require subscription scope. Search, Cosmos and the API Container App must all
+be in that RG (`rg-ai4ia-slurmfactory` in the current environment). Gateway and
+Foundry resources are not platform panel targets. Cross-RG targets require an
+explicit ownership review, not additional grants in this template.
+
+The maintainer's serving API env readback at **2026-12-12 15:39Z**
+(`gwon-f0db185`) confirmed these metric targets in subscription
+`e852113b-6cb5-441c-ac68-26cff884e479`:
+
+| Panel | Resource name | Resource group |
+|---|---|---|
+| Search | `srch-ai4ia-vypvgrncoed2o` (East US) | `rg-ai4ia-slurmfactory` |
+| Cosmos | `cosmos-ai4ia-slurmfactory-vypvgrncoed2o` | `rg-ai4ia-slurmfactory` |
+| API | `ca-api-private-slurmfactory` | `rg-ai4ia-slurmfactory` |
+
+The maintainer also confirmed both effective `gatewayResourceGroupName` and
+`foundryResourceGroupName` resolve to that RG. The existing Log Analytics
+workspace `log-ai4ia-slurmfactory` is in the same RG but is not a metrics target.
+
+One pooled client serves all regions, with at most four in-flight resource GETs.
+Legacy `AI4IA_METRICS_ENDPOINT` and `AI4IA_METRICS_SEARCH_ENDPOINT` remain accepted
+but are ignored. The one-hour window, per-panel time grains, aggregation grouping,
+latest non-null bucket and response shape are unchanged. A failed aggregation or
+metric remains unknown with an error; healthy siblings remain available. No
+datapoint is never converted to zero. ARM GETs make one attempt with a 300-second
+connect/read timeout (the former SDK transport default).
+
+This is a source-only narrowing: the existing live subscription role assignment
+`033aa08d...` must remain until the separately approved retirement phase. Neither
+the runtime nor incremental Bicep provisioning removes it.
 
 ## Querying it by hand (incident response)
 

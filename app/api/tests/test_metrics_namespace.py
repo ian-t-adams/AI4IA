@@ -1,8 +1,7 @@
 """Unit tests for the ARM-resource-id -> Azure Monitor metric-namespace helper.
 
-``_metric_namespace`` is pure (no Azure SDK import), so these run without
-``azure-monitor-querymetrics`` installed and pin the namespace derivation the batch
-metrics client relies on for each admin-dashboard resource type.
+``_metric_namespace`` is pure (no Azure SDK import) and pins the namespace
+derivation sent to ARM for each admin-dashboard resource type.
 """
 from __future__ import annotations
 

@@ -825,20 +825,18 @@ class Settings(BaseSettings):
     # The admin dashboard's resource panels (AI Search query volume/latency,
     # Cosmos RU, Container Apps replicas/restarts)
     # are read from Azure Monitor via the api managed identity (RBAC: Monitoring
-    # Reader on each resource). Each value below is a full ARM resource id, e.g.
+    # Reader on the containing app resource group). Each value is a full ARM id, e.g.
     # ``/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Search/searchServices/<name>``.
     # ALL optional and default OFF: a panel whose id is unset (or whose query fails,
-    # or where the azure-monitor-query SDK is absent) reports ``unavailable`` rather
+    # or where the metrics client is unavailable) reports ``unavailable`` rather
     # than erroring, so the dashboard ships before diagnostics/resource ids exist.
     resource_metrics_enabled: bool = True
     metrics_search_resource_id: str | None = None
     metrics_cosmos_resource_id: str | None = None
     metrics_container_app_resource_id: str | None = None
-    # Default regional batch-metrics endpoint (AI4IA_METRICS_ENDPOINT), e.g.
-    # https://<region>.metrics.monitor.azure.com. A panel without a resolved
-    # endpoint degrades to "unavailable" rather than erroring.
+    # Legacy regional metrics endpoints retained for env compatibility only.
+    # Single-resource reads always use management.azure.com, regardless of region.
     metrics_endpoint: str | None = None
-    # Search can reside in a different region from the API and Cosmos panels.
     metrics_search_endpoint: str | None = None
     # Existing Log Analytics workspace identifiers for bounded admin KQL.
     # The customer/workspace GUID is used by LogsQueryClient; the ARM id is used
