@@ -72,6 +72,89 @@ request/partition/caller evidence. No live call is part of source validation.
 Whisper deprecates **2027-02-26**. `gpt-4o-transcribe` and
 `gpt-4o-mini-transcribe` may use this operation later; neither is admitted now.
 
+## Content Understanding contract
+
+The gateway owner (Workstream B) reported the AI4IA Content Understanding hold
+**enabled at 2026-12-12T00:02:41Z** (readback `true` at 00:03:17Z). AI4IA source is
+**candidate-not-qualified** until the maintainer's single app-origin proof below;
+merging is not a release or runtime acceptance.
+
+Provenance: gateway `main`
+`e1d2d7c94acbc2825d558dffb0f10872be252121` (#105),
+[contract](https://github.com/ian-t-adams/planetexpress-gateway/blob/e1d2d7c94acbc2825d558dffb0f10872be252121/infra/generated/ai4ia-content-understanding/contract.json)
+SHA-256 `f2b8e2da0c99c7d2c26b27c314ff053d59ee076c24e5aae7381d5264fa48cf42`,
+package `SHA256SUMS.json` SHA-256
+`d3a488e0f952f24ec500df394a6b454aa113ea6590dc5dde0038bde4e9bb5091`, and
+[design](https://github.com/ian-t-adams/planetexpress-gateway/blob/e1d2d7c94acbc2825d558dffb0f10872be252121/docs/ai4ia-content-understanding.md).
+That document's historical "built, not yet applied" status is superseded only by
+the owner's live report, not rewritten as proof. The gateway's Cognitive Services
+User grant to its APIM identity is gateway-owned; AI4IA changes no RBAC.
+
+**No production environment change is required.** The packaged
+`apps_gateway.json` carries `"contentUnderstandingPath": "/contentunderstanding"`
+(exact value; anything else refuses startup). On the apps lane this replaces the
+retained direct `AI4IA_CU_BASE_URL` with the manifest `baseUrl`, ignores
+`AI4IA_CU_API_KEY`/`AI4IA_CU_AUTH_MODE`, and authenticates with the lane's managed
+identity `39f0bdd7-4df0-4862-858c-fd96208d87cc` for
+`api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default` (renewed before expiry), never
+the Cognitive Services scope or a key. An apps manifest without the path refuses
+startup while document understanding is enabled; there is no direct fallback.
+Outside the apps lane the existing direct configuration is unchanged.
+
+Issued calls under `{baseUrl}/contentunderstanding/`:
+
+| AI4IA call | Request | Notes |
+| --- | --- | --- |
+| Submit | `POST analyzers/{id}:analyzeBinary?api-version=2025-11-01` | 202 with the gateway-rewritten `Operation-Location` |
+| Poll | `GET analyzerResults/{id}?api-version=…` | Only that exact gateway origin/path; anything else is refused before a token is sent |
+| Inline Read/Layout | `POST analyzers/{id}:analyzeBinaryInline?api-version=2026-06-01-preview[&allowInputTruncation=true\|false]` | Existing 10 MB / 5-page limits |
+| Analyzer get | `GET analyzers/{id}?api-version=…` | Client method only |
+
+- Analyzer IDs match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; exactly one
+  `api-version` from `2025-11-01`/`2026-06-01-preview`. Analyzer creation, list,
+  delete and JSON `:analyze` are not issued (404 `operation_not_enabled`); the app
+  runtime makes none of them. The provision-time `Register-ContentUnderstandingDefault`
+  defaults PATCH is an operator data-plane step, not this route.
+- Raw file body with its own `Content-Type` (no multipart), explicit
+  `Content-Length`, no chunked transfer or `Content-Encoding`, no redirects or
+  ambient proxy.
+- **GR-6:** bodies must be 1–44,040,192 bytes inclusive. The library upload
+  route returns 413 "Document analysis through the AI gateway accepts files up to
+  44,040,192 bytes (42 MiB)." before storage, and the client refuses again before
+  egress (re-analysis of an older, larger upload). On the apps lane the library
+  cap is therefore 44,040,192 rather than 50,000,000; every non-Mistral upload is
+  analyzed by Content Understanding and Mistral is already capped at 30 MB. The
+  library summary advertises this cap; the generic attachments capability, the
+  10 MB session-upload path and all other limits are unchanged.
+- Submit is sent **once**. 502 `upstream_unavailable`, 504 `upstream_timeout` or a
+  client timeout/transport failure after sending is *outcome unknown* and is never
+  resent. Polls are idempotent: bounded by `AI4IA_CU_MAX_POLL_SECONDS`, honour
+  `Retry-After` (clamped to 30 s), retry transient failures, and fetch a token per
+  request.
+- `x-gw-error` codes are explicit and never trigger a fallback: 503
+  `content_understanding_disabled` (not enabled), 403 `caller_not_authorized`,
+  404 `operation_not_enabled`, 400 `unsupported_query`/`unexpected_body`, 411
+  `length_required`, 413 `request_too_large`, 415
+  `unsupported_media_type`/`unsupported_content_encoding`, 502/504 as above. A
+  401 without `x-gw-error` is a lane-token rejection. Provider answers without
+  `x-gw-error` keep the existing bounded provider-code detail, never bodies.
+- Evidence: the `content_understanding_gateway` log line and custom event record
+  only phase, status, bytes, `x-gw-request-id`, `apim-request-id`,
+  `x-gw-partition`, `x-gw-model`, `x-gw-operation`, `x-gw-attempts`,
+  `x-gw-upstream-content-length`, the `Operation-Location` origin, poll count,
+  terminal state and usage presence. The gateway meters usage only for results
+  of 1 MiB or less; a missing usage block stays cost-unknown, never zero.
+
+**App-origin proof (maintainer, after release; one attempt):** upload one
+synthetic one-page PDF through the real `POST /api/library/documents` route with
+no analyzer selection (default `prebuilt-documentSearch`, `analyzeBinary`), then
+wait for the document to reach `ready`. Record the submit 202, the
+`operationLocationOrigin`, `pollCount`, final `terminalState=Succeeded`,
+`usagePresent` and both `gwRequestId` values from the
+`content_understanding_gateway` events. This requires a working Blob upload path
+and the apps release itself; never bypass storage or user security gates to claim
+end-to-end success.
+
 ## Inventory and guard
 
 [The complete declaration inventory](infra-resource-inventory.md) records every

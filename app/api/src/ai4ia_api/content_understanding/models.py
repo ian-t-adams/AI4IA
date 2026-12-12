@@ -22,6 +22,13 @@ CU_GA_API_VERSION = "2025-11-01"
 CU_PREVIEW_API_VERSION = "2026-06-01-preview"
 CU_SYNC_MAX_BYTES = 10 * 1024 * 1024
 CU_SYNC_MAX_PDF_PAGES = 5
+# GR-6: the apps gateway refuses larger bodies only after S7P buffers them, so the
+# app refuses them first (inclusive boundary).
+CU_GATEWAY_MAX_UPLOAD_BYTES = 44_040_192
+GATEWAY_TOO_LARGE_MESSAGE = (
+    "Document analysis through the AI gateway accepts files up to "
+    f"{CU_GATEWAY_MAX_UPLOAD_BYTES:,} bytes (42 MiB)."
+)
 _PAGE_USAGE_METERS = {
     "documentPagesMinimal": "content-understanding-document-minimal",
     "documentPagesMinimalInline": "content-understanding-document-minimal",
