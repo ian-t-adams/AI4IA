@@ -1174,7 +1174,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertFalse(any("*" in path for path in paths))
         self.assertTrue(all(path.startswith("${{ runner.temp }}/model-retirements/") for path in paths))
         run = "\n".join(s.get("run", "") for job in jobs.values() for s in job["steps"])
-        for forbidden in ("azd ", "git push", "git commit", "check-resource-providers", "--register", "deployment create", "deployment delete", "sync-model-capacity"):
+        for forbidden in ("azd ", "git push", "git commit", "check-resource-providers", "--register", "deployment create", "deployment delete"):
             self.assertNotIn(forbidden, run)
 
     def test_always_reported_quality_gate_runs_retirement_regressions(self):
@@ -1261,7 +1261,7 @@ class WorkflowContractTests(unittest.TestCase):
             ({"REPORT_CLIENT_ID": "DePlOyEr"}, 1, None),
             ({"REPORT_CAPACITY_PROFILE": "guessed"}, 1, None),
             ({"REPORT_CLAUDE_ENABLED": "guessed"}, 1, None),
-            ({"REPORT_CAPACITY_PROFILE": "maximum", "REPORT_CLAUDE_ENABLED": "true"}, 0, "enabled=true"),
+            ({"REPORT_CAPACITY_PROFILE": "maximum", "REPORT_CLAUDE_ENABLED": "true"}, 1, None),
             ({"REPORT_CAPACITY_PROFILE": "production"}, 0, "enabled=true"),
             ({"REPORT_CAPACITY_PROFILE": "production", "REPORT_ENABLED": ""}, 0, "enabled=false"),
             ({"REPORT_CAPACITY_PROFILE": "production", "REPORT_CLIENT_ID": "DePlOyEr"}, 1, None),

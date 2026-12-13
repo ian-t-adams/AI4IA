@@ -28,11 +28,11 @@ class ModelRoutingTests(unittest.TestCase):
             ],
         }
         self.assertEqual(routing_configuration(self.router, self.catalog), expected)
-        requirements = AVAILABILITY.catalog_requirements(self.catalog, capacity_profile="maximum")
+        requirements = AVAILABILITY.catalog_requirements(self.catalog, capacity_profile="baseline")
         rows = [row for region in requirements.values() for row in region if row["name"] == "model-router"]
         self.assertEqual(len(rows), 4)
         self.assertTrue(all(row["routing"] == expected for row in rows))
-        self.assertEqual([row["capacity"] for row in rows], [950, 300, 50, 300])
+        self.assertEqual([row["capacity"] for row in rows], [50, 50, 50, 50])
 
     def test_invalid_or_unavailable_subset_never_becomes_unrestricted(self):
         for changed in (

@@ -114,7 +114,7 @@ quota prevents a duplicate catalog; see
 Compare **resolved intent**, not raw defaults, with dated read-only evidence:
 
 1. Record the source commit, target subscription/environment, and effective
-   deployment overrides. A `maximum` capacity profile and an enabled Speech
+   deployment overrides. A reviewed `production` capacity policy and an enabled Speech
    provider can legitimately differ from the portable defaults.
 2. Use a subscription/resource-group-scoped Resource Graph inventory, checking
    pagination and total counts. Query child resources and important settings
@@ -137,7 +137,7 @@ the older list is not evidence that the MCP route is absent.
 
 A read-only observation on **2026-09-06**, against the deployment of commit
 `95701acf`, found 34 Resource Graph rows and exact parity for 115 model deployments
-from 48 enabled catalog entries (`maximum`, Claude off). The three Container Apps
+from 48 enabled catalog entries (historical retired capacity profile, Claude off). The three Container Apps
 ran registry digests; the shared Basic v2 APIM, optional Speech/MCP APIs, Cosmos
 backup/vector posture, and Search configuration matched the resolved showcase.
 See [feature posture](../docs/runbooks/feature-enablement.md#last-observed-deployment-posture).

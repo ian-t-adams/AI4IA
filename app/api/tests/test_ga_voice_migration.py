@@ -56,7 +56,7 @@ def test_catalog_delta_keeps_footprint_default_and_existing_tts_capacity():
         "runtimeEnabled": False,
         "deployments": [{
             "region": "eastus2", "sku": "GlobalStandard", "capacity": 10,
-            "version": "2026-05-06", "maxCapacity": 10, "maxCapacityPool": "global",
+            "version": "2026-05-06",
         }],
     }
     assert {m["name"] for m in models.values() if m.get("requiredRealtimeProtocol") == "ga"} == set(GA_MODELS)
@@ -70,7 +70,7 @@ def test_catalog_delta_keeps_footprint_default_and_existing_tts_capacity():
         }
     assert models["gpt-4o-mini-tts"]["deployments"] == [{
         "region": "eastus2", "sku": "GlobalStandard", "capacity": 10,
-        "version": "2025-12-15", "maxCapacity": 600, "maxCapacityPool": "global",
+        "version": "2025-12-15",
     }]
     catalog = load_catalog()
     retained = catalog.get("gpt-realtime-2")

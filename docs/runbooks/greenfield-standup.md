@@ -40,10 +40,10 @@ requires `AI4IA_BUDGET_START_DATE=yyyy-MM-01` and a deliverable
 resources. Use the Azure pricing calculator for the selected regions/SKUs and
 obtain the required cost approval before continuing.
 
-Keep `AI4IA_MODEL_CAPACITY_PROFILE=baseline` for the first standup. After the
-environment exists, the
-[Deploy to Azure guide](./deploy-to-azure.md#use-all-available-model-capacity)
-shows how to generate and review a subscription-specific maximum profile.
+Keep `AI4IA_MODEL_CAPACITY_PROFILE=baseline` for the first standup. The gateway
+owns model deployment capacity; AI4IA references existing deployments. See the
+[production policy guide](./deploy-to-azure.md#production-capacity-policy-and-offline-recommendations)
+for the retained read-only policy and verification boundary.
 
 ## 1. Preflight the target
 

@@ -34,11 +34,10 @@ param foundryAccountNameOverrides object = {}
 ])
 param location string = 'eastus2'
 
-@description('Model capacity profile. baseline is portable; production requires a complete reviewed catalog policy and explicit capacities with reserved headroom; operator-only maximum uses subscription-specific maxCapacity, falling back to baseline where no maximum was recorded. No profile is selected automatically.')
+@description('Model capacity verification profile. baseline is portable; production requires a complete reviewed catalog policy and explicit capacities with reserved headroom. No profile is selected automatically; deployment writes belong to the gateway.')
 @allowed([
   'baseline'
   'production'
-  'maximum'
 ])
 param modelCapacityProfile string = 'baseline'
 

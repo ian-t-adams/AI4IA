@@ -361,8 +361,8 @@ end-to-end exercise of every modality, toolbox operation, or WebIQ entitlement.
 | Azure Monitor alerts | `${AI4IA_ENABLE_ALERTS=false}` | Enabled with a recipient |
 
 The same observation found 115 model deployments across 48 enabled catalog
-entries in exact name/version/SKU/region/capacity parity with the `maximum`
-profile; Claude remained off. This is temporal evidence, not a portable quota
+entries in exact name/version/SKU/region/capacity parity with the then-selected
+capacity profile (now retired); Claude remained off. This is temporal evidence, not a portable quota
 allocation. The primary GPT-5.2 Global Standard deployment was 500K TPM, but no
 Agentic analyzer id was configured.
 

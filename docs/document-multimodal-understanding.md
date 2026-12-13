@@ -237,7 +237,7 @@ floor on the primary GPT-5.2 deployment are **provisioning-time** checks
 (`scripts/validate-feature-prereqs.py` and `scripts/postprovision.ps1`); the API
 does not re-verify them per request, so setting the analyzer id directly on a
 running container bypasses them. The portable baseline is 50K TPM and cannot
-meet the floor. A maximum profile must still be checked, and sufficient capacity
+meet the floor. Gateway-owned live capacity must still be checked, and sufficient capacity
 does not make the feature available without an explicitly configured analyzer.
 
 The announcement's semantic chunking feature belongs to the Azure AI Search

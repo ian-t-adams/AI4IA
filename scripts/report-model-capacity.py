@@ -3,7 +3,7 @@
 
 Requires an existing Azure CLI login, an explicit subscription, resource group
 and azd environment. Does not select a subscription, invoke models, infer pools,
-recommend capacity changes or call the maximum-profile planner.
+recommend capacity changes or write gateway-owned model allocations.
 
 Exit 0: complete requested observations under consistent operator pool assertions.
 Exit 2: partial/unknown evidence, invalid input, or failed collection/output.
