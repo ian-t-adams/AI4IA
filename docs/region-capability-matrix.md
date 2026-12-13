@@ -46,8 +46,7 @@ the subset enforced by its model-routing policy.
 
 ## Capacity is not capability
 
-The catalog separates portable allocations, reviewed production policy and
-subscription-specific maxima:
+The catalog retains portable baseline expectations and reviewed production policy:
 
 - **Baseline** uses the portable allocation.
 - **Production** requires an explicitly reviewed catalog policy and capacities
@@ -55,13 +54,11 @@ subscription-specific maxima:
   intentionally has no production assignments; missing policy refuses instead
   of falling back. See the
   [offline recommendation and adoption workflow](runbooks/deploy-to-azure.md#production-capacity-policy-and-offline-recommendations).
-- **Maximum** uses subscription-specific values produced by
-  `scripts/sync-model-capacity.py`, falling back to baseline where none exists.
 
-Maximum is not an instruction to allocate the full displayed quota in every
-region. Quota pools can be regional, global, or shared across the subscription;
+The gateway owns model deployment capacity; AI4IA references existing rows
+and verifies source expectations, never filling displayed quota. Quota pools can be regional, global, or shared across the subscription;
 the model's capacity unit can represent tokens or requests rather than a common
-unit across providers. A maximum profile can leave no headroom for another
+unit across providers. Filling a pool can leave no headroom for another
 deployment or validation environment.
 
 MAI image deployments illustrate the distinction: the configured subscription
@@ -77,7 +74,7 @@ Use the [read-only capacity evidence report](runbooks/deploy-to-azure.md#read-on
 to collect dated live allocations, raw quota/platform observations and bounded
 per-deployment request/token counts. It keeps measured zero distinct from missing
 samples, never sums unlike units, and does not infer pool identity from processing
-geography or the catalog's maximum declarations. Optional reviewed pool
+geography or catalog capacity metadata. Optional reviewed pool
 assertions are explicitly operator-supplied, not authorization to change capacity.
 No production-critical selection, reserve policy or production profile is implied.
 
@@ -265,7 +262,7 @@ evidence reports both GenerallyAvailable with inference deprecation
 mini in GlobalStandard only, with GlobalStandard usage 0/10 for each in eastus2
 and swedencentral. These are dated observations, not quota-pool identity,
 provisioning approval or a reason to add Swedish/Data Zone allocations.
-Neither the maximum nor production profile receives a guessed allocation.
+The production profile receives no guessed allocation.
 
 The same observation offers `gpt-realtime-mini` `2025-10-06` through
 `2027-04-06T00:00:00Z`, later than the catalog's `2025-12-15` inference date

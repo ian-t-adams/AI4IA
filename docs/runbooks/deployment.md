@@ -584,9 +584,7 @@ Each declaration is bound to an exact account ARM ID, deployment name, model
 format/name/version and SKU; wildcard/prefix forms are rejected. A matching row
 is reported as `INFO` and is not included in Bicep, catalog inventory or
 AI4IA capacity planning. Missing or mismatched declarations and every
-undeclared deployment still fail. `sync-model-capacity.py` applies the same
-identity check and excludes declared rows from its catalog allocation projection.
-Both checks require complete inventory of every declared account within the exact
+undeclared deployment still fail. The hard gate requires complete inventory of every declared account within the exact
 current subscription/resource-group scope; omitting an account from target
 selection cannot bypass its mandatory declarations. Declarations in other
 subscriptions or resource groups do not require inventory in the current run.
@@ -1120,7 +1118,7 @@ Speech Voice Live's independent managed `gpt-5.1` is not a deployment row in
 this removal set. Claude remains disabled by default.
 
 The same source change repins only `gpt-4o-mini-tts` from `2025-03-20` to
-GA `2025-12-15`, keeping eastus2/GlobalStandard, baseline 10, maximum 600,
+GA `2025-12-15`, keeping eastus2/GlobalStandard, baseline 10,
 deployment name and pool metadata. The 2026-09-19 subscription offering
 observation supports that target; it is not live TTS, quota or rollback proof.
 Realtime migration, GA cutover and live acceptance remain separate work under
@@ -1222,7 +1220,7 @@ client IDs alone do not prove read-only grants: the operator must verify them.
 | `AI4IA_MODEL_RETIREMENT_SUBSCRIPTION_ID` | Explicit target subscription |
 | `AI4IA_MODEL_RETIREMENT_RESOURCE_GROUP` | Exact existing target resource group |
 | `AI4IA_MODEL_RETIREMENT_ENV_NAME` | Existing azd environment used with catalog naming to identify Foundry accounts |
-| `AI4IA_MODEL_RETIREMENT_CAPACITY_PROFILE` | Explicit `baseline`, `production` or `maximum`, matching the environment; production requires the reviewed catalog policy but report mode remains inventory/offerings-only, never quota collection or activation |
+| `AI4IA_MODEL_RETIREMENT_CAPACITY_PROFILE` | Explicit `baseline` or `production`, matching the environment; production requires the reviewed catalog policy but report mode remains inventory/offerings-only, never quota collection or activation |
 | `AI4IA_MODEL_RETIREMENT_CLAUDE_ENABLED` | Explicit `true` or `false`, matching the environment's desired catalog scope |
 
 #### Set up the dedicated reader (operator approval required)

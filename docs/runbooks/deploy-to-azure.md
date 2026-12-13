@@ -21,9 +21,9 @@ instead.
    belong to you.
 2. Complete the tool, subscription, quota, identity, and cost prerequisites in
    [Greenfield Azure standup](./greenfield-standup.md).
-3. Keep `AI4IA_MODEL_CAPACITY_PROFILE=baseline` for the first deployment. The
-   portable baseline is designed to fit more subscriptions than this repository's
-   maximum profile.
+3. Keep `AI4IA_MODEL_CAPACITY_PROFILE=baseline` for the first deployment.
+   Model deployment capacity is owned by the gateway; AI4IA references existing
+   deployments and verifies the selected source expectations.
 4. Configure the required repository variables and environment secrets, then run
    **Actions -> deploy -> Run workflow** with **provision** enabled.
 5. Complete the first-release data-plane and custom-domain phases in the
@@ -59,7 +59,7 @@ reporting remains available in the
 Use `scripts/report-model-capacity.py` before making a sizing or reserve proposal.
 It observes the existing environment; it does not select a profile, identify
 production-critical models, recommend downsizing/removal, or change Azure or the
-catalog. In particular, it never calls the maximum-capacity planner.
+catalog. In particular, it never plans or writes gateway capacity.
 
 Use an **existing Azure CLI login** with read access to the target resource group,
 Cognitive Services quota/model-capacity metadata and Azure Monitor metrics. The
@@ -104,7 +104,7 @@ deployment/admission gate, an Azure certification, or approval to change capacit
 
 | Evidence | Interpretation and limits |
 | --- | --- |
-| Catalog | File SHA-256, desired model/version/region/SKU, baseline and optional maximum; declaration dates are not recorded, and `maxCapacityPool` remains unverified |
+| Catalog | File SHA-256, desired model/version/region/SKU, baseline; declaration dates are not recorded. Legacy report maximum/pool fields remain null |
 | Live allocation | Exact RG and `env`/`azd-env-name`/`managedBy` ownership, AIServices account naming and resource IDs; actual model/version/SKU/capacity and provisioning state are retained separately from catalog intent |
 | Quota counters | Raw `name.value`, `currentValue`, `limit` and `unit`, grouped with their regional observations but **not summed**; subscription usage may include other applications, reservations or versions |
 | Platform capacity | Version-specific `modelCapacities` rows for catalog regions, with raw `availableCapacity`; availability is neither usage nor an independently additive quota pool |
@@ -174,7 +174,7 @@ The management APIs do not supply a generally authoritative cross-region quota
 pool ID. Equal counters, `available + allocated == limit`, an `AIServices`
 publisher label or `GlobalStandard` processing geography do not prove a pool's
 scope. The collector therefore leaves headroom unknown by default rather than
-copying the maximum planner's heuristics.
+inferring scope from quota heuristics.
 
 An operator can provide a small JSON file with `--pool-evidence <local-file>`.
 It records a **separate, dated scope/unit review**, not reserve policy or capacity
@@ -277,11 +277,11 @@ API references:
 ## Production capacity policy and offline recommendations
 
 `AI4IA_MODEL_CAPACITY_PROFILE=production` is an explicit, catalog-owned
-alternative to the portable `baseline` and operator-only `maximum`. Neither the
+alternative to the portable `baseline`. Neither the
 default nor the shipped allocations change. **The shipped catalog deliberately
 has no production assignments.** Selecting production without a complete policy,
 review provenance and capacities fails before Azure reads; it never substitutes
-baseline, maximum, zero, or a computed recommendation.
+baseline, zero, or a computed recommendation.
 
 Production policy belongs in `infra/models.json`, not a parallel model list or
 an environment JSON override. `infra/models.schema.json` defines its strict shape,
@@ -306,8 +306,7 @@ replacement reserve must cover the largest proposed/selected deployment in its
 pool. Retry and other-workload reservations are additional, not overlapping
 labels for the same headroom. Explicit zero values remain visible policy
 decisions; this code does not decide which workloads can forgo a reserve.
-Maximum's historical heuristics and `maxCapacityPool` cannot establish a
-production pool or set a production ceiling.
+Pool scope and ceilings require explicit owner review, not quota heuristics.
 
 For production preflight, a source deployment is required when either
 `provisioningEnabled` or `runtimeEnabled` is true (each defaults true). Only a
@@ -316,9 +315,7 @@ inventory; unknown/failed/continued inventory is not absence.
 Inventory failure diagnostics retain the region, operation and failure type
 only; untrusted CLI stderr is withheld, not made safe by credential regexes.
 This also applies before regional inventory collection (account context,
-account lists and quota reads) and to the capacity sync CLI. Sync failure
-messages use fixed operation labels, not full command arguments or provider
-payloads; failed reads never authorize a plan or catalog write.
+account lists and quota reads); failed reads never authorize a capacity change.
 Missing production metadata is allowed for that absent candidate only. A present provisioning-disabled
 deployment must have exact scoped identity/model/version/SKU/state/upgrade-policy
 evidence and reviewed production capacity/bounds. Pool accounting preserves its
@@ -327,7 +324,7 @@ reduction. Outside allocation and replacement/retry/other-workload reserves stil
 apply: retained 100 + outside 40 + reserved 90 cannot fit a counter limit of 190.
 No absent candidate creates free quota, and no template change reconciles a
 retained deployment. Preflight rejects retained capacity differing from the
-selected profile's exact postprovision evidence in all three profiles, even
+selected profile's exact postprovision evidence in both profiles, even
 when conservative pool accounting alone would fit. Those profiles also share
 the exact retained account/resource identity, model/format/version/SKU,
 Succeeded state, upgrade-policy and configured routing checks; matching capacity
@@ -435,7 +432,7 @@ The normal Windows and POSIX azd preprovision hooks validate selected production
 metadata and target scope before ARM. The availability preflight refuses
 `--skip-quota` and `--region` narrowing for production provisioning, reads the
 whole declared scope, and uses exact asserted counters/units rather than the
-maximum planner's publisher or equal-number heuristics. It requires matched,
+publisher or equal-number heuristics. It requires matched,
 successful existing model/version/SKU inventories and rejects unknown or
 unreviewed versions. Start a greenfield deployment on baseline; do not bypass
 this gate to enroll an unobserved addition or version transition.
@@ -456,92 +453,11 @@ do not equate that with a Claude-disabled preflight denominator.
 records. Missing production fields cause property-access failure, not a numeric
 fallback. The API/runtime catalog never projected allocation capacities and still
 does not: model names, versions, regions, SKUs and routing remain catalog-driven
-and allocation-independent. Baseline and maximum selection/fallback behavior is
-unchanged, and maximum remains an explicit operator-only choice.
+and allocation-independent. Baseline selection remains unchanged.
 
-## Use all available model capacity
-
-After the baseline deployment exists, generate a maximum profile for that
-subscription:
-
-```powershell
-python scripts/sync-model-capacity.py `
-  --subscription <subscription-guid> `
-  --resource-group <resource-group> `
-  --environment-name <azd-environment> `
-  --output-plan .azure/model-capacity-plan.json
-
-# Review the plan, then record it in IaC.
-python scripts/sync-model-capacity.py `
-  --subscription <subscription-guid> `
-  --resource-group <resource-group> `
-  --environment-name <azd-environment> `
-  --apply
-```
-
-The planner reads existing deployments and uses quota/`modelCapacities` numbers,
-SKU and publisher heuristics to choose global, data-zone or regional pools.
-Those heuristics and a recorded `maxCapacityPool` are not independent evidence
-that the same scope holds in another subscription or at another time. The normal
-planner never reduces a live deployment; that is not proof that its maximum is a
-safe production reserve policy. Use the read-only evidence report and a separate
-scope review before approving any capacity change.
-
-Declared `maxCapacityPool` labels must be internally consistent: `region:<name>`
-matches the deployment's own region, and `data-zone:<US|EU>` matches that region's
-catalog `dataZone`. Catalog validation, preflight and both sync modes refuse a
-contradictory label before grouping allocations. `global` remains valid; matching
-labels prove only source consistency, never the real Azure pool boundary.
-Maximum preflight retains regional quota observations: conflicting counter
-identities or limits within one declared pool refuse regardless of read order.
-Separate valid region/data-zone pools retain their independent limits; this
-does not strengthen the warning-only nonproduction `currentValue` check.
-Maximum mode also rejects duplicate/overlapping normalized counter aliases
-within one regional response when any selected deployment's candidate lookup
-key overlaps, including loose aliases. Unrelated ambiguous keys are omitted
-without blocking a selected model's unambiguous evidence; row order never
-selects a winner for an ambiguous key.
-
-Both modes refuse nonzero unattributed usage instead of calculating outside
-allocation from a guessed pool. The selected counter's complete, unique native
-integer current/limit evidence must agree with the catalog's validated live
-allocation; missing usage is not zero. Multiple versions sharing a counter are
-unsupported by both planners, rather than receiving separate allocations from
-the same headroom. Counter identity is case-insensitive, and overlapping
-normalized lookup aliases across regions also share the version fence. This
-conservatively refuses ambiguous aliases without claiming live-counter
-equivalence. Unknown deployments or mismatched resource/model/version/SKU/state
-evidence refuse before the live inventory is reduced to capacity numbers.
-Continued/duplicate/invalid quota and platform responses cannot become actionable
-plans. Refusal writes neither the catalog nor a requested plan file, even with
-`--apply`. These are conservative planner limits, not new pool-scope proof or a
-change to nonproduction preflight's existing warning-only quota contract.
-
-When an existing recorded pool exceeds a newly reduced quota, use the separate
-reduction-only mode:
-
-```powershell
-python scripts/sync-model-capacity.py `
-  --subscription <subscription-guid> `
-  --resource-group <resource-group> `
-  --environment-name <azd-environment> `
-  --reduce-to-quota
-# Review the reductions, then repeat with --apply to record them in source.
-```
-
-This mode retains each recorded pool and requires zero unattributed usage before
-considering even an apparently healthy recorded pool. Outside allocation is
-currently unsupported: a recorded total plus apparent outside allocation exactly
-at the limit is still refused without independent membership evidence. It also
-refuses missing/contradictory evidence or a quota below portable baselines.
-It never increases a live/desired capacity or changes regions, versions, SKUs or
-pool membership. `--apply` edits only the catalog; Azure changes still require
-the normal approved provision. Every subsequent read is bound to the checked
-subscription. A reduced catalog is not evidence that the live allocation changed.
-
-Commit the resulting `infra/models.json`, set the repository variable
-`AI4IA_MODEL_CAPACITY_PROFILE=maximum`, and run the deploy workflow with
-**provision** enabled. Maximum capacity is subscription-specific and can consume
-all quota for those model pools, leaving no headroom for another application or
-concurrent deployment. Standard token-per-minute capacity is still billed by
-actual model usage; this profile does not create Provisioned Throughput Units.
+The production policy and offline recommender are retained because preflight,
+feature-prerequisite validation, retirement reporting and verification still
+consume them. They are read-only source contracts, not capacity-write authority.
+AI4IA declares model deployments as existing; the gateway owns capacity decisions
+and deployment writes. The catalog recorder and quota-filling profile are retired;
+nothing needs re-sourcing into AI4IA.

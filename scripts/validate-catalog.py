@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from _capacity_evidence import EvidenceError
 from _production_capacity import parse_policy
 from _model_targets import (
-    declared_capacity_pool, image_editing, image_editing_default, model_target, provisioning_enabled, runtime_enabled,
+    image_editing, image_editing_default, model_target, provisioning_enabled, runtime_enabled,
 )
 from _model_routing import routing_configuration
 from _model_naming import deployment_base, deployment_name
@@ -140,6 +140,8 @@ def main() -> int:
         ):
             errors.append(f"{name}: decision requires a nonchat Microsoft text/JSON profile")
         for dep in model["deployments"]:
+            if dep.keys() - {"region", "sku", "capacity", "version", "production"}:
+                errors.append(f"{name}: unsupported deployment fields")
             region = dep["region"]
             sku = dep["sku"]
             if region not in regions:
@@ -168,23 +170,6 @@ def main() -> int:
                     f"({seen_names[name_key]} and {name})"
                 )
             seen_names[name_key] = name
-            capacity = int(dep["capacity"])
-            max_capacity = int(dep.get("maxCapacity", capacity))
-            max_capacity_pool = dep.get("maxCapacityPool")
-            try:
-                declared_capacity_pool(dep, data["regions"])
-            except ValueError as exc:
-                errors.append(f"{name} in {region}/{sku}: {exc}")
-            if max_capacity < capacity:
-                errors.append(
-                    f"{name}: maxCapacity {max_capacity} is below baseline capacity "
-                    f"{capacity} in {region}/{sku}"
-                )
-            if ("maxCapacity" in dep) != bool(max_capacity_pool):
-                errors.append(
-                    f"{name}: maxCapacity and maxCapacityPool must be supplied "
-                    f"together in {region}/{sku}"
-                )
 
     if len(editing_defaults) > 1:
         errors.append(

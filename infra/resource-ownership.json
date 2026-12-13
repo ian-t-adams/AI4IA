@@ -11,6 +11,16 @@
   ],
   "gatewayOwnedOperations": [
     {
+      "name": "Model capacity decisions",
+      "owner": "gateway",
+      "operation": "Own deployment capacity decisions and writes; the AI4IA catalog capacity recorder is removed, with no replacement writer or data re-sourcing required.",
+      "ai4iaBoundary": "Model deployments remain existing-only references. Retain baseline and reviewed production verification expectations and read-only evidence; never record quota-filling allocations.",
+      "forbiddenMarkers": [
+        "MODELS_FILE.write_text(",
+        "def build_capacity_plan("
+      ]
+    },
+    {
       "name": "Soft-deleted Cognitive Services account purge",
       "owner": "gateway",
       "operation": "Purge soft-deleted Foundry/Cognitive Services accounts as a manual, coordinator-approved gateway lifecycle operation until a gateway procedure exists.",
@@ -225,7 +235,7 @@
       "file": "infra/main.bicep",
       "symbol": "rg",
       "type": "Microsoft.Resources/resourceGroups",
-      "line": 408,
+      "line": 407,
       "existing": false,
       "scope": null,
       "nameExpression": "resourceGroupName",
@@ -1137,11 +1147,11 @@
     },
     {
       "file": ".github/workflows/infra-validate.yml",
-      "sha256": "2fa846cf7d3786da7655a635c271da37f322d1e03d417f70fbe196108f981ddd"
+      "sha256": "ef4edfb30853c5d6be0c60d3bc6ee8cfbdbbb257c31ef7e60969a91f5b5b1312"
     },
     {
       "file": ".github/workflows/model-retirements.yml",
-      "sha256": "3b9680ce786eb34723c9ba2ea5449b85a2b491b7ff2639b273db6cab965f1bc3"
+      "sha256": "2ac2e102c66201fa2e0c0a90a683d7e1f025105a4fad577a6c4a87ad33ae8b53"
     },
     {
       "file": ".github/workflows/pages-publish.yml",
@@ -1185,7 +1195,7 @@
     },
     {
       "file": "scripts/_capacity_evidence.py",
-      "sha256": "94374afa1409fb521e32c025435b11f04d1588cd55cb731139d58dcc05545c11"
+      "sha256": "d330e9e854d11fb5ab5fdb54fd1cebd8c7daff48aa9589c2b8870f3f3a571596"
     },
     {
       "file": "scripts/_capacity_recommendations.py",
@@ -1233,7 +1243,7 @@
     },
     {
       "file": "scripts/_model_targets.py",
-      "sha256": "15355cb960fd1d897d144d35610ba903474d51cf6ef89278969ae670036fc4f9"
+      "sha256": "4f42476dfb3ee8673f015e704efd59ff958887d3513a4cc1e4465cf2cbb33497"
     },
     {
       "file": "scripts/_model_upgrade_policy.py",
@@ -1249,7 +1259,7 @@
     },
     {
       "file": "scripts/_production_capacity.py",
-      "sha256": "adfa231c5f7c2cd8970eeea338a0d5568908c164ab42ccebdb68e31651a016d3"
+      "sha256": "5c5a9e8ac3c30048ed2f1ca0527e70362f58ab080b68ab5b709b043409cf96c9"
     },
     {
       "file": "scripts/apps_gateway_release.py",
@@ -1281,7 +1291,7 @@
     },
     {
       "file": "scripts/check-model-availability.py",
-      "sha256": "883a8a8a44c40bee4267d7fff0b2ad1c843d518a28bec99445b666577d832d17"
+      "sha256": "745f92336b7c743946b3213f6c25fddf6a1e78c2a498a6da9c97bf46b2a5bd64"
     },
     {
       "file": "scripts/check-resource-providers.py",
@@ -1421,7 +1431,7 @@
     },
     {
       "file": "scripts/report-model-capacity.py",
-      "sha256": "809ea1ab3515949a8e8faedb320a5cf65345abb2f57867e5aab67d541095a537"
+      "sha256": "eb4b56549d56cc016199ffdbc8c54376b5df7ce91b7db3e4cd655874ad6d8fc2"
     },
     {
       "file": "scripts/seed-models.ps1",
@@ -1444,10 +1454,6 @@
       "sha256": "c4333b099ce1665b091e399c071f5d713af4e7ccb1886cd7fbf736002dc81e0f"
     },
     {
-      "file": "scripts/sync-model-capacity.py",
-      "sha256": "56656f367cf1bd927982946fc2c8c8cf2f16b1e7148ac3ac1b34c3064b7560ad"
-    },
-    {
       "file": "scripts/teardown.ps1",
       "sha256": "fd7871f803ef8e338642d08ad3f5cc42839e713feaa05320e61f722e5255bc58"
     },
@@ -1457,7 +1463,7 @@
     },
     {
       "file": "scripts/validate-catalog.py",
-      "sha256": "1e9110b8411dd6e4004afe50e41b4a40f9d4737bd5d98715b0c956e82d37622c"
+      "sha256": "80da9ddc31fa11a5e530301f1dcd566b333955d2c3e29da977e752c3a370b7e3"
     },
     {
       "file": "scripts/validate-feature-prereqs.py",
@@ -1512,15 +1518,6 @@
       "followUp": "Retire after the gateway release review; blocked while AI4IA_DEPLOYMENT_ENABLED=false keeps releases disabled.",
       "status": "pending gateway adoption",
       "line": 1183
-    },
-    {
-      "name": "Model capacity catalog recorder",
-      "file": "scripts/sync-model-capacity.py",
-      "marker": "MODELS_FILE.write_text(",
-      "operation": "Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer.",
-      "followUp": "Transfer gateway capacity recording; preserve read-only app consumption.",
-      "status": "pending gateway adoption",
-      "line": 830
     },
     {
       "name": "Serving revision restoration",

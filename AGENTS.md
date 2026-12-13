@@ -174,7 +174,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    operator-reviewed version lists.
    `scripts/external-model-deployments.json` is a separate, exact-identity
    declaration for fleet-owned deployments only. The postprovision hard gate
-   and `sync-model-capacity.py` require the full account ARM ID, literal
+   requires the full account ARM ID, literal
    deployment name, model format/name/version and SKU to match; wildcard,
    prefix and extra-field declarations refuse. Matching rows are informational
    only, never Bicep/catalog inventory or AI4IA allocation. Undeclared, missing
@@ -189,9 +189,8 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    reviewed bounds, outside allocation and reserves. All profiles also refuse
    present provisioning-disabled capacity that cannot match exact selected
    postprovision evidence; accounting is not a capacity reconciliation.
-   Baseline/maximum preflight and sync planning omit only proven dual-disabled
-   absence. Sync refuses all present provisioning-disabled catalog deployments
-   before lossy inventory projection or plan/catalog writes; recommendations
+   Baseline preflight omits only proven dual-disabled
+   absence. Recommendations
    hold such pools without a proposed budget. Evidence preserves optional
    absence separately from unknown inventory and unknown usage, retaining actual
    allocation and outside usage. See the configuration reference before adding
@@ -1524,22 +1523,10 @@ default reasoning; tool continuation would require private reasoning replay.
 Strip `reasoning_content` from JSON and raw SSE while preserving native numerical
 usage/model identity. Missing cache evidence remains cost-unknown.
 
-Model deployment `capacity` is the portable baseline. Optional `maxCapacity` values
-are subscription-specific output from `scripts/sync-model-capacity.py`; never
-hand-copy portal bars or set every regional deployment to the same global limit.
-Bicep uses them only when `AI4IA_MODEL_CAPACITY_PROFILE=maximum`.
-A sync plan refuses unproven outside/shared-counter allocation before any
-healthy-recorded-pool shortcut or write. Neither planner may allocate one
-counter independently to multiple versions; missing quota usage is never zero.
-Declared regional/data-zone maximum pool labels must match each deployment's
-catalog region/dataZone through the shared source validator. That consistency
-does not prove an Azure pool boundary or change warning-only nonproduction
-currentValue checks.
-Maximum preflight must compare regional counter identity/limit observations
-within each declared pool, not accept whichever replica was merged first.
-Its regional quota index rejects duplicate/overlapping selected lookup aliases,
-including loose candidates, rather than choosing one counter by response order.
-Unrelated ambiguous keys are omitted without blocking unambiguous selected keys.
+Model deployment `capacity` is the portable baseline used by existing-resource
+records and verification evidence. Capacity decisions and deployment writes
+belong to the gateway. AI4IA has no catalog capacity recorder or quota-filling
+profile; do not restore either or copy live quota bars into the catalog.
 A GlobalStandard usage counter reported with the same limit in every region is
 often one subscription-wide pool, not per-region headroom: `gpt-image-2.5-*`
 has a single 2-unit pool, so its eastus2 replica consumed it and the swedencentral
@@ -1554,7 +1541,7 @@ reserves and sizing assumptions. Selection requires reviewed source hashes and
 every enabled deployment's capacity; missing metadata refuses before Azure/ARM,
 never falls back. `infra/capacity.bicep` must preserve that strict selection.
 The normal preflight rechecks exact asserted counters and all-version allocations
-without using maximum's pool heuristics. Keep the shipped profile at baseline and
+without inferring pool scope. Keep the shipped profile at baseline and
 the catalog unconfigured until the owner accepts actual values.
 
 `scripts/recommend-model-capacity.py` is an **offline**, stdout-only consumer of
@@ -1571,7 +1558,7 @@ match it anew. See the
 
 `scripts/report-model-capacity.py` is a separate **read-only evidence collector**,
 not another planner. It reuses the existing deployment naming function but never
-calls the maximum planner, its collectors, or its write path. Every Azure read
+writes the catalog or changes gateway-owned deployments. Every Azure read
 names an explicit subscription; exact RG, environment tags, AIServices account
 naming and deployment resource IDs bind inventory and aggregate metrics. It uses
 fixed ARM GET operations with bounded process time, bytes, inventory, hourly
@@ -1596,7 +1583,7 @@ remove deployment/model/version proof to accommodate a schema difference.
 
 Quota counter replicas and `modelCapacities` are observations, not pool identity.
 Never infer scope from equal numbers, publisher names, SKU processing geography,
-or catalog `maxCapacityPool`. Optional fresh, subscription-bound **operator
+or catalog metadata. Optional fresh, subscription-bound **operator
 assertions** enable separately labeled pool arithmetic only when counter/unit,
 all-version membership, regional coverage and live allocation evidence agree.
 Overlapping declarations cannot split one counter across versions; counter usage
@@ -1796,7 +1783,7 @@ public `2026-05-07`. No automatic runtime date cutoff is introduced.
 
 Phase 1 adds GA-only `gpt-realtime-1.5` (`2026-02-23`), `gpt-realtime-2.1` and
 `gpt-realtime-2.1-mini` (both `2026-07-07`), each only in eastus2 GlobalStandard at
-portable baseline 10 without a guessed maximum/pool. The supplied September 23
+portable baseline 10 without a guessed pool. The supplied September 23
 observations report both successors GenerallyAvailable through July 31, 2027;
 equal 0/10 regional quota counters are not independent-pool or allocation proof.
 Keep the existing realtime metadata shape: conflicting public context limits do

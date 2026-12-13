@@ -359,7 +359,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
     def test_capacity_profile_defaults_and_real_module_selection(self) -> None:
         parameter = self.template["parameters"]["modelCapacityProfile"]
         self.assertEqual(parameter["defaultValue"], "baseline")
-        self.assertEqual(parameter["allowedValues"], ["baseline", "production", "maximum"])
+        self.assertEqual(parameter["allowedValues"], ["baseline", "production"])
         inputs = [
             row["input"] for row in self.template["variables"]["copy"]
             if row["name"] == "modelDeploymentsByRegion"
@@ -994,7 +994,7 @@ class ProductionCapacityCompiledTests(unittest.TestCase):
         self.document = production_document()
 
     def build_parameters(
-        self, document: dict, profiles: tuple[str, ...] = ("baseline", "maximum", "production"),
+        self, document: dict, profiles: tuple[str, ...] = ("baseline", "production"),
     ) -> subprocess.CompletedProcess[str]:
         (self.directory / "models.json").write_text(json.dumps(document), encoding="utf-8")
         source = """using none
@@ -1017,16 +1017,15 @@ param selections = {
             self.fail("The same Bicep compiler used by infra-validate is required.")
         return subprocess.run(command, capture_output=True, text=True, timeout=180, check=False)
 
-    def test_real_bicep_evaluates_configured_profile_and_maximum_fallback(self) -> None:
+    def test_real_bicep_evaluates_configured_profile_and_baseline(self) -> None:
         from scripts.tests.test_model_capacity_profile import preflight
 
-        del self.document["catalog"][0]["deployments"][1]["maxCapacity"]
         result = self.build_parameters(self.document)
         self.assertEqual(result.returncode, 0, result.stderr)
         envelope = json.loads(result.stdout)
         parameters = json.loads(envelope["parametersJson"]) if "parametersJson" in envelope else envelope
         actual = parameters["parameters"]["selections"]["value"]
-        self.assertEqual(actual, {"baseline": [10, 10], "maximum": [100, 10], "production": [40, 20]})
+        self.assertEqual(actual, {"baseline": [10, 10], "production": [40, 20]})
         for profile, capacities in actual.items():
             required = preflight.catalog_requirements(self.document, capacity_profile=profile)
             self.assertEqual(capacities, [d["capacity"] for region in required.values() for d in region])
@@ -1042,7 +1041,7 @@ param selections = {
             else:
                 del deployment["production"]["capacity"]
             with self.subTest(missing=missing):
-                unchanged = self.build_parameters(document, ("baseline", "maximum"))
+                unchanged = self.build_parameters(document, ("baseline",))
                 self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
                 denied = self.build_parameters(document)
                 self.assertNotEqual(denied.returncode, 0)
@@ -1180,7 +1179,7 @@ var regionList = map(items(models.regions), r => { name: r.key })
     def test_profiles_unknown_optional_capacity_and_required_failure(self) -> None:
         document = production_document()
         for profile, capacities in (
-            ("baseline", [10, 10]), ("maximum", [100, 100]), ("production", [40, 20]),
+            ("baseline", [10, 10]), ("production", [40, 20]),
         ):
             actual = self.selections(document, profile)
             self.assertEqual([rows[0]["capacity"] for rows in actual["evidence"]], capacities)

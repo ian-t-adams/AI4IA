@@ -77,7 +77,6 @@ from _model_routing import (
 )
 from _model_targets import (
     ModelTarget,
-    declared_capacity_pool,
     model_target,
     provisioning_enabled,
     runtime_enabled,
@@ -186,7 +185,6 @@ def catalog_requirements(
         if not include_anthropic and entry.get("format") == "Anthropic":
             continue
         for deployment in entry.get("deployments", []):
-            pool = declared_capacity_pool(deployment, models.get("regions", {}))
             region = deployment.get("region")
             sku = deployment.get("sku", "")
             if not region:
@@ -203,11 +201,6 @@ def catalog_requirements(
                         None if capacity_profile == "production" and not (provisioning or runtime)
                         and "capacity" not in (deployment.get("production") or {})
                         else effective_capacity(deployment, capacity_profile)
-                    ),
-                    "capacityPool": (
-                        pool
-                        if capacity_profile == "maximum"
-                        else None
                     ),
                     "versionUpgradeOption": upgrade_policy.DESIRED_VERSION_UPGRADE_OPTION,
                     "region": region,
@@ -816,20 +809,14 @@ def _quota_keys(sku: str, model: str) -> list[str]:
     return keys
 
 
-def index_quota(
-    raw: Iterable[dict[str, Any]], *, reject_ambiguous: bool = False,
-    required_keys: set[str] | None = None,
-) -> dict[str, dict[str, Any]]:
+def index_quota(raw: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Index usage counters as {"<sku>|<model>": {limit, current, counter}}.
 
     Keys are normalised the same way as :func:`_quota_keys`, and the publisher
     prefix (`OpenAI.` / `AIServices.`) is dropped so both namespaces land in one
     index -- the catalog does not record which publisher a model belongs to.
-    Maximum-mode callers reject collisions on any selected lookup candidate.
-    Unrelated ambiguous keys are omitted rather than selecting a winning row.
     """
     index: dict[str, dict[str, Any]] = {}
-    ambiguous: set[str] = set()
     for item in raw:
         counter = (item.get("name") or {}).get("value")
         if not counter or counter.count(".") < 2:
@@ -841,12 +828,6 @@ def index_quota(
         if not sku or not model:
             continue
         for key in dict.fromkeys(_quota_keys(sku, model)):
-            if reject_ambiguous and (key in index or key in ambiguous):
-                if required_keys is None or key in required_keys:
-                    raise ValueError("ambiguous quota counter lookup aliases; maximum capacity cannot be revalidated")
-                index.pop(key, None)
-                ambiguous.add(key)
-                continue
             index.setdefault(
                 key,
                 {
@@ -1041,77 +1022,6 @@ def evaluate_shared_quota(
                 detail + " Non-OpenAI models are enforced subscription-wide -- the "
                 "first region to deploy consumes the quota and the rest fail with "
                 "InsufficientQuota. Drop a region or request an increase."
-            )
-    return errors, warnings
-
-
-def evaluate_declared_capacity_pools(
-    by_region: dict[str, list[dict[str, Any]]],
-    index: dict[str, dict[str, Any]],
-    *,
-    regional_indexes: dict[str, dict[str, dict[str, Any]]] | None = None,
-) -> tuple[list[str], list[str]]:
-    """Validate declared source pools without treating labels as Azure scope proof."""
-    errors: list[str] = []
-    warnings: list[str] = []
-    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    all_model_sku: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for required in by_region.values():
-        for item in required:
-            all_model_sku.setdefault((item["sku"], item["name"]), []).append(item)
-            pool = str(item.get("capacityPool") or "")
-            if not pool:
-                warnings.append(
-                    f"{item['name']} ({item['sku']}, {item['region']}): no "
-                    "maxCapacity was recorded, so maximum falls back to baseline."
-                )
-                continue
-            grouped.setdefault((item["sku"], item["name"], pool), []).append(item)
-
-    for (sku, name, pool), items in sorted(grouped.items()):
-        observations = []
-        for region in {item["region"] for item in items}:
-            regional = regional_indexes.get(region, {}) if regional_indexes is not None else index
-            entry = next((regional[key] for key in _quota_keys(sku, name) if key in regional), None)
-            if entry is not None:
-                observations.append(entry)
-        if not observations:
-            warnings.append(
-                f"{name} ({sku}, {pool}): no quota counter matched; maximum "
-                "capacity cannot be revalidated."
-            )
-            continue
-        if (
-            len({entry["limit"] for entry in observations}) != 1
-            or len({entry["counter"].casefold() for entry in observations}) != 1
-        ):
-            errors.append(
-                f"{name} ({sku}, {pool}): contradictory quota counter identity/limits "
-                "across declared pool members; maximum capacity cannot be revalidated."
-            )
-            continue
-        entry = observations[0]
-        total = sum(int(item.get("capacity") or 0) for item in items)
-        if total > entry["limit"]:
-            errors.append(
-                f"{name} ({sku}, {pool}): maximum profile requests {total}, above "
-                f"the {entry['limit']:.0f} limit [{entry['counter']}]. Regenerate "
-                "the profile after quota changes."
-            )
-    for (sku, name), items in sorted(all_model_sku.items()):
-        entry = next((index[key] for key in _quota_keys(sku, name) if key in index), None)
-        if (
-            entry is None
-            or sku != "GlobalStandard"
-            or entry["counter"].partition(".")[0].casefold() != "aiservices"
-        ):
-            continue
-        total = sum(int(item.get("capacity") or 0) for item in items)
-        if total > entry["limit"]:
-            errors.append(
-                f"{name} ({sku}): {total} total across all profile deployments exceeds "
-                f"the {entry['limit']:.0f} subscription-global partner limit "
-                f"[{entry['counter']}]. Regenerate the maximum profile."
             )
     return errors, warnings
 
@@ -1319,7 +1229,7 @@ def main() -> int:
     catalog_bytes = MODELS_FILE.read_bytes()
     models = json.loads(catalog_bytes)
     if args.capacity_profile not in PROFILES:
-        parser.error("capacity profile must be baseline, production or maximum")
+        parser.error("capacity profile must be baseline or production")
     if args.region and set(args.region) - set(models["regions"]):
         parser.error("--region must name a region in infra/models.json")
     claude_enabled = (
@@ -1457,12 +1367,7 @@ def main() -> int:
     total_errors = len(retained_errors)
     total_warnings = 0
     merged_quota: dict[str, dict[str, Any]] = {}
-    regional_quota: dict[str, dict[str, dict[str, Any]]] = {}
     production_quotas: dict[str, list[dict]] = {}
-    selected_quota_keys = {
-        key for rows in by_region.values() for item in rows
-        for key in _quota_keys(item["sku"], item["name"])
-    }
     for region in regions:
         required = by_region.get(region, [])
         if not required and args.capacity_profile != "production":
@@ -1511,19 +1416,13 @@ def main() -> int:
                 except capacity_evidence.EvidenceError as exc:
                     errors.append(f"Production quota evidence is unavailable: {exc.code}")
             try:
-                quota_index = index_quota(
-                    raw_quota, reject_ambiguous=args.capacity_profile == "maximum",
-                    required_keys=selected_quota_keys,
-                ) if args.capacity_profile != "production" else {}
+                quota_index = index_quota(raw_quota) if args.capacity_profile != "production" else {}
             except ValueError:
                 errors.append(
                     f"Quota evidence in {region} is invalid or has ambiguous quota counter lookup aliases; "
                     "capacity cannot be revalidated."
                 )
                 quota_index = {}
-            regional_quota[region] = quota_index
-            # Keep the legacy fallback projection, but declared maximum pools
-            # compare their own regional evidence before accepting a shared limit.
             for key, entry in quota_index.items():
                 merged_quota.setdefault(key, entry)
             quota_errors, quota_warnings = evaluate_quota(
@@ -1569,27 +1468,9 @@ def main() -> int:
         # shared pool is drawn down by every region's deployments regardless of
         # which one the caller asked about, so narrowing it would hide the
         # overcommit that `--region` was used to investigate.
-        if args.capacity_profile == "maximum":
-            shared_errors, shared_warnings = evaluate_declared_capacity_pools(
-                by_region, merged_quota, regional_indexes=regional_quota
-            )
-            fallback = {
-                region: [
-                    item
-                    for item in required
-                    if not item.get("capacityPool")
-                ]
-                for region, required in by_region.items()
-            }
-            fallback_errors, fallback_warnings = evaluate_shared_quota(
-                fallback, merged_quota, existing_deployments
-            )
-            shared_errors += fallback_errors
-            shared_warnings += fallback_warnings
-        else:
-            shared_errors, shared_warnings = evaluate_shared_quota(
-                by_region, merged_quota, existing_deployments
-            )
+        shared_errors, shared_warnings = evaluate_shared_quota(
+            by_region, merged_quota, existing_deployments
+        )
         if shared_errors or shared_warnings:
             print("\nSubscription-wide quota (shared across regions) ...")
             for warning in shared_warnings:

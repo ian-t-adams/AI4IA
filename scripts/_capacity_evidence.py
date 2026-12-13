@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import math
 import os
@@ -23,6 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID
 
+from _model_naming import deployment_name
 from _model_targets import model_target, provisioning_enabled, runtime_enabled
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -201,6 +201,7 @@ class Deployment:
     def public(self) -> dict:
         return {
             "name": self.name, "region": self.region, "model": self.model.public(),
+            # Keep the report wire shape compatible; retired catalog hints stay unknown.
             "baselineCapacity": self.baseline, "maximumCapacity": self.maximum,
             "declaredPool": self.declared_pool,
             "poolAuthority": "unverified_catalog_declaration",
@@ -238,12 +239,6 @@ def load_catalog(path: Path) -> Catalog:
             raise EvidenceError("invalid_catalog_region")
         zones[region] = token(object_value(metadata).get("dataZone"))
 
-    # Reuse the existing naming authority, not its planning, inference or write paths.
-    spec = importlib.util.spec_from_file_location("capacity_naming", ROOT / "scripts" / "sync-model-capacity.py")
-    if spec is None or spec.loader is None:
-        raise EvidenceError("catalog_naming_unavailable")
-    naming_module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(naming_module)
     deployments = []
     identities = set()
     for entry in array(document.get("catalog"), MAX_MODELS):
@@ -263,22 +258,15 @@ def load_catalog(path: Path) -> Catalog:
             if region not in zones or sku not in short:
                 raise EvidenceError("invalid_catalog_membership")
             try:
-                name = token(naming_module.deployment_name(document, model_name, item))
+                name = token(deployment_name(document, model_name, item))
             except (KeyError, IndexError, AttributeError, ValueError):
                 raise EvidenceError("invalid_catalog_naming") from None
             if (region, name.casefold()) in identities:
                 raise EvidenceError("duplicate_catalog_deployment")
             identities.add((region, name.casefold()))
-            pool = item.get("maxCapacityPool")
-            if pool is not None and (
-                not isinstance(pool, str)
-                or not re.fullmatch(r"(?:global|region:[a-z0-9]{1,32}|data-zone:[A-Za-z0-9_-]{1,32})", pool)
-            ):
-                raise EvidenceError("invalid_catalog_pool")
-            maximum = number(item["maxCapacity"]) if "maxCapacity" in item else None
             deployments.append(Deployment(
                 name, region, Model(model_format, model_name, version, sku),
-                number(item.get("capacity")), maximum, pool, target, provisioning, runtime,
+                number(item.get("capacity")), None, None, target, provisioning, runtime,
             ))
     if not deployments or len(deployments) > MAX_DEPLOYMENTS:
         raise EvidenceError("deployment_limit_exceeded")

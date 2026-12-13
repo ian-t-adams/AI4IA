@@ -22,7 +22,7 @@ def production_document(
     for index, region in enumerate(regions):
         deployments.append({
             "region": region, "sku": sku, "version": str(index + 1),
-            "capacity": 10, "maxCapacity": 100, "maxCapacityPool": "global",
+            "capacity": 10,
             "production": {
                 "poolId": "", "critical": index == 0, "criticalMinimum": 30 if index == 0 else 0,
                 "ceiling": 100, "capacity": 40 if index == 0 else 20,

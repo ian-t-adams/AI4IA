@@ -13,7 +13,7 @@ Existing references are reads, not ownership or proof of live adoption.
 | infra/claude-access.bicep (file removed) | `inferenceRole` | `Microsoft.Authorization/roleDefinitions` | gateway | 24 / write | removed |
 | infra/claude-identity.bicep (file removed) | `identity` | `Microsoft.ManagedIdentity/userAssignedIdentities` | gateway | 12 / write | removed |
 | infra/claude-target.bicep (file removed) | `account` | `Microsoft.CognitiveServices/accounts` | gateway | 40 / write | removed |
-| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 408 / write |
+| `infra/main.bicep` | `rg` | `Microsoft.Resources/resourceGroups` | app | 505 / write | 407 / write |
 | `infra/modules/alerts.bicep` | `actionGroup` | `Microsoft.Insights/actionGroups` | app | 25 / write | 25 / write |
 | `infra/modules/alerts.bicep` | `api5xxAlert` | `Microsoft.Insights/metricAlerts` | app | 43 / write | 43 / write |
 | `infra/modules/alerts.bicep` | `cosmos429Alert` | `Microsoft.Insights/metricAlerts` | app | 89 / write | 89 / write |
@@ -177,6 +177,7 @@ AI4IA never performs these. The guard fails if an operational source contains a 
 
 | Operation | Owner / procedure | AI4IA boundary |
 | --- | --- | --- |
+| Model capacity decisions | gateway: Own deployment capacity decisions and writes; the AI4IA catalog capacity recorder is removed, with no replacement writer or data re-sourcing required. | Model deployments remain existing-only references. Retain baseline and reviewed production verification expectations and read-only evidence; never record quota-filling allocations. |
 | Soft-deleted Cognitive Services account purge | gateway: Purge soft-deleted Foundry/Cognitive Services accounts as a manual, coordinator-approved gateway lifecycle operation until a gateway procedure exists. | scripts/purge-soft-deleted.ps1 and scripts/teardown.ps1 refuse -CognitiveAccountNames and contain no Cognitive Services purge. |
 
 ## Known gateway-owned resources
@@ -204,7 +205,6 @@ until explicitly reviewed. Read-only helpers are fingerprinted but are not write
 | Retained proxy add-on cleanup | `scripts/cleanup-lean-azure-retained.ps1:114` | Delete exact retired CompanionApp/Event Hub resources and their role assignments (plus app API Center sample). | Reclassify and gate exact retained gateway-supporting cleanup targets after adoption. |
 | Release custom-domain binding | `.github/workflows/deploy.yml:1143` | Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member. | Keep app-only membership; never re-add a gateway-owned app. |
 | Root reconciliation | `.github/workflows/deploy.yml:1183` | Invoke root Bicep and postprovision hooks; Bicep references gateway resources as existing and postprovision is read-only toward gateway resources (Content Understanding defaults are GET-only). | Retire after the gateway release review; blocked while AI4IA_DEPLOYMENT_ENABLED=false keeps releases disabled. |
-| Model capacity catalog recorder | `scripts/sync-model-capacity.py:830` | Write desired model max-capacity catalog source, not a live Azure write; indirect gateway configuration writer. | Transfer gateway capacity recording; preserve read-only app consumption. |
 | Serving revision restoration | `scripts/post-deploy-verify.py:1045` | Restore selected serving Container App revision/traffic for the app-owned web and API services; the retired gateway proxy is no longer in the inventory. | Keep restoration app-only; never re-add a gateway-owned app. |
 
 ## App-owned tool writers on gateway-owned parents

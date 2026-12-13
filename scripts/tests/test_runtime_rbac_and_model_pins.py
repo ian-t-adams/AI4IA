@@ -1,6 +1,5 @@
 """Least-privilege runtime RBAC and explicit model-version posture."""
 from __future__ import annotations
-
 import json
 import re
 import unittest
@@ -35,8 +34,6 @@ class ModelVersionPinTests(unittest.TestCase):
             "sku": "GlobalStandard",
             "capacity": 10,
             "version": "2025-12-15",
-            "maxCapacity": 600,
-            "maxCapacityPool": "global",
         }])
 
     def test_deployments_roll_to_new_defaults_and_ai4ia_never_writes_them(self) -> None:
