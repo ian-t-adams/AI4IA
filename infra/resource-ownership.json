@@ -1119,7 +1119,7 @@
     },
     {
       "file": ".github/workflows/canary-image.yml",
-      "sha256": "6bf9be125d2a897803b3124a54fd2709f4e3e6bd22ceb25863c01a96273fad4f"
+      "sha256": "f8a25dd30500c1b40baf81e123e4841ab49078303bee4038b46caa65a35ab053"
     },
     {
       "file": ".github/workflows/codeql.yml",

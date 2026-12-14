@@ -252,7 +252,16 @@ class CanaryImageWorkflowTests(unittest.TestCase):
             if step.get("with", {}).get("format") == "json":
                 self.assertEqual(step["with"]["exit-code"], "1")
                 self.assertEqual(step["with"]["severity"], "HIGH,CRITICAL")
-                self.assertEqual(step["with"]["trivyignores"], "/dev/null")
+                self.assertEqual(
+                    step["with"]["trivyignores"],
+                    "${{ runner.temp }}/canary-empty.trivyignore",
+                )
+                create = self.step(self.build, "Create empty ignorefile for exact scan")
+                self.assertIn(': > "$RUNNER_TEMP/canary-empty.trivyignore"', create["run"])
+                self.assertLess(
+                    self.build["steps"].index(create),
+                    self.build["steps"].index(step),
+                )
 
     def test_no_deployment_or_downstream_workflow_path(self) -> None:
         raw = yaml.safe_dump(self.document)
