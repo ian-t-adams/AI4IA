@@ -186,7 +186,12 @@
                   "$ref": "#/definitions/productionDeployment",
                   "description": "Optional operator-owned production bounds and selection. Omitted on the portable catalog; no selection is inferred from usage."
                 },
-                "version": { "type": "string" }
+                "version": { "type": "string" },
+                "deploymentNameOverride": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$",
+                  "description": "Bypasses the generated {model}-{subscriptionToken}-{region}-{skuShort} name for this one deployment with its exact gateway-confirmed physical name. Use only when the gateway issued a deployment outside AI4IA's naming convention (for example a cross-app shared alias); never a guessed name."
+                }
               }
             }
           }

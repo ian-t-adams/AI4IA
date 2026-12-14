@@ -132,7 +132,7 @@ class ModelEntry(BaseModel):
     runtimeEnabled: StrictBool = True
     # Which provider surface serves this model: "chat" (Chat Completions, the
     # default), "responses" (gpt-6-astra/gpt-5.4-pro/gpt-5.3-codex),
-    # "anthropic" (Claude Messages), "mai" (MAI chat/image surfaces on /mai/v1),
+    # "anthropic" (Claude Messages), "mai" (MAI image surface on /mai/v1),
     # or "bfl" (Black Forest Labs image generation).
     # The gateway routes by this flag; the field is informational to the UI.
     api: str = "chat"
@@ -357,10 +357,26 @@ class ModelCatalog(BaseModel):
             if strict and entry.id not in models:
                 continue
             if entry.id in models:
+                # The collapsed option carries no real SKU/region, so residency
+                # would otherwise fail open to "global" for every model (see
+                # DeploymentOption.residency). Derive the residency this model's
+                # own first eligible physical option would have reported --
+                # data-driven from infra/models.json's option ordering, exactly
+                # like the dev/non-thin resolve_deployment() default -- and carry
+                # it forward as dataZone, mirroring the external-Claude
+                # us-data-zone sentinel in thin_gateway_contract.py. A model
+                # whose preferred option is GlobalStandard keeps reporting
+                # "global"; one whose preferred option is zonal (e.g. a
+                # DataZoneStandard OCR deployment) now reports its real zone
+                # instead of silently claiming "global" once routed through the
+                # gateway.
+                physical = self.eligible_options(entry)
+                preferred_residency = physical[0].residency if physical else GLOBAL_RESIDENCY
                 entry = entry.model_copy(update={
                     "imageEditing": False, "imageEditingDefault": False,
                     "options": [DeploymentOption(
                         deploymentName=models[entry.id], sku="gateway", region="gateway",
+                        dataZone=None if preferred_residency == GLOBAL_RESIDENCY else preferred_residency,
                     )],
                 })
             entries.append(entry)
@@ -475,12 +491,19 @@ def _transform_infra_models(raw: dict[str, Any]) -> dict[str, Any]:
         for dep in model["deployments"]:
             region = dep["region"]
             sku = dep["sku"]
+            override = dep.get("deploymentNameOverride")
+            if override is not None:
+                if not isinstance(override, str) or re.fullmatch(r"[a-z][a-z0-9-]{0,63}", override) is None:
+                    raise ValueError("deploymentNameOverride requires an Azure-safe, lowercase resource name")
+                deployment_name = override
+            else:
+                deployment_name = f"{name_base}-{token}-{region}-{sku_short[sku]}"
             options.append(
                 {
                     "region": region,
                     "dataZone": regions.get(region, {}).get("dataZone"),
                     "sku": sku,
-                    "deploymentName": f"{name_base}-{token}-{region}-{sku_short[sku]}",
+                    "deploymentName": deployment_name,
                     "modelVersion": dep.get("version"),
                 }
             )

@@ -140,7 +140,14 @@ def main() -> int:
         ):
             errors.append(f"{name}: decision requires a nonchat Microsoft text/JSON profile")
         for dep in model["deployments"]:
-            if dep.keys() - {"region", "sku", "capacity", "version", "production"}:
+            if dep.keys() - {
+                "region",
+                "sku",
+                "capacity",
+                "version",
+                "production",
+                "deploymentNameOverride",
+            }:
                 errors.append(f"{name}: unsupported deployment fields")
             region = dep["region"]
             sku = dep["sku"]

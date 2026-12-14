@@ -1654,31 +1654,6 @@
       }
     },
     {
-      "name": "mai-thinking-1",
-      "displayModel": "MAI-Thinking-1",
-      "modelVersion": "2026-06-01",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/chat/completions"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text",
-        "outputModalities": "text",
-        "contextWindow": 256000,
-        "maxOutputTokens": 64000,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "03/02/2027 00:00:00 +00:00"
-      }
-    },
-    {
       "name": "mai-transcribe-2-streaming",
       "displayModel": "MAI-Transcribe-2-Streaming",
       "modelVersion": "2026-08-06",

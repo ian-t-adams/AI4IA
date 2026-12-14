@@ -116,8 +116,17 @@ def test_resource_names_preserve_all_retained_catalog_names():
     ]
     for model in generated["models"]:
         original = rows[model["id"]]
+        deployments = {
+            (dep["region"], dep["sku"]): dep for dep in original["deployments"]
+        }
         for option in model["options"]:
             assert "deploymentNameBase" not in original
+            override = deployments[(option["region"], option["sku"])].get(
+                "deploymentNameOverride"
+            )
+            if override is not None:
+                assert option["deploymentName"] == override
+                continue
             expected = (
                 f"{original['name']}-{source['naming']['subscriptionToken']}-{option['region']}"
                 f"-{source['naming']['skuShort'][option['sku']]}"

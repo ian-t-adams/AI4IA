@@ -718,7 +718,6 @@ comma-separated list, empty by default) names its scope:
 | `images` | image generation for OpenAI, MAI and BFL image rows |
 | `document_ocr` | Mistral document OCR |
 | `decision` | the Decision playground |
-| `mai_chat` | nonstreaming MAI chat completions, only for a caller whose own scope (or the plain chat turn) is also selected |
 | `speech` | text-to-speech (`tts` rows), binary audio response |
 | `image_edits` | multipart image edits for `imageEditing` image rows (the row also needs `images`) |
 | `transcription` | multipart speech-to-text (`transcription` rows) |
@@ -754,21 +753,13 @@ operation allowlist may declare these nonstreaming paths, and only a
 | `images` | `/deployments/{deployment}/images/generations` |
 | `document_ocr` | `/deployments/{deployment}/document/ocr` |
 | `decision` | `/deployments/{deployment}/systemone` |
-| `mai_chat` | `/deployments/{deployment}/chat/completions` |
 | `speech` | `/deployments/{deployment}/audio/speech` |
 | `image_edits` | `/deployments/{deployment}/images/edits` (multipart) |
 | `transcription` | `/deployments/{deployment}/audio/transcriptions` (multipart) |
 
 The adapter sends to `{baseUrl}` plus that path with the native deployment
 name. It keeps the legacy request body and query string, including the BFL and
-Mistral `api-version`. Shared MAI chat sets the body `model` to the native
-deployment because the provider requires it; MAI streaming stays legacy.
-A streaming MAI tool turn's non-stream fallback (after an error, empty or
-unknown-outcome stream, or a pre-dispatch failure) also stays legacy.
-`mai_chat` never opts a surface in by itself: summarization, memory planning,
-document processing and tool loops also need their own scope, and a shared MAI
-dispatch that times out, fails or returns no answer is terminal, never replayed
-without tools or on the legacy route. Shared image generation and OCR keep the
+Mistral `api-version`. Shared image generation and OCR keep the
 configured image timeout rather than the shared HTTP client's default.
 Decision keeps `Accept-Encoding: identity`. Shared speech keeps the legacy
 JSON body (including `model`), the audio `api-version` and the audio timeout,

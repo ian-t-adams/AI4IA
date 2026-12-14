@@ -1428,6 +1428,13 @@
         {
           "region": "eastus2",
           "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "deploymentName": "mistral-ocr-4-0-dz"
+        },
+        {
+          "region": "eastus2",
+          "dataZone": "US",
           "sku": "GlobalStandard",
           "modelVersion": "1",
           "deploymentName": "mistral-ocr-4-0-slurmfactory-eastus2-glbl"
@@ -1808,39 +1815,6 @@
           "sku": "Standard",
           "modelVersion": "001",
           "deploymentName": "tts-hd-slurmfactory-swedencentral-std"
-        }
-      ]
-    },
-    {
-      "id": "MAI-Thinking-1",
-      "displayName": "MAI Thinking 1",
-      "category": "reasoning",
-      "format": "Microsoft",
-      "api": "mai",
-      "requiredRealtimeProtocol": null,
-      "contextWindow": 256000,
-      "maxOutputTokens": 64000,
-      "toolCalling": null,
-      "inputModalities": [
-        "text"
-      ],
-      "imageSizes": null,
-      "imageQualities": null,
-      "reasoningEffort": [],
-      "options": [
-        {
-          "region": "eastus2",
-          "dataZone": "US",
-          "sku": "GlobalStandard",
-          "modelVersion": "2026-06-01",
-          "deploymentName": "MAI-Thinking-1-slurmfactory-eastus2-glbl"
-        },
-        {
-          "region": "swedencentral",
-          "dataZone": "EU",
-          "sku": "GlobalStandard",
-          "modelVersion": "2026-06-01",
-          "deploymentName": "MAI-Thinking-1-slurmfactory-swedencentral-glbl"
         }
       ]
     },

@@ -2561,7 +2561,14 @@ client registration, preauthorization or web route. If no such client can issue
 the owner a token, that registration is the minimal remaining requirement, and
 it needs separate approval.
 
-#### MAI first proof
+#### MAI first proof (historical)
+
+MAI-Thinking-1 (Preview) retired 2027-03-02 with no successor, and AI4IA
+dropped MAI chat entirely after the gateway withdrew `mai/chat/completions`;
+the model, its catalog rows and `mai/chat/completions` are no longer part of
+AI4IA's app catalog. This worked example is retained only as the historical
+record of the first staged proof (#765/#766/#767); it is not a repeatable
+procedure and must not be used as a template for a model that is still issued.
 
 1. Merge the reviewed PRs in order: #766, then #765. Merge #767 only if wanted;
    its flag stays off.
