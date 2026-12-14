@@ -391,19 +391,21 @@ class ModelCatalog(BaseModel):
                 # once routed through the gateway.
                 placement = entry.transcriptionGatewayPlacement
                 if placement is not None:
-                    option_fields: dict[str, object] = placement.model_dump()
+                    option = DeploymentOption(
+                        deploymentName=models[entry.id], region=placement.region,
+                        dataZone=placement.dataZone, sku=placement.sku,
+                        modelVersion=placement.modelVersion,
+                    )
                 else:
                     physical = self.eligible_options(entry)
                     preferred_residency = physical[0].residency if physical else GLOBAL_RESIDENCY
-                    option_fields = {
-                        "sku": "gateway", "region": "gateway",
-                        "dataZone": None if preferred_residency == GLOBAL_RESIDENCY else preferred_residency,
-                    }
+                    option = DeploymentOption(
+                        deploymentName=models[entry.id], sku="gateway", region="gateway",
+                        dataZone=None if preferred_residency == GLOBAL_RESIDENCY else preferred_residency,
+                    )
                 entry = entry.model_copy(update={
                     "imageEditing": False, "imageEditingDefault": False,
-                    "options": [DeploymentOption(
-                        deploymentName=models[entry.id], **option_fields,
-                    )],
+                    "options": [option],
                 })
             entries.append(entry)
         return self.model_copy(update={"models": entries})
