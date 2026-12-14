@@ -6,7 +6,7 @@ rate/budget limit applies), and every successful request is metered into the
 per-user usage ledger so voice traffic counts toward rolling rate windows.
 
 - ``POST /api/voice/transcriptions`` — multipart audio upload -> ``{text}``
-  (whisper). Audio bytes are size-capped and never logged.
+  using a catalog-selected model. Audio bytes are size-capped and never logged.
 - ``POST /api/voice/speech`` — JSON ``{input, voice, format}`` -> audio bytes
   (gpt-4o-mini-tts). Input length, voice and format are closed allowlists, and
   any other request field is refused. The retired ``tts-hd`` choice maps to
@@ -46,9 +46,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
 
-# Categories whose models serve the audio REST endpoints. Only whisper
-# (category "transcription") serves /audio/transcriptions, and only the tts
-# family (gpt-4o-mini-tts; category "tts") serves /audio/speech.
+# Categories whose models serve the audio REST endpoints.
 # gpt-audio (category "audio") is a chat-completions audio model and is NOT a
 # REST speech/transcription model, so it is deliberately excluded here.
 STT_CATEGORIES = {"transcription"}
@@ -152,9 +150,11 @@ def _resolve_model(
     catalog: ModelCatalog, model_id: str | None, *, categories: set[str], kind: str
 ):
     if not model_id:
-        first = next((
-            m for m in catalog.models if m.category in categories and catalog.available(m)
-        ), None)
+        available = [m for m in catalog.models if m.category in categories and catalog.available(m)]
+        first = next(
+            (m for m in available if m.transcriptionGatewayPlacement is not None),
+            available[0] if available else None,
+        )
         if first is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

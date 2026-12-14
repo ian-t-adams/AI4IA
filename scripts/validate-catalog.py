@@ -96,6 +96,18 @@ def main() -> int:
         ):
             errors.append(f"{name}: requiredRealtimeProtocol is only valid as 'ga' on realtime models")
         api = model.get("api", "chat")
+        placement = model.get("transcriptionGatewayPlacement")
+        if placement is not None and (
+            not isinstance(placement, dict) or set(placement) != {"region", "sku", "version"}
+            or model["format"] != "OpenAI" or model["category"] != "transcription"
+            or api != "chat" or model["deployments"]
+            or not isinstance(placement["region"], str) or placement["region"] not in regions
+            or placement["sku"] != "DataZoneStandard"
+            or not isinstance(placement["version"], str) or not placement["version"].strip()
+        ):
+            errors.append(f"{name}: invalid gateway-only transcription placement")
+        if placement is None and not model["deployments"]:
+            errors.append(f"{name}: no deployments or gateway transcription placement")
         conditional_sampling = model.get("samplingRequiresNoReasoning", False)
         if type(conditional_sampling) is not bool or (
             conditional_sampling and (
