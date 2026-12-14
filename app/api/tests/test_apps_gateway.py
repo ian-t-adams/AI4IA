@@ -1079,7 +1079,7 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
 
     doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
     ids = [entry["catalogId"] for entry in doc["requirements"]]
-    assert len(ids) == len(set(ids)) == 15
+    assert len(ids) == len(set(ids)) == 14
     full = load_catalog()
     settings = _packaged_settings()
     catalog = settings.gateway_consumer_catalog(full)
@@ -1090,8 +1090,9 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
         if entry.get("runtimeQualification") == "candidate-not-qualified"
     }
     assert candidates == {"mistral-ocr-4-0", "mistral-document-ai-2512", "whisper", "gpt-4o-mini-tts"}
-    assert [entry["catalogId"] for entry in doc["retiredRequirements"]] == ["tts-hd"]
+    assert [entry["catalogId"] for entry in doc["retiredRequirements"]] == ["tts-hd", "MAI-Thinking-1"]
     assert "tts-hd" not in ids and "tts-hd" not in manifest.models
+    assert "MAI-Thinking-1" not in ids and "MAI-Thinking-1" not in manifest.models
     for model in ids:
         assert full.get(model) is not None, model
         assert (model in manifest.models) is (model in candidates), model
@@ -1137,7 +1138,7 @@ def test_vendored_consumer_catalog_is_reduced_and_opaque():
     snapshot = load_gateway_consumer_catalog()
     assert snapshot["source"]["sha256"] == _SNAPSHOT_SHA256
     assert snapshot["source"]["contractVersion"] == "2"
-    assert len(snapshot["models"]) == 108
+    assert len(snapshot["models"]) == 107
     text = json.dumps(snapshot)
     for forbidden in ("baseUrl", "deploymentName", "region", "eastus", "swedencentral", "retry"):
         assert forbidden not in text, forbidden
@@ -1150,14 +1151,14 @@ def test_operation_snapshot_refresh_preserves_every_other_model():
     ]
     assert hashlib.sha256(
         json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
-    ).hexdigest() == "fccba5859694f7bd95badd5a7eb4602d59fb480bcbb1649b5f315f0f53ebfcdc"
+    ).hexdigest() == "92147c930c868326d641780188831d03b8f9dcd79219e8c37b74c882d4d4bf3e"
 
 
 def test_every_snapshot_model_and_catalog_model_is_annotated():
     full = load_catalog()
     projected, discovery = _discovery()
     snapshot = load_gateway_consumer_catalog()
-    assert len(projected.gatewayDiscovery) == len(discovery) == 113
+    assert len(projected.gatewayDiscovery) == len(discovery) == 112
     # Existing display ids are preserved: every catalog row keeps its id.
     assert {entry.id for entry in full.models} <= set(discovery)
     represented = {item.id for item in discovery.values() if item.state != "not-issued"}
@@ -1189,7 +1190,7 @@ def test_callable_is_exactly_the_projected_allowlist():
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 34, "release-held": 8, "not-granted": 4, "operation-not-enabled": 60,
+        "callable": 34, "release-held": 7, "not-granted": 4, "operation-not-enabled": 60,
         "not-integrated": 6, "unsupported-operation": 1,
     }
 
@@ -1198,7 +1199,7 @@ def test_release_holds_stay_non_callable_even_when_gateway_enabled():
     projected, discovery = _discovery()
     by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
     held = [item for item in discovery.values() if item.releaseHolds]
-    assert len(held) == len(RELEASE_HOLDS) == 4
+    assert len(held) == len(RELEASE_HOLDS) == 3
     assert any(by_name[name]["ai4ia"]["enabledOperations"] for name in RELEASE_HOLDS)
     for item in held:
         assert item.state == "release-held" and not item.callable
@@ -1333,7 +1334,7 @@ def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
 def test_only_the_gpt_4o_mini_tts_release_hold_was_lifted():
     assert "gpt-4o-mini-tts" not in RELEASE_HOLDS
     assert RELEASE_HOLDS == {
-        "mai-thinking-1": ("#765",), "flux-2-pro": ("#765",), "flux-2-flex": ("#765",),
+        "flux-2-pro": ("#765",), "flux-2-flex": ("#765",),
         "embed-v-4-0": ("#765",),
     }
 

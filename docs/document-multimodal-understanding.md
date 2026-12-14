@@ -148,11 +148,20 @@ rollout evidence.
 
 ## Alternate parsers: Mistral Document AI / OCR
 
-`mistral-document-ai-2512` (GA) and `mistral-ocr-4-0` (Preview) are catalog
-deployments and explicit built-in Analyzer choices. They are image-to-text
-models, not conversational models: the API accepts PDF and supported image input,
-enforces at most 30 pages / 30 MB, and sends the bytes through
-SimpleL7Proxy → APIM → Foundry's `/providers/mistral/azure/ocr` route.
+`mistral-document-ai-2512` and `mistral-ocr-4-0` are catalog deployments and
+explicit built-in Analyzer choices. They are image-to-text models, not
+conversational models: the API accepts PDF and supported image input, enforces
+at most 30 pages / 30 MB, and sends the bytes through the governed gateway-owned
+apps route's `/deployments/{deployment}/document/ocr` operation (GR-1).
+
+Per the gateway's 2026-12-14 retirement decision, `mistral-document-ai-2512`
+retires 2027-02-15 and `mistral-ocr-4-0` becomes the default/selected OCR
+target: `resolve_deployment()` prefers its US Data Zone deployment (SKU
+`DataZoneStandard`, catalog-reported residency `us`), whose gateway-confirmed
+physical deployment name — sent verbatim as the request body's `model` field,
+since the gateway resolves the deployment purely from the operation's path
+segment — is `mistral-ocr-4-0-dz`. `mistral-document-ai-2512` remains a
+selectable fallback parser only while the gateway keeps it issued.
 
 Mistral is a selectable parser, not a second canonical store. Its synchronous
 `pages[].markdown` response is normalized into the existing `CUResult` and then

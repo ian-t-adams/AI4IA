@@ -391,7 +391,6 @@ def test_pilot_rejects_ineligible_gateway_dispatch_without_legacy_fallback():
     [
         ("anthropic", "synthetic-deployment"),
         ("chat", "claude-synthetic-deployment"),
-        ("mai", "synthetic-deployment"),
     ],
 )
 def test_pilot_rejects_anthropic_and_unsupported_stream_dispatch_before_any_send(

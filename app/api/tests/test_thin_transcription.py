@@ -126,7 +126,7 @@ def test_authorized_whisper_delta_changes_no_other_snapshot_models():
     retained = [model for model in snapshot["models"] if model["name"] != "whisper"]
     assert hashlib.sha256(
         json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
-    ).hexdigest() == "b7c745e7ffe3f432abdd64df17d6788e0942b7cad041953049dbd268bd28b6a0"
+    ).hexdigest() == "77829a036a06bf583b949e20e4226a15d70837d0b4b76a89d0ea8e4c9c1e81b5"
     whisper = next(model for model in snapshot["models"] if model["name"] == "whisper")
     assert whisper["runtimeQualification"] == "candidate-not-qualified"
     assert whisper["ai4ia"]["enabledOperations"] == [TRANSCRIPTION_OPERATION_PATH.lstrip("/")]

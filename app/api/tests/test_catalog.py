@@ -22,6 +22,24 @@ def test_packaged_catalog_loads():
     assert "gpt-5.2" in ids
 
 
+def test_mai_thinking_is_fully_retired_from_the_catalog():
+    """MAI-Thinking-1 retires 2027-03-02 with no successor and the gateway
+    withdraws mai/chat/completions; it must not be a selectable chat target nor
+    appear anywhere in the catalog at all. A control model proves the
+    membership check itself works (an always-vacuous "not in ids" assertion
+    over an emptied set would pass for the wrong reason)."""
+    catalog = load_catalog()
+    ids = {m.id for m in catalog.models}
+    assert "MAI-Thinking-1" not in ids
+    assert "gpt-5.2" in ids  # control: a real model is still present
+    assert all("mai" not in m.id.lower() or "voice" in m.id.lower() or "image" in m.id.lower()
+               or "transcribe" in m.id.lower() for m in catalog.models)
+    assert catalog.get("MAI-Thinking-1") is None
+    conversational_ids = {m.id for m in catalog.conversational_models()}
+    assert "MAI-Thinking-1" not in conversational_ids
+    assert "gpt-5.2" in conversational_ids  # control: conversational selection still works
+
+
 def test_deployment_name_matches_bicep_convention():
     catalog = load_catalog()
     entry = catalog.get("gpt-5.2")
@@ -176,7 +194,6 @@ def test_conversational_categories_are_chat_targets():
         "gpt-5.4",          # chat
         "gpt-5.4-nano",     # chat-fast
         "gpt-5.4-pro",      # reasoning
-        "MAI-Thinking-1",   # Microsoft adaptive reasoning
         "claude-opus-5",    # Anthropic Messages, explicit reduced profile
         "claude-sonnet-5",
         "DeepSeek-V3.2",    # reasoning-oss
@@ -237,7 +254,6 @@ def test_reasoning_models_do_not_advertise_sampling():
         "gpt-5.4",
         "gpt-5.2",
         "gpt-5.3-codex",
-        "MAI-Thinking-1",
         "claude-opus-5",
         "claude-sonnet-5",
     ):
@@ -482,28 +498,10 @@ def test_non_reasoning_models_offer_no_reasoning_effort():
         "Mistral-Large-3",
         "model-router",
         "DeepSeek-V3.2",
-        "MAI-Thinking-1",
     ):
         entry = catalog.get(model_id)
         assert entry is not None, model_id
         assert entry.reasoningEffortOptions == [], model_id
-
-
-def test_mai_thinking_metadata_and_adaptive_reasoning_contract():
-    entry = load_catalog().get("MAI-Thinking-1")
-    assert entry is not None
-    assert entry.displayName == "MAI Thinking 1"
-    assert entry.format == "Microsoft"
-    assert entry.category == "reasoning"
-    assert entry.api == "mai"
-    assert entry.contextWindow == 256_000
-    assert entry.maxOutputTokens == 64_000
-    assert entry.reasoningEffortOptions == []
-    assert entry.supportsSampling is False
-    assert {(option.region, option.sku) for option in entry.options} == {
-        ("eastus2", "GlobalStandard"),
-        ("swedencentral", "GlobalStandard"),
-    }
 
 
 def test_flux_models_are_image_only_and_provider_constrained():
@@ -542,7 +540,20 @@ def test_provider_capabilities_distinguish_chat_from_agent_models():
 
 def test_mistral_document_models_are_not_chat_targets():
     catalog = load_catalog()
-    for model_id in ("mistral-document-ai-2512", "mistral-ocr-4-0"):
+    expected_options = {
+        "mistral-document-ai-2512": {
+            ("eastus2", "GlobalStandard"),
+            ("swedencentral", "GlobalStandard"),
+        },
+        # mistral-ocr-4-0 is the GR-1 default/selected OCR target: its US Data
+        # Zone deployment is listed alongside the legacy GlobalStandard rows.
+        "mistral-ocr-4-0": {
+            ("eastus2", "DataZoneStandard"),
+            ("eastus2", "GlobalStandard"),
+            ("swedencentral", "GlobalStandard"),
+        },
+    }
+    for model_id, options in expected_options.items():
         entry = catalog.get(model_id)
         assert entry is not None
         assert entry.category == "document-ocr"
@@ -550,10 +561,45 @@ def test_mistral_document_models_are_not_chat_targets():
         assert entry.conversational is False
         assert entry.supportsTools is False
         assert entry.inputModalities == ["document", "image"]
-        assert {(option.region, option.sku) for option in entry.options} == {
-            ("eastus2", "GlobalStandard"),
-            ("swedencentral", "GlobalStandard"),
-        }
+        assert {(option.region, option.sku) for option in entry.options} == options
+
+
+def test_ocr_default_deployment_is_the_us_data_zone_option():
+    """GR-1: resolve_deployment() with no explicit constraint must pick the
+    DataZoneStandard "-dz" option -- it is listed first in infra/models.json --
+    rather than falling through to a GlobalStandard row."""
+    catalog = load_catalog()
+    chosen = catalog.resolve_deployment("mistral-ocr-4-0")
+    assert chosen is not None
+    assert chosen.sku == "DataZoneStandard"
+    assert chosen.dataZone == "US"
+    assert chosen.deploymentName == "mistral-ocr-4-0-dz"
+
+
+def test_with_gateway_models_reports_ocr_us_residency_not_global():
+    """with_gateway_models() must derive the collapsed model's residency from
+    its own first eligible physical option, not fail open to "global". Proven
+    both ways: the OCR model (whose preferred option is zonal) reports "us",
+    while a control model (whose preferred option is GlobalStandard) still
+    reports "global" -- otherwise a residency bug that always reports "global"
+    would pass unnoticed."""
+    catalog = load_catalog()
+    projected = catalog.with_gateway_models({
+        "mistral-ocr-4-0": "gateway-mistral-ocr-4-0",
+        "gpt-5.2": "gateway-gpt-5.2",
+    })
+
+    ocr = projected.get("mistral-ocr-4-0")
+    assert ocr is not None
+    assert len(ocr.options) == 1
+    assert ocr.options[0].residency == "us"
+    assert ocr.options[0].dataZone == "us"
+
+    control = projected.get("gpt-5.2")
+    assert control is not None
+    assert len(control.options) == 1
+    assert control.options[0].residency == "global"
+    assert control.options[0].dataZone is None
 
 
 def test_catalog_values_win_over_the_heuristic():

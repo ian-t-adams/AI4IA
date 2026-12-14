@@ -198,7 +198,13 @@ def test_analyzers_list_returns_builtins(client):
     assert expected <= ids
 
 
-def test_mistral_analyzers_are_hidden_when_residency_policy_excludes_them():
+def test_mistral_analyzers_reflect_residency_policy():
+    """``mistral-document-ai-2512`` has no US Data Zone deployment, so the ``us``
+    residency policy still excludes it. ``mistral-ocr-4-0`` gained a
+    DataZoneStandard ``mistral-ocr-4-0-dz`` option in US residency, so the same
+    policy now resolves and surfaces it (see infra/models.json's 2026-12-14
+    retirement decision note on that row).
+    """
     client = _client(
         document_understanding_enabled=True,
         data_residency="us",
@@ -210,10 +216,38 @@ def test_mistral_analyzers_are_hidden_when_residency_policy_excludes_them():
         }
         assert "builtin-document" in ids
         assert "mistral-document-ai" not in ids
-        assert "mistral-ocr" not in ids
+        assert "mistral-ocr" in ids
         assert (
             client.get("/api/library/analyzers/mistral-document-ai").status_code
             == 404
+        )
+        assert (
+            client.get("/api/library/analyzers/mistral-ocr").status_code == 200
+        )
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_mistral_ocr_is_excluded_under_eu_residency():
+    """Control for the ``us`` inclusion above: ``mistral-ocr-4-0`` only has a
+    US Data Zone deployment, so an ``eu`` policy must still exclude it.
+    """
+    client = _client(
+        document_understanding_enabled=True,
+        data_residency="eu",
+        # gpt-5.2 (the default) has no EU-bounded deployment; swap in one that
+        # does so validate_runtime's unrelated CU-completion check does not
+        # fail before this test ever reaches the analyzer list.
+        cu_completion_model="gpt-6.1-sol",
+    )
+    try:
+        ids = {
+            analyzer["id"]
+            for analyzer in client.get("/api/library/analyzers").json()
+        }
+        assert "mistral-ocr" not in ids
+        assert (
+            client.get("/api/library/analyzers/mistral-ocr").status_code == 404
         )
     finally:
         client.__exit__(None, None, None)

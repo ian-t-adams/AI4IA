@@ -67,12 +67,12 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    API-only, startup-validated `AI4IA_SHARED_GATEWAY_SCOPES` names its scope:
    `tool_loop` (agent/workflow loops, streaming loops and the post-tool-loop
    plain answer), `summarization`, `memory_planner`, `document_processing`,
-   `embeddings`, `images`, `document_ocr`, `decision`, `mai_chat`, `speech`,
-   `image_edits` or `transcription`. The last seven are nonstreaming
+   `embeddings`, `images`, `document_ocr`, `decision`, `speech`,
+   `image_edits` or `transcription`. The last six are nonstreaming
    provider-native paths (JSON requests, except multipart edits/transcription
    forwarded unparsed; speech returns the unchanged binary audio), accepted only on a 2.2.0
    lane manifest with a `deployment-name` key. They keep the legacy body and
-   query (MAI chat adds the native `model`) and get no legacy glbl failover.
+   query and get no legacy glbl failover.
    Unknown scopes, or any scope with the selector off or pilot
    isolation on, refuse startup; each callsite names its scope in
    `shared_gateway_options_for`, and opted-in callers share exact catalog SKU

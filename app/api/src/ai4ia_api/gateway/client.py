@@ -519,10 +519,8 @@ def _responses_json_to_chat(obj: dict[str, Any]) -> dict[str, Any]:
 _REQUEST_FAILED = "Model gateway request failed."
 _SHARED_UNKNOWN_OUTCOME = "Shared gateway request failed or timed out; outcome may be unknown."
 _STREAM_FAILED = "Model stream failed."
-MAI_API = "mai"
 BFL_API = "bfl"
-CHAT_COMPLETIONS_APIS = frozenset({"chat", MAI_API})
-TOOL_CALLING_APIS = CHAT_COMPLETIONS_APIS | frozenset({"responses"})
+TOOL_CALLING_APIS = frozenset({"chat", "responses"})
 _KNOWN_APIS = TOOL_CALLING_APIS | frozenset({ANTHROPIC_API})
 
 
@@ -883,14 +881,11 @@ class ModelGatewayClient:
         if self._thin_selected(deployment):
             self._require_thin_operation(deployment, api)
             return {"shared_gateway_eligible": True}
-        # MAI chat needs both the caller's own scope and ``mai_chat``; its
-        # streaming stays legacy, so a streaming caller never becomes eligible.
         if (
             not self._shared_enabled or self._chat_pilot_isolation
             or scope not in self._shared_scopes
             or deployment not in self._shared_deployments
-            or api not in {"chat", "responses", "embedding", MAI_API}
-            or api == MAI_API and (streaming or "mai_chat" not in self._shared_scopes)
+            or api not in {"chat", "responses", "embedding"}
         ):
             return {}
         from ..catalog import load_catalog
@@ -2570,23 +2565,13 @@ class ModelGatewayClient:
                 stream=False,
                 correlation_id=correlation_id,
             )
-        if resolved_api == MAI_API:
-            # Only a caller that resolved its own surface's eligibility may move
-            # MAI; the ``mai_chat`` scope alone never opts a surface in.
-            shared_gateway_url = None
-            if shared_gateway_eligible:
-                req, shared_gateway_url = await self._shared_provider_request(
-                    req, deployment=deployment, scope="mai_chat", native_model=True,
-                    sku=shared_gateway_sku,
-                )
-        else:
-            req, shared_gateway_url = await self._shared_request(
-                req,
-                deployment=deployment,
-                api=resolved_api,
-                eligible=shared_gateway_eligible,
-                sku=shared_gateway_sku,
-            )
+        req, shared_gateway_url = await self._shared_request(
+            req,
+            deployment=deployment,
+            api=resolved_api,
+            eligible=shared_gateway_eligible,
+            sku=shared_gateway_sku,
+        )
 
         evidence = begin_model_call(deployment, resolved_api, catalog=self._request_catalog())
         if evidence is not None:

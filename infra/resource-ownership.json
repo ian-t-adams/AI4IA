@@ -1231,7 +1231,7 @@
     },
     {
       "file": "scripts/_model_naming.py",
-      "sha256": "5fde026197f203374eac8ce86e8770b9e16f6a189d5244544657e188a68bd34a"
+      "sha256": "48e91a97466672f757b1f57192fc976eee0ae158a1a306da3e6f6c3d740bcd03"
     },
     {
       "file": "scripts/_model_retirement.py",
@@ -1463,7 +1463,7 @@
     },
     {
       "file": "scripts/validate-catalog.py",
-      "sha256": "c87d00b5e50591048a82467cf2d05e0f032b0d28e057c1a8373771e9442df778"
+      "sha256": "6c60b18946f0e40c6da46252e603d01b0ac921a4d9c70e894be1b8b7b06fe4c5"
     },
     {
       "file": "scripts/validate-feature-prereqs.py",
