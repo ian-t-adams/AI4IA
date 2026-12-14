@@ -8,12 +8,17 @@ name: protected portal publication
 # It links to the app (https://ai4ia.nomad-analytics.com) but stands alone.
 #
 # Status data: site/data/status.js + inventory.js have unobserved null seeds and
-# are refreshed through the public allowlist. On main this job uses the existing deploy
-# identity via the required credential with subject
+# are refreshed through the public allowlist. On main this job uses the dedicated
+# `id-ai4ia-read` reader identity (Reader-only on rg-ai4ia-slurmfactory, repository
+# variable AI4IA_READ_CLIENT_ID, forwarded by pages.yml through the masked `secrets:`
+# interface below — never read directly from `vars` inside this reusable workflow)
+# via the required credential with subject
 # `repo:<owner>/<repo>:ref:refs/heads/main` — note
 # NO `environment:` is set on the build job, so the OIDC subject matches that credential
 # (setting an environment would change the subject to environment:<name> and break login).
-# The main-branch credential and repository variables are required. Publishing an old
+# The main-branch credential and repository variables are required, and the guard below
+# fails closed if the reader identity is missing, malformed, or reuses the deployment
+# identity (AZURE_CLIENT_ID, also forwarded only for that comparison). Publishing an old
 # seed because Azure authentication was skipped is the stale-evidence defect this
 # workflow exists to prevent, so missing configuration fails the build before upload.
 #
@@ -27,8 +32,10 @@ name: protected portal publication
 on:
   workflow_call:
     secrets:
-      AZURE_CLIENT_ID:
+      AI4IA_READ_CLIENT_ID:
         required: true
+      AZURE_CLIENT_ID:
+        required: false
       AZURE_TENANT_ID:
         required: true
       AZURE_SUBSCRIPTION_ID:
@@ -80,6 +87,7 @@ jobs:
       - name: Require status snapshot credentials
         shell: bash
         env:
+          AI4IA_READ_CLIENT_ID: ${{ secrets.AI4IA_READ_CLIENT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -87,18 +95,26 @@ jobs:
         run: |
           set -euo pipefail
           missing=()
-          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_ENV_NAME; do
+          for name in AI4IA_READ_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_ENV_NAME; do
             if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
           done
           if (( ${#missing[@]} )); then
             echo "::error::Pages status publication requires repository variable(s): ${missing[*]}"
             exit 1
           fi
+          if ! [[ "$AI4IA_READ_CLIENT_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::AI4IA_READ_CLIENT_ID must be a GUID client ID for the dedicated id-ai4ia-read identity."
+            exit 1
+          fi
+          if [[ -n "${AZURE_CLIENT_ID:-}" && "${AI4IA_READ_CLIENT_ID,,}" == "${AZURE_CLIENT_ID,,}" ]]; then
+            echo "::error::AI4IA_READ_CLIENT_ID must not reuse the deployment identity (AZURE_CLIENT_ID)."
+            exit 1
+          fi
 
       - name: Log in to Azure (OIDC, main-branch federated credential)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-id: ${{ secrets.AI4IA_READ_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 

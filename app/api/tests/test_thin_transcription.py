@@ -1,4 +1,4 @@
-"""Offline contract and manifest-selected activation of issued Whisper."""
+"""Offline contract and manifest-selected activation of transcription."""
 from __future__ import annotations
 
 import copy
@@ -7,6 +7,7 @@ import hashlib
 from email.parser import BytesParser
 from email.policy import default
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -21,11 +22,14 @@ from ai4ia_api.gateway.response_metadata import capture_gateway_response_metadat
 from ai4ia_api.routers.voice import _sanitize_upstream
 from ai4ia_api.shared_gateway_contract import SharedGatewayManifestError
 from ai4ia_api.thin_gateway_contract import (
-    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES, WHISPER_TRANSCRIPTION_PATH,
+    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
     TRANSCRIPTION_OPERATION_PATH, load_thin_gateway_manifest,
 )
 from tests.test_apps_gateway import _apps_settings, _packaged_settings
 from tests.test_thin_gateway_consumer import BASE, CALLER, _manifest, _settings, _token
+
+WHISPER_TRANSCRIPTION_PATH = TRANSCRIPTION_OPERATION_PATH.format(deployment="whisper")
+_SUCCESSOR_ALIAS = "issued-stt-us"
 
 
 def _settings_for_transcription(tmp_path, *, mapped=True, **changes):
@@ -155,16 +159,127 @@ def test_flag_requires_apps_lane():
 
 
 @pytest.mark.parametrize("models,operations", [
-    ({"whisper": "whisper-2"}, {"whisper": [TRANSCRIPTION_OPERATION_PATH]}),
     ({"gpt-5.4": "whisper"}, {"gpt-5.4": [TRANSCRIPTION_OPERATION_PATH]}),
     ({"whisper": "whisper"}, {"whisper": [TRANSCRIPTION_OPERATION_PATH, "/chat/completions"]}),
 ])
-def test_only_exact_whisper_operation_is_supported(models, operations):
-    with pytest.raises(SharedGatewayManifestError):
-        load_thin_gateway_manifest(
-            json.dumps(_manifest(models=models, modelOperations=operations)),
-            api_identity_client_id=CALLER, allow_transcription=True,
+def test_transcription_operation_is_exclusive_and_requires_a_catalog_profile(tmp_path, models, operations):
+    with pytest.raises((SharedGatewayManifestError, RuntimeError), match="exclusive|catalog model's operation"):
+        settings = _apps_settings(
+            tmp_path, manifest_changes={"models": models, "modelOperations": operations},
         )
+        settings.gateway_consumer_catalog(load_catalog())
+
+
+@pytest.mark.parametrize("package,expected", [
+    ("both", "gpt-transcribe"),
+    ("successor-only", "gpt-transcribe"),
+    ("whisper-only", "whisper"),
+    ("successor-manifest-only", "whisper"),
+    ("successor-snapshot-only", "whisper"),
+    ("neither", None),
+])
+async def test_default_transcription_uses_only_issued_models(
+    tmp_path, monkeypatch, synthetic_issuance, package, expected,
+):
+    from ai4ia_api.auth.base import AuthenticatedUser
+    from ai4ia_api.auth.dependencies import get_current_user
+    from ai4ia_api.main import create_app
+
+    models = {}
+    if package in {"both", "whisper-only", "successor-manifest-only", "successor-snapshot-only"}:
+        models["whisper"] = "whisper"
+    if package in {"both", "successor-only", "successor-manifest-only"}:
+        models["gpt-transcribe"] = _SUCCESSOR_ALIAS
+    successor = next(m for m in synthetic_issuance["models"] if m["name"] == "gpt-transcribe")
+    successor["name"] = _SUCCESSOR_ALIAS
+    if package in {"both", "successor-only", "successor-snapshot-only"}:
+        successor["ai4ia"].update(
+            enabledOperations=[TRANSCRIPTION_OPERATION_PATH.lstrip("/")], availability="enabled",
+        )
+    settings = _apps_settings(
+        tmp_path, manifest_changes={
+            "models": models or {"gpt-5.4": "gpt-5-4"},
+            "modelOperations": {key: [TRANSCRIPTION_OPERATION_PATH] for key in models}
+            if models else {"gpt-5.4": ["/chat/completions"]},
+        },
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        internal_user_id="synthetic-owner", subject="synthetic-subject",
+        issuer="synthetic-issuer", provider="entra",
+    )
+    requests = []
+    upstream = {"text": "synthetic", "usage": {"type": "tokens"}}
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=upstream)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with TestClient(app) as client:
+            app.state.gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+            usage = app.state.usage
+            meter = AsyncMock(wraps=usage.record_completion)
+            monkeypatch.setattr(usage, "record_completion", meter)
+            result = client.post(
+                "/api/voice/transcriptions",
+                files={"file": ("clip.wav", b"RIFFsynthetic", "audio/wav")},
+                data={"language": "en"},
+            )
+            if expected is None:
+                assert result.status_code == 400
+                assert requests == []
+                meter.assert_not_awaited()
+                return
+
+            assert result.status_code == 200, result.text
+            assert result.json() == {"text": "synthetic", "model": expected, "deployment": models[expected]}
+            assert len(requests) == 1
+            assert str(requests[0].url) == BASE + TRANSCRIPTION_OPERATION_PATH.format(
+                deployment=models[expected],
+            )
+            parts = _parts(requests[0])
+            assert set(parts) == {"file", "response_format", "language"}
+            assert parts["response_format"].get_payload(decode=True) == b"json"
+            assert parts["language"].get_payload(decode=True) == b"en"
+            if expected == "gpt-transcribe":
+                listing = client.get("/api/models")
+                assert listing.status_code == 200
+                entry = next(m for m in listing.json()["models"] if m["id"] == expected)
+                assert entry["options"] == [{
+                    "deploymentName": _SUCCESSOR_ALIAS, "region": "eastus2", "sku": "DataZoneStandard",
+                    "dataZone": "US", "residency": "us", "modelVersion": "2026-07-28",
+                }]
+                meter.assert_awaited_once()
+                record = usage.build_record(agent=None, **meter.await_args.kwargs)
+                assert (record.model, record.region, record.dataZone) == (expected, "eastus2", "US")
+                assert not record.costKnown
+                for policy in ("us", "zonal", "eu"):
+                    projected = settings.gateway_consumer_catalog(load_catalog(residency=policy))
+                    assert (projected.resolve_deployment(expected) is not None) == (policy != "eu")
+
+                requests.clear()
+                meter.reset_mock()
+                rejected = client.post(
+                    "/api/voice/transcriptions",
+                    files={"file": ("clip.wav", b"RIFFsynthetic", "audio/wav")},
+                    data={"dataZone": "EU"},
+                )
+                assert rejected.status_code == 400
+                assert requests == []
+                meter.assert_not_awaited()
+                if package == "both":
+                    upstream.pop("text")
+                    malformed = client.post(
+                        "/api/voice/transcriptions",
+                        files={"file": ("clip.wav", b"RIFFsynthetic", "audio/wav")},
+                    )
+                    assert malformed.status_code == 502
+                    assert len(requests) == 1
+                    assert requests[0].url.path.endswith(
+                        TRANSCRIPTION_OPERATION_PATH.format(deployment=_SUCCESSOR_ALIAS)
+                    )
+                    meter.assert_not_awaited()
 
 
 def test_loader_refuses_transcription_by_default():

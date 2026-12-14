@@ -23,7 +23,6 @@ CLAUDE_MESSAGES_PATH = "/messages"
 FOUNDRY_TOOLBOX_MCP_PATH = "/foundry/toolboxes/ai4ia-toolbox/mcp"
 CONTENT_UNDERSTANDING_PATH = "/contentunderstanding"
 _CLAUDE_PLACEMENTS = {"global", "us-data-zone"}
-WHISPER_TRANSCRIPTION_PATH = "/deployments/whisper/audio/transcriptions"
 TRANSCRIPTION_OPERATION_PATH = "/deployments/{deployment}/audio/transcriptions"
 TRANSCRIPTION_MAX_BODY_BYTES = 26_214_400
 TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
@@ -134,7 +133,7 @@ class ThinGatewayManifest:
 
 
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
-    if entry.category == "transcription" and entry.id == "whisper" and entry.api == "chat":
+    if entry.category == "transcription" and entry.format == "OpenAI" and entry.api == "chat":
         return TRANSCRIPTION_OPERATION_PATH
     if entry.category == "document-ocr" and entry.api == "mistral_ocr":
         return "/deployments/{deployment}/document/ocr"
@@ -255,13 +254,11 @@ def load_thin_gateway_manifest(
             raise SharedGatewayManifestError("Thin gateway model operation allowlist is invalid.")
         parsed_operations = {key: frozenset(paths) for key, paths in operations.items()}
         if any(
-            TRANSCRIPTION_OPERATION_PATH in paths and (
-                key != "whisper" or models[key] != "whisper" or len(paths) != 1
-            )
-            for key, paths in parsed_operations.items()
+            TRANSCRIPTION_OPERATION_PATH in paths and len(paths) != 1
+            for paths in parsed_operations.values()
         ):
             raise SharedGatewayManifestError(
-                "Thin gateway transcription requires the exact whisper binding."
+                "Thin gateway transcription requires an exclusive operation binding."
             )
     elif allow_transcription:
         raise SharedGatewayManifestError(

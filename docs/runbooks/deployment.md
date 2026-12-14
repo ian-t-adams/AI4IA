@@ -1559,6 +1559,38 @@ observations retain their original source timestamp, remain advisory even when
 they disagree, and never replace subscription SKU/inference dates. The collector
 does not fetch those URLs or guess model/region/SKU applicability.
 
+### Dedicated least-privilege identities for Pages and the canary image producer
+
+Two CI jobs that previously logged in with the shared deployment identity
+(`vars.AZURE_CLIENT_ID` / `secrets.AZURE_CLIENT_ID`, OIDC subject
+`repo:ian-t-adams/AI4IA:ref:refs/heads/main`, no environment) now use their own
+dedicated identities instead (H1 re-scope, approved 2026-12-14):
+
+| Repository variable | Identity | Scope | Used by |
+| --- | --- | --- | --- |
+| `AI4IA_READ_CLIENT_ID` | `id-ai4ia-read` | Reader on `rg-ai4ia-slurmfactory` only | `.github/workflows/pages-publish.yml` (`build` job, called by `pages.yml`) |
+| `AI4IA_CANARY_CLIENT_ID` | `id-ai4ia-canary` | AcrPush + Reader on the AI4IA registry only | `.github/workflows/canary-image.yml` (`publish` job) |
+
+Both jobs keep the same no-environment OIDC subject as before; only the
+`client-id` passed to `azure/login` changes. A guard step immediately before
+login fails closed, following the same pattern as
+`model-retirements.yml`'s `REPORT_CLIENT_ID`/`DEPLOY_CLIENT_ID` comparison, if
+the new variable is empty, not a GUID, or equal (case-insensitively) to the
+deployment identity (`AZURE_CLIENT_ID`). `canary-image.yml` is not a reusable
+workflow, so it reads `vars.*` directly. `pages-publish.yml` is reusable and
+is called by `pages.yml`, so the pre-existing masking contract in
+`scripts/tests/test_public_status.py` applies: the callee must never read
+`vars.*` directly — every value it needs, including non-sensitive repository
+variables, is declared in its own `workflow_call.secrets` interface and
+forwarded by the caller as `${{ vars.<KEY> }}`. `pages-publish.yml` therefore
+declares both `AI4IA_READ_CLIENT_ID` (required) and `AZURE_CLIENT_ID`
+(optional, used only for the reuse guard) as workflow_call secrets; `pages.yml`
+forwards both from the matching repository variables.
+Creating the two identities and granting their roles is out of scope for the
+workflow changes themselves; only an operator with Azure RBAC authority can
+provision `id-ai4ia-read` and `id-ai4ia-canary` and set the two repository
+variables, after which the existing jobs pick them up automatically.
+
 ### 7.9 `InsufficientQuota` on a model deployment
 
 ```text

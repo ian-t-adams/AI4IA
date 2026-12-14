@@ -114,12 +114,14 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    by restaging a prior known-good producer receipt. Unmapped models and operations
    are open requirements in `docs/apps-gateway-requirements.json`: fail closed,
    never add a hidden direct path.
-   Whisper transcription uses only the packaged manifest's exact
+   Offline transcription uses only the apps manifest's exact
    `/deployments/{deployment}/audio/transcriptions` operation and the
    owner-published gateway snapshot delta. Unset
    `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows issuance; explicit false
-   disables it with no fallback. Only Whisper's #767 hold is lifted; app-origin
-   acceptance remains candidate-not-qualified. Build bounded multipart with
+   disables it with no fallback. Prefer the catalog's gateway-only US Data Zone
+   placement when the manifest and snapshot issue it; Whisper remains the fallback
+   only while issued. Gateway-only placement metadata adds no desired deployment
+   or capacity. Issuance is not app-origin qualification. Build bounded multipart with
    Content-Length, no model form field/query, and one attempt only.
    On the apps lane, Content Understanding uses only the packaged exact
    `contentUnderstandingPath` on the apps base with the lane identity/scope; the

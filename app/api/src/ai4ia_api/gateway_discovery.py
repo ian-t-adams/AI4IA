@@ -166,7 +166,7 @@ def build_discovery(
                 operation=op, granted=grant["modelNameGranted"], enabled=op in enabled,
                 appSupported=supported,
                 callable=(
-                    supported and op in enabled and not holds and in_projection
+                    supported and op in enabled and grant["modelNameGranted"] and not holds and in_projection
                     and manifest.models.get(display_id) == name
                     and _operation_path(op) in mapped_ops
                 ),
@@ -186,6 +186,9 @@ def build_discovery(
             state = "unsupported-operation"
         else:
             state = "not-mapped"
+        runtime_note = RUNTIME_UNQUALIFIED.get(name)
+        if entry is not None and entry.transcriptionGatewayPlacement is not None and is_callable:
+            runtime_note = "candidate-not-qualified; app-origin transcription acceptance remains unproven."
         discovered.append(GatewayDiscoveryEntry(
             id=display_id,
             displayName=entry.displayName if entry is not None else model["displayModel"],
@@ -197,8 +200,8 @@ def build_discovery(
             operations=operations,
             configuredButUnavailableOperations=list(grant["configuredButUnavailableOperations"]),
             releaseHolds=holds,
-            runtimeQualified=False if name in RUNTIME_UNQUALIFIED else None,
-            runtimeNote=RUNTIME_UNQUALIFIED.get(name),
+            runtimeQualified=False if runtime_note else None,
+            runtimeNote=runtime_note,
             pickerDefault=name not in NOT_PICKER_DEFAULT,
             providerCapabilities=(
                 model["providerCapabilities"]

@@ -252,7 +252,16 @@ class CanaryImageWorkflowTests(unittest.TestCase):
             if step.get("with", {}).get("format") == "json":
                 self.assertEqual(step["with"]["exit-code"], "1")
                 self.assertEqual(step["with"]["severity"], "HIGH,CRITICAL")
-                self.assertEqual(step["with"]["trivyignores"], "/dev/null")
+                self.assertEqual(
+                    step["with"]["trivyignores"],
+                    "${{ runner.temp }}/canary-empty.trivyignore",
+                )
+                create = self.step(self.build, "Create empty ignorefile for exact scan")
+                self.assertIn(': > "$RUNNER_TEMP/canary-empty.trivyignore"', create["run"])
+                self.assertLess(
+                    self.build["steps"].index(create),
+                    self.build["steps"].index(step),
+                )
 
     def test_no_deployment_or_downstream_workflow_path(self) -> None:
         raw = yaml.safe_dump(self.document)
@@ -313,6 +322,135 @@ class CanaryImageWorkflowTests(unittest.TestCase):
         self.assertEqual(push_workflows, {
             "quality.yml", "security-scan.yml", "codeql.yml", "infra-validate.yml", "pages.yml",
         })
+
+
+class DedicatedLeastPrivilegeIdentityTests(unittest.TestCase):
+    """H1: pages-publish.yml and canary-image.yml must use their own dedicated
+    read-only/registry identities instead of the shared deploy identity, and
+    must fail closed before azure/login if that dedicated variable is empty,
+    not a GUID, or reused from the deployment identity."""
+
+    def setUp(self) -> None:
+        self.pages_publish = yaml.safe_load(
+            (WORKFLOWS / "pages-publish.yml").read_text(encoding="utf-8")
+        )
+        self.canary = yaml.safe_load(
+            (WORKFLOWS / "canary-image.yml").read_text(encoding="utf-8")
+        )
+
+    def login_step(self, job: dict) -> dict:
+        return next(
+            step for step in job["steps"] if step.get("uses", "").startswith("azure/login@")
+        )
+
+    def guard_step_before_login(self, job: dict) -> dict:
+        steps = job["steps"]
+        login = self.login_step(job)
+        login_index = steps.index(login)
+        guard = steps[login_index - 1]
+        self.assertIn("run", guard, "The step immediately before azure/login must be the guard.")
+        return guard
+
+    def test_pages_publish_login_uses_dedicated_read_variable(self) -> None:
+        # test_public_status.py's masking contract forbids this reusable
+        # workflow from reading `vars` directly: both the dedicated reader
+        # identity and the deploy identity (used only for the reuse guard)
+        # must arrive through the masked `secrets:` interface, forwarded by
+        # pages.yml as ${{ vars.<KEY> }}.
+        job = self.pages_publish["jobs"]["build"]
+        login = self.login_step(job)
+        self.assertEqual(login["with"]["client-id"], "${{ secrets.AI4IA_READ_CLIENT_ID }}")
+        self.assertNotIn("vars.", str(login["with"]))
+        declared = (
+            self.pages_publish.get("on", self.pages_publish.get(True, {}))
+            .get("workflow_call", {})
+            .get("secrets", {})
+        )
+        self.assertIn("AI4IA_READ_CLIENT_ID", declared)
+        self.assertTrue(declared["AI4IA_READ_CLIENT_ID"]["required"])
+        self.assertIn("AZURE_CLIENT_ID", declared)
+        self.assertFalse(declared["AZURE_CLIENT_ID"]["required"])
+
+    def test_canary_publish_login_uses_dedicated_canary_variable(self) -> None:
+        job = self.canary["jobs"]["publish"]
+        login = self.login_step(job)
+        self.assertEqual(login["with"]["client-id"], "${{ vars.AI4IA_CANARY_CLIENT_ID }}")
+        self.assertNotIn("secrets.AZURE_CLIENT_ID", str(login["with"]))
+        self.assertNotIn("vars.AZURE_CLIENT_ID", str(login["with"]))
+
+    def test_pages_yml_forwards_identity_variables_as_masked_secrets(self) -> None:
+        # Both the dedicated reader identity and the deploy identity (needed
+        # only for the pages-publish.yml reuse guard) must be forwarded
+        # through the masked `secrets:` interface, sourced from `vars`, per
+        # test_public_status.py's caller/callee masking contract.
+        pages = yaml.safe_load((WORKFLOWS / "pages.yml").read_text(encoding="utf-8"))
+        secrets = pages["jobs"]["publish"]["secrets"]
+        self.assertEqual(secrets["AI4IA_READ_CLIENT_ID"], "${{ vars.AI4IA_READ_CLIENT_ID }}")
+        self.assertEqual(secrets["AZURE_CLIENT_ID"], "${{ vars.AZURE_CLIENT_ID }}")
+
+    def _run_guard(self, guard_script: str, env_overrides: dict[str, str]) -> subprocess.CompletedProcess:
+        bash = find_bash()
+        self.assertIsNotNone(bash, "Bash is required to exercise the real identity guard")
+        env = {**os.environ, **env_overrides}
+        return subprocess.run(
+            [bash, "-c", guard_script], env=env, capture_output=True, text=True, timeout=15,
+        )
+
+    def test_pages_publish_guard_fails_closed_and_accepts_only_a_distinct_guid(self) -> None:
+        guard = self.guard_step_before_login(self.pages_publish["jobs"]["build"])["run"]
+        deploy = "11111111-1111-1111-1111-111111111111"
+        distinct = "22222222-2222-2222-2222-222222222222"
+        base = {
+            "AI4IA_READ_CLIENT_ID": distinct,
+            "AZURE_CLIENT_ID": deploy,
+            "AZURE_TENANT_ID": "33333333-3333-3333-3333-333333333333",
+            "AZURE_SUBSCRIPTION_ID": "44444444-4444-4444-4444-444444444444",
+            "AZURE_ENV_NAME": "prod",
+        }
+        self.assertEqual(self._run_guard(guard, base).returncode, 0)
+        for mutation, allowed in (
+            ({"AI4IA_READ_CLIENT_ID": ""}, False),
+            ({"AI4IA_READ_CLIENT_ID": "not-a-guid"}, False),
+            ({"AI4IA_READ_CLIENT_ID": deploy}, False),
+            ({"AI4IA_READ_CLIENT_ID": deploy.upper()}, False),
+        ):
+            with self.subTest(mutation=mutation):
+                env = {**base, **mutation}
+                result = self._run_guard(guard, env)
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
+    def test_canary_guard_fails_closed_and_accepts_only_a_distinct_guid(self) -> None:
+        guard = self.guard_step_before_login(self.canary["jobs"]["publish"])["run"]
+        deploy = "11111111-1111-1111-1111-111111111111"
+        distinct = "22222222-2222-2222-2222-222222222222"
+        base = {
+            "AI4IA_CANARY_CLIENT_ID": distinct,
+            "AZURE_CLIENT_ID": deploy,
+            "AZURE_TENANT_ID": "33333333-3333-3333-3333-333333333333",
+            "AZURE_SUBSCRIPTION_ID": "44444444-4444-4444-4444-444444444444",
+            "AZURE_ENV_NAME": "prod",
+        }
+        self.assertEqual(self._run_guard(guard, base).returncode, 0)
+        for mutation, allowed in (
+            ({"AI4IA_CANARY_CLIENT_ID": ""}, False),
+            ({"AI4IA_CANARY_CLIENT_ID": "not-a-guid"}, False),
+            ({"AI4IA_CANARY_CLIENT_ID": deploy}, False),
+            ({"AI4IA_CANARY_CLIENT_ID": deploy.upper()}, False),
+        ):
+            with self.subTest(mutation=mutation):
+                env = {**base, **mutation}
+                result = self._run_guard(guard, env)
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
+    def test_pages_publish_guard_uses_only_masked_secrets_not_vars(self) -> None:
+        # The guard (and every other step in this reusable workflow) must read
+        # the deploy identity via ${{ secrets.AZURE_CLIENT_ID }} — forwarded by
+        # pages.yml from vars.AZURE_CLIENT_ID — never ${{ vars.AZURE_CLIENT_ID }}
+        # directly, per test_public_status.py's masking contract.
+        job = self.pages_publish["jobs"]["build"]
+        guard = self.guard_step_before_login(job)
+        self.assertNotIn("vars.", str(guard))
+        self.assertIn("secrets.AZURE_CLIENT_ID", str(guard.get("env", {})))
 
 
 class WindowsModelGateCoverageTests(unittest.TestCase):

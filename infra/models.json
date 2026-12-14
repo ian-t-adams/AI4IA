@@ -1274,6 +1274,19 @@
       ]
     },
     {
+      "name": "gpt-transcribe",
+      "format": "OpenAI",
+      "category": "transcription",
+      "toolCalling": false,
+      "inputModalities": ["audio"],
+      "transcriptionGatewayPlacement": {
+        "region": "eastus2",
+        "sku": "DataZoneStandard",
+        "version": "2026-07-28"
+      },
+      "deployments": []
+    },
+    {
       "name": "gpt-4o-mini-tts",
       "format": "OpenAI",
       "category": "tts",

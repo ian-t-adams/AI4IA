@@ -72,7 +72,7 @@ from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway
 from ..thin_gateway_contract import (
     APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsSpeechRequestError, ClaudeMessagesBinding,
     ThinGatewayManifest, apps_speech_body, thin_gateway_operation,
-    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES, WHISPER_TRANSCRIPTION_PATH,
+    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
     TRANSCRIPTION_OPERATION_PATH,
 )
 
@@ -2403,7 +2403,7 @@ class ModelGatewayClient:
         temperature: float | None = None,
         correlation_id: str | None = None,
     ) -> dict[str, Any]:
-        """Send multipart audio once. Thin Whisper uses only its issued path,
+        """Send multipart audio once. Apps-lane transcription uses only its issued path,
         fixed framing and JSON text; legacy compatible routes retain ``model``."""
         url = self.transcription_url(deployment)
         data: dict[str, str] = {"response_format": response_format}
@@ -2426,13 +2426,17 @@ class ModelGatewayClient:
             ):
                 raise ModelGatewayError(400, "Transcription is unavailable.", shared_gateway=True)
             self._require_thin_path(deployment, TRANSCRIPTION_OPERATION_PATH)
+            catalog = self._request_catalog()
+            profile = catalog.for_deployment(deployment)
+            if profile is None or not catalog.available(profile):
+                raise ModelGatewayError(400, "Transcription is unavailable.", shared_gateway=True)
             body, headers = _thin_transcription_body(
                 audio=audio, filename=filename, content_type=content_type, data=data,
             )
             if no_replay_selected():
                 raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
             headers["Authorization"] = f"Bearer {await self._shared_token(manifest)}"
-            url = f"{manifest.base_url}{WHISPER_TRANSCRIPTION_PATH}"
+            url = f"{manifest.base_url}{TRANSCRIPTION_OPERATION_PATH.format(deployment=deployment)}"
             shared_gateway_url = manifest.base_url
             post_kwargs = {"headers": headers, "content": body}
         else:

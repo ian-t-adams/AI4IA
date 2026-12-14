@@ -203,7 +203,7 @@ class Settings(BaseSettings):
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
-    # Unset follows issuance of the exact Whisper operation in the apps manifest.
+    # Unset follows issuance of a transcription operation in the apps manifest.
     apps_gateway_transcription_enabled: bool | None = None
     # Unset follows issuance of an OCR operation in the apps manifest.
     apps_gateway_document_ocr_large_body_enabled: bool | None = None
@@ -1181,8 +1181,10 @@ class Settings(BaseSettings):
             from .thin_gateway_contract import TRANSCRIPTION_OPERATION_PATH
 
             self.apps_gateway_transcription_enabled = bool(
-                manifest and manifest.model_operations
-                and TRANSCRIPTION_OPERATION_PATH in manifest.model_operations.get("whisper", ())
+                manifest and manifest.model_operations and any(
+                    TRANSCRIPTION_OPERATION_PATH in operations
+                    for operations in manifest.model_operations.values()
+                )
             )
         if self.apps_gateway_document_ocr_large_body_enabled is None:
             self.apps_gateway_document_ocr_large_body_enabled = bool(
@@ -1424,7 +1426,7 @@ class Settings(BaseSettings):
         if self.apps_gateway_enabled:
             if not self.apps_gateway_transcription_enabled:
                 projected = projected.model_copy(update={
-                    "models": [entry for entry in projected.models if entry.id != "whisper"],
+                    "models": [entry for entry in projected.models if entry.category != "transcription"],
                 })
             if self.apps_gateway_claude_messages_enabled:
                 projected = projected.model_copy(update={
@@ -1460,6 +1462,13 @@ class Settings(BaseSettings):
             if not item.callable and item.id in manifest.models
             and manifest.models[item.id] in listed
         }
+        # A transcription manifest entry is not sufficient without the owner
+        # snapshot's matching name and operation grant.
+        callable_ids = {item.id for item in preliminary if item.callable}
+        refused.update(
+            entry.id for entry in projected.models
+            if entry.category == "transcription" and entry.id not in callable_ids
+        )
         if refused:
             projected = projected.model_copy(update={
                 "models": [entry for entry in projected.models if entry.id not in refused],

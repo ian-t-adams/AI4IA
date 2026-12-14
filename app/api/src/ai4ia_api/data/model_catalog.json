@@ -1766,6 +1766,30 @@
       ]
     },
     {
+      "id": "gpt-transcribe",
+      "displayName": "gpt-transcribe",
+      "category": "transcription",
+      "format": "OpenAI",
+      "api": "chat",
+      "requiredRealtimeProtocol": null,
+      "contextWindow": null,
+      "maxOutputTokens": null,
+      "toolCalling": false,
+      "inputModalities": [
+        "audio"
+      ],
+      "imageSizes": null,
+      "imageQualities": null,
+      "reasoningEffort": null,
+      "transcriptionGatewayPlacement": {
+        "region": "eastus2",
+        "sku": "DataZoneStandard",
+        "modelVersion": "2026-07-28",
+        "dataZone": "US"
+      },
+      "options": []
+    },
+    {
       "id": "gpt-4o-mini-tts",
       "displayName": "gpt-4o-mini-tts",
       "category": "tts",

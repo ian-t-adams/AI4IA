@@ -1119,7 +1119,7 @@
     },
     {
       "file": ".github/workflows/canary-image.yml",
-      "sha256": "12f4778f11df78316dc424cd704443f8e7c38c0c26dbdc2b91ca90f0f6b61303"
+      "sha256": "f8a25dd30500c1b40baf81e123e4841ab49078303bee4038b46caa65a35ab053"
     },
     {
       "file": ".github/workflows/codeql.yml",
@@ -1155,11 +1155,11 @@
     },
     {
       "file": ".github/workflows/pages-publish.yml",
-      "sha256": "26919ba5939cd30944593eee587d1d8517f1e8a70e054dfd1bf10ba211e535c4"
+      "sha256": "055d6e959d40baed23111f33ec77d706a2a60e8d44fe7e64d68ab6984a66bdbf"
     },
     {
       "file": ".github/workflows/pages.yml",
-      "sha256": "4c01cf8d00571a3633dcefb3b90e09a798177e2653f3b81723be15068aa4135a"
+      "sha256": "7104d9efd449c18dcecdbf4fe6e7b32e154a746c86e74be22c33cf92657f375b"
     },
     {
       "file": ".github/workflows/quality.yml",
@@ -1351,7 +1351,7 @@
     },
     {
       "file": "scripts/gen-model-catalog.py",
-      "sha256": "031ef6bf4fd8fe90a8af004fa9e93d88fd421816436e144a66309e50853278c4"
+      "sha256": "a0434e90096dd1a9d958b295cb7d2ac1725a4742e289a324caf335d6d2e6de4d"
     },
     {
       "file": "scripts/gen-voice-migration-docs.py",
@@ -1463,7 +1463,7 @@
     },
     {
       "file": "scripts/validate-catalog.py",
-      "sha256": "80da9ddc31fa11a5e530301f1dcd566b333955d2c3e29da977e752c3a370b7e3"
+      "sha256": "c87d00b5e50591048a82467cf2d05e0f032b0d28e057c1a8373771e9442df778"
     },
     {
       "file": "scripts/validate-feature-prereqs.py",

@@ -1079,7 +1079,7 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
 
     doc = json.loads((Path(__file__).resolve().parents[3] / "docs" / "apps-gateway-requirements.json").read_text())
     ids = [entry["catalogId"] for entry in doc["requirements"]]
-    assert len(ids) == len(set(ids)) == 13
+    assert len(ids) == len(set(ids)) == 14
     full = load_catalog()
     settings = _packaged_settings()
     catalog = settings.gateway_consumer_catalog(full)
