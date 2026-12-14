@@ -42,6 +42,10 @@ on:
         required: false
       AI4IA_UPTIME_API_URL:
         required: false
+      # Declared only so the stale-value comparison below type-checks; the
+      # caller (pages.yml) no longer forwards it, so it resolves empty.
+      AZURE_CLIENT_ID:
+        required: false
 
 # Azure status refresh and Pages publication use separate, explicit job grants.
 permissions: {}
@@ -83,9 +87,9 @@ jobs:
         env:
           AI4IA_READ_CLIENT_ID: ${{ vars.AI4IA_READ_CLIENT_ID }}
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          # Not declared in workflow_call.secrets any more (this job no longer
-          # needs it), so it resolves empty unless a caller still forwards it;
-          # compared anyway so a stale value can never collide with the reader.
+          # pages.yml no longer forwards this secret (this job doesn't need
+          # it), so it resolves empty; compared anyway, defense-in-depth,
+          # so a stale forwarded value can never collide with the reader.
           AZURE_CLIENT_ID_SECRET: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}

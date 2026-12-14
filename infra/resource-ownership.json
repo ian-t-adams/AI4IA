@@ -1119,7 +1119,7 @@
     },
     {
       "file": ".github/workflows/canary-image.yml",
-      "sha256": "12f4778f11df78316dc424cd704443f8e7c38c0c26dbdc2b91ca90f0f6b61303"
+      "sha256": "6bf9be125d2a897803b3124a54fd2709f4e3e6bd22ceb25863c01a96273fad4f"
     },
     {
       "file": ".github/workflows/codeql.yml",
@@ -1155,11 +1155,11 @@
     },
     {
       "file": ".github/workflows/pages-publish.yml",
-      "sha256": "26919ba5939cd30944593eee587d1d8517f1e8a70e054dfd1bf10ba211e535c4"
+      "sha256": "9534d298d721f4f68711d4c07320b01dc2671a41e2e59ef1d821be4f503b4f3a"
     },
     {
       "file": ".github/workflows/pages.yml",
-      "sha256": "4c01cf8d00571a3633dcefb3b90e09a798177e2653f3b81723be15068aa4135a"
+      "sha256": "7a309d04de4068f3b867eaa33be8b83b0ba1b96ec43c4c4e80680427151c94f5"
     },
     {
       "file": ".github/workflows/quality.yml",
