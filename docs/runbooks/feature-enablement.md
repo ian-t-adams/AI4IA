@@ -54,17 +54,21 @@ never checks out or executes branch source, never runs the image, and verifies
 the same-run archive hash, image ID, source/run/attempt labels before login.
 There are no environment or secret build arguments.
 
-Authentication reuses the existing deployment identity and its already-required
-main-ref federation, also used by the Pages status build:
-`repo:ian-t-adams/AI4IA:ref:refs/heads/main`. The publisher has only
-`id-token: write`, no GitHub environment and no checkout permission. This is
-workflow separation, **not registry-only Azure RBAC isolation**: the existing
-identity retains its current grants. Repository-scoped `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_ENV_NAME` and optional
-`AI4IA_WORKLOAD` select the same registry discovery pattern as the private
-producers. Missing configuration, federation, inventory access or registry
-permission fails closed; do not add a credential, role, environment or trust
-subject to make a run succeed. Source review is not live authentication proof.
+Authentication uses a dedicated least-privilege identity, `id-ai4ia-canary`
+(repository variable `AI4IA_CANARY_CLIENT_ID`), scoped to AcrPush and Reader on
+the AI4IA registry only — not the deployment identity's broader grants. It
+reuses the same already-required main-ref federation subject as the Pages
+status build, `repo:ian-t-adams/AI4IA:ref:refs/heads/main`, with no GitHub
+environment and no checkout permission beyond `id-token: write`. A guard step
+immediately before `azure/login` fails closed if `AI4IA_CANARY_CLIENT_ID` is
+empty, not a GUID, or equal (case-insensitively) to the deployment identity
+(`AZURE_CLIENT_ID`), so the dedicated identity can never silently fall back to
+the shared one. Repository-scoped `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+`AZURE_ENV_NAME` and optional `AI4IA_WORKLOAD` select the same registry
+discovery pattern as the private producers. Missing configuration, federation,
+inventory access or registry permission fails closed; do not add a credential,
+role, environment or trust subject to make a run succeed. Source review is not
+live authentication proof.
 
 Only `ai4ia/canary/api:sha-<source-sha>-run-<run-id>-attempt-<attempt>` is written.
 Run serialization and unique run/attempt tags prevent this workflow from racing
