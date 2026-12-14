@@ -68,6 +68,17 @@
             "description": "Defaults to source. external-claude belongs only to the separately approved target account, never the main-stack subscription."
           },
           "samplingSupported": { "type": "boolean" },
+          "transcriptionGatewayPlacement": {
+            "description": "Preferred apps-lane transcription placement. The gateway issues the route name; this row has no app-owned deployment or capacity.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["region", "sku", "version"],
+            "properties": {
+              "region": { "type": "string" },
+              "sku": { "const": "DataZoneStandard" },
+              "version": { "type": "string", "minLength": 1 }
+            }
+          },
           "samplingRequiresNoReasoning": {
             "type": "boolean",
             "default": false,
@@ -170,7 +181,6 @@
           },
           "deployments": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "object",
               "required": ["region", "sku", "capacity", "version"],
@@ -209,6 +219,18 @@
           }
         },
         "allOf": [
+          {
+            "if": { "required": ["transcriptionGatewayPlacement"] },
+            "then": {
+              "properties": {
+                "format": { "const": "OpenAI" },
+                "category": { "const": "transcription" },
+                "api": { "const": "chat" },
+                "deployments": { "maxItems": 0 }
+              }
+            },
+            "else": { "properties": { "deployments": { "minItems": 1 } } }
+          },
           {
             "if": { "properties": { "category": { "const": "decision" } }, "required": ["category"] },
             "then": { "required": ["deploymentNameBase"] }

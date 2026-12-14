@@ -69,8 +69,26 @@ After the separately approved merge/release, the app owner runs one bounded
 as a gateway form field. Require HTTP 200, string `text`, and matching gateway
 request/partition/caller evidence. No live call is part of source validation.
 
-Whisper deprecates **2027-02-26**. `gpt-4o-transcribe` and
-`gpt-4o-mini-transcribe` may use this operation later; neither is admitted now.
+Whisper retires **2027-02-26**. The approved replacement is `gpt-transcribe` in
+East US 2, `DataZoneStandard` (US Data Zone), with cutover by **2027-02-19**.
+The catalog declares that intended placement without an app-owned deployment
+or price. The checked-in manifest and snapshot do not issue the successor yet.
+The owner package must bind the opaque route name and exact transcription
+operation in both files to that placement; do not extend the binding to Global
+or EU backends. At startup the app prefers the issued successor when allowed by
+its residency policy. It keeps Whisper available only while issued; a failed
+request is never retried on Whisper. Explicit model requests are not aliased.
+
+The app's existing JSON `{text}` exchange, optional language hint and 25 MB file
+limit match the [Foundry audio model listing](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#audio-models)
+and [Azure OpenAI v1 audio reference](https://learn.microsoft.com/azure/foundry/openai/reference-preview-latest#create-transcription).
+It requests no verbose output, timestamps, diarization or streaming. Preserve the
+bounded multipart envelope and one-attempt semantics; the gateway owner must
+confirm the successor's native v1 route/body adaptation, including its provider
+model selector, and applicable ingress/duration limits. Separately approve
+app-origin proof using the successor before removing the Whisper binding,
+snapshot grant and source catalog row. Source cleanup does not delete Azure
+deployments.
 
 ## Content Understanding contract
 

@@ -1351,7 +1351,7 @@
     },
     {
       "file": "scripts/gen-model-catalog.py",
-      "sha256": "031ef6bf4fd8fe90a8af004fa9e93d88fd421816436e144a66309e50853278c4"
+      "sha256": "a0434e90096dd1a9d958b295cb7d2ac1725a4742e289a324caf335d6d2e6de4d"
     },
     {
       "file": "scripts/gen-voice-migration-docs.py",
@@ -1463,7 +1463,7 @@
     },
     {
       "file": "scripts/validate-catalog.py",
-      "sha256": "80da9ddc31fa11a5e530301f1dcd566b333955d2c3e29da977e752c3a370b7e3"
+      "sha256": "c87d00b5e50591048a82467cf2d05e0f032b0d28e057c1a8373771e9442df778"
     },
     {
       "file": "scripts/validate-feature-prereqs.py",

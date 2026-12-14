@@ -450,16 +450,18 @@ main FQDN and custom domain ignore it; see the
 [staged proof procedure](runbooks/deployment.md#staged-proof-apps-stage-apps-promote-apps-discard).
 
 The API-only `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults **unset** and
-follows exact Whisper issuance in the resolved apps manifest. The packaged
+follows exact transcription operation issuance in the resolved apps manifest. The packaged
 manifest selects `"whisper": "whisper"` with
 `"/deployments/{deployment}/audio/transcriptions"` in `modelOperations`, so
 **no production environment change is required** after release. Explicit `false`
 disables the model and transport; `true` cannot bypass the manifest, gateway
 enabled-operation intersection or any remaining release hold. The strict apps
-lane is required; no grant is injected. Only Whisper's `#767` hold is lifted.
+lane is required; no grant is injected. The default prefers `gpt-transcribe`
+once the owner publishes its manifest and matching snapshot grant for US Data
+Zone. Whisper remains available only while its operation is still issued.
 The gateway owner confirmed LIVE on 2026-12-11; app-origin acceptance remains
 `candidate-not-qualified` until the owner runs the separately approved proof.
-See the [Whisper contract and provenance](runbooks/gateway-ownership.md#whisper-transcription-contract).
+See the [transcription migration and Whisper provenance](runbooks/gateway-ownership.md#whisper-transcription-contract).
 
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to unset: on the apps lane it follows issuance of an OCR operation in
@@ -547,7 +549,7 @@ Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
 FLUX, MAI Thinking, Cohere embeddings, audio chat
-and TTS have no eligible model route. Whisper transcription is manifest-selected.
+and unissued TTS have no eligible model route. Offline transcription is manifest-selected.
 Other saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/

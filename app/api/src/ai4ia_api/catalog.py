@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from pydantic import (
-    BaseModel, Field, SerializerFunctionWrapHandler, StrictBool, computed_field,
+    BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, StrictBool, computed_field,
     model_serializer, model_validator,
 )
 
@@ -110,6 +110,15 @@ class DeploymentOption(BaseModel):
         return self.residency == policy
 
 
+class TranscriptionGatewayPlacement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    region: str
+    dataZone: Literal["US", "EU"]
+    sku: Literal["DataZoneStandard"]
+    modelVersion: str
+
+
 class RoutingModel(BaseModel):
     format: str
     name: str = Field(min_length=1, max_length=128)
@@ -136,6 +145,7 @@ class ModelEntry(BaseModel):
     # or "bfl" (Black Forest Labs image generation).
     # The gateway routes by this flag; the field is informational to the UI.
     api: str = "chat"
+    transcriptionGatewayPlacement: TranscriptionGatewayPlacement | None = None
     routing: ModelRouting | None = None
     deploymentTarget: Literal["source", "external-claude"] = "source"
     samplingSupported: bool | None = None
@@ -181,6 +191,7 @@ class ModelEntry(BaseModel):
     def compatible_profile(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         result = handler(self)
         for key, default in (
+            ("transcriptionGatewayPlacement", None),
             ("deploymentTarget", "source"), ("samplingSupported", None), ("anthropicThinking", None),
             ("runtimeEnabled", True), ("imageEditing", False), ("imageEditingDefault", False),
             ("routing", None),
@@ -195,6 +206,10 @@ class ModelEntry(BaseModel):
     @model_validator(mode="after")
     def external_profile(self) -> ModelEntry:
         self.require_external_profile()
+        if self.transcriptionGatewayPlacement is not None and (
+            self.category != "transcription" or self.api != "chat" or self.format != "OpenAI"
+        ):
+            raise ValueError("Gateway transcription placement requires an OpenAI transcription profile.")
         if (self.api == "decision" or self.category == "decision") and (
             self.api != "decision" or self.category != "decision" or self.format != "Microsoft"
             or self.toolCalling is not False or self.samplingSupported is not False
@@ -347,7 +362,7 @@ class ModelCatalog(BaseModel):
                 or not (entry.conversational and entry.api in {"chat", "responses"}
                         or entry.category == "embedding"
                         or entry.category == "document-ocr" and entry.api == "mistral_ocr"
-                        or entry.category == "transcription" and entry.id == "whisper"
+                        or entry.category == "transcription" and entry.format == "OpenAI"
                         and entry.api == "chat"
                         or entry.category == "tts" and entry.api == "chat"
                         or entry.category == "image" and entry.api in {"chat", "mai"})
@@ -357,10 +372,12 @@ class ModelCatalog(BaseModel):
             if strict and entry.id not in models:
                 continue
             if entry.id in models:
+                placement = entry.transcriptionGatewayPlacement
                 entry = entry.model_copy(update={
                     "imageEditing": False, "imageEditingDefault": False,
                     "options": [DeploymentOption(
-                        deploymentName=models[entry.id], sku="gateway", region="gateway",
+                        deploymentName=models[entry.id],
+                        **(placement.model_dump() if placement else {"sku": "gateway", "region": "gateway"}),
                     )],
                 })
             entries.append(entry)
@@ -492,6 +509,12 @@ def _transform_infra_models(raw: dict[str, Any]) -> dict[str, Any]:
                 "runtimeEnabled": model.get("runtimeEnabled", True),
                 "format": model["format"],
                 "api": model.get("api", "chat"),
+                **({"transcriptionGatewayPlacement": {
+                    "region": placement["region"],
+                    "sku": placement["sku"],
+                    "modelVersion": placement["version"],
+                    "dataZone": regions[placement["region"]]["dataZone"],
+                }} if (placement := model.get("transcriptionGatewayPlacement")) else {}),
                 **({"routing": model["routing"]} if "routing" in model else {}),
                 "requiredRealtimeProtocol": model.get("requiredRealtimeProtocol"),
                 "contextWindow": model.get("contextWindow"),
@@ -558,4 +581,6 @@ def load_catalog(
     catalog = ModelCatalog(models=models, residencyPolicy=policy)
     for model in catalog.models:
         model.require_external_profile(source_only=True)
+        if model.transcriptionGatewayPlacement is not None and model.options:
+            raise ValueError("Gateway transcription placement cannot declare a legacy deployment.")
     return catalog

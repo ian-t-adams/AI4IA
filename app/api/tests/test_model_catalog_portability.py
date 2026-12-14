@@ -214,13 +214,14 @@ def test_runtime_disable_survives_generator_and_dev_fallback():
         assert catalog.resolve_deployment("gpt-x") is not None
 
 
-def test_realtime_and_external_profiles_survive_the_same_catalog_roundtrip():
+def test_realtime_external_and_gateway_profiles_survive_the_same_catalog_roundtrip():
     from ai4ia_api.catalog import ModelCatalog, _transform_infra_models
 
     source = json.loads(_MODELS.read_text(encoding="utf-8"))
     models = source["catalog"]
     assert any(m.get("deploymentTarget") == "external-claude" for m in models)
     assert any(m.get("requiredRealtimeProtocol") == "ga" for m in models)
+    assert any("transcriptionGatewayPlacement" in m for m in models)
     retained = next(m for m in models if m["name"] == "gpt-realtime-2")
     assert retained["runtimeEnabled"] is False
     for enabled in (False, True):
@@ -239,7 +240,20 @@ def test_realtime_and_external_profiles_survive_the_same_catalog_roundtrip():
                 if entry.deploymentTarget == "external-claude":
                     entry.require_external_profile()
                 assert restored.get(entry.id) is entry
-                assert bool(restored.eligible_options(entry, policy_filter=False)) is entry.runtimeEnabled
+                placement = declared.get("transcriptionGatewayPlacement")
+                if placement is not None:
+                    assert entry.transcriptionGatewayPlacement.model_dump() == {
+                        "region": placement["region"],
+                        "sku": placement["sku"],
+                        "modelVersion": placement["version"],
+                        "dataZone": source["regions"][placement["region"]]["dataZone"],
+                    }
+                    assert not entry.options
+                else:
+                    assert entry.transcriptionGatewayPlacement is None
+                assert bool(restored.eligible_options(entry, policy_filter=False)) is (
+                    entry.runtimeEnabled and bool(declared["deployments"])
+                )
             assert restored.get(retained["name"]).runtimeEnabled is enabled
 
 

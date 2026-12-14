@@ -193,6 +193,7 @@ def test_capability_and_voice_models_are_not_chat_targets():
         "gpt-image-1.5",            # image
         "gpt-4o-mini-tts",          # tts
         "whisper",                  # transcription
+        "gpt-transcribe",           # transcription
         "gpt-audio-1.5",            # audio
         "gpt-realtime",             # realtime
         "text-embedding-3-large",   # embedding

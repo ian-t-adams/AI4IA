@@ -425,13 +425,15 @@ Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
 
-Whisper transcription is selected by the packaged apps manifest and its
+Whisper transcription is currently selected by the packaged apps manifest and its
 owner-authorized snapshot operation delta. Gateway LIVE confirmation was received
 2026-12-11T21:58:13Z; app-origin acceptance is still candidate-not-qualified.
 `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults unset and follows exact
 manifest issuance, so **no env change is needed** when releasing on the serving
-template. Explicit `false` disables catalog availability and dispatch. Only the
-`#767` hold is lifted; every other hold is preserved. The app owner separately
+template. Explicit `false` disables catalog availability and dispatch. An issued
+`gpt-transcribe` operation and matching snapshot grant make that US Data Zone
+model the default without a flag change. Until then, Whisper remains the
+fallback while issued. The app owner separately
 merges, releases and runs one acceptance call. See the
 [contract and activation details](gateway-ownership.md#whisper-transcription-contract).
 
