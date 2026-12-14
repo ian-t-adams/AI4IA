@@ -1155,7 +1155,7 @@
     },
     {
       "file": ".github/workflows/pages-publish.yml",
-      "sha256": "9534d298d721f4f68711d4c07320b01dc2671a41e2e59ef1d821be4f503b4f3a"
+      "sha256": "606e6bc1650fe1177520e67dba0d116ab984cf4e3d1a87faef9205c9759b5428"
     },
     {
       "file": ".github/workflows/pages.yml",
