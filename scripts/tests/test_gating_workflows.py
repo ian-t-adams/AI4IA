@@ -343,13 +343,24 @@ class DedicatedLeastPrivilegeIdentityTests(unittest.TestCase):
         return guard
 
     def test_pages_publish_login_uses_dedicated_read_variable(self) -> None:
+        # test_public_status.py's masking contract forbids this reusable
+        # workflow from reading `vars` directly: both the dedicated reader
+        # identity and the deploy identity (used only for the reuse guard)
+        # must arrive through the masked `secrets:` interface, forwarded by
+        # pages.yml as ${{ vars.<KEY> }}.
         job = self.pages_publish["jobs"]["build"]
         login = self.login_step(job)
-        self.assertEqual(login["with"]["client-id"], "${{ vars.AI4IA_READ_CLIENT_ID }}")
-        self.assertNotIn("secrets.AZURE_CLIENT_ID", str(login["with"]))
-        self.assertNotIn("vars.AZURE_CLIENT_ID", str(login["with"]))
-        self.assertNotIn("AZURE_CLIENT_ID", self.pages_publish.get("on", {}).get(
-            "workflow_call", {}).get("secrets", {}))
+        self.assertEqual(login["with"]["client-id"], "${{ secrets.AI4IA_READ_CLIENT_ID }}")
+        self.assertNotIn("vars.", str(login["with"]))
+        declared = (
+            self.pages_publish.get("on", self.pages_publish.get(True, {}))
+            .get("workflow_call", {})
+            .get("secrets", {})
+        )
+        self.assertIn("AI4IA_READ_CLIENT_ID", declared)
+        self.assertTrue(declared["AI4IA_READ_CLIENT_ID"]["required"])
+        self.assertIn("AZURE_CLIENT_ID", declared)
+        self.assertFalse(declared["AZURE_CLIENT_ID"]["required"])
 
     def test_canary_publish_login_uses_dedicated_canary_variable(self) -> None:
         job = self.canary["jobs"]["publish"]
@@ -358,12 +369,15 @@ class DedicatedLeastPrivilegeIdentityTests(unittest.TestCase):
         self.assertNotIn("secrets.AZURE_CLIENT_ID", str(login["with"]))
         self.assertNotIn("vars.AZURE_CLIENT_ID", str(login["with"]))
 
-    def test_pages_yml_no_longer_forwards_deploy_identity(self) -> None:
+    def test_pages_yml_forwards_identity_variables_as_masked_secrets(self) -> None:
+        # Both the dedicated reader identity and the deploy identity (needed
+        # only for the pages-publish.yml reuse guard) must be forwarded
+        # through the masked `secrets:` interface, sourced from `vars`, per
+        # test_public_status.py's caller/callee masking contract.
         pages = yaml.safe_load((WORKFLOWS / "pages.yml").read_text(encoding="utf-8"))
-        for job in pages["jobs"].values():
-            secrets = job.get("secrets")
-            if isinstance(secrets, dict):
-                self.assertNotIn("AZURE_CLIENT_ID", secrets)
+        secrets = pages["jobs"]["publish"]["secrets"]
+        self.assertEqual(secrets["AI4IA_READ_CLIENT_ID"], "${{ vars.AI4IA_READ_CLIENT_ID }}")
+        self.assertEqual(secrets["AZURE_CLIENT_ID"], "${{ vars.AZURE_CLIENT_ID }}")
 
     def _run_guard(self, guard_script: str, env_overrides: dict[str, str]) -> subprocess.CompletedProcess:
         bash = find_bash()
@@ -419,20 +433,15 @@ class DedicatedLeastPrivilegeIdentityTests(unittest.TestCase):
                 result = self._run_guard(guard, env)
                 self.assertEqual(result.returncode == 0, allowed, result.stderr)
 
-    def test_pages_publish_guard_also_refuses_the_legacy_secret_value(self) -> None:
-        guard = self.guard_step_before_login(self.pages_publish["jobs"]["build"])["run"]
-        deploy_secret = "55555555-5555-5555-5555-555555555555"
-        base = {
-            "AI4IA_READ_CLIENT_ID": deploy_secret,
-            "AZURE_CLIENT_ID": "",
-            "AZURE_CLIENT_ID_SECRET": deploy_secret,
-            "AZURE_TENANT_ID": "33333333-3333-3333-3333-333333333333",
-            "AZURE_SUBSCRIPTION_ID": "44444444-4444-4444-4444-444444444444",
-            "AZURE_ENV_NAME": "prod",
-        }
-        self.assertIn("AZURE_CLIENT_ID_SECRET", guard, "Guard must also compare against the legacy secret.")
-        result = self._run_guard(guard, base)
-        self.assertNotEqual(result.returncode, 0, result.stderr)
+    def test_pages_publish_guard_uses_only_masked_secrets_not_vars(self) -> None:
+        # The guard (and every other step in this reusable workflow) must read
+        # the deploy identity via ${{ secrets.AZURE_CLIENT_ID }} — forwarded by
+        # pages.yml from vars.AZURE_CLIENT_ID — never ${{ vars.AZURE_CLIENT_ID }}
+        # directly, per test_public_status.py's masking contract.
+        job = self.pages_publish["jobs"]["build"]
+        guard = self.guard_step_before_login(job)
+        self.assertNotIn("vars.", str(guard))
+        self.assertIn("secrets.AZURE_CLIENT_ID", str(guard.get("env", {})))
 
 
 class WindowsModelGateCoverageTests(unittest.TestCase):

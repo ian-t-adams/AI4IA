@@ -1155,11 +1155,11 @@
     },
     {
       "file": ".github/workflows/pages-publish.yml",
-      "sha256": "606e6bc1650fe1177520e67dba0d116ab984cf4e3d1a87faef9205c9759b5428"
+      "sha256": "055d6e959d40baed23111f33ec77d706a2a60e8d44fe7e64d68ab6984a66bdbf"
     },
     {
       "file": ".github/workflows/pages.yml",
-      "sha256": "7a309d04de4068f3b867eaa33be8b83b0ba1b96ec43c4c4e80680427151c94f5"
+      "sha256": "7104d9efd449c18dcecdbf4fe6e7b32e154a746c86e74be22c33cf92657f375b"
     },
     {
       "file": ".github/workflows/quality.yml",

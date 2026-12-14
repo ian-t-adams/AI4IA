@@ -34,13 +34,15 @@ jobs:
       id-token: write
       pages: write
     uses: ./.github/workflows/pages-publish.yml
-    # workflow_call secrets are masked before the runner prints inputs or env.
-    # AZURE_CLIENT_ID (the deployment identity) is intentionally not forwarded:
-    # pages-publish.yml reads the dedicated AI4IA_READ_CLIENT_ID repository
-    # variable (id-ai4ia-read, Reader-only on rg-ai4ia-slurmfactory) directly.
-    # Repository/organization `vars` are automatically available to a local
-    # reusable workflow without being passed through workflow_call secrets.
+    # workflow_call secrets are masked before the runner prints inputs or env, so
+    # even non-sensitive repository variables are forwarded this way rather than
+    # read directly as `vars` inside the reusable workflow. AI4IA_READ_CLIENT_ID
+    # (id-ai4ia-read, Reader-only on rg-ai4ia-slurmfactory) is the dedicated
+    # identity pages-publish.yml logs in with; AZURE_CLIENT_ID (the deployment
+    # identity) is forwarded only so the guard can refuse reuse of it.
     secrets:
+      AI4IA_READ_CLIENT_ID: ${{ vars.AI4IA_READ_CLIENT_ID }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
