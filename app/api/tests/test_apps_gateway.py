@@ -1137,7 +1137,7 @@ def test_vendored_consumer_catalog_is_reduced_and_opaque():
     snapshot = load_gateway_consumer_catalog()
     assert snapshot["source"]["sha256"] == _SNAPSHOT_SHA256
     assert snapshot["source"]["contractVersion"] == "2"
-    assert len(snapshot["models"]) == 110
+    assert len(snapshot["models"]) == 108
     text = json.dumps(snapshot)
     for forbidden in ("baseUrl", "deploymentName", "region", "eastus", "swedencentral", "retry"):
         assert forbidden not in text, forbidden
@@ -1150,14 +1150,14 @@ def test_operation_snapshot_refresh_preserves_every_other_model():
     ]
     assert hashlib.sha256(
         json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
-    ).hexdigest() == "58edec5684c91e6ac4bcf473987896f67a1e15ac57c555e1fe631e802a6366ee"
+    ).hexdigest() == "fccba5859694f7bd95badd5a7eb4602d59fb480bcbb1649b5f315f0f53ebfcdc"
 
 
 def test_every_snapshot_model_and_catalog_model_is_annotated():
     full = load_catalog()
     projected, discovery = _discovery()
     snapshot = load_gateway_consumer_catalog()
-    assert len(projected.gatewayDiscovery) == len(discovery) == 115
+    assert len(projected.gatewayDiscovery) == len(discovery) == 113
     # Existing display ids are preserved: every catalog row keeps its id.
     assert {entry.id for entry in full.models} <= set(discovery)
     represented = {item.id for item in discovery.values() if item.state != "not-issued"}
@@ -1190,7 +1190,7 @@ def test_callable_is_exactly_the_projected_allowlist():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
         "callable": 34, "release-held": 8, "not-granted": 4, "operation-not-enabled": 60,
-        "not-integrated": 8, "unsupported-operation": 1,
+        "not-integrated": 6, "unsupported-operation": 1,
     }
 
 

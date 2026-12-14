@@ -1654,56 +1654,6 @@
       }
     },
     {
-      "name": "mai-image-2-7",
-      "displayModel": "MAI-Image-2.7",
-      "modelVersion": "2026-11-02",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/images/generations"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text,image",
-        "outputModalities": "image",
-        "contextWindow": 32000,
-        "maxOutputTokens": 4096,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
-      }
-    },
-    {
-      "name": "mai-image-2-7-flash",
-      "displayModel": "MAI-Image-2.7-Flash",
-      "modelVersion": "2026-11-02",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/images/generations"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text,image",
-        "outputModalities": "image",
-        "contextWindow": 32000,
-        "maxOutputTokens": 4096,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
-      }
-    },
-    {
       "name": "mai-thinking-1",
       "displayModel": "MAI-Thinking-1",
       "modelVersion": "2026-06-01",
