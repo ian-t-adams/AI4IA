@@ -217,27 +217,46 @@ jobs:
           AI4IA_WORKLOAD: ${{ vars.AI4IA_WORKLOAD }}
         run: |
           set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
           rg="rg-${AI4IA_WORKLOAD:-ai4ia}-${AZURE_ENV_NAME}"
-          registry="$(az acr list --subscription "$AZURE_SUBSCRIPTION_ID" -g "$rg" --query "[].loginServer" -o tsv)"
-          [[ "$registry" =~ ^[a-z0-9]+\.azurecr\.io$ ]]
+          registry="$(az acr list --subscription "$AZURE_SUBSCRIPTION_ID" -g "$rg" --query "[].loginServer" -o tsv)" \
+            || fail "Could not list the ACR login server in $rg."
+          [[ "$registry" =~ ^[a-z0-9]+\.azurecr\.io$ ]] || fail "ACR login server is malformed."
           acr="${registry%%.*}"
           repository=ai4ia/canary/api
           tag="sha-${SOURCE_SHA}-run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"
-          [[ "$tag" =~ ^sha-[0-9a-f]{40}-run-[0-9]+-attempt-[0-9]+$ ]]
-          az acr login --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr"
+          [[ "$tag" =~ ^sha-[0-9a-f]{40}-run-[0-9]+-attempt-[0-9]+$ ]] || fail "Canary tag is malformed."
+          az acr login --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" || fail "ACR login failed."
           # A failed inventory is not an absent repository/tag.
-          repositories="$(az acr repository list --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" -o json)"
-          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$repositories" > /dev/null
+          repositories="$(az acr repository list --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" -o json)" \
+            || fail "Could not list ACR repositories."
+          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$repositories" > /dev/null \
+            || fail "ACR repository inventory is malformed."
           if jq -e --arg repo "$repository" 'index($repo) != null' <<< "$repositories" > /dev/null; then
-            tags="$(az acr repository show-tags --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --repository "$repository" -o json)"
-            jq -e --arg tag "$tag" 'type == "array" and all(.[]; type == "string") and index($tag) == null' <<< "$tags" > /dev/null
+            tags="$(az acr repository show-tags --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --repository "$repository" -o json)" \
+              || fail "Could not list tags for $repository."
+            jq -e --arg tag "$tag" 'type == "array" and all(.[]; type == "string") and index($tag) == null' <<< "$tags" > /dev/null \
+              || fail "Canary tag $tag already exists or the tag inventory is malformed."
           fi
           reference="$registry/$repository:$tag"
-          docker tag ai4ia-canary:local "$reference"
-          pushed="$(docker push --quiet "$reference")"
-          [[ "$pushed" =~ ^sha256:[0-9a-f]{64}$ ]]
-          digest="$(az acr repository show --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --image "$repository:$tag" --query digest -o tsv)"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$digest" == "$pushed" ]]
+          docker tag ai4ia-canary:local "$reference" || fail "docker tag failed."
+          # Read the manifest digest from docker push's `<tag>: digest: sha256:...` summary line.
+          # Quiet-mode output is not a stable contract across Docker versions.
+          push_log="$RUNNER_TEMP/canary-push.log"
+          if ! docker push "$reference" > "$push_log" 2>&1; then
+            cat "$push_log"
+            fail "docker push of $reference failed."
+          fi
+          cat "$push_log"
+          pushed_digests="$(grep -oE 'digest: sha256:[0-9a-f]{64}' "$push_log" | sort -u || true)"
+          [[ "$(grep -c . <<< "$pushed_digests")" == 1 ]] \
+            || fail "docker push output did not contain exactly one manifest digest."
+          pushed="${pushed_digests#digest: }"
+          if ! digest="$(az acr repository show --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --image "$repository:$tag" --query digest -o tsv)"; then
+            fail "Could not read the registry digest for $repository:$tag."
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Registry returned a malformed digest."
+          [[ "$digest" == "$pushed" ]] || fail "Registry digest $digest differs from pushed digest $pushed."
           image="$registry/$repository@$digest"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           jq -n --arg image "$image" --arg source "$SOURCE_SHA" \
