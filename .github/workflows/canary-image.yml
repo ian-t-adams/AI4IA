@@ -140,8 +140,10 @@ jobs:
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Existing main-ref federation on the deployment identity (also used by Pages).
-    # No production environment, source checkout, or source-code execution here.
+    # Dedicated id-ai4ia-canary identity (AcrPush + Reader on the AI4IA registry
+    # only), reusing the existing main-ref federation subject
+    # repo:ian-t-adams/AI4IA:ref:refs/heads/main. No production environment,
+    # source checkout, or source-code execution here.
     permissions:
       id-token: write
     outputs:
@@ -172,23 +174,32 @@ jobs:
           [[ "$(docker image inspect --format '{{index .Config.Labels "io.ai4ia.canary.run"}}' "$IMAGE_ID")" == "$GITHUB_RUN_ID" ]]
           [[ "$(docker image inspect --format '{{index .Config.Labels "io.ai4ia.canary.attempt"}}' "$IMAGE_ID")" == "$GITHUB_RUN_ATTEMPT" ]]
 
-      - name: Require existing authentication configuration
+      - name: Require dedicated canary registry identity
         env:
+          AI4IA_CANARY_CLIENT_ID: ${{ vars.AI4IA_CANARY_CLIENT_ID }}
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
         run: |
           set -euo pipefail
-          : "${AZURE_CLIENT_ID:?Existing identity required}"
+          : "${AI4IA_CANARY_CLIENT_ID:?Dedicated canary registry identity required}"
           : "${AZURE_TENANT_ID:?Existing tenant required}"
           : "${AZURE_SUBSCRIPTION_ID:?Existing subscription required}"
           : "${AZURE_ENV_NAME:?Existing environment name required}"
+          if ! [[ "$AI4IA_CANARY_CLIENT_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::AI4IA_CANARY_CLIENT_ID must be a GUID client ID for the dedicated id-ai4ia-canary identity."
+            exit 1
+          fi
+          if [[ -n "${AZURE_CLIENT_ID:-}" && "${AI4IA_CANARY_CLIENT_ID,,}" == "${AZURE_CLIENT_ID,,}" ]]; then
+            echo "::error::AI4IA_CANARY_CLIENT_ID must not reuse the deployment identity (AZURE_CLIENT_ID)."
+            exit 1
+          fi
 
-      - name: Log in using existing main-ref OIDC
+      - name: Log in using the dedicated canary registry identity
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AI4IA_CANARY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
