@@ -416,6 +416,7 @@ async def transcribe_audio(
         model_id=model_id,
         deployment=deployment,
         usage=_audio_usage(),
+        audio_seconds=result.get("audio_seconds") if request.app.state.settings.apps_gateway_enabled else None,
         status="complete",
         correlation_id=correlation_id,
     )

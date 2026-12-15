@@ -118,11 +118,14 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    `/deployments/{deployment}/audio/transcriptions` operation and the
    owner-published gateway snapshot delta. Unset
    `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows issuance; explicit false
-   disables it with no fallback. Prefer the catalog's gateway-only US Data Zone
-   placement when the manifest and snapshot issue it; Whisper remains the fallback
-   only while issued. Gateway-only placement metadata adds no desired deployment
-   or capacity. Issuance is not app-origin qualification. Build bounded multipart with
-   Content-Length, no model form field/query, and one attempt only.
+   disables it with no fallback. The packaged manifest and snapshot issue
+   `gpt-transcribe` in the US Data Zone as the preferred choice when eligible;
+   Whisper remains selectable and a pre-dispatch fallback only while issued.
+   Gateway-only placement metadata adds no desired deployment or capacity.
+   Issuance is not app-origin qualification. Build bounded multipart with
+   Content-Length, no model form field/query, and one attempt only. The apps-lane
+   read timeout must be at least 240 seconds. Bounded reported audio seconds
+   are evidence, not tokens, runtime cost or a billing cap.
    On the apps lane, Content Understanding uses only the packaged exact
    `contentUnderstandingPath` on the apps base with the lane identity/scope; the
    retained direct `AI4IA_CU_BASE_URL` and key are ignored, never a fallback.

@@ -44,6 +44,7 @@
     "text-embedding-3-large": "text-embedding-3-large",
     "mistral-ocr-4-0": "mistral-ocr-4-0",
     "mistral-document-ai-2512": "mistral-document-ai-2512",
+    "gpt-transcribe": "gpt-transcribe",
     "whisper": "whisper",
     "gpt-4o-mini-tts": "gpt-4o-mini-tts"
   },
@@ -79,6 +80,7 @@
     "text-embedding-3-large": ["/embeddings"],
     "mistral-ocr-4-0": ["/deployments/{deployment}/document/ocr"],
     "mistral-document-ai-2512": ["/deployments/{deployment}/document/ocr"],
+    "gpt-transcribe": ["/deployments/{deployment}/audio/transcriptions"],
     "whisper": ["/deployments/{deployment}/audio/transcriptions"],
     "gpt-4o-mini-tts": ["/audio/speech"]
   }

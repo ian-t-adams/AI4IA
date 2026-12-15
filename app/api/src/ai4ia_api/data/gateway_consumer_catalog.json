@@ -13,8 +13,8 @@
     "Names are opaque; applications must not infer physical deployments, routing or fallback.",
     "enabled is configuration eligibility, not application integration, release or runtime qualification.",
     "Unknown capability values are null, never inferred from model families.",
-    "No video, transcription, realtime, stateful/background Responses or Claude operation is issued here.",
-    "Only the two OCR entries incorporate the owner-authorized ai4ia operation delta recorded in their operationSource; candidate-not-qualified is not app-origin runtime acceptance.",
+    "The baseline snapshot issues no video, transcription, realtime, stateful/background Responses or Claude operation.",
+    "Rows with operationSource retain owner-authorized ai4ia operation deltas; candidate-not-qualified is not app-origin runtime acceptance.",
     "Responses requires store:false; no previous_response_id or background mode.",
     "Preserve existing app release holds, embedding dimensions and approved direct-service exceptions.",
     "GPT-6.2 Astra/Sol are deployed DataZoneStandard but omitted by current fleet routing and not granted.",
@@ -1394,11 +1394,22 @@
       "name": "gpt-transcribe",
       "displayModel": "gpt-transcribe",
       "modelVersion": "2026-07-28",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "2e02c5e85dc459cbb5be950e1ce91daccb1d78c4",
+        "path": "infra/generated/ai4ia-transcription-v2/manifest.json",
+        "sha256": "2a6c4d5c5ce0625099e4639604ffa49830b5efe339045caeef3eeadcbda62b94",
+        "contractPath": "docs/ai4ia-transcription-operation.md",
+        "sourceStatus": "source-only-not-applied",
+        "publicationDecision": "gateway workstream C live notice 2026-12-15T12:47Z (gateway PR #174, lease apim-transcription-v2-20261215)"
+      },
       "ai4ia": {
         "modelNameGranted": true,
-        "enabledOperations": [],
+        "enabledOperations": [
+          "deployments/{deployment}/audio/transcriptions"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "operation-not-enabled"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null
