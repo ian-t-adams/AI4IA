@@ -68,6 +68,17 @@
             "description": "Defaults to source. external-claude belongs only to the separately approved target account, never the main-stack subscription."
           },
           "samplingSupported": { "type": "boolean" },
+          "transcriptionGatewayPlacement": {
+            "description": "Preferred apps-lane transcription placement. The gateway issues the route name; this row has no app-owned deployment or capacity.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["region", "sku", "version"],
+            "properties": {
+              "region": { "type": "string" },
+              "sku": { "const": "DataZoneStandard" },
+              "version": { "type": "string", "minLength": 1 }
+            }
+          },
           "samplingRequiresNoReasoning": {
             "type": "boolean",
             "default": false,
@@ -170,10 +181,10 @@
           },
           "deployments": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "object",
               "required": ["region", "sku", "capacity", "version"],
+              "additionalProperties": false,
               "properties": {
                 "region": { "type": "string" },
                 "sku": {
@@ -181,21 +192,16 @@
                   "enum": ["GlobalStandard", "DataZoneStandard", "Standard", "GlobalBatch", "DataZoneBatch"]
                 },
                 "capacity": { "type": "integer", "minimum": 1 },
-                "maxCapacity": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "description": "Optional subscription-specific maximum profile generated from live quota and modelCapacities. Must be >= capacity."
-                },
-                "maxCapacityPool": {
-                  "type": "string",
-                  "pattern": "^(global|data-zone:(US|EU)|region:[a-z0-9-]+)$",
-                  "description": "Quota pool used to generate maxCapacity. Required with maxCapacity so preflight validates the same global, data-zone, or regional boundary."
-                },
                 "production": {
                   "$ref": "#/definitions/productionDeployment",
-                  "description": "Optional operator-owned production bounds and selection. Omitted on the portable catalog; no selection is inferred from usage or maximum."
+                  "description": "Optional operator-owned production bounds and selection. Omitted on the portable catalog; no selection is inferred from usage."
                 },
-                "version": { "type": "string" }
+                "version": { "type": "string" },
+                "deploymentNameOverride": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$",
+                  "description": "Bypasses the generated {model}-{subscriptionToken}-{region}-{skuShort} name for this one deployment with its exact gateway-confirmed physical name. Use only when the gateway issued a deployment outside AI4IA's naming convention (for example a cross-app shared alias); never a guessed name."
+                }
               }
             }
           }
@@ -218,6 +224,18 @@
           }
         },
         "allOf": [
+          {
+            "if": { "required": ["transcriptionGatewayPlacement"] },
+            "then": {
+              "properties": {
+                "format": { "const": "OpenAI" },
+                "category": { "const": "transcription" },
+                "api": { "const": "chat" },
+                "deployments": { "maxItems": 0 }
+              }
+            },
+            "else": { "properties": { "deployments": { "minItems": 1 } } }
+          },
           {
             "if": { "properties": { "category": { "const": "decision" } }, "required": ["category"] },
             "then": { "required": ["deploymentNameBase"] }

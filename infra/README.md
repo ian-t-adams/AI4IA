@@ -23,7 +23,7 @@ the official MCP APIM plane, and optional feature resources.
 |---|---|
 | `identity.bicep` | User-assigned managed identities |
 | `monitoring.bicep` | Log Analytics and workspace-based Application Insights |
-| `monitoring-reader-sub.bicep` | Subscription-scoped Monitoring Reader assignment for the API |
+| `monitoring-reader-rg.bicep` | App resource-group-scoped Monitoring Reader for API metrics and existing workspace reads |
 | `keyvault.bicep` | RBAC-mode Key Vault and its audit diagnostics |
 | `foundry.bicep` / `models.bicep` | Foundry account/project references and `existing` (non-writing) catalog deployment references |
 | `data.bicep` | Cosmos (canonical state) plus document/media/blob containers; PostgreSQL was retired and deleted |
@@ -93,7 +93,10 @@ fails precisely rather than allowing a partial paid/shared-resource deployment.
 Lifecycle checks inventory the target Foundry deployments: an exact existing
 `Succeeded` deployment warns and reconciles, while greenfield/absent/drifted records block.
 Postprovision then hard-gates model state and
-enabled Content Understanding defaults.
+enabled Content Understanding defaults with read-only GETs. The gateway alone
+sets those defaults through receipt-backed manual REST until a gateway module
+exists. Mismatches fail immediately with affected key names; only transient/auth
+GET errors retry.
 
 The first release must use the repository deploy workflow after its GitHub
 variables and OIDC trust are configured. Do not run standalone `azd provision`
@@ -111,7 +114,7 @@ quota prevents a duplicate catalog; see
 Compare **resolved intent**, not raw defaults, with dated read-only evidence:
 
 1. Record the source commit, target subscription/environment, and effective
-   deployment overrides. A `maximum` capacity profile and an enabled Speech
+   deployment overrides. A reviewed `production` capacity policy and an enabled Speech
    provider can legitimately differ from the portable defaults.
 2. Use a subscription/resource-group-scoped Resource Graph inventory, checking
    pagination and total counts. Query child resources and important settings
@@ -134,7 +137,7 @@ the older list is not evidence that the MCP route is absent.
 
 A read-only observation on **2026-09-06**, against the deployment of commit
 `95701acf`, found 34 Resource Graph rows and exact parity for 115 model deployments
-from 48 enabled catalog entries (`maximum`, Claude off). The three Container Apps
+from 48 enabled catalog entries (historical retired capacity profile, Claude off). The three Container Apps
 ran registry digests; the shared Basic v2 APIM, optional Speech/MCP APIs, Cosmos
 backup/vector posture, and Search configuration matched the resolved showcase.
 See [feature posture](../docs/runbooks/feature-enablement.md#last-observed-deployment-posture).

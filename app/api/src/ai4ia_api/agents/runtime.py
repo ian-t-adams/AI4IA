@@ -62,6 +62,7 @@ from ..gateway.client import (
 )
 from ..usage.models import TokenUsage
 from ..model_evidence import ModelCallRecorder
+from ..gateway_tracing import record_decision
 from ..receipts import ExecutionReceipt, ReceiptRuntime
 from ..safety import MessageSafety, merge_safety, parse_safety
 from ..logging_setup import emit_custom_event, emit_security_block
@@ -1274,6 +1275,7 @@ async def run_agent_turn(
                         force_final = True
                     continue
                 if needs_invocation_approval and not approved_call:
+                    record_decision("approval", "required")
                     if await hold_for_approval(
                         spec=spec,
                         name=name,
@@ -1307,6 +1309,8 @@ async def run_agent_turn(
                     await require_policy(PolicyRequest(
                         "tool.invoke", tool_name=canonical, tool_contract_digest=contracts.get(name),
                     ))
+                    if approved_call:
+                        record_decision("approval", "approved")
                     with tool_policy_scope(canonical):
                         raw_result = await handlers[name](parsed, ctx)
                 except (PolicyError, PublicationError) as exc:
@@ -1441,6 +1445,7 @@ async def run_agent_turn(
             # restated so the narrowing is local and obvious rather than inferred
             # three statements up.
             if held_for_approval and spec is not None:
+                record_decision("approval", "required")
                 if await hold_for_approval(
                     spec=spec,
                     name=name,
@@ -1479,6 +1484,8 @@ async def run_agent_turn(
             await before_tool(name, parsed)
             started = time.monotonic()
             try:
+                if approved_call:
+                    record_decision("approval", "approved")
                 raw_result = await executor.execute(name, parsed, ctx)
             except (PolicyError, PublicationError) as exc:
                 if await deny(

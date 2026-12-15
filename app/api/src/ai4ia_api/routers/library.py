@@ -40,6 +40,7 @@ from ..logging_setup import emit_custom_event
 from ..memory.telemetry import emit_memory_operation
 from ..content_understanding.models import (
     CU_SYNC_MAX_BYTES,
+    GATEWAY_TOO_LARGE_MESSAGE,
     CU_SYNC_MAX_PDF_PAGES,
     is_valid_analyzer_id,
 )
@@ -434,7 +435,7 @@ async def library_summary(
             UserDocumentSummary.of(document)
             for document in docs[: max(0, min(recent, 20))]
         ],
-        maxUploadBytes=settings.document_max_upload_bytes,
+        maxUploadBytes=settings.document_upload_limit_bytes,
         maxDocuments=document_retention_cap(settings, user),
     )
 
@@ -475,7 +476,12 @@ async def upload_document(
     await _block_disabled(request, uid)
 
     settings = request.app.state.settings
-    max_bytes = settings.document_max_upload_bytes
+    max_bytes = settings.document_upload_limit_bytes
+    too_large = (
+        GATEWAY_TOO_LARGE_MESSAGE
+        if settings.apps_content_understanding_enabled
+        else "File is too large."
+    )
 
     # Cheap pre-read guard: reject a wildly oversized body before spooling it.
     content_length = request.headers.get("content-length")
@@ -484,7 +490,7 @@ async def upload_document(
             if int(content_length) > max_bytes * 2:
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="File is too large.",
+                    detail=too_large,
                 )
         except ValueError:
             pass
@@ -524,7 +530,7 @@ async def upload_document(
     if len(data) > max_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="File is too large.",
+            detail=too_large,
         )
     if not data:
         raise HTTPException(

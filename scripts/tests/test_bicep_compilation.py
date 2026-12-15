@@ -131,6 +131,73 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             + "\n".join(diagnostics),
         )
 
+    def test_metrics_reader_is_only_at_app_resource_group_scope(self) -> None:
+        resources = self.template["resources"]
+        self.assertNotIn("apiMonitoringReaderSub", resources)
+        module = resources["apiMonitoringReaderRg"]
+        self.assertEqual(module["resourceGroup"], "[variables('resourceGroupName')]")
+        self.assertNotIn("condition", module)  # same unconditional grant as before
+        properties = module["properties"]
+        self.assertEqual(properties["parameters"]["principalId"]["value"],
+                         "[filter(reference('identity').outputs.identities.value, "
+                         "lambda('x', equals(lambdaVariables('x').service, 'api')))[0].principalId]")
+        template = properties["template"]
+        role = "43d0d8ad-25c7-4714-9337-8ba259a9fe05"
+        self.assertEqual(template["variables"]["monitoringReaderRoleId"], role)
+        (assignment,) = template["resources"]
+        self.assertEqual(assignment["name"],
+                         "[guid(resourceGroup().id, parameters('principalId'), "
+                         "variables('monitoringReaderRoleId'))]")
+        self.assertEqual(assignment["properties"]["roleDefinitionId"],
+                         "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', "
+                         "variables('monitoringReaderRoleId'))]")
+        self.assertEqual(assignment["properties"]["principalType"], "ServicePrincipal")
+
+        def inspect(template, subscription_scope):
+            rows = template.get("resources", {})
+            for row in rows.values() if isinstance(rows, dict) else rows:
+                if row["type"] == "Microsoft.Authorization/roleAssignments":
+                    if subscription_scope:
+                        self.assertNotIn(role, json.dumps(row))
+                        self.assertNotIn("monitoringReaderRoleId", json.dumps(row))
+                child = row.get("properties", {}).get("template")
+                if child:
+                    inspect(child, "resourceGroup" not in row and subscription_scope)
+
+        inspect(self.template, True)
+
+    def test_document_blob_private_path_is_gated_and_does_not_write_the_vnet(self) -> None:
+        resources = self.template["resources"]
+        data = resources["data"]["properties"]
+        self.assertEqual(data["parameters"]["documentStoragePrivate"]["value"],
+                         "[equals(parameters('apiNetworkPhase'), 'private')]")
+        storage = next(row for row in data["template"]["resources"]
+                       if row["type"] == "Microsoft.Storage/storageAccounts" and row["name"] == "[variables('documentStorageName')]")
+        self.assertEqual(storage["properties"]["publicNetworkAccess"],
+                         "[if(parameters('documentStoragePrivate'), 'Disabled', 'Enabled')]")
+        self.assertIs(storage["properties"]["allowSharedKeyAccess"], False)
+        network = resources["apiPrivateNetwork"]["properties"]
+        self.assertEqual(network["parameters"]["documentStorageAccountId"]["value"],
+                         "[reference('data').outputs.documentStorageId.value]")
+        document = next(row for row in network["template"]["resources"]
+                        if row["type"] == "Microsoft.Resources/deployments")
+        self.assertEqual(document["condition"], "[not(empty(parameters('documentStorageAccountId')))]")
+        rows = document["properties"]["template"]["resources"]
+        self.assertEqual(len(rows), 4)
+        blob = {row["type"]: row for row in rows}
+        self.assertEqual(set(blob), {
+            "Microsoft.Network/privateDnsZones", "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+            "Microsoft.Network/privateEndpoints", "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+        })
+        self.assertEqual(blob["Microsoft.Network/privateDnsZones"]["name"],
+                         "[format('privatelink.blob.{0}', environment().suffixes.storage)]")
+        self.assertIs(blob["Microsoft.Network/privateDnsZones/virtualNetworkLinks"]["properties"]["registrationEnabled"], False)
+        endpoint = blob["Microsoft.Network/privateEndpoints"]["properties"]
+        self.assertEqual(endpoint["privateLinkServiceConnections"][0]["properties"], {
+            "privateLinkServiceId": "[parameters('documentStorageAccountId')]", "groupIds": ["blob"],
+        })
+        self.assertIn("/subnets/cosmos", endpoint["subnet"]["id"])
+
     def test_location_allowlist_matches_catalog_primary_regions(self) -> None:
         models = json.loads(MODELS.read_text(encoding="utf-8"))
         expected = sorted(
@@ -141,6 +208,21 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         actual = sorted(self.template["parameters"]["location"]["allowedValues"])
         self.assertEqual(actual, expected)
         self.assertIn("swedencentral", actual)
+
+    def test_genai_content_table_declares_only_live_protection_and_retention(self) -> None:
+        monitoring = self.template["resources"]["monitoring"]["properties"]["template"]
+        resources = monitoring["resources"]
+        rows = list(resources.values() if isinstance(resources, dict) else resources)
+        tables = [row for row in rows if row["type"] == "Microsoft.OperationalInsights/workspaces/tables"]
+        self.assertEqual(len(tables), 1)
+        table = tables[0]
+        # protectionLevel is ignored by earlier api-versions; this is the only one that applies it.
+        self.assertEqual(table["apiVersion"], "2026-03-01")
+        self.assertTrue(table["name"].endswith("'AppGenAIContent')]"))
+        self.assertEqual(
+            table["properties"],
+            {"protectionLevel": "Protected", "plan": "Analytics", "retentionInDays": 90, "totalRetentionInDays": 90},
+        )
 
     def test_toolbox_regional_dial_host_and_account_host_reach_mcp_policy(self) -> None:
         template = self.template
@@ -277,7 +359,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
     def test_capacity_profile_defaults_and_real_module_selection(self) -> None:
         parameter = self.template["parameters"]["modelCapacityProfile"]
         self.assertEqual(parameter["defaultValue"], "baseline")
-        self.assertEqual(parameter["allowedValues"], ["baseline", "production", "maximum"])
+        self.assertEqual(parameter["allowedValues"], ["baseline", "production"])
         inputs = [
             row["input"] for row in self.template["variables"]["copy"]
             if row["name"] == "modelDeploymentsByRegion"
@@ -479,9 +561,12 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         ]
         self.assertEqual(len(data), 3)
         for row in data:
+            expected = "Disabled" if row["type"] == "Microsoft.DocumentDB/databaseAccounts" else "Enabled"
+            if row["name"] == "[variables('documentStorageName')]":
+                expected = "[if(parameters('documentStoragePrivate'), 'Disabled', 'Enabled')]"
             self.assertEqual(
                 row["properties"]["publicNetworkAccess"],
-                "Disabled" if row["type"] == "Microsoft.DocumentDB/databaseAccounts" else "Enabled",
+                expected,
             )
             key = "disableLocalAuth" if row["type"] == "Microsoft.DocumentDB/databaseAccounts" else "allowSharedKeyAccess"
             self.assertIs(row["properties"][key], key == "disableLocalAuth")
@@ -505,6 +590,7 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         network = root["resources"]["apiPrivateNetwork"]
         self.assertEqual(network["condition"], "[not(equals(parameters('apiNetworkPhase'), 'legacy'))]")
         rows = network["properties"]["template"]["resources"]
+        rows = [row for row in rows if row["type"] != "Microsoft.Resources/deployments"]
         resources = dict(zip(
             ("apiNsg", "cosmosNsg", "vnet", "zone", "link", "endpoint", "zoneGroup", "environment"), rows, strict=True,
         ))
@@ -908,7 +994,7 @@ class ProductionCapacityCompiledTests(unittest.TestCase):
         self.document = production_document()
 
     def build_parameters(
-        self, document: dict, profiles: tuple[str, ...] = ("baseline", "maximum", "production"),
+        self, document: dict, profiles: tuple[str, ...] = ("baseline", "production"),
     ) -> subprocess.CompletedProcess[str]:
         (self.directory / "models.json").write_text(json.dumps(document), encoding="utf-8")
         source = """using none
@@ -931,16 +1017,15 @@ param selections = {
             self.fail("The same Bicep compiler used by infra-validate is required.")
         return subprocess.run(command, capture_output=True, text=True, timeout=180, check=False)
 
-    def test_real_bicep_evaluates_configured_profile_and_maximum_fallback(self) -> None:
+    def test_real_bicep_evaluates_configured_profile_and_baseline(self) -> None:
         from scripts.tests.test_model_capacity_profile import preflight
 
-        del self.document["catalog"][0]["deployments"][1]["maxCapacity"]
         result = self.build_parameters(self.document)
         self.assertEqual(result.returncode, 0, result.stderr)
         envelope = json.loads(result.stdout)
         parameters = json.loads(envelope["parametersJson"]) if "parametersJson" in envelope else envelope
         actual = parameters["parameters"]["selections"]["value"]
-        self.assertEqual(actual, {"baseline": [10, 10], "maximum": [100, 10], "production": [40, 20]})
+        self.assertEqual(actual, {"baseline": [10, 10], "production": [40, 20]})
         for profile, capacities in actual.items():
             required = preflight.catalog_requirements(self.document, capacity_profile=profile)
             self.assertEqual(capacities, [d["capacity"] for region in required.values() for d in region])
@@ -956,7 +1041,7 @@ param selections = {
             else:
                 del deployment["production"]["capacity"]
             with self.subTest(missing=missing):
-                unchanged = self.build_parameters(document, ("baseline", "maximum"))
+                unchanged = self.build_parameters(document, ("baseline",))
                 self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
                 denied = self.build_parameters(document)
                 self.assertNotEqual(denied.returncode, 0)
@@ -1094,7 +1179,7 @@ var regionList = map(items(models.regions), r => { name: r.key })
     def test_profiles_unknown_optional_capacity_and_required_failure(self) -> None:
         document = production_document()
         for profile, capacities in (
-            ("baseline", [10, 10]), ("maximum", [100, 100]), ("production", [40, 20]),
+            ("baseline", [10, 10]), ("production", [40, 20]),
         ):
             actual = self.selections(document, profile)
             self.assertEqual([rows[0]["capacity"] for rows in actual["evidence"]], capacities)

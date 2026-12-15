@@ -1,9 +1,7 @@
-"""Loads the curated "official" MCP server catalog (APIM-fronted servers).
+"""Loads the curated "official" MCP server catalog.
 
-These are admin-curated MCP servers reached **through the shared active APIM
-front door** (service: ``apimcore.bicep``; MCP children: ``mcpgateway.bicep``), gated on an
-APIM subscription key. This is distinct from per-user BYO remote MCP servers,
-which the backend calls directly behind the SSRF guard.
+These are admin-curated MCP servers reached through a governed gateway, not
+per-user BYO remote MCP servers.
 
 Code/Bicep defaults are still safe-off, and an empty catalog wires no tools,
 but this repo's packaged catalog is activated and contains the portable
@@ -48,13 +46,7 @@ def toolbox_manifest_sha256(manifest: Mapping[str, Any]) -> str:
 
 
 class OfficialMcpServer(BaseModel):
-    """One curated MCP server reachable through the MCP APIM front door.
-
-    ``path`` is the APIM route suffix (``<name>/mcp``); the backend composes the
-    absolute endpoint as ``<official_mcp_gateway_url>/<path>`` at call time and
-    presents the global APIM subscription key. No per-server secret is stored —
-    the subscription key is app-global.
-    """
+    """One curated MCP server, with a legacy APIM route suffix (``<name>/mcp``)."""
 
     id: str
     displayName: str
@@ -73,6 +65,15 @@ class OfficialMcpCatalog(BaseModel):
 
     def get(self, server_id: str) -> OfficialMcpServer | None:
         return next((s for s in self.servers if s.id == server_id), None)
+
+    def require_apps_toolbox(self) -> None:
+        toolbox = self.get("ai4ia-toolbox")
+        if (
+            len(self.servers) != 1 or toolbox is None
+            or toolbox.path != "ai4ia-toolbox/mcp"
+            or toolbox.protocolVersion is not McpProtocolVersion.stateful_2025_11_25
+        ):
+            raise RuntimeError("Official MCP on the apps gateway requires only ai4ia-toolbox with MCP 2025-11-25.")
 
 
 def _project_infra_catalog(raw: dict[str, Any]) -> dict[str, Any]:

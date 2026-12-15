@@ -26,15 +26,17 @@ import re
 import secrets
 import time
 from collections import OrderedDict
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
-from contextlib import aclosing, asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from itertools import count
 from typing import Any, Protocol
 
 import httpx
+from azure.core.exceptions import AzureError
 
+from ..gateway_tracing import GatewaySpan, client_operation, gateway_http_scope, inject_trace_headers
 from ..hard_quota.dispatch import admitted_dispatch
 from .mcp_servers import (
     MAX_TOOL_DESCRIPTION_LEN,
@@ -62,7 +64,7 @@ from .mcp_protocol import (
     request_headers,
     validate_resource_uri,
 )
-from .ssrf import Resolver, SsrfError, async_resolve_pinned_ip
+from .ssrf import Resolver, SsrfError, async_resolve_pinned_ip, async_validate_public_https_url
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,33 @@ logger = logging.getLogger(__name__)
 PROTOCOL_VERSION = McpProtocolVersion.legacy.value
 _DEFAULT_TIMEOUT_S = 15.0
 _DEFAULT_MAX_BYTES = 2_000_000
+_APPS_MAX_REQUEST_BYTES = 1 << 20
+_APPS_MAX_ERROR_BYTES = 8192
+_APPS_ERRORS = {
+    (503, "foundry_route_disabled"): "The toolbox is disabled at the gateway.",
+    (403, "caller_partition_not_authorized"): "The app is not authorized for the toolbox gateway.",
+    (403, "toolbox_not_allowed"): "The gateway does not allow this toolbox.",
+    (403, "mcp_method_not_allowed"): "The gateway does not allow this MCP operation.",
+    (400, "invalid_jsonrpc"): "The gateway rejected the JSON-RPC request.",
+    (400, "mcp_routing_header_not_allowed"): "The gateway rejected an MCP routing header.",
+    (400, "mcp_protocol_version_not_allowed"): "The gateway does not support the requested MCP version.",
+    (400, "unsupported_query_parameter"): "The toolbox gateway does not accept query parameters.",
+    (400, "invalid_json_body"): "The gateway rejected the JSON body.",
+    (411, "length_required"): "The toolbox gateway requires a request length.",
+    (413, "request_body_too_large"): "The toolbox gateway request is too large.",
+    (415, "unsupported_content_type"): "The toolbox gateway requires a JSON request.",
+    (415, "unsupported_content_encoding"): "The toolbox gateway does not accept encoded requests.",
+}
+_APPS_HTTP_ERRORS = {
+    400: "The toolbox gateway rejected the request.",
+    401: "Toolbox gateway authentication failed.",
+    403: "The toolbox gateway denied the request.",
+    411: "The toolbox gateway requires a request length.",
+    413: "The toolbox gateway request is too large.",
+    415: "The toolbox gateway rejected the request content type or encoding.",
+    429: "The toolbox gateway rate limit was reached.",
+    503: "The toolbox gateway is unavailable.",
+}
 MAX_CACHE_TTL_MS = 300_000
 MAX_CACHE_ENTRIES = 64
 MAX_CACHE_BYTES = 4_000_000
@@ -101,6 +130,10 @@ class McpAuth:
         if self.mode is McpAuthMode.apim_subscription and self.secret:
             return {"Ocp-Apim-Subscription-Key": self.secret}
         return {}
+
+
+class McpGatewayError(McpConnectionError):
+    """A rejected apps-gateway request with a fixed, user-safe message."""
 
 
 @dataclass(frozen=True)
@@ -160,6 +193,18 @@ class McpConnector(Protocol):
         context: McpRequestContext = _LEGACY_CONTEXT,
         input_schema: dict[str, Any] | None = None,
     ) -> McpToolResult: ...
+
+
+async def validate_mcp_egress(
+    connector: McpConnector, *, endpoint: str, auth_mode: McpAuthMode, resolver: Resolver | None,
+) -> None:
+    if auth_mode is McpAuthMode.managed_identity:
+        # The trusted apps gateway uses private DNS. Only this exact, issued
+        # endpoint can skip BYO public-IP validation; the connector checks it again.
+        if not isinstance(connector, HttpxMcpConnector) or connector.apps_toolbox_endpoint != endpoint:
+            raise SsrfError("MCP endpoint is not the configured apps toolbox route.")
+        return
+    await async_validate_public_https_url(endpoint, resolver=resolver)
 
 
 class _PinnedHttpsTransport(httpx.AsyncBaseTransport):
@@ -225,8 +270,14 @@ class HttpxMcpConnector:
         resolver: Resolver | None = None,
         hard_quota_enabled: bool = False,
         group_policy_enabled: bool = False,
+        apps_toolbox_endpoint: str | None = None,
+        managed_identity_token: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
+        if apps_toolbox_endpoint is not None and (client is None or managed_identity_token is None):
+            raise ValueError("The apps toolbox requires a gateway HTTP client and managed identity.")
         self._client = client
+        self.apps_toolbox_endpoint = apps_toolbox_endpoint
+        self._managed_identity_token = managed_identity_token
         self._timeout_s = timeout_s
         self._max_bytes = max_bytes
         self._resolver = resolver
@@ -404,7 +455,7 @@ class HttpxMcpConnector:
         params: dict[str, Any] = {}
         seen: set[str] = set()
         scope: str | None = None
-        self._validate_connection(auth, context)
+        self._validate_connection(endpoint, auth, context)
         try:
             async with self._client_for(endpoint, method) as client:
                 # Stateful cursors belong to the initialized session. Keep both
@@ -452,7 +503,7 @@ class HttpxMcpConnector:
         self, endpoint: str, auth: McpAuth, context: McpRequestContext, *,
         method: str, params: dict[str, Any], input_schema: dict[str, Any] | None = None,
     ) -> _RpcResult:
-        self._validate_connection(auth, context)
+        self._validate_connection(endpoint, auth, context)
         params = deepcopy(params)
         input_schema = deepcopy(input_schema)
         async with self._client_for(endpoint, method) as client:
@@ -460,10 +511,18 @@ class HttpxMcpConnector:
                 client, endpoint, auth, context, method, params, input_schema
             )
 
-    @staticmethod
-    def _validate_connection(auth: McpAuth, context: McpRequestContext) -> None:
+    def _validate_connection(self, endpoint: str, auth: McpAuth, context: McpRequestContext) -> None:
         if not isinstance(context.protocol_version, McpProtocolVersion):
             raise McpConnectionError("Unsupported configured MCP protocol version.")
+        if auth.mode is McpAuthMode.managed_identity or self.apps_toolbox_endpoint is not None:
+            if (
+                endpoint != self.apps_toolbox_endpoint
+                or auth.mode is not McpAuthMode.managed_identity
+                or auth.secret is not None
+                or context.protocol_version is not McpProtocolVersion.stateful_2025_11_25
+            ):
+                raise McpConnectionError("Invalid apps toolbox endpoint, protocol or credential.")
+            return
         if auth.mode is not McpAuthMode.none and not (auth.secret and auth.secret.strip()):
             raise McpConnectionError("MCP connection credential is unavailable.")
         if auth.mode is not McpAuthMode.none and auth.secret and (
@@ -471,6 +530,7 @@ class HttpxMcpConnector:
             or any(not 0x20 <= ord(char) <= 0x7E for char in auth.secret)
         ):
             raise McpConnectionError("MCP connection credential is not a valid HTTP value.")
+
     @asynccontextmanager
     async def _client_for(self, endpoint: str, method: str) -> AsyncIterator[httpx.AsyncClient]:
         if self._client is not None:
@@ -600,6 +660,70 @@ class HttpxMcpConnector:
 
     # --- transport helpers ----------------------------------------------------
 
+    async def _post_headers(self, headers: dict[str, str]) -> dict[str, str]:
+        if self.apps_toolbox_endpoint is None:
+            return headers
+        provider = self._managed_identity_token
+        if provider is None:
+            raise McpConnectionError("Toolbox gateway authentication is unavailable.")
+        try:
+            token = await provider()
+        except AzureError as exc:
+            raise McpConnectionError("Toolbox gateway authentication is unavailable.") from exc
+        if not token or any(not 0x21 <= ord(char) <= 0x7E for char in token):
+            raise McpConnectionError("Toolbox gateway authentication is unavailable.")
+        return {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Accept-Encoding": "identity",
+            "MCP-Protocol-Version": McpProtocolVersion.stateful_2025_11_25.value,
+            **({"Mcp-Session-Id": session} if (session := headers.get("Mcp-Session-Id")) else {}),
+        }
+
+    @staticmethod
+    async def _raise_gateway_http_error(resp: httpx.Response) -> None:
+        status = resp.status_code
+        code = None
+        if (
+            status != 429
+            and resp.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json"
+            and resp.headers.get("content-encoding", "").lower() in ("", "identity")
+        ):
+            raw = bytearray()
+            chunks = _single_chunk(resp.content) if resp.is_stream_consumed else resp.aiter_raw()
+            async for chunk in chunks:
+                if len(raw) + len(chunk) > _APPS_MAX_ERROR_BYTES:
+                    break
+                raw.extend(chunk)
+            else:
+                try:
+                    payload = _load_json(raw.decode("utf-8"), strict=True)
+                except (ValueError, RecursionError):
+                    payload = None
+                error = payload.get("error") if isinstance(payload, dict) else None
+                if isinstance(error, dict) and error.get("type") == "gateway_error":
+                    candidate = error.get("code")
+                    if isinstance(candidate, str) and (status, candidate) in _APPS_ERRORS:
+                        code = candidate
+        message = (
+            _APPS_ERRORS[status, code] if code else
+            _APPS_HTTP_ERRORS.get(status, f"The toolbox gateway returned HTTP {status}.")
+        )
+        retry_after = resp.headers.get("retry-after", "")
+        if status == 429 and re.fullmatch(
+            r"[0-9]{1,9}|[A-Za-z]{3}, [0-9]{2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT",
+            retry_after,
+        ):
+            message += f" Retry-After: {retry_after}."
+        request_id = resp.headers.get("x-gw-request-id", "")
+        logger.warning(
+            "Toolbox gateway rejected request status=%d code=%s request_id=%s",
+            status, code or "unknown",
+            request_id if re.fullmatch(r"[A-Fa-f0-9-]{36}", request_id) else "unavailable",
+        )
+        raise McpGatewayError(message)
+
     async def _rpc(
         self,
         client: httpx.AsyncClient,
@@ -615,6 +739,7 @@ class HttpxMcpConnector:
     ) -> _RpcResult:
         params = deepcopy(params)
         modern = context.protocol_version is McpProtocolVersion.stateless
+        apps_toolbox = self.apps_toolbox_endpoint is not None
         if modern:
             params["_meta"] = {
                 PROTOCOL_META: context.protocol_version.value,
@@ -635,11 +760,17 @@ class HttpxMcpConnector:
             if not modern and "Mcp-Session-Id" in headers else {}
         )
         try:
-            content = json.dumps(body, allow_nan=False).encode("utf-8")
-        except (ValueError, TypeError, UnicodeEncodeError) as exc:
+            text = json.dumps(body, allow_nan=False, ensure_ascii=not apps_toolbox)
+            content = text.encode("utf-8")
+        except (ValueError, TypeError, RecursionError) as exc:
             raise McpConnectionError(f"{method}: invalid JSON request.") from exc
-        if len(content) > _DEFAULT_MAX_BYTES:
+        if len(content) > (_APPS_MAX_REQUEST_BYTES if apps_toolbox else _DEFAULT_MAX_BYTES):
             raise McpConnectionError(f"{method}: request too large.")
+        if apps_toolbox:
+            try:
+                _load_json(text, strict=True)
+            except (ValueError, RecursionError) as exc:
+                raise McpConnectionError(f"{method}: invalid JSON request.") from exc
         key = self._cache_key(context, endpoint, auth, method, params)
         cached = self._cached(key)
         if cached is not None:
@@ -647,32 +778,46 @@ class HttpxMcpConnector:
             return cached
         generation = self._cache_generation
         try:
-            async with asyncio.timeout(self._timeout_s):
-                async with client.stream(
-                    "POST", endpoint, headers=headers, content=content, follow_redirects=False
-                ) as resp:
-                    if resp.status_code != 400 and not 200 <= resp.status_code < 300:
-                        raise McpConnectionError(
-                            f"{method}: server returned HTTP {resp.status_code}."
-                        )
-                    self._validate_response_headers(
-                        resp.headers, context, method, headers.get("Mcp-Session-Id")
+            async with AsyncExitStack() as stack:
+                telemetry = self._trace_rpc(stack, endpoint, method, rpc_id)
+                await stack.enter_async_context(asyncio.timeout(self._timeout_s))
+                post_headers = await self._post_headers(headers)
+                if apps_toolbox:
+                    post_headers = inject_trace_headers(post_headers, telemetry.span)
+                with gateway_http_scope(telemetry.span is not None):
+                    resp = await stack.enter_async_context(client.stream(
+                        "POST", endpoint, headers=post_headers, content=content, follow_redirects=False,
+                    ))
+                telemetry.response(resp)
+                if apps_toolbox and not 200 <= resp.status_code < 300:
+                    await self._raise_gateway_http_error(resp)
+                if resp.status_code != 400 and not 200 <= resp.status_code < 300:
+                    raise McpConnectionError(
+                        f"{method}: server returned HTTP {resp.status_code}."
                     )
-                    payload = await self._read_response(resp, rpc_id, method, context)
-                    if payload is None:
-                        raise McpConnectionError(f"{method}: no JSON-RPC response found.")
-                    self._raise_for_rpc_error(payload, method, context.protocol_version)
-                    if resp.status_code == 400:
-                        raise McpConnectionError(f"{method}: server returned HTTP 400.")
-                    self._validate_result(payload, method, context.protocol_version)
-                    result = _RpcResult(
-                        payload=payload,
-                        session_id=resp.headers.get("mcp-session-id"),
-                        received_at=time.monotonic(),
-                    )
+                self._validate_response_headers(
+                    resp.headers, context, method, headers.get("Mcp-Session-Id")
+                )
+                payload = await self._read_response(resp, rpc_id, method, context)
+                if payload is None:
+                    raise McpConnectionError(f"{method}: no JSON-RPC response found.")
+                error = payload.get("error")
+                if isinstance(error, dict) and type(code := error.get("code")) is int and abs(code) <= 2**31:
+                    telemetry.attribute("rpc.status_code", str(code))
+                self._raise_for_rpc_error(payload, method, context.protocol_version)
+                if resp.status_code == 400:
+                    raise McpConnectionError(f"{method}: server returned HTTP 400.")
+                self._validate_result(payload, method, context.protocol_version)
+                if method == "tools/call" and payload["result"].get("isError") is True:
+                    telemetry.error("tool")
+                result = _RpcResult(
+                    payload=payload,
+                    session_id=resp.headers.get("mcp-session-id"),
+                    received_at=time.monotonic(),
+                )
         except (asyncio.CancelledError, TimeoutError, httpx.TimeoutException) as exc:
             self.invalidate(context)
-            if not modern and method != "initialize":
+            if not apps_toolbox and not modern and method != "initialize":
                 # Stateful disconnect is NOT cancellation. Signal the same request,
                 # with its auth/session, after the response stream has closed.
                 try:
@@ -699,6 +844,18 @@ class HttpxMcpConnector:
             raise
         self._cache_put(key, result, generation)
         return result
+
+    def _trace_rpc(
+        self, stack: AsyncExitStack, endpoint: str, method: str, rpc_id: int | None = None,
+    ) -> GatewaySpan:
+        return stack.enter_context(client_operation(
+            method, "mcp", endpoint, {
+                "mcp.method.name": method,
+                **({"gen_ai.operation.name": "execute_tool"} if method == "tools/call" else {}),
+                **({"jsonrpc.request.id": str(rpc_id)} if rpc_id is not None else {}),
+            },
+            enabled=endpoint == self.apps_toolbox_endpoint,
+        ))
 
     @staticmethod
     def _validate_response_headers(
@@ -772,42 +929,53 @@ class HttpxMcpConnector:
         context: McpRequestContext,
         params: dict[str, Any] | None = None,
     ) -> None:
+        if self.apps_toolbox_endpoint is not None and method != "notifications/initialized":
+            raise McpConnectionError("The apps toolbox does not allow this MCP notification.")
         body: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             body["params"] = params
         try:
-            async with asyncio.timeout(self._timeout_s):
-                async with client.stream(
-                    "POST", endpoint, headers=headers, json=body, follow_redirects=False
-                ) as resp:
-                    # MCP requires 202; the observed November APIM path uses empty 204.
-                    no_content_ack = (
-                        resp.status_code == 204
-                        and context.protocol_version is McpProtocolVersion.stateful_2025_11_25
+            async with AsyncExitStack() as stack:
+                telemetry = self._trace_rpc(stack, endpoint, method)
+                await stack.enter_async_context(asyncio.timeout(self._timeout_s))
+                post_headers = await self._post_headers(headers)
+                if self.apps_toolbox_endpoint is not None:
+                    post_headers = inject_trace_headers(post_headers, telemetry.span)
+                with gateway_http_scope(telemetry.span is not None):
+                    resp = await stack.enter_async_context(client.stream(
+                        "POST", endpoint, headers=post_headers, json=body, follow_redirects=False,
+                    ))
+                telemetry.response(resp)
+                if self.apps_toolbox_endpoint is not None and not 200 <= resp.status_code < 300:
+                    await self._raise_gateway_http_error(resp)
+                # MCP requires 202; the observed November APIM path uses empty 204.
+                no_content_ack = (
+                    resp.status_code == 204
+                    and context.protocol_version is McpProtocolVersion.stateful_2025_11_25
+                )
+                if resp.status_code != 202 and not no_content_ack:
+                    raise McpConnectionError(
+                        f"{method}: server returned HTTP {resp.status_code}."
                     )
-                    if resp.status_code != 202 and not no_content_ack:
+                self._validate_response_headers(
+                    resp.headers, context, method, headers.get("Mcp-Session-Id")
+                )
+                if no_content_ack:
+                    if (
+                        resp.headers.get("content-length") not in (None, "0")
+                        or any(name in resp.headers for name in (
+                            "transfer-encoding", "content-encoding", "content-range", "trailer",
+                        ))
+                    ):
                         raise McpConnectionError(
-                            f"{method}: server returned HTTP {resp.status_code}."
+                            f"{method}: HTTP 204 acknowledgement has content headers."
                         )
-                    self._validate_response_headers(
-                        resp.headers, context, method, headers.get("Mcp-Session-Id")
-                    )
-                    if no_content_ack:
-                        if (
-                            resp.headers.get("content-length") not in (None, "0")
-                            or any(name in resp.headers for name in (
-                                "transfer-encoding", "content-encoding", "content-range", "trailer",
-                            ))
-                        ):
+                    chunks = _single_chunk(resp.content) if resp.is_stream_consumed else resp.aiter_raw()
+                    async for chunk in chunks:
+                        if chunk:
                             raise McpConnectionError(
-                                f"{method}: HTTP 204 acknowledgement has content headers."
+                                f"{method}: HTTP 204 acknowledgement must be empty."
                             )
-                        chunks = _single_chunk(resp.content) if resp.is_stream_consumed else resp.aiter_raw()
-                        async for chunk in chunks:
-                            if chunk:
-                                raise McpConnectionError(
-                                    f"{method}: HTTP 204 acknowledgement must be empty."
-                                )
         except SsrfError as exc:
             # Defense in depth: the pinned transport refused the target. The primary
             # rebind rejection happens up front in _pin_for; a notification must still

@@ -30,6 +30,8 @@ Design goals (see package docstring):
 """
 from __future__ import annotations
 
+from ..gateway_tracing import record_decision
+
 import logging
 import time
 from dataclasses import dataclass
@@ -195,19 +197,23 @@ class EntitlementService:
         policy_enabled = binding is not None and binding.service.enabled
         if policy_enabled and binding is not None:
             if binding.owner_id != user_id:
+                record_decision("quota", "denied")
                 return EntitlementDecision(False, 403, "Policy owner mismatch.")
             effective = await binding.resolve()
             policy = binding.service.consumption_state(effective)
             if not policy.allowed:
+                record_decision("quota", "denied")
                 return EntitlementDecision(
                     False, 503 if policy.outcome == "unavailable" else 403, policy.reason,
                 )
             ent = effective.limits
         else:
             ent = await self.get_effective(user_id)
-        return await self.check_limits(
+        decision = await self.check_limits(
             user_id, ent, scope=scope, failure_unavailable=policy_enabled,
         )
+        record_decision("quota", "admitted" if decision.allowed else "denied")
+        return decision
 
     async def check_limits(
         self, user_id: str, ent: Entitlement, *, scope: EntitlementScope = "chat",

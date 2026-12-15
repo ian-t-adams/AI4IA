@@ -1,4 +1,4 @@
-# Foundry Agent Service toolbox — fronted through the official-MCP APIM
+# Foundry Agent Service toolbox through the apps gateway
 
 > **Status: ACTIVATED in this repo, public preview.** The `ai4ia-toolbox` toolbox is live in the
 > primary Foundry project, registered in `infra/mcp-servers.json`, and `enableOfficialMcp` +
@@ -31,16 +31,29 @@ An Azure AI Foundry **toolbox is itself an MCP endpoint**:
 It requires an AAD bearer for `https://ai.azure.com` and the combined header
 `Foundry-Features: Toolboxes=V1Preview,Skills=V1Preview`. So instead of rewriting the app onto the Foundry
 managed agent runtime, AI4IA registers that one endpoint as a **single "official MCP server"**
-in `infra/mcp-servers.json`. The MCP APIM front door injects the
-managed-identity bearer, the static feature header, and the `api-version=v1` query; the app
-then consumes toolbox tools — web/AI search, code interpreter, and tool search —
+in `infra/mcp-servers.json`. The gateway sets the Foundry-scoped bearer, the
+static feature header, and the `api-version=v1` query; the app consumes toolbox
+tools (web/AI search, code interpreter, and tool search)
 through the existing `OfficialMcpService` + agent tool picker. Toolbox skills use
 the same endpoint's MCP resources: AI4IA advertises bounded skill metadata and
 loads the full `SKILL.md` only when the model selects `load_skill`.
 
-This adds one curated server to the existing official MCP plane. MCP calls go
-through APIM, not SimpleL7Proxy; the application keeps its existing agent runtime
-and execution-time governance.
+On the apps lane, AI4IA posts to the existing apps `baseUrl` plus
+`/foundry/toolboxes/ai4ia-toolbox/mcp` from `apps_gateway.json`. It uses the
+apps managed identity and token scope, refreshing the bearer before expiry.
+The legacy URL and subscription-key env vars are ignored; an `apps-rollout`
+can reuse the serving template unchanged. Outside the apps lane the legacy
+MCP APIM settings remain required; they are not a fallback.
+
+The route accepts one JSON-RPC request or notification per POST (up to 1 MiB,
+no duplicate keys or query string). AI4IA sends `MCP-Protocol-Version: 2025-11-25`,
+retains `Mcp-Session-Id`, and accepts JSON and SSE. It sends no APIM subscription
+key, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`, or `x-ms-user-identity`. Gateway
+rejections fail closed, with safe error messages, a valid `Retry-After` on 429,
+and `x-gw-request-id` for operator correlation when available. There is no retry,
+timeout cancellation POST, or direct/legacy fallback for a failed dispatch.
+The gateway admits up to 300 requests/minute and has a 230-second APIM and
+240-second ingress limit; the API's existing MCP timeout still applies.
 
 The packaged toolbox explicitly selects stateful MCP **2025-11-25**. A bounded
 read-only observation on 2026-09-09 through the deployed public APIM path found
@@ -66,10 +79,8 @@ session checks and rejecting content-bearing headers/body bytes under the existi
 timeout. This notification-only compatibility rule does not rewrite APIM responses,
 accept an empty RPC result, retry a request or change tool/resource authorization.
 
-The generated API catalog and APIM's exact catalog-selected stateful guard must
-roll out together through the normal approved provision/deploy path. Updating
-only the client cannot make a deployed June-only APIM guard accept November
-follow-up headers. After rollout, confirm authenticated official tool/resource
+The API catalog and the gateway must agree on the exact stateful version.
+After rollout, confirm authenticated official tool/resource
 discovery independently; an initialize observation or offline fixture is not
 end-to-end production evidence. Protocol errors never trigger fallback, dropped
 authentication or tool replay. See
@@ -96,10 +107,9 @@ WebIQ integration's feature gate or governance.
 
 - **Reuse, don't rebuild.** The app is a custom in-process agent runtime; tools are the
   abstraction. The official MCP plane already knows how to discover, gate, budget, and call an
-  APIM-fronted MCP server. A toolbox *is* one, so it drops straight into that seam.
-- **One governance path.** Every tool inside the toolbox inherits the same APIM
-  subscription-key gate, managed-identity egress, and per-turn call budget as the rest of the
-  official plane. There is no second auth path to reason about.
+  governed MCP server. A toolbox drops into that seam.
+- **One governance path.** Every tool inside the toolbox stays behind the
+  gateway, curated catalog, and existing per-turn call budget and approvals.
 - **No runtime dependency creep.** `azure-ai-projects` is a *provisioning-time* extra
   (`app/api[foundry]`), never pulled into the runtime container. The app talks only MCP-over-HTTP.
 
@@ -112,7 +122,8 @@ flowchart LR
         skills["Progressive skill loader"]
         mcpsvc["OfficialMcpService"]
     end
-    subgraph apim["MCP APIM (Basic v2)"]
+    lane["Apps gateway: AI4IA caller partition"]
+    subgraph apim["Gateway-owned APIM"]
         pol["Inbound policy:\n+ MI bearer (ai.azure.com)\n+ Foundry-Features header\n+ api-version=v1 query"]
     end
     subgraph foundry["Foundry project (default)"]
@@ -124,16 +135,19 @@ flowchart LR
     end
     picker --> mcpsvc
     picker --> skills --> mcpsvc
-    mcpsvc -->|"subscription key\nhttps://<mcp-apim>/<name>/mcp"| pol
+    mcpsvc -->|"Apps managed identity\n/ai4ia/v1/foundry/toolboxes/ai4ia-toolbox/mcp"| lane
+    lane --> pol
     pol -->|"bearer + header + query"| tb
     tb --- t1 & t2 & t3 & s1
 ```
 
-The app never sees the Foundry endpoint, the AAD token, or the preview header — APIM owns all
+The app never sees the upstream Foundry endpoint, its Foundry-scoped token, or the preview header — APIM owns all
 three. From the app's perspective this is the official MCP server catalogued as
 `ai4ia-toolbox`.
 
 ### Regional dial host for APIM v2
+
+This section describes the legacy official-MCP APIM outside the apps lane.
 
 `infra/main.parameters.json` explicitly sets `foundryToolboxUseRegionalHost` to the
 literal Boolean `true` (no azd token), so production provisioning does not rely on

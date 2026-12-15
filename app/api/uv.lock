@@ -19,7 +19,6 @@ dependencies = [
     { name = "azure-keyvault-secrets" },
     { name = "azure-monitor-opentelemetry" },
     { name = "azure-monitor-query" },
-    { name = "azure-monitor-querymetrics" },
     { name = "azure-search-documents" },
     { name = "azure-storage-blob" },
     { name = "durabletask" },
@@ -63,7 +62,6 @@ requires-dist = [
     { name = "azure-keyvault-secrets", specifier = ">=4.8" },
     { name = "azure-monitor-opentelemetry", specifier = ">=1.8.11" },
     { name = "azure-monitor-query", specifier = ">=2.0.0,<3" },
-    { name = "azure-monitor-querymetrics", specifier = ">=1,<2" },
     { name = "azure-search-documents", specifier = ">=11.5" },
     { name = "azure-storage-blob", specifier = ">=12.20" },
     { name = "durabletask", specifier = ">=1.9.0,<2" },
@@ -459,20 +457,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/04/c0/e5c760f38224575f1eba35c319842f2be30fab599854ba9bd0b19d39c261/azure_monitor_query-2.0.0.tar.gz", hash = "sha256:7b05f2fcac4fb67fc9f77a7d4c5d98a0f3099fb73b57c69ec1b080773994671b", size = 86658, upload-time = "2025-07-30T22:23:41.534Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/52/0c/6b08a5a1e5f0bd97cefa13c53bf47f281a9a11732d19a94a86709acbc6bd/azure_monitor_query-2.0.0-py3-none-any.whl", hash = "sha256:8f52d581271d785e12f49cd5aaa144b8910fb843db2373855a7ef94c7fc462ea", size = 71102, upload-time = "2025-07-30T22:23:43.056Z" },
-]
-
-[[package]]
-name = "azure-monitor-querymetrics"
-version = "1.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "azure-core" },
-    { name = "isodate" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/fb/5e/210ed6516cb8ceadac620a15167c02b06186f3d6380cd17e481f0c5a0542/azure_monitor_querymetrics-1.0.0.tar.gz", hash = "sha256:fe0c2fc0e8fae199c10abaaf7418e0ab35183d744a8c2bd6073cbf172174c9c2", size = 63583, upload-time = "2025-07-28T21:31:21.745Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/57/9b/01c28cd01e98cb3deef9873d39bbf5556f23ff01e3a33e732bd635820941/azure_monitor_querymetrics-1.0.0-py3-none-any.whl", hash = "sha256:631d98ff80e8165adec2f26483d1945e8b90f755720b40b7bacc6814bf0a7d10", size = 68833, upload-time = "2025-07-28T21:31:23.35Z" },
 ]
 
 [[package]]

@@ -19,7 +19,6 @@ on:
       - "scripts/validate-feature-prereqs.py"
       - "scripts/_json_transport.py"
       - "scripts/derive-json-transport.py"
-      - "scripts/sync-model-capacity.py"
       - "scripts/_model_naming.py"
       - "scripts/_production_capacity.py"
       - "scripts/_capacity_evidence.py"
@@ -181,7 +180,7 @@ jobs:
           python -m unittest scripts.tests.test_infra_ownership
 
       - name: Private API migration admission controls
-        run: python -m unittest scripts.tests.test_api_private_network scripts.tests.test_private_preview scripts.tests.test_private_recovery_packets scripts.tests.test_private_metadata
+        run: python -m unittest scripts.tests.test_api_private_network scripts.tests.test_private_preview scripts.tests.test_private_recovery_packets scripts.tests.test_private_metadata scripts.tests.test_verify_blob_private_network
 
       # `bicep build` exits zero for warnings. This test captures diagnostics and
       # inspects the compiled ARM expressions, so warnings or behavior drift fail CI.

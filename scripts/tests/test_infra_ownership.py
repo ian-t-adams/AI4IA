@@ -91,9 +91,25 @@ resource grant 'Microsoft.Authorization/roleAssignments@2022-04-01' existing = {
         }
         sources = {"scripts/retained.ps1": text}
         self.assertEqual(inspect_operations(sources, policy)[1], [])
+        retired_policy = {**policy, "pendingGatewayAdoptionWriters": []}
+        self.assertEqual(inspect_operations(sources, retired_policy)[1], [])
+        self.assertTrue(inspect_operations({"scripts/retained.ps1": text + "az apim delete\n"}, retired_policy)[1])
         self.assertTrue(inspect_operations({**sources, "scripts/new.ps1": text}, policy)[1])
         self.assertTrue(inspect_operations({"scripts/retained.ps1": text + "az apim delete\n"}, policy)[1])
         self.assertTrue(inspect_operations({}, policy)[1])
+
+    def test_gateway_owned_operation_marker_fails_even_when_pinned(self) -> None:
+        import hashlib
+
+        text = "az cognitiveservices account purge --name x\n"
+        policy = {
+            "operationalSourceInventory": [{"file": "scripts/p.ps1", "sha256": hashlib.sha256(text.encode()).hexdigest()}],
+            "pendingGatewayAdoptionWriters": [],
+            "gatewayOwnedOperations": [{"name": "purge", "forbiddenMarkers": ["cognitiveservices account purge"]}],
+        }
+        errors = inspect_operations({"scripts/p.ps1": text}, policy)[1]
+        self.assertTrue(any("gateway-owned operation" in error for error in errors))
+        self.assertEqual(inspect_operations({"scripts/p.ps1": text}, {**policy, "gatewayOwnedOperations": []})[1], [])
 
     def test_exact_app_child_write_keeps_gateway_parent_read_only(self) -> None:
         source = """

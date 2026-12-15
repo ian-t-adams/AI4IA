@@ -27,6 +27,7 @@ import re
 from typing import Any, Literal
 
 from ..receipts import (
+    with_trace_summary,
     MAX_DETAIL_CHARS,
     ExecutionReceipt,
     ReceiptRuntime,
@@ -183,7 +184,7 @@ class ReceiptDraft:
             for trace in delegations or []:
                 if trace.metered_separately:
                     receipt_usage = receipt_usage.add(trace.usage)
-            return build_receipt(
+            receipt = build_receipt(
                 correlation_id=self.correlation_id,
                 runtime=self.runtime,
                 prompt_messages=(
@@ -215,6 +216,7 @@ class ReceiptDraft:
                 partial=partial or self.partial,
                 notes=self.notes,
             )
+            return with_trace_summary(receipt)
         except Exception:  # noqa: BLE001 - a receipt must never break a turn
             return ExecutionReceipt(
                 correlationId=self.correlation_id,

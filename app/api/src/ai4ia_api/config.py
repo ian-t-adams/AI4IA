@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agents.approvals import ApprovalPolicy as ToolApprovalMode
@@ -89,7 +89,7 @@ def _csv_items(
 # Shared-gateway surfaces beyond the default ordinary chat-router final dispatch.
 SHARED_GATEWAY_SCOPES = frozenset({
     "tool_loop", "summarization", "memory_planner", "document_processing", "embeddings",
-    "images", "document_ocr", "decision", "mai_chat", "speech",
+    "images", "document_ocr", "decision", "speech",
     "image_edits", "transcription",
 })
 
@@ -116,8 +116,6 @@ def shared_gateway_route(entry: ModelEntry | None) -> tuple[str, str | None] | N
         return "/deployments/{deployment}/audio/transcriptions", "transcription"
     if not entry.conversational:
         return None
-    if entry.api == "mai":
-        return "/deployments/{deployment}/chat/completions", "mai_chat"
     path = {"chat": "/chat/completions", "responses": "/responses"}.get(entry.api)
     return (path, None) if path is not None else None
 
@@ -149,31 +147,6 @@ class MemoryStoreKind(str, Enum):
     in_memory = "in_memory"
     # Canonical per-user text + vectors in the existing Cosmos DB account.
     cosmos = "cosmos"
-
-
-def _with_whisper_transcription(raw: str) -> str:
-    """Add the fixed draft-gateway Whisper operation to the packaged apps manifest.
-
-    Invalid or conflicting input is returned for the strict loader to refuse.
-    """
-    import json
-
-    from .thin_gateway_contract import WHISPER_TRANSCRIPTION_KEY, WHISPER_TRANSCRIPTION_PATH
-
-    try:
-        value = json.loads(raw)
-    except ValueError:
-        return raw
-    if not isinstance(value, dict):
-        return raw
-    models, operations = value.get("models"), value.get("modelOperations")
-    if not isinstance(models, dict) or not isinstance(operations, dict):
-        return raw
-    if WHISPER_TRANSCRIPTION_KEY in models or WHISPER_TRANSCRIPTION_KEY in operations:
-        raise RuntimeError("Apps gateway manifest already declares a whisper binding.")
-    models[WHISPER_TRANSCRIPTION_KEY] = WHISPER_TRANSCRIPTION_KEY
-    operations[WHISPER_TRANSCRIPTION_KEY] = [WHISPER_TRANSCRIPTION_PATH]
-    return json.dumps(value)
 
 
 class Settings(BaseSettings):
@@ -230,11 +203,10 @@ class Settings(BaseSettings):
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
-    # Default-off source contract for the draft gateway Whisper operation. Only
-    # this flag adds the whisper mapping to the packaged apps manifest; the
-    # loader refuses the transcription path otherwise.
-    apps_gateway_transcription_enabled: bool = False
-    apps_gateway_document_ocr_large_body_enabled: bool = False
+    # Unset follows issuance of a transcription operation in the apps manifest.
+    apps_gateway_transcription_enabled: bool | None = None
+    # Unset follows issuance of an OCR operation in the apps manifest.
+    apps_gateway_document_ocr_large_body_enabled: bool | None = None
     # Unset follows issuance of a qualified Messages grant in the apps manifest.
     apps_gateway_claude_messages_enabled: bool | None = None
     apps_gateway_claude_unqualified_placements_enabled: bool = False
@@ -267,7 +239,7 @@ class Settings(BaseSettings):
     # operation. Kept separate so the verified generation version is unchanged.
     gateway_image_edit_api_version: str = "2025-04-01-preview"
     # Voice — speech-to-text (whisper) and text-to-speech
-    # (gpt-4o-mini-tts / tts-hd) ride the same gateway/auth path as chat. They
+    # (gpt-4o-mini-tts; tts-hd is retired) ride the same gateway/auth path as chat. They
     # track their own api-version and a generous timeout (audio synthesis /
     # transcription can exceed a chat turn). gpt-4o-mini-tts speech is only
     # served on a 2025 api-version (2024-10-21 GA returns 404 for it), and that
@@ -365,6 +337,7 @@ class Settings(BaseSettings):
     # When true, each completed chat turn is metered and written to a per-user
     # ledger. Best-effort: a ledger write failure never breaks a chat response.
     usage_metering_enabled: bool = True
+    activity_enabled: bool = False
 
     # --- Entitlement enforcement ---
     # The mechanism is present but ships effectively UNLIMITED: with no per-user
@@ -493,17 +466,16 @@ class Settings(BaseSettings):
     # catalog is packaged (``official_mcp_catalog.json``, projected from
     # ``infra/mcp-servers.json``). This repo's packaged catalog contains the
     # activated ``ai4ia-toolbox`` entry, while the code flag still defaults OFF so
-    # no official server is wired unless enabled. When enabled, ``validate_runtime``
-    # requires both
-    # the gateway URL and the subscription key (fail-closed): an enabled-but-
-    # unconfigured official plane is a misconfiguration, not a silent no-op.
+    # no official server is wired unless enabled. Startup requires a manifest
+    # route on the apps lane, or both legacy APIM settings off it.
     official_mcp_enabled: bool = False
     # Base URL of the MCP APIM gateway, e.g. ``https://apim-mcp-….azure-api.net``.
     # The per-server endpoint is composed as ``<url>/<catalog path>`` at call time.
     official_mcp_gateway_url: str | None = None
-    # App-global APIM subscription key sent as ``Ocp-Apim-Subscription-Key`` on
-    # every official-server call. Never per-user; supplied via Container App secret.
+    # Legacy lane only: app-global APIM subscription key.
     official_mcp_subscription_key: str | None = None
+    _apps_toolbox_mcp_endpoint: str | None = PrivateAttr(default=None)
+    _apps_content_understanding: bool = PrivateAttr(default=False)
     # Optional explicit path to the packaged catalog (tests/overrides). When unset
     # the loader uses the packaged copy, then the infra dev fallback.
     official_mcp_catalog_path: str | None = None
@@ -545,7 +517,8 @@ class Settings(BaseSettings):
     # poll), NOT an OpenAI deployment. Reached at
     # ``{cu_base_url}/contentunderstanding/...``. Default empty/OFF; only used when
     # document_understanding_enabled AND a base url is configured (enforced by
-    # validate_runtime outside local). api-version is verified GA on Microsoft
+    # validate_runtime outside local). On the apps gateway lane this value, the
+    # key and the auth mode are replaced by the issued apps route and lane token. api-version is verified GA on Microsoft
     # Learn. The production default remains GA; selected analyzer descriptors may
     # opt into the separately gated 2026-06-01-preview API.
     cu_base_url: str | None = None
@@ -837,6 +810,7 @@ class Settings(BaseSettings):
     # Operators may explicitly opt production back in with
     # AI4IA_OPENAPI_ENABLED=true.
     openapi_enabled: bool | None = None
+    gateway_tracing_enabled: bool = False
     applicationinsights_connection_string: str | None = Field(
         default=None,
         validation_alias=AliasChoices(
@@ -849,20 +823,18 @@ class Settings(BaseSettings):
     # The admin dashboard's resource panels (AI Search query volume/latency,
     # Cosmos RU, Container Apps replicas/restarts)
     # are read from Azure Monitor via the api managed identity (RBAC: Monitoring
-    # Reader on each resource). Each value below is a full ARM resource id, e.g.
+    # Reader on the containing app resource group). Each value is a full ARM id, e.g.
     # ``/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Search/searchServices/<name>``.
     # ALL optional and default OFF: a panel whose id is unset (or whose query fails,
-    # or where the azure-monitor-query SDK is absent) reports ``unavailable`` rather
+    # or where the metrics client is unavailable) reports ``unavailable`` rather
     # than erroring, so the dashboard ships before diagnostics/resource ids exist.
     resource_metrics_enabled: bool = True
     metrics_search_resource_id: str | None = None
     metrics_cosmos_resource_id: str | None = None
     metrics_container_app_resource_id: str | None = None
-    # Default regional batch-metrics endpoint (AI4IA_METRICS_ENDPOINT), e.g.
-    # https://<region>.metrics.monitor.azure.com. A panel without a resolved
-    # endpoint degrades to "unavailable" rather than erroring.
+    # Legacy regional metrics endpoints retained for env compatibility only.
+    # Single-resource reads always use management.azure.com, regardless of region.
     metrics_endpoint: str | None = None
-    # Search can reside in a different region from the API and Cosmos panels.
     metrics_search_endpoint: str | None = None
     # Existing Log Analytics workspace identifiers for bounded admin KQL.
     # The customer/workspace GUID is used by LogsQueryClient; the ARM id is used
@@ -1173,10 +1145,7 @@ class Settings(BaseSettings):
             Path(self.apps_gateway_config_path) if self.apps_gateway_config_path
             else Path(__file__).with_name("data") / "apps_gateway.json"
         )
-        raw = path.read_text(encoding="utf-8")
-        if self.apps_gateway_transcription_enabled:
-            raw = _with_whisper_transcription(raw)
-        self.shared_gateway_activation_manifest = raw
+        self.shared_gateway_activation_manifest = path.read_text(encoding="utf-8")
         self.shared_gateway_enabled = True
         self.shared_gateway_consumer_mode = "thin"
         self.shared_gateway_strict = True
@@ -1196,6 +1165,34 @@ class Settings(BaseSettings):
         self.voice_provider_allowlist = "azure_openai"
         self.voice_default_provider = "azure_openai"
         manifest = self.validate_shared_gateway()
+        self.official_mcp_gateway_url = None
+        self.official_mcp_subscription_key = None
+        self._apps_toolbox_mcp_endpoint = (
+            manifest.base_url + manifest.foundry_toolbox_mcp_path
+            if manifest and manifest.foundry_toolbox_mcp_path else None
+        )
+        # Content Understanding rides the issued apps base. The retained direct
+        # AI4IA_CU_BASE_URL and any CU key are ignored, never a fallback.
+        self._apps_content_understanding = bool(manifest and manifest.content_understanding_path)
+        self.cu_base_url = manifest.base_url if self._apps_content_understanding and manifest else None
+        self.cu_api_key = None
+        self.cu_auth_mode = GatewayAuthMode.bearer
+        if self.apps_gateway_transcription_enabled is None:
+            from .thin_gateway_contract import TRANSCRIPTION_OPERATION_PATH
+
+            self.apps_gateway_transcription_enabled = bool(
+                manifest and manifest.model_operations and any(
+                    TRANSCRIPTION_OPERATION_PATH in operations
+                    for operations in manifest.model_operations.values()
+                )
+            )
+        if self.apps_gateway_document_ocr_large_body_enabled is None:
+            self.apps_gateway_document_ocr_large_body_enabled = bool(
+                manifest and manifest.model_operations and any(
+                    "/deployments/{deployment}/document/ocr" in operations
+                    for operations in manifest.model_operations.values()
+                )
+            )
         if self.apps_gateway_claude_messages_enabled is None:
             self.apps_gateway_claude_messages_enabled = bool(
                 manifest and any(binding.qualified for binding in manifest.claude_messages)
@@ -1203,6 +1200,30 @@ class Settings(BaseSettings):
         if self.apps_gateway_claude_unqualified_placements_enabled and not self.apps_gateway_claude_messages_enabled:
             raise RuntimeError("Unqualified Claude placements require Apps Claude Messages.")
         return self
+
+    @property
+    def apps_toolbox_mcp_endpoint(self) -> str | None:
+        return self._apps_toolbox_mcp_endpoint if self.apps_gateway_enabled else None
+
+    @property
+    def apps_content_understanding_enabled(self) -> bool:
+        """Content Understanding goes only through the issued apps gateway route."""
+        return self.apps_gateway_enabled and self._apps_content_understanding
+
+    @property
+    def document_upload_limit_bytes(self) -> int:
+        """Library (Content Understanding entry) upload cap; GR-6 lowers it for the gateway route.
+
+        Every library upload not sent to Mistral (already capped at 30 MB) is
+        analyzed by Content Understanding, so the gateway limit is the library limit.
+        Generic attachment capabilities and other upload paths keep
+        ``document_max_upload_bytes`` unchanged.
+        """
+        if self.apps_content_understanding_enabled:
+            from .content_understanding.models import CU_GATEWAY_MAX_UPLOAD_BYTES
+
+            return min(self.document_max_upload_bytes, CU_GATEWAY_MAX_UPLOAD_BYTES)
+        return self.document_max_upload_bytes
 
     def validate_shared_gateway(self) -> ThinGatewayManifest | None:
         """Validate the resolved, versioned shared gateway contract before selection."""
@@ -1246,12 +1267,14 @@ class Settings(BaseSettings):
                 manifest = load_thin_gateway_manifest(
                     self.shared_gateway_activation_manifest,
                     api_identity_client_id=self.api_identity_client_id,
-                    allow_transcription=self.apps_gateway_transcription_enabled,
+                    allow_transcription=self.apps_gateway_enabled,
                 )
                 if self.apps_gateway_enabled and manifest.model_operations is None:
                     raise ValueError("Apps gateway requires an explicit per-model operation allowlist.")
                 if manifest.claude_messages and not self.apps_gateway_enabled:
                     raise ValueError("Claude Messages grants are only supported on the apps gateway.")
+                if manifest.foundry_toolbox_mcp_path and not self.apps_gateway_enabled:
+                    raise ValueError("Foundry toolbox MCP grants require the apps gateway.")
                 if self.apps_gateway_claude_messages_enabled and not manifest.claude_messages:
                     raise ValueError("Apps Claude Messages requires explicit model and placement grants.")
             except ValueError as exc:
@@ -1401,6 +1424,10 @@ class Settings(BaseSettings):
                     if path not in manifest.model_operations[entry.id]:
                         raise RuntimeError("Apps gateway does not enable the catalog model's operation.")
         if self.apps_gateway_enabled:
+            if not self.apps_gateway_transcription_enabled:
+                projected = projected.model_copy(update={
+                    "models": [entry for entry in projected.models if entry.category != "transcription"],
+                })
             if self.apps_gateway_claude_messages_enabled:
                 projected = projected.model_copy(update={
                     "models": [
@@ -1435,6 +1462,13 @@ class Settings(BaseSettings):
             if not item.callable and item.id in manifest.models
             and manifest.models[item.id] in listed
         }
+        # A transcription manifest entry is not sufficient without the owner
+        # snapshot's matching name and operation grant.
+        callable_ids = {item.id for item in preliminary if item.callable}
+        refused.update(
+            entry.id for entry in projected.models
+            if entry.category == "transcription" and entry.id not in callable_ids
+        )
         if refused:
             projected = projected.model_copy(update={
                 "models": [entry for entry in projected.models if entry.id not in refused],
@@ -1811,6 +1845,8 @@ class Settings(BaseSettings):
 
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""
+        if self.activity_enabled and self.session_store == SessionStoreKind.cosmos and not self.cosmos_endpoint:
+            raise RuntimeError("AI4IA_ACTIVITY_ENABLED requires AI4IA_COSMOS_ENDPOINT for the Cosmos store.")
         self.validate_chat_pilot_isolation()
         self.validate_shared_gateway()
         if self.claude_external_enabled and self.claude_gateway_enabled:
@@ -2084,6 +2120,17 @@ class Settings(BaseSettings):
                 "Document understanding requires the cosmos session store outside "
                 "local (set AI4IA_SESSION_STORE=cosmos), or disable it with "
                 "AI4IA_DOCUMENT_UNDERSTANDING_ENABLED=false."
+            )
+        if (
+            self.document_understanding_enabled
+            and self.apps_gateway_enabled
+            and not self.apps_content_understanding_enabled
+        ):
+            # The retained direct AI4IA_CU_BASE_URL is never a fallback on the apps lane.
+            raise RuntimeError(
+                "Document understanding on the apps gateway requires the manifest's "
+                "Content Understanding path; the direct AI4IA_CU_BASE_URL is ignored. "
+                "Disable it with AI4IA_DOCUMENT_UNDERSTANDING_ENABLED=false."
             )
         if (
             self.document_understanding_enabled
@@ -2404,7 +2451,9 @@ class Settings(BaseSettings):
                 "environment: set AI4IA_AUTH_PROVIDER=entra, or disable them with "
                 "AI4IA_CUSTOM_TOOLS_ENABLED=false."
             )
-        if self.official_mcp_enabled and not (
+        if self.official_mcp_enabled and self.apps_gateway_enabled and not self.apps_toolbox_mcp_endpoint:
+            raise RuntimeError("Official MCP requires a Foundry toolbox MCP path in the apps gateway manifest.")
+        if self.official_mcp_enabled and not self.apps_gateway_enabled and not (
             self.official_mcp_gateway_url and self.official_mcp_gateway_url.strip()
         ):
             # Fail closed: an enabled official MCP plane with no gateway URL cannot
@@ -2415,7 +2464,7 @@ class Settings(BaseSettings):
                 "set. Provide the MCP APIM gateway URL, or disable it with "
                 "AI4IA_OFFICIAL_MCP_ENABLED=false."
             )
-        if self.official_mcp_enabled and not (
+        if self.official_mcp_enabled and not self.apps_gateway_enabled and not (
             self.official_mcp_subscription_key
             and self.official_mcp_subscription_key.strip()
         ):
@@ -2426,21 +2475,17 @@ class Settings(BaseSettings):
                 "not set. Provide the MCP APIM subscription key, or disable it with "
                 "AI4IA_OFFICIAL_MCP_ENABLED=false."
             )
-        if self.official_mcp_enabled and not load_official_mcp_catalog(
-            self.official_mcp_catalog_path
-        ).servers:
-            # An enabled plane with zero catalog entries would silently wire no
-            # official tools at all — a URL + key correctly configured but nothing
-            # to call is almost certainly a corrupted/missing packaged catalog
-            # (or a hand-edited infra/mcp-servers.json with no servers), not an
-            # intentional deploy. Fail loud instead of silently no-op'ing, mirroring
-            # the voice-provider-catalog shape check above.
-            raise RuntimeError(
-                "Official MCP is enabled but the official MCP catalog has no "
-                "servers. Regenerate it with `python scripts/gen-mcp-catalog.py` "
-                "from infra/mcp-servers.json, or disable it with "
-                "AI4IA_OFFICIAL_MCP_ENABLED=false."
-            )
+        if self.official_mcp_enabled:
+            official_catalog = load_official_mcp_catalog(self.official_mcp_catalog_path)
+            if self.apps_gateway_enabled:
+                official_catalog.require_apps_toolbox()
+            elif not official_catalog.servers:
+                raise RuntimeError(
+                    "Official MCP is enabled but the official MCP catalog has no "
+                    "servers. Regenerate it with `python scripts/gen-mcp-catalog.py` "
+                    "from infra/mcp-servers.json, or disable it with "
+                    "AI4IA_OFFICIAL_MCP_ENABLED=false."
+                )
 
 
 @lru_cache

@@ -36,10 +36,12 @@ from ..config import Settings
 from ..content_understanding.models import CU_GA_API_VERSION, CUResult
 from ..agents.tools import redact
 from ..documents.extract import DocumentError, extract_text
+from ..gateway_tracing import traced_background
 from ..memory.embedder import GatewayEmbedder
 from ..logging_setup import emit_custom_event
 from ..usage.models import TokenUsage, UsageTarget
 from ..usage.service import UsageService
+from ..trace_summary import current_summary, summary_outcome
 from .blob_store import (
     ANALYSIS_NAME,
     CHUNKS_NAME,
@@ -612,6 +614,7 @@ class DocumentIngestor:
             self._settings.cu_agentic_analyzer_id
         )
 
+    @traced_background("ai4ia.document.ingest", surface="library", job="document_ingest")
     async def enrich(
         self,
         *,
@@ -936,6 +939,7 @@ class DocumentIngestor:
                 terminal_status = "cancelled"
                 persistence_outcome = "missing"
             else:
+                trace_summary = current_summary(summary_outcome(doc.status.value))
                 persistence_outcome, committed = await self._safe_update(
                     doc,
                     {
@@ -947,6 +951,7 @@ class DocumentIngestor:
                         "analysisPath": doc.analysisPath,
                         "chunkCount": doc.chunkCount,
                         "analysis": doc.analysis,
+                        **({"traceSummary": trace_summary} if trace_summary is not None else {}),
                     },
                     require_status=DocumentStatus.analyzing,
                 )

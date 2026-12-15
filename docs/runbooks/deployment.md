@@ -584,9 +584,7 @@ Each declaration is bound to an exact account ARM ID, deployment name, model
 format/name/version and SKU; wildcard/prefix forms are rejected. A matching row
 is reported as `INFO` and is not included in Bicep, catalog inventory or
 AI4IA capacity planning. Missing or mismatched declarations and every
-undeclared deployment still fail. `sync-model-capacity.py` applies the same
-identity check and excludes declared rows from its catalog allocation projection.
-Both checks require complete inventory of every declared account within the exact
+undeclared deployment still fail. The hard gate requires complete inventory of every declared account within the exact
 current subscription/resource-group scope; omitting an account from target
 selection cannot bypass its mandatory declarations. Declarations in other
 subscriptions or resource groups do not require inventory in the current run.
@@ -1105,6 +1103,12 @@ Content Understanding's `gpt-5.2`,
 memory/Code Interpreter's `gpt-5.4-mini`, `text-embedding-3-large` and its
 3072-dimensional vectors, the `gpt-5-mini` canary, preview `gpt-realtime`,
 explicit Mistral analyzer names remain unchanged.
+The gateway alone owns and sets primary-account Content Understanding defaults
+through receipt-backed manual REST until a gateway module exists. AI4IA's
+postprovision hook only verifies the exact completion/embedding mappings and
+analyzer readiness with GET. Missing/wrong defaults fail immediately with the
+affected key names: ask the gateway to set them. Only transient/auth GET errors
+retry within the 15-minute budget; AI4IA never repairs defaults.
 The subsequent December 6, 2026 source cleanup removes `o3-deep-research` and
 Microsoft-Decision-1 after their gateway-owned deployments were deleted.
 Neither is desired inventory or runtime-selectable; Decision remains unavailable
@@ -1114,7 +1118,7 @@ Speech Voice Live's independent managed `gpt-5.1` is not a deployment row in
 this removal set. Claude remains disabled by default.
 
 The same source change repins only `gpt-4o-mini-tts` from `2025-03-20` to
-GA `2025-12-15`, keeping eastus2/GlobalStandard, baseline 10, maximum 600,
+GA `2025-12-15`, keeping eastus2/GlobalStandard, baseline 10,
 deployment name and pool metadata. The 2026-09-19 subscription offering
 observation supports that target; it is not live TTS, quota or rollback proof.
 Realtime migration, GA cutover and live acceptance remain separate work under
@@ -1216,7 +1220,7 @@ client IDs alone do not prove read-only grants: the operator must verify them.
 | `AI4IA_MODEL_RETIREMENT_SUBSCRIPTION_ID` | Explicit target subscription |
 | `AI4IA_MODEL_RETIREMENT_RESOURCE_GROUP` | Exact existing target resource group |
 | `AI4IA_MODEL_RETIREMENT_ENV_NAME` | Existing azd environment used with catalog naming to identify Foundry accounts |
-| `AI4IA_MODEL_RETIREMENT_CAPACITY_PROFILE` | Explicit `baseline`, `production` or `maximum`, matching the environment; production requires the reviewed catalog policy but report mode remains inventory/offerings-only, never quota collection or activation |
+| `AI4IA_MODEL_RETIREMENT_CAPACITY_PROFILE` | Explicit `baseline` or `production`, matching the environment; production requires the reviewed catalog policy but report mode remains inventory/offerings-only, never quota collection or activation |
 | `AI4IA_MODEL_RETIREMENT_CLAUDE_ENABLED` | Explicit `true` or `false`, matching the environment's desired catalog scope |
 
 #### Set up the dedicated reader (operator approval required)
@@ -1554,6 +1558,38 @@ to a guaranteed deadline. Missing/malformed dates remain unknown. Public
 observations retain their original source timestamp, remain advisory even when
 they disagree, and never replace subscription SKU/inference dates. The collector
 does not fetch those URLs or guess model/region/SKU applicability.
+
+### Dedicated least-privilege identities for Pages and the canary image producer
+
+Two CI jobs that previously logged in with the shared deployment identity
+(`vars.AZURE_CLIENT_ID` / `secrets.AZURE_CLIENT_ID`, OIDC subject
+`repo:ian-t-adams/AI4IA:ref:refs/heads/main`, no environment) now use their own
+dedicated identities instead (H1 re-scope, approved 2026-12-14):
+
+| Repository variable | Identity | Scope | Used by |
+| --- | --- | --- | --- |
+| `AI4IA_READ_CLIENT_ID` | `id-ai4ia-read` | Reader on `rg-ai4ia-slurmfactory` only | `.github/workflows/pages-publish.yml` (`build` job, called by `pages.yml`) |
+| `AI4IA_CANARY_CLIENT_ID` | `id-ai4ia-canary` | AcrPush + Reader on the AI4IA registry only | `.github/workflows/canary-image.yml` (`publish` job) |
+
+Both jobs keep the same no-environment OIDC subject as before; only the
+`client-id` passed to `azure/login` changes. A guard step immediately before
+login fails closed, following the same pattern as
+`model-retirements.yml`'s `REPORT_CLIENT_ID`/`DEPLOY_CLIENT_ID` comparison, if
+the new variable is empty, not a GUID, or equal (case-insensitively) to the
+deployment identity (`AZURE_CLIENT_ID`). `canary-image.yml` is not a reusable
+workflow, so it reads `vars.*` directly. `pages-publish.yml` is reusable and
+is called by `pages.yml`, so the pre-existing masking contract in
+`scripts/tests/test_public_status.py` applies: the callee must never read
+`vars.*` directly — every value it needs, including non-sensitive repository
+variables, is declared in its own `workflow_call.secrets` interface and
+forwarded by the caller as `${{ vars.<KEY> }}`. `pages-publish.yml` therefore
+declares both `AI4IA_READ_CLIENT_ID` (required) and `AZURE_CLIENT_ID`
+(optional, used only for the reuse guard) as workflow_call secrets; `pages.yml`
+forwards both from the matching repository variables.
+Creating the two identities and granting their roles is out of scope for the
+workflow changes themselves; only an operator with Azure RBAC authority can
+provision `id-ai4ia-read` and `id-ai4ia-canary` and set the two repository
+variables, after which the existing jobs pick them up automatically.
 
 ### 7.9 `InsufficientQuota` on a model deployment
 
@@ -1917,6 +1953,156 @@ web cutover **conditionally on the recorded proofs below**; three separate human
 round trips are not required. Phase readiness never supplies permission. Set the
 approved candidate phase/prefixes before the first approved merge/deploy; an
 unset legacy default neither opens Cosmos nor claims restoration.
+
+### Document Blob private-path repair
+
+The private-Cosmos migration originally left document Blob public access
+`Enabled` in source and provisioned no Blob endpoint. Production storage is
+public-network `Disabled`: RBAC alone cannot provide a network route. Keep
+shared-key access disabled; do not restore public access or request a policy
+exception. The private root now declares document storage public access
+`Disabled` in phase `private` only; other phases retain their previous setting.
+`api-private-network.bicep` reuses `blob-private-network.bicep` whenever document
+storage is provisioned in a non-legacy phase.
+
+The direct **`private_step=blob`** packet repairs an already-private account after
+completed private cutover, including after the legacy API has been retired.
+It reads the serving private API's exact document account binding and refuses
+public/shared-key-enabled storage.
+
+**Apps-lane pinned-Multiple posture.** The apps gateway release lane keeps the
+web and private API in `Multiple` revision mode, each with exactly one revision
+at weight 100. Only for this admitted blob preview/deploy
+(`check-api-private-network.py` `blob_app_read_only`, separate from the
+registry-only producer flag), admission and the packet context accept that
+pinned posture as well as `Single` mode. The traffic must be exactly one row,
+`{revisionName, weight: 100}`, naming a revision. That revision must be active,
+`Healthy` and `Provisioned` with an exact ACR digest, and it must not change
+between reads. The document account binding comes from that serving revision,
+never from a newer staged app template. Split, partial, multi-row, unnamed,
+labelled, unhealthy, inactive or moving revisions refuse. The blob path emits no
+preserved web/API recovery images and captures no app template or rollback
+target. Do not change revision modes or traffic to run it. Every other
+`private_step`, ordinary, recovery and provisioning operation still requires
+`Single` mode exactly as before.
+
+It uses the existing non-delegated `cosmos`
+endpoint subnet, without writing the VNet, subnets, NSGs, managed environment,
+storage account, app configuration, identity, traffic, gateway or models.
+The expected what-if is **four Create resources only**: the `blob` private
+endpoint `pe-<workload>-<environment>-api-private-blob`,
+`privatelink.blob.core.windows.net`, its non-registering private-VNet link,
+and the endpoint's `default` DNS zone group. Modify/Delete or extra writes
+refuse. Existing resources must be proven source-identical before a no-op is
+accepted. The standard fresh binding, main-only OIDC, admission and frozen
+incremental-packet apply guards remain in force.
+
+After this source is reviewed and merged, with the existing phase `private` and
+model canary disabled, preview and then separately apply the reviewed binding:
+
+```powershell
+gh workflow run deploy.yml --ref main -f operation=preview -f provision=true -f private_step=blob
+gh workflow run deploy.yml --ref main -f operation=deploy -f provision=true -f private_step=blob -f preview_binding="<fresh reviewed blob preview binding>"
+```
+
+`provision=true` selects the exact direct-module ARM apply, **not** root azd
+provisioning. Do not select `foundation` (candidate-only), rerun cutover, change
+the phase, or reconcile the root merely to repair Blob.
+
+**Admission while deployment is disabled.** `AI4IA_DEPLOYMENT_ENABLED` stays
+`false`; do not change it for this repair. The validation job emits
+`blob_packet_admitted=true`, and the `deploy` job runs, only for a
+`workflow_dispatch` on `refs/heads/main` with `operation` `preview` or `deploy`,
+`private_step=blob`, `provision=true` and phase `private` (identity and private
+network variables present). Everything else stays skipped exactly as before
+while the flag is false: push-triggered runs, `auto`, `image`, every other
+`private_step`, `provision=false` and the `apps-*` lane. The private image
+producers keep their own separate gate. The job's
+"Confine the disabled-deployment Blob packet admission" step refuses any other
+observed release mode. On this path the root `azd provision`, `azd deploy`,
+image build/push, canary and Foundry handoff steps stay off because they require
+the `ordinary` or image execution modes. The Foundry assets workflow reacts only
+to push-triggered deploy runs, so it skips this dispatch.
+
+Expect one endpoint NIC
+and IP within the existing endpoint subnet, plus Blob DNS resolution changes
+within the linked API VNet. Private DNS affects Blob names resolved in that VNet;
+it creates a record for this document account, not the separate media account.
+No application image change is required. After a separately authorized apply,
+verify the connection is Approved and the account's normal Blob hostname resolves
+privately **from the API environment**, then repeat an authenticated library
+upload/read. A source build or what-if alone does not establish restored service.
+
+#### Repeatable post-apply idempotency check (`private_step=blob-verify`)
+
+The blob preview above admits only the four **Create** rows, so once the packet
+has been applied (#779 applied it at 15:24Z on 2026-12-12) it can no longer be repeated (run
+49004388065 refused with "Blob resource properties are missing."). Use the
+separate read-only lane instead, for example to prove that the deploy identity's
+resource-group-scoped rights on `rg-<workload>-<environment>` still suffice
+after a subscription-scope role is removed:
+
+```powershell
+gh workflow run deploy.yml --ref main -f operation=preview -f provision=false -f private_step=blob-verify
+```
+
+The validation job emits `blob_verify_admitted=true` (and `deployment_enabled`,
+`private_image_producer_enabled`, `blob_packet_admitted` all `false`) only for a
+`workflow_dispatch` on `refs/heads/main` with `operation=preview`,
+`private_step=blob-verify`, `provision=false`, phase `private` and the identity
+and private-network variables present. It does so whatever
+`AI4IA_DEPLOYMENT_ENABLED` says; any other `blob-verify` combination fails
+closed, and every other admission is unchanged. Only the dedicated
+`blob-verify` job runs: checkout, pinned Bicep 0.45.15, the deploy identity's
+OIDC `azure/login`, then `scripts/verify-blob-private-network.py`. That job runs no
+`azd`, sets no `execution`/`image_execution`, issues and accepts no preview
+binding, and never calls `deployment group create`.
+
+The verifier repeats the read-only release admission (`check-api-private-network.py`,
+which must observe a completed private cutover), builds the frozen
+`blob-private-network.bicep` packet with exactly the parameters the `blob`
+preview builds, and runs `az deployment group what-if --validation-level Provider`
+at resource-group scope. It **passes** only when each of the four packet
+resources is `NoChange`, or `Modify` whose every delta row is on this allowlist
+of server-defaulted/response-only paths. Each rule also pins the live value, so
+a real change to that property still fails:
+
+| Packet resource | Allowlisted delta | Required live (`before`) value |
+| --- | --- | --- |
+| `privateDnsZones/virtualNetworkLinks` | `properties.resolutionPolicy`, `Delete` | `"Default"` |
+| `privateEndpoints` (`-blob`) | `properties.isIPv6EnabledPrivateEndpoint`, `Delete` | `false` |
+| `privateEndpoints/privateDnsZoneGroups/default` | `properties.privateDnsZoneConfigs` `Array` -> `[n]` `Modify` -> only `etag`, `id`, `type`, `properties.provisioningState`, each `Delete` | response-only strings |
+
+Evidence: a read-only what-if of the applied packet on `rg-ai4ia-slurmfactory`
+(2026-12-12) returned exactly these three `Modify` rows plus the zone as
+`NoChange` (its snapshot carries no `properties`), with all other rows
+`Ignore`. The desired-state snapshots must also match the frozen packet body,
+accepting only the owning-resource-group echo beside the VNet/subnet references
+(as the `blob` preview does).
+
+The job **fails** with a distinct category:
+
+- `drift`: any packet `Create` or `Delete`, a non-allowlisted `Modify`, a changed
+  desired-state body, or a non-`Ignore` row outside the packet.
+- `incomplete`: a packet resource missing or `Ignore`d, `Deploy`/`Unsupported`/unknown
+  rows, ARM diagnostics, a failed or malformed what-if, or no completed cutover.
+- `permission`: an `AuthorizationFailed`/`LinkedAuthorizationFailed`/`Forbidden`
+  denial on any admission read or on the what-if itself.
+
+`Ignore` rows for other resources in the group are expected and only counted.
+The content-free `blob-verify-<run>-<attempt>` artifact (`report.json`) records
+the category, reason, each packet resource's role and `changeType`, the
+allowlisted paths it used and the allowlist itself; no subscription, resource
+names, account or provider values. The step summary shows the same table.
+
+Document-account consumers are the API's document library (ingest, retrieval,
+downloads/exports and cleanup), inline attachment originals/deletion, and
+document-processing artifacts. They use the API managed identity in the private
+API environment. The browser/web server calls API routes and does not receive
+Blob URLs; Content Understanding receives binary bytes, not a Blob URL. The
+image/avatar store uses a separate account and is outside this repair. Recheck
+these bindings before applying if deployments have changed; stop if another
+consumer cannot use this VNet's private path.
 
 ### Trusted-main preview-first bootstrap
 
@@ -2407,7 +2593,14 @@ client registration, preauthorization or web route. If no such client can issue
 the owner a token, that registration is the minimal remaining requirement, and
 it needs separate approval.
 
-#### MAI first proof
+#### MAI first proof (historical)
+
+MAI-Thinking-1 (Preview) retired 2027-03-02 with no successor, and AI4IA
+dropped MAI chat entirely after the gateway withdrew `mai/chat/completions`;
+the model, its catalog rows and `mai/chat/completions` are no longer part of
+AI4IA's app catalog. This worked example is retained only as the historical
+record of the first staged proof (#765/#766/#767); it is not a repeatable
+procedure and must not be used as a template for a model that is still issued.
 
 1. Merge the reviewed PRs in order: #766, then #765. Merge #767 only if wanted;
    its flag stays off.

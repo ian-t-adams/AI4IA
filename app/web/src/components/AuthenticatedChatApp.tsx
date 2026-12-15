@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useLayoutEffect, useRef } from "react";
 
 import { focusMainContent } from "./SkipLink";
+import { ActivityEnabledContext } from "./ActivityPage";
 
 function LoadingWorkspace() {
   const mainRef = useRef<HTMLElement>(null);
@@ -35,8 +36,12 @@ const ChatApp = dynamic(
 
 export function AuthenticatedChatApp({
   chatPilotCompatibilityEnabled = false,
+  activityEnabled = false,
 }: {
   chatPilotCompatibilityEnabled?: boolean;
+  activityEnabled?: boolean;
 }) {
-  return <ChatApp chatPilotCompatibilityEnabled={chatPilotCompatibilityEnabled} />;
+  return <ActivityEnabledContext value={activityEnabled}>
+    <ChatApp chatPilotCompatibilityEnabled={chatPilotCompatibilityEnabled} activityEnabled={activityEnabled} />
+  </ActivityEnabledContext>;
 }

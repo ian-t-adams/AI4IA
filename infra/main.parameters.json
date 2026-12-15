@@ -2,6 +2,7 @@
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
   "contentVersion": "1.0.0.0",
   "parameters": {
+    "activityEnabled": { "value": "${AI4IA_ACTIVITY_ENABLED=false}" },
     "workload": {
       "value": "${AI4IA_WORKLOAD=ai4ia}"
     },

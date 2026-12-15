@@ -68,9 +68,7 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-09-03",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-09-03"
         },
         {
           "region": "eastus2",
@@ -82,9 +80,7 @@
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-09-03",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-09-03"
         }
       ]
     },
@@ -247,33 +243,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-07-09"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2026-07-09"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-07-09"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2026-07-09"
         }
       ]
     },
@@ -297,33 +285,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-07-09"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2026-07-09"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-07-09"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2026-07-09"
         }
       ]
     },
@@ -347,33 +327,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-07-09"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2026-07-09"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-07-09"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-07-09",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2026-07-09"
         }
       ]
     },
@@ -442,33 +414,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-03-05",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-03-05"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-03-05",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2026-03-05"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-03-05",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2026-03-05"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-03-05",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2026-03-05"
         }
       ]
     },
@@ -491,25 +455,19 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2025-12-11",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2025-12-11"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2025-12-11",
-          "maxCapacity": 100,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2025-12-11"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2025-12-11",
-          "maxCapacity": 125,
-          "maxCapacityPool": "global"
+          "version": "2025-12-11"
         }
       ]
     },
@@ -553,25 +511,19 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 300,
-          "maxCapacityPool": "data-zone:US"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "1"
         }
       ]
     },
@@ -592,17 +544,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-03-05",
-          "maxCapacity": 80,
-          "maxCapacityPool": "global"
+          "version": "2026-03-05"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-03-05",
-          "maxCapacity": 80,
-          "maxCapacityPool": "global"
+          "version": "2026-03-05"
         }
       ]
     },
@@ -625,25 +573,19 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-02-24",
-          "maxCapacity": 950,
-          "maxCapacityPool": "global"
+          "version": "2026-02-24"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-02-24",
-          "maxCapacity": 300,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2026-02-24"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2026-02-24",
-          "maxCapacity": 50,
-          "maxCapacityPool": "global"
+          "version": "2026-02-24"
         }
       ]
     },
@@ -663,33 +605,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 1000,
-          "maxCapacityPool": "data-zone:US"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 1000,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "1"
         }
       ]
     },
@@ -712,33 +646,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 100,
-          "version": "2026-03-17",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "2026-03-17"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-03-17",
-          "maxCapacity": 1000,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2026-03-17"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 100,
-          "version": "2026-03-17",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "2026-03-17"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2026-03-17",
-          "maxCapacity": 1000,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2026-03-17"
         }
       ]
     },
@@ -761,25 +687,19 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 100,
-          "version": "2026-03-17",
-          "maxCapacity": 2500,
-          "maxCapacityPool": "global"
+          "version": "2026-03-17"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 100,
-          "version": "2026-03-17",
-          "maxCapacity": 2000,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2026-03-17"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 100,
-          "version": "2026-03-17",
-          "maxCapacity": 2500,
-          "maxCapacityPool": "global"
+          "version": "2026-03-17"
         }
       ]
     },
@@ -802,33 +722,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 100,
-          "version": "2025-08-07",
-          "maxCapacity": 900,
-          "maxCapacityPool": "global"
+          "version": "2025-08-07"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2025-08-07",
-          "maxCapacity": 300,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2025-08-07"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 100,
-          "version": "2025-08-07",
-          "maxCapacity": 100,
-          "maxCapacityPool": "global"
+          "version": "2025-08-07"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2025-08-07",
-          "maxCapacity": 300,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2025-08-07"
         }
       ]
     },
@@ -850,33 +762,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2025-11-18",
-          "maxCapacity": 950,
-          "maxCapacityPool": "global"
+          "version": "2025-11-18"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2025-11-18",
-          "maxCapacity": 300,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2025-11-18"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "2025-11-18",
-          "maxCapacity": 50,
-          "maxCapacityPool": "global"
+          "version": "2025-11-18"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 50,
-          "version": "2025-11-18",
-          "maxCapacity": 300,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2025-11-18"
         }
       ]
     },
@@ -895,17 +799,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 30,
-          "version": "1",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 30,
-          "version": "1",
-          "maxCapacity": 500,
-          "maxCapacityPool": "global"
+          "version": "1"
         }
       ]
     },
@@ -942,33 +842,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 9,
-          "version": "2025-12-16",
-          "maxCapacity": 9,
-          "maxCapacityPool": "region:eastus2"
+          "version": "2025-12-16"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 3,
-          "version": "2025-12-16",
-          "maxCapacity": 3,
-          "maxCapacityPool": "data-zone:US"
+          "version": "2025-12-16"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 9,
-          "version": "2025-12-16",
-          "maxCapacity": 9,
-          "maxCapacityPool": "region:swedencentral"
+          "version": "2025-12-16"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 3,
-          "version": "2025-12-16",
-          "maxCapacity": 3,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "2025-12-16"
         }
       ]
     },
@@ -982,17 +874,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 2,
-          "version": "2026-04-21",
-          "maxCapacity": 2,
-          "maxCapacityPool": "region:eastus2"
+          "version": "2026-04-21"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 2,
-          "version": "2026-04-21",
-          "maxCapacity": 2,
-          "maxCapacityPool": "region:swedencentral"
+          "version": "2026-04-21"
         }
       ]
     },
@@ -1035,17 +923,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 2,
-          "version": "2025-10-06",
-          "maxCapacity": 4,
-          "maxCapacityPool": "region:eastus2"
+          "version": "2025-10-06"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 2,
-          "version": "2025-10-06",
-          "maxCapacity": 4,
-          "maxCapacityPool": "region:swedencentral"
+          "version": "2025-10-06"
         }
       ]
     },
@@ -1108,17 +992,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 2,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 2,
-          "maxCapacityPool": "global"
+          "version": "1"
         }
       ]
     },
@@ -1141,17 +1021,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 2,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 2,
-          "maxCapacityPool": "global"
+          "version": "1"
         }
       ]
     },
@@ -1171,17 +1047,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 30,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 30,
-          "maxCapacityPool": "global"
+          "version": "1"
         }
       ]
     },
@@ -1196,22 +1068,26 @@
         "document",
         "image"
       ],
+      "_comment": "GR-1 target per the gateway's 2026-12-14 retirement decision, confirmed same-day: mistral-document-ai-2512 retires 2027-02-15 and the gateway's slurmfactory-eastus2 US Data Zone deployment becomes the default/selected OCR target by 2027-02-08. The DataZoneStandard option is listed first so resolve_deployment() and the apps-lane collapse both prefer it and report US residency. The gateway's canonical deployment identity is the exact alias `mistral-ocr-4-0-dz` (not AI4IA's generated `mistral-ocr-4-0-<token>-eastus2-dz`), so that row uses deploymentNameOverride.",
       "deployments": [
+        {
+          "region": "eastus2",
+          "sku": "DataZoneStandard",
+          "capacity": 1,
+          "version": "1",
+          "deploymentNameOverride": "mistral-ocr-4-0-dz"
+        },
         {
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 30,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 1,
-          "version": "1",
-          "maxCapacity": 30,
-          "maxCapacityPool": "global"
+          "version": "1"
         }
       ]
     },
@@ -1224,33 +1100,25 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 120,
-          "version": "1",
-          "maxCapacity": 880,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "eastus2",
           "sku": "DataZoneStandard",
           "capacity": 120,
-          "version": "1",
-          "maxCapacity": 1000,
-          "maxCapacityPool": "data-zone:US"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 120,
-          "version": "1",
-          "maxCapacity": 120,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "DataZoneStandard",
           "capacity": 120,
-          "version": "1",
-          "maxCapacity": 1000,
-          "maxCapacityPool": "data-zone:EU"
+          "version": "1"
         }
       ]
     },
@@ -1263,17 +1131,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 50,
-          "maxCapacityPool": "global"
+          "version": "1"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 50,
-          "version": "1",
-          "maxCapacity": 50,
-          "maxCapacityPool": "global"
+          "version": "1"
         }
       ]
     },
@@ -1286,17 +1150,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2025-08-28",
-          "maxCapacity": 10,
-          "maxCapacityPool": "region:eastus2"
+          "version": "2025-08-28"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2025-08-28",
-          "maxCapacity": 10,
-          "maxCapacityPool": "region:swedencentral"
+          "version": "2025-08-28"
         }
       ]
     },
@@ -1310,9 +1170,7 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2026-05-06",
-          "maxCapacity": 10,
-          "maxCapacityPool": "global"
+          "version": "2026-05-06"
         }
       ]
     },
@@ -1367,17 +1225,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2025-12-15",
-          "maxCapacity": 20,
-          "maxCapacityPool": "region:eastus2"
+          "version": "2025-12-15"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2025-12-15",
-          "maxCapacity": 20,
-          "maxCapacityPool": "region:swedencentral"
+          "version": "2025-12-15"
         }
       ]
     },
@@ -1390,17 +1244,13 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2026-02-23",
-          "maxCapacity": 30000,
-          "maxCapacityPool": "region:eastus2"
+          "version": "2026-02-23"
         },
         {
           "region": "swedencentral",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2026-02-23",
-          "maxCapacity": 30000,
-          "maxCapacityPool": "region:swedencentral"
+          "version": "2026-02-23"
         }
       ]
     },
@@ -1413,19 +1263,28 @@
           "region": "eastus2",
           "sku": "Standard",
           "capacity": 3,
-          "version": "001",
-          "maxCapacity": 3,
-          "maxCapacityPool": "region:eastus2"
+          "version": "001"
         },
         {
           "region": "swedencentral",
           "sku": "Standard",
           "capacity": 3,
-          "version": "001",
-          "maxCapacity": 3,
-          "maxCapacityPool": "region:swedencentral"
+          "version": "001"
         }
       ]
+    },
+    {
+      "name": "gpt-transcribe",
+      "format": "OpenAI",
+      "category": "transcription",
+      "toolCalling": false,
+      "inputModalities": ["audio"],
+      "transcriptionGatewayPlacement": {
+        "region": "eastus2",
+        "sku": "DataZoneStandard",
+        "version": "2026-07-28"
+      },
+      "deployments": []
     },
     {
       "name": "gpt-4o-mini-tts",
@@ -1436,9 +1295,7 @@
           "region": "eastus2",
           "sku": "GlobalStandard",
           "capacity": 10,
-          "version": "2025-12-15",
-          "maxCapacity": 600,
-          "maxCapacityPool": "global"
+          "version": "2025-12-15"
         }
       ]
     },
@@ -1446,42 +1303,13 @@
       "name": "tts-hd",
       "format": "OpenAI",
       "category": "tts",
+      "runtimeEnabled": false,
       "deployments": [
         {
           "region": "swedencentral",
           "sku": "Standard",
           "capacity": 3,
-          "version": "001",
-          "maxCapacity": 3,
-          "maxCapacityPool": "region:swedencentral"
-        }
-      ]
-    },
-    {
-      "name": "MAI-Thinking-1",
-      "displayName": "MAI Thinking 1",
-      "format": "Microsoft",
-      "category": "reasoning",
-      "api": "mai",
-      "contextWindow": 256000,
-      "maxOutputTokens": 64000,
-      "reasoningEffort": [],
-      "deployments": [
-        {
-          "region": "eastus2",
-          "sku": "GlobalStandard",
-          "capacity": 50,
-          "version": "2026-06-01",
-          "maxCapacity": 250,
-          "maxCapacityPool": "global"
-        },
-        {
-          "region": "swedencentral",
-          "sku": "GlobalStandard",
-          "capacity": 50,
-          "version": "2026-06-01",
-          "maxCapacity": 250,
-          "maxCapacityPool": "global"
+          "version": "001"
         }
       ]
     },

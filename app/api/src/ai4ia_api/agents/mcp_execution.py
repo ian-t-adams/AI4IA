@@ -53,7 +53,7 @@ from typing import Protocol
 from . import mcp_observability as obs
 from .approvals import ApprovalPolicy, ApprovalSink
 from .consent import ConsentChecker, ConsentRejected, contract_hash, tool_contract_hash
-from .mcp_client import McpAuth, McpConnector
+from .mcp_client import McpAuth, McpConnector, McpGatewayError, validate_mcp_egress
 from .mcp_protocol import McpRequestContext
 from .mcp_health import is_quarantined, quarantine_reason
 from .mcp_servers import (
@@ -70,7 +70,6 @@ from .ssrf import (
     DnsCapacityError,
     Resolver,
     SsrfError,
-    async_validate_public_https_url,
 )
 from .tool_exec import (
     ToolContext,
@@ -233,14 +232,18 @@ def _make_handler(
             # the same resolver discovery used. A host that resolved public at
             # registration could now resolve to an internal address.
             try:
-                await async_validate_public_https_url(endpoint, resolver=resolver)
+                await validate_mcp_egress(
+                    connector, endpoint=endpoint, auth_mode=server.authMode, resolver=resolver,
+                )
             except SsrfError as exc:
                 raise ToolExecutionError(
                     f"MCP endpoint is not a permitted egress target: {exc}"
                 ) from exc
 
             secret = await secrets.secret_for(server)
-            if server.authMode is not McpAuthMode.none and not (secret and secret.strip()):
+            if server.authMode not in (McpAuthMode.none, McpAuthMode.managed_identity) and not (
+                secret and secret.strip()
+            ):
                 raise ToolExecutionError("MCP connection credential is unavailable.")
             auth = McpAuth(mode=server.authMode, secret=secret)
             if ctx.consent_checker is not None:
@@ -294,7 +297,8 @@ def _make_handler(
                 latency_ms=timer.ms,
                 detail=category,
             )
-            raise ToolExecutionError("MCP tool execution failed.", outcome_unknown=dispatched) from exc
+            message = str(exc) if isinstance(exc, McpGatewayError) else "MCP tool execution failed."
+            raise ToolExecutionError(message, outcome_unknown=dispatched) from exc
 
         # Reachable: the server connected and responded. ``isError`` is a tool-level
         # result (e.g. bad arguments), NOT a connectivity failure, so it does NOT

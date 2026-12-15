@@ -95,13 +95,13 @@ def _audio_upload(content_type="audio/webm", name="clip.webm", data=b"\x00\x01\x
 def test_speech_success_returns_audio(client):
     r = client.post(
         "/api/voice/speech",
-        json={"input": "hello world", "model": "tts-hd", "voice": "nova", "format": "mp3"},
+        json={"input": "hello world", "model": "gpt-4o-mini-tts", "voice": "nova", "format": "mp3"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "audio/mpeg"
     assert r.content == FAKE_AUDIO
-    assert r.headers.get("X-Model") == "tts-hd"
+    assert r.headers.get("X-Model") == "gpt-4o-mini-tts"
     call = client.app.state.gateway.speech_calls[-1]
     assert call["voice"] == "nova"
     assert call["format"] == "mp3"
@@ -121,7 +121,7 @@ def test_speech_default_model_and_voice(client):
 def test_speech_wav_format_media_type(client):
     r = client.post(
         "/api/voice/speech",
-        json={"input": "hi", "model": "tts-hd", "format": "wav"},
+        json={"input": "hi", "model": "gpt-4o-mini-tts", "format": "wav"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 200, r.text
@@ -136,7 +136,7 @@ def test_speech_opus_is_labelled_ogg_not_audio_opus(client):
     """
     r = client.post(
         "/api/voice/speech",
-        json={"input": "hi", "model": "tts-hd", "format": "opus"},
+        json={"input": "hi", "model": "gpt-4o-mini-tts", "format": "opus"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 200, r.text
@@ -169,7 +169,7 @@ def test_speech_rejects_a_payload_that_is_not_the_requested_audio(client, payloa
     client.app.state.gateway.audio = payload
     r = client.post(
         "/api/voice/speech",
-        json={"input": "hi", "model": "tts-hd", "format": "mp3"},
+        json={"input": "hi", "model": "gpt-4o-mini-tts", "format": "mp3"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 502, r.text
@@ -185,7 +185,7 @@ def test_speech_accepts_a_raw_mpeg_frame_sync_without_an_id3_tag(client):
     client.app.state.gateway.audio = b"\xff\xf3\xc4\xc4\x00\x5a\x04\x39" + b"\x00" * 32
     r = client.post(
         "/api/voice/speech",
-        json={"input": "hi", "model": "tts-hd", "format": "mp3"},
+        json={"input": "hi", "model": "gpt-4o-mini-tts", "format": "mp3"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 200, r.text
@@ -198,7 +198,7 @@ def test_speech_accepts_a_raw_mpeg_frame_sync_without_an_id3_tag(client):
 def test_speech_empty_input_rejected(client):
     r = client.post(
         "/api/voice/speech",
-        json={"input": "   ", "model": "tts-hd"},
+        json={"input": "   ", "model": "gpt-4o-mini-tts"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 422
@@ -207,7 +207,7 @@ def test_speech_empty_input_rejected(client):
 def test_speech_bad_voice_rejected(client):
     r = client.post(
         "/api/voice/speech",
-        json={"input": "x", "model": "tts-hd", "voice": "darth-vader"},
+        json={"input": "x", "model": "gpt-4o-mini-tts", "voice": "darth-vader"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 422
@@ -216,10 +216,58 @@ def test_speech_bad_voice_rejected(client):
 def test_speech_bad_format_rejected(client):
     r = client.post(
         "/api/voice/speech",
-        json={"input": "x", "model": "tts-hd", "format": "midi"},
+        json={"input": "x", "model": "gpt-4o-mini-tts", "format": "midi"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 422
+
+
+def test_retired_tts_hd_choice_is_served_by_gpt_4o_mini_tts(client):
+    assert not client.app.state.catalog.available(client.app.state.catalog.get("tts-hd"))
+    r = client.post(
+        "/api/voice/speech",
+        json={"input": "hi", "model": "tts-hd"},
+        headers={"X-Dev-User": "ian"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.headers["X-Model"] == "gpt-4o-mini-tts"
+    deployment = client.app.state.catalog.resolve_deployment("gpt-4o-mini-tts").deploymentName
+    assert client.app.state.gateway.speech_calls[-1]["deployment"] == deployment
+
+
+@pytest.mark.parametrize("fmt", ["pcm", "PCM"])
+def test_speech_pcm_format_refused(client, fmt):
+    r = client.post(
+        "/api/voice/speech",
+        json={"input": "x", "model": "gpt-4o-mini-tts", "format": fmt},
+        headers={"X-Dev-User": "ian"},
+    )
+    assert r.status_code == 422
+    assert client.app.state.gateway.speech_calls == []
+
+
+@pytest.mark.parametrize("field,value", [
+    ("instructions", "whisper"), ("speed", 1.5), ("stream_format", "sse"), ("stream", False),
+])
+def test_speech_unsupported_fields_refused_before_egress(client, field, value):
+    r = client.post(
+        "/api/voice/speech",
+        json={"input": "x", "model": "gpt-4o-mini-tts", field: value},
+        headers={"X-Dev-User": "ian"},
+    )
+    assert r.status_code == 422
+    assert client.app.state.gateway.speech_calls == []
+
+
+def test_speech_allowlists_match_the_apps_lane_contract():
+    from ai4ia_api.routers import voice
+
+    assert voice.ALLOWED_VOICES == {
+        "alloy", "ash", "ballad", "cedar", "coral", "echo", "fable",
+        "marin", "nova", "onyx", "sage", "shimmer", "verse",
+    }
+    assert set(voice.FORMAT_MEDIA_TYPE) == {"aac", "flac", "mp3", "opus", "wav"}
+    assert voice.MAX_TTS_INPUT_CHARS == 4000
 
 
 def test_speech_non_tts_model_rejected(client):
@@ -329,7 +377,7 @@ def test_speech_disabled_user_forbidden(client):
     client.put(f"/api/admin/entitlements/{uid}", json={"disabled": True}, headers=ADMIN)
     r = client.post(
         "/api/voice/speech",
-        json={"input": "x", "model": "tts-hd"},
+        json={"input": "x", "model": "gpt-4o-mini-tts"},
         headers=headers,
     )
     assert r.status_code == 403
@@ -358,7 +406,7 @@ def test_speech_upstream_500_mapped_to_generic_502(client):
     client.app.state.gateway.speech_error = ModelGatewayError(500, "internal stack trace leak")
     r = client.post(
         "/api/voice/speech",
-        json={"input": "x", "model": "tts-hd"},
+        json={"input": "x", "model": "gpt-4o-mini-tts"},
         headers={"X-Dev-User": "ian"},
     )
     assert r.status_code == 502
@@ -384,7 +432,7 @@ def test_speech_is_metered(client):
     headers = {"X-Dev-User": "meterme"}
     client.post(
         "/api/voice/speech",
-        json={"input": "x", "model": "tts-hd"},
+        json={"input": "x", "model": "gpt-4o-mini-tts"},
         headers=headers,
     )
     summary = client.get("/api/usage", headers=headers).json()

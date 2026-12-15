@@ -7,7 +7,7 @@ window.AI4IA_DOCS = {
       group: "Start here",
       docs: [
         { path: "README.md", title: "Repository overview", desc: "What AI4IA is, current state, layout, key decisions and how to deploy." },
-        { path: "docs/runbooks/deploy-to-azure.md", title: "Deploy to Azure", desc: "Guided Azure deployment from fork and prerequisites through verified release, plus optional maximum model capacity." },
+        { path: "docs/runbooks/deploy-to-azure.md", title: "Deploy to Azure", desc: "Guided Azure deployment from fork and prerequisites through verified release, plus read-only capacity evidence and reviewed policy." },
         { path: "docs/runbooks/greenfield-standup.md", title: "Start here: greenfield Azure standup", desc: "New subscription or tenant setup: preflight, both GitHub OIDC subjects, RBAC, repo configuration, Entra apps, first provision, domains and validation." },
         { path: "docs/user-guide.md", title: "User guide", desc: "Choose models, context and tools; use documents, workflows and voice; understand approvals, memory, receipts and data boundaries." },
         { path: "docs/architecture.md", title: "Architecture", desc: "Azure service roles, governed request paths, state ownership, durability, inference residency, recovery and the design's limits." },

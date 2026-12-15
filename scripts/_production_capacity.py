@@ -14,7 +14,7 @@ from _model_routing import routing_configuration, routing_matches
 from _model_targets import model_target, provisioning_enabled, runtime_enabled
 
 VERSION = "production-capacity-v1"
-PROFILES = ("baseline", "production", "maximum")
+PROFILES = ("baseline", "production")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 POOL_FIELDS = frozenset({
     "counter", "unit", "scope", "regions", "model", "capacityUnitsPerCounterUnit",
@@ -139,8 +139,7 @@ def _catalog(models: dict, catalog_digest: str) -> evidence.Catalog:
             deployments.append(evidence.Deployment(
                 resolved, region, evidence.Model(format_name, name, version, sku),
                 integer(item.get("capacity"), 1),
-                integer(item["maxCapacity"], 1) if "maxCapacity" in item else None,
-                item.get("maxCapacityPool"),
+                None, None,
                 provisioning=provisioning_enabled(model), runtime=runtime_enabled(model),
             ))
     if not 1 <= len(deployments) <= evidence.MAX_DEPLOYMENTS:
@@ -286,10 +285,7 @@ def effective_capacity(deployment: dict, profile: str) -> int:
         if "capacity" not in config:
             raise evidence.EvidenceError("production_capacity_missing")
         return integer(config["capacity"], 1)
-    return (
-        deployment.get("maxCapacity", deployment.get("capacity", 0))
-        if profile == "maximum" else deployment.get("capacity", 0)
-    )
+    return deployment.get("capacity", 0)
 
 
 def bind_scope(policy: Policy, subscription: str, resource_group: str, environment: str) -> None:

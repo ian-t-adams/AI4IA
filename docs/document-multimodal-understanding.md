@@ -148,11 +148,20 @@ rollout evidence.
 
 ## Alternate parsers: Mistral Document AI / OCR
 
-`mistral-document-ai-2512` (GA) and `mistral-ocr-4-0` (Preview) are catalog
-deployments and explicit built-in Analyzer choices. They are image-to-text
-models, not conversational models: the API accepts PDF and supported image input,
-enforces at most 30 pages / 30 MB, and sends the bytes through
-SimpleL7Proxy → APIM → Foundry's `/providers/mistral/azure/ocr` route.
+`mistral-document-ai-2512` and `mistral-ocr-4-0` are catalog deployments and
+explicit built-in Analyzer choices. They are image-to-text models, not
+conversational models: the API accepts PDF and supported image input, enforces
+at most 30 pages / 30 MB, and sends the bytes through the governed gateway-owned
+apps route's `/deployments/{deployment}/document/ocr` operation (GR-1).
+
+Per the gateway's 2026-12-14 retirement decision, `mistral-document-ai-2512`
+retires 2027-02-15 and `mistral-ocr-4-0` becomes the default/selected OCR
+target: `resolve_deployment()` prefers its US Data Zone deployment (SKU
+`DataZoneStandard`, catalog-reported residency `us`), whose gateway-confirmed
+physical deployment name — sent verbatim as the request body's `model` field,
+since the gateway resolves the deployment purely from the operation's path
+segment — is `mistral-ocr-4-0-dz`. `mistral-document-ai-2512` remains a
+selectable fallback parser only while the gateway keeps it issued.
 
 Mistral is a selectable parser, not a second canonical store. Its synchronous
 `pages[].markdown` response is normalized into the existing `CUResult` and then
@@ -237,7 +246,7 @@ floor on the primary GPT-5.2 deployment are **provisioning-time** checks
 (`scripts/validate-feature-prereqs.py` and `scripts/postprovision.ps1`); the API
 does not re-verify them per request, so setting the analyzer id directly on a
 running container bypasses them. The portable baseline is 50K TPM and cannot
-meet the floor. A maximum profile must still be checked, and sufficient capacity
+meet the floor. Gateway-owned live capacity must still be checked, and sufficient capacity
 does not make the feature available without an explicitly configured analyzer.
 
 The announcement's semantic chunking feature belongs to the Azure AI Search
@@ -276,7 +285,9 @@ Ownership and sharing checks still apply to every read.
 `AI4IA_CU_BASE_URL` is validated at startup outside `local`: it must be `https`
 with no embedded credentials, query, or fragment. CU receives raw document bytes
 and a Cognitive Services token, so the endpoint is a confidentiality boundary
-rather than a connectivity setting.
+rather than a connectivity setting. On the apps gateway lane it is ignored: CU
+uses the packaged apps route and lane token, with a 44,040,192-byte upload cap
+(see the [Content Understanding contract](runbooks/gateway-ownership.md#content-understanding-contract)).
 
 ## Sharing and privacy
 

@@ -112,6 +112,7 @@ import { classifyPilotInput } from "@/lib/chatPilotInput";
 import { ChatHeader } from "./ChatHeader";
 import { StaleBuildBanner } from "./StaleBuildBanner";
 import { WorkspacePage } from "./WorkspacePage";
+import { ActivityPage } from "./ActivityPage";
 import { useWorkspacePanels } from "./useWorkspacePanels";
 import { VIEW_TITLES, type WorkspaceView } from "@/lib/workspaceView";
 
@@ -217,8 +218,10 @@ const STALE_BUILD_VOICE_REASON =
 
 export function ChatApp({
   chatPilotCompatibilityEnabled = false,
+  activityEnabled = false,
 }: {
   chatPilotCompatibilityEnabled?: boolean;
+  activityEnabled?: boolean;
 }) {
   const owner = useCurrentOwner();
   const deletionOwnerRef = useRef(owner);
@@ -3546,6 +3549,7 @@ export function ChatApp({
             libraryAvailable={libraryEnabled}
             photoAvatarsAvailable={photoAvatarsEnabled}
             decisionsAvailable={decisionsAvailability.status === "available"}
+            activityAvailable={activityEnabled}
             decisionsAvailabilityError={decisionsAvailability.status === "error"}
             onRetryDecisions={decisionsAvailability.retry}
             onOpenDeletionStatus={() => setDeletionView({ owner, sessionId: null })}
@@ -3926,6 +3930,10 @@ export function ChatApp({
             ) : view === "decisions" ? (
               owner.key !== null ? <DecisionPlayground key={owner.key} /> : (
                 <p className="inspector-empty">Sign in to check Decision availability.</p>
+              )
+            ) : view === "activity" ? (
+              activityEnabled && owner.key !== null ? <ActivityPage key={owner.key} /> : (
+                <p className="inspector-empty">Activity is not enabled in this deployment.</p>
               )
             ) : view === "library" ? (
               libraryEnabled ? (

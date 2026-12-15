@@ -170,4 +170,9 @@ def inspect_operations(sources: dict[str, str], policy: dict) -> tuple[list[dict
         source = sources.get(writer["file"], "")
         if writer["marker"] not in source:
             errors.append(f"{writer['name']}: writer operation anchor missing")
+    for operation in policy.get("gatewayOwnedOperations", []):
+        for marker in operation.get("forbiddenMarkers", []):
+            for path, source in sorted(sources.items()):
+                if marker.lower() in source.lower():
+                    errors.append(f"{path}: gateway-owned operation '{operation['name']}' must not be performed by AI4IA")
     return rows, errors

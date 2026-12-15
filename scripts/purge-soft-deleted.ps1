@@ -1,22 +1,26 @@
 <#
 .SYNOPSIS
-  Purge soft-deleted Cognitive Services (Foundry) accounts and Key Vaults.
+  Purge explicitly approved soft-deleted AI4IA Key Vaults.
 
 .DESCRIPTION
-  `azd down` / `az group delete` leave Cognitive Services accounts and Key Vaults
-  in a soft-deleted state, which blocks recreating same-named resources. This purges
-  them. Destructive and irreversible - purged data cannot be recovered.
+  `az group delete` leaves Key Vaults in a soft-deleted state, which blocks
+  recreating same-named vaults. This purges them. Destructive and irreversible -
+  purged data cannot be recovered.
 
-  -CognitiveAccountNames and -KeyVaultNames are REQUIRED and accept only exact
-  resource names. Keeping approvals typed prevents a same-named resource of the
-  other kind from being purged. The soft-delete lists it reads
-  (`az cognitiveservices account list-deleted` / `az keyvault list-deleted`) are
-  SUBSCRIPTION-wide, not scoped to a resource group. Wildcards are rejected so
-  this script cannot accidentally approve resources owned by other stacks.
+  -KeyVaultNames is REQUIRED and accepts only exact vault names. The soft-delete
+  list it reads (`az keyvault list-deleted`) is SUBSCRIPTION-wide, not scoped to a
+  resource group. Wildcards are rejected so this script cannot accidentally
+  approve vaults owned by other stacks.
+
+  Soft-deleted Cognitive Services (Foundry) accounts are NOT purged here. The
+  gateway owns the Foundry account lifecycle, so purging them is a gateway-owned,
+  coordinator-approved manual operation (see infra/resource-ownership.json
+  gatewayOwnedOperations). Supplying -CognitiveAccountNames is refused before any
+  Azure call.
 
 .EXAMPLE
-  ./scripts/purge-soft-deleted.ps1 -Subscription <id> -CognitiveAccountNames <foundry-name> -KeyVaultNames <vault-name> -WhatIf
-  ./scripts/purge-soft-deleted.ps1 -Subscription <id> -CognitiveAccountNames <foundry-name> -KeyVaultNames <vault-name> -Force
+  ./scripts/purge-soft-deleted.ps1 -Subscription <id> -KeyVaultNames <vault-name> -WhatIf
+  ./scripts/purge-soft-deleted.ps1 -Subscription <id> -KeyVaultNames <vault-name> -Force
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = "High")]
 param(
@@ -28,41 +32,25 @@ param(
         }
         return $true
     })]
-    [string[]] $CognitiveAccountNames,
-    [Parameter(Mandatory)] [ValidateNotNullOrEmpty()]
-    [ValidateScript({
-        if ([string]::IsNullOrWhiteSpace($_) -or $_.IndexOfAny([char[]] '*?') -ge 0) {
-            throw 'Purge names must be exact non-wildcard resource names.'
-        }
-        return $true
-    })]
     [string[]] $KeyVaultNames,
+    # Retained only to refuse old command lines with a clear message.
+    [string[]] $CognitiveAccountNames,
     [switch] $Force
 )
 
 $ErrorActionPreference = "Stop"
+if ($PSBoundParameters.ContainsKey('CognitiveAccountNames')) {
+    Write-Host "Refusing to run: purging soft-deleted Cognitive Services accounts is gateway-owned." -ForegroundColor Red
+    Write-Host "The gateway owns the Foundry account lifecycle. Request the purge from the gateway" -ForegroundColor Yellow
+    Write-Host "coordinator as a manual, coordinator-approved operation; AI4IA never purges them." -ForegroundColor Yellow
+    Write-Host "Re-run without -CognitiveAccountNames to purge only approved AI4IA Key Vaults." -ForegroundColor Yellow
+    exit 3
+}
 if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
     $ConfirmPreference = 'None'
 }
 . (Join-Path $PSScriptRoot 'azure-cli.ps1')
 Assert-AzureSubscription -Subscription $Subscription
-
-Write-Host "== Soft-deleted Cognitive Services accounts ==" -ForegroundColor Cyan
-$cog = Invoke-AzureCli -Arguments @(
-    'cognitiveservices', 'account', 'list-deleted', '--output', 'json'
-) | ConvertFrom-Json
-foreach ($c in $cog) {
-    if ($CognitiveAccountNames -notcontains $c.name) { continue }
-    $loc = $c.location
-    $rg  = ($c.id -split "/resourceGroups/")[1].Split("/")[0]
-    if ($PSCmdlet.ShouldProcess("$($c.name) ($loc)", "Purge Cognitive account")) {
-        Write-Host "  purging $($c.name) in $loc ..." -ForegroundColor Yellow
-        Invoke-AzureCli -Arguments @(
-            'cognitiveservices', 'account', 'purge',
-            '--name', $c.name, '--location', $loc, '--resource-group', $rg
-        ) | Out-Null
-    }
-}
 
 Write-Host "== Soft-deleted Key Vaults ==" -ForegroundColor Cyan
 $kv = Invoke-AzureCli -Arguments @('keyvault', 'list-deleted', '--output', 'json') | ConvertFrom-Json

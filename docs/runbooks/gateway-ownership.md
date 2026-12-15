@@ -9,6 +9,174 @@ app network, Search, Cosmos, storage and app Key Vault, user/data/tool
 authorization, agents, tools, data connections, MCP children, Content Understanding
 custom analyzers, endpoint integration and app acceptance.
 
+## Whisper transcription contract
+
+The gateway owner confirmed the operation **LIVE at 2026-12-11T21:58:13Z** and
+requested app-origin acceptance. AI4IA source is **candidate-not-qualified**:
+merging is not an app release or runtime acceptance. Main did not contain the
+adapter from merged PR #767; this change restores its transport and selects the
+issued operation, not its former synthetic manifest injection.
+
+**No production environment change is required.** The packaged `apps_gateway.json`
+selects `"whisper": "whisper"` and its sole operation
+`"/deployments/{deployment}/audio/transcriptions"`. Unset API-only
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows that exact manifest issuance,
+so the packaged apps lane admits Whisper after release using the serving template.
+Explicit `false` disables Whisper in both the callable catalog and transport,
+without legacy fallback; `true` still requires the issued manifest and gateway
+snapshot intersection. The strict apps lane is mandatory. Remove the Whisper
+manifest binding and operation together for a source rollback, or restage a prior
+producer receipt. Only the `#767` hold is lifted; all other model holds remain.
+
+The only vendored snapshot model changed is Whisper. Its `operationSource` pins
+gateway commit `b3fe67c2a2e08c417bfff2aef747800699079b73`,
+[generated operation manifest](https://github.com/ian-t-adams/planetexpress-gateway/blob/b3fe67c2a2e08c417bfff2aef747800699079b73/infra/generated/ai4ia-transcription/manifest.json), verified SHA-256
+`0f8d3a7c7f90a86b64d01a0ca26d4157baf69f330e1607d693392635480c1ac7`, and
+[transcription contract](https://github.com/ian-t-adams/planetexpress-gateway/blob/b3fe67c2a2e08c417bfff2aef747800699079b73/docs/ai4ia-transcription-operation.md). The artifact's historical
+`source-only-not-applied` status is retained, not rewritten as proof. Workstream C's
+live notice and acceptance request authorize this narrow publication delta, as with
+OCR; the baseline snapshot's historical constraints and every other model stay
+unchanged. Do not hand-edit other availability/capabilities or infer app-origin
+qualification from issuance.
+
+The transport targets
+`POST https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia/v1/deployments/whisper/audio/transcriptions`
+using app managed identity client `39f0bdd7-4df0-4862-858c-fd96208d87cc` and scope
+`api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default`, resolved from the issued
+apps manifest, not hardcoded transport credentials.
+
+- Boundary-bearing `multipart/form-data`: one `file`, `response_format=json`
+  and optional `language`, `prompt`, `temperature`. No `model` form field.
+- Build and bound the whole body before acquiring a token. Explicit
+  `Content-Length` equals the byte length, at most **26,214,400 bytes inclusive**.
+  The existing 25,000,000-byte audio-file cap remains. No chunked upload or
+  `Content-Encoding`.
+- No client query string. The gateway drops it and pins `api-version=2024-10-21`;
+  credential query keys are rejected with 400.
+- **6 requests/minute**, one attempt per user action, no automatic retry,
+  redirect following, gateway retry/failover or direct-provider fallback.
+  On 429/5xx, expose the bounded parsed `Retry-After` for a later user action;
+  never replay within the current action. Accept only JSON with a string `text`.
+- Map `x-gw-error` to fixed safe messages: 404 `model_operation_not_enabled`,
+  411 `content_length_required`, 413 `request_too_large`,
+  415 `multipart_required` / `unsupported_content_encoding`, and
+  503 `transcription_disabled`. Unknown errors never expose response bodies.
+  Existing bounded response metadata retains `x-gw-request-id` for correlation.
+
+After the separately approved merge/release, the app owner runs one bounded
+`POST /api/voice/transcriptions` acceptance upload using synthetic audio and
+`model=whisper` on the **app-facing** form. That app selection is not forwarded
+as a gateway form field. Require HTTP 200, string `text`, and matching gateway
+request/partition/caller evidence. No live call is part of source validation.
+
+Whisper retires **2027-02-26**. The approved replacement is `gpt-transcribe` in
+East US 2, `DataZoneStandard` (US Data Zone), with cutover by **2027-02-19**.
+The catalog declares that intended placement without an app-owned deployment
+or price. The checked-in manifest and snapshot do not issue the successor yet.
+The owner package must bind the opaque route name and exact transcription
+operation in both files to that placement; do not extend the binding to Global
+or EU backends. At startup the app prefers the issued successor when allowed by
+its residency policy. It keeps Whisper available only while issued; a failed
+request is never retried on Whisper. Explicit model requests are not aliased.
+
+The app's existing JSON `{text}` exchange, optional language hint and 25 MB file
+limit match the [Foundry audio model listing](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#audio-models)
+and [Azure OpenAI v1 audio reference](https://learn.microsoft.com/azure/foundry/openai/reference-preview-latest#create-transcription).
+It requests no verbose output, timestamps, diarization or streaming. Preserve the
+bounded multipart envelope and one-attempt semantics; the gateway owner must
+confirm the successor's native v1 route/body adaptation, including its provider
+model selector, and applicable ingress/duration limits. Separately approve
+app-origin proof using the successor before removing the Whisper binding,
+snapshot grant and source catalog row. Source cleanup does not delete Azure
+deployments.
+
+## Content Understanding contract
+
+The gateway owner (Workstream B) reported the AI4IA Content Understanding hold
+**enabled at 2026-12-12T00:02:41Z** (readback `true` at 00:03:17Z). AI4IA source is
+**candidate-not-qualified** until the maintainer's single app-origin proof below;
+merging is not a release or runtime acceptance.
+
+Provenance: gateway `main`
+`e1d2d7c94acbc2825d558dffb0f10872be252121` (#105),
+[contract](https://github.com/ian-t-adams/planetexpress-gateway/blob/e1d2d7c94acbc2825d558dffb0f10872be252121/infra/generated/ai4ia-content-understanding/contract.json)
+SHA-256 `f2b8e2da0c99c7d2c26b27c314ff053d59ee076c24e5aae7381d5264fa48cf42`,
+package `SHA256SUMS.json` SHA-256
+`d3a488e0f952f24ec500df394a6b454aa113ea6590dc5dde0038bde4e9bb5091`, and
+[design](https://github.com/ian-t-adams/planetexpress-gateway/blob/e1d2d7c94acbc2825d558dffb0f10872be252121/docs/ai4ia-content-understanding.md).
+That document's historical "built, not yet applied" status is superseded only by
+the owner's live report, not rewritten as proof. The gateway's Cognitive Services
+User grant to its APIM identity is gateway-owned; AI4IA changes no RBAC.
+
+**No production environment change is required.** The packaged
+`apps_gateway.json` carries `"contentUnderstandingPath": "/contentunderstanding"`
+(exact value; anything else refuses startup). On the apps lane this replaces the
+retained direct `AI4IA_CU_BASE_URL` with the manifest `baseUrl`, ignores
+`AI4IA_CU_API_KEY`/`AI4IA_CU_AUTH_MODE`, and authenticates with the lane's managed
+identity `39f0bdd7-4df0-4862-858c-fd96208d87cc` for
+`api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default` (renewed before expiry), never
+the Cognitive Services scope or a key. An apps manifest without the path refuses
+startup while document understanding is enabled; there is no direct fallback.
+Outside the apps lane the existing direct configuration is unchanged.
+
+Issued calls under `{baseUrl}/contentunderstanding/`:
+
+| AI4IA call | Request | Notes |
+| --- | --- | --- |
+| Submit | `POST analyzers/{id}:analyzeBinary?api-version=2025-11-01` | 202 with the gateway-rewritten `Operation-Location` |
+| Poll | `GET analyzerResults/{id}?api-version=…` | Only that exact gateway origin/path; anything else is refused before a token is sent |
+| Inline Read/Layout | `POST analyzers/{id}:analyzeBinaryInline?api-version=2026-06-01-preview[&allowInputTruncation=true\|false]` | Existing 10 MB / 5-page limits |
+| Analyzer get | `GET analyzers/{id}?api-version=…` | Client method only |
+
+- Analyzer IDs match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; exactly one
+  `api-version` from `2025-11-01`/`2026-06-01-preview`. Analyzer creation, list,
+  delete and JSON `:analyze` are not issued (404 `operation_not_enabled`); the app
+  runtime makes none of them. The gateway is the only Content Understanding
+  defaults writer (receipt-backed manual REST until a gateway module exists).
+  AI4IA's provision-time `Register-ContentUnderstandingDefault` only GETs the
+  primary account defaults and analyzer readiness, outside this runtime route.
+  Missing/wrong default keys fail immediately and require gateway correction;
+  only transient/auth GET errors retry within the 15-minute budget.
+- Raw file body with its own `Content-Type` (no multipart), explicit
+  `Content-Length`, no chunked transfer or `Content-Encoding`, no redirects or
+  ambient proxy.
+- **GR-6:** bodies must be 1–44,040,192 bytes inclusive. The library upload
+  route returns 413 "Document analysis through the AI gateway accepts files up to
+  44,040,192 bytes (42 MiB)." before storage, and the client refuses again before
+  egress (re-analysis of an older, larger upload). On the apps lane the library
+  cap is therefore 44,040,192 rather than 50,000,000; every non-Mistral upload is
+  analyzed by Content Understanding and Mistral is already capped at 30 MB. The
+  library summary advertises this cap; the generic attachments capability, the
+  10 MB session-upload path and all other limits are unchanged.
+- Submit is sent **once**. 502 `upstream_unavailable`, 504 `upstream_timeout` or a
+  client timeout/transport failure after sending is *outcome unknown* and is never
+  resent. Polls are idempotent: bounded by `AI4IA_CU_MAX_POLL_SECONDS`, honour
+  `Retry-After` (clamped to 30 s), retry transient failures, and fetch a token per
+  request.
+- `x-gw-error` codes are explicit and never trigger a fallback: 503
+  `content_understanding_disabled` (not enabled), 403 `caller_not_authorized`,
+  404 `operation_not_enabled`, 400 `unsupported_query`/`unexpected_body`, 411
+  `length_required`, 413 `request_too_large`, 415
+  `unsupported_media_type`/`unsupported_content_encoding`, 502/504 as above. A
+  401 without `x-gw-error` is a lane-token rejection. Provider answers without
+  `x-gw-error` keep the existing bounded provider-code detail, never bodies.
+- Evidence: the `content_understanding_gateway` log line and custom event record
+  only phase, status, bytes, `x-gw-request-id`, `apim-request-id`,
+  `x-gw-partition`, `x-gw-model`, `x-gw-operation`, `x-gw-attempts`,
+  `x-gw-upstream-content-length`, the `Operation-Location` origin, poll count,
+  terminal state and usage presence. The gateway meters usage only for results
+  of 1 MiB or less; a missing usage block stays cost-unknown, never zero.
+
+**App-origin proof (maintainer, after release; one attempt):** upload one
+synthetic one-page PDF through the real `POST /api/library/documents` route with
+no analyzer selection (default `prebuilt-documentSearch`, `analyzeBinary`), then
+wait for the document to reach `ready`. Record the submit 202, the
+`operationLocationOrigin`, `pollCount`, final `terminalState=Succeeded`,
+`usagePresent` and both `gwRequestId` values from the
+`content_understanding_gateway` events. This requires a working Blob upload path
+and the apps release itself; never bypass storage or user security gates to claim
+end-to-end success.
+
 ## Inventory and guard
 
 [The complete declaration inventory](infra-resource-inventory.md) records every
@@ -57,119 +225,6 @@ Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 app-local SimpleL7Proxy and its APIM `openai`, realtime, Voice Live,
 Code Interpreter, photo-avatar and Claude APIs are removed from source.
 
-### Source-ready receipt pairs
-
-The app mappings below follow gateway commit
-[`6f68a14`](https://github.com/ian-t-adams/planetexpress-gateway/commit/6f68a145122d127ceacdf538ef26d0eb38683a37),
-its generated fleet operations,
-[combined receipt script](https://github.com/ian-t-adams/planetexpress-gateway/blob/6f68a145122d127ceacdf538ef26d0eb38683a37/scripts/ai4ia_combined_receipts.py)
-and [fleet routing contract](https://github.com/ian-t-adams/planetexpress-gateway/blob/6f68a145122d127ceacdf538ef26d0eb38683a37/docs/fleet-routing-and-budgets.md).
-The gateway's workload-origin receipt is
-not qualification of an AI4IA user feature. These changes have **offline
-unit/integration evidence only**; no release, flag change or live call is implied.
-The entries remain open in the requirements inventory with explicit
-`source-ready-awaiting-app-qualification` status.
-
-| Catalog model -> canonical name | Existing app feature | Before | Source-ready behavior / evidence |
-| --- | --- | --- | --- |
-| `MAI-Thinking-1` -> `mai-thinking-1` | `POST /api/chat` (`routers/chat.py`) | Unmapped; strict routing refused it. | `/mai/chat/completions`, text-only JSON; actual chat router and gateway tests. |
-| `gpt-4o-mini-tts` -> `gpt-4o-mini-tts` | Read message aloud, `POST /api/voice/speech` (`routers/voice.py`) | Unmapped; no thin speech operation. | `/audio/speech`, unchanged binary audio; actual speech router and gateway tests. |
-| `FLUX.2-pro` -> `flux-2-pro` | Image generation, `POST /api/images/generations` (`images/service.py`) | Unmapped; no thin BFL operation. | `/images/generations`, gateway-owned BFL translation; actual image router and gateway tests. |
-| `FLUX.2-flex` -> `flux-2-flex` | Same image feature | Same refusal | Same path and evidence as pro; tested independently. |
-| `embed-v-4-0` -> `embed-v-4-0` | Configurable memory/library embedding backend (`memory/factory.py`, `library/ingest_factory.py`) | Unmapped despite an existing configurable consumer. | `/embeddings`, float vectors; embedder/gateway tests. Default selection remains `text-embedding-3-large`. |
-| `gpt-audio-1.5` (gateway `gpt-audio-1-5`) | No audio-chat user feature: neither conversational chat nor speech synthesis/transcription admits this category. | Unmapped and refused | Intentionally unsupported; no dead mapping, audio modalities or new feature added. Catalog/route refusal controls remain. |
-
-MAI supports string-content `system`, `user` and `assistant` messages plus
-optional positive-integer `max_tokens`; the native body carries
-`model: "mai-thinking-1"` and **`stream: false`**. Tools, tool history,
-multimodal content, sampling/effort controls, structured output and native SSE
-are unsupported and rejected at the thin dispatch boundary. The projected
-catalog advertises no MAI tools or sampling. A browser stream request uses
-**buffered non-streaming adaptation**: exactly one gateway call, then one
-complete text delta and done. It is not provider streaming qualification.
-The actual model span records `gen_ai.request.stream=false`; request-local
-response metadata records `x-ai4ia-gateway-delivery: buffered-nonstreaming`
-when available after dispatch. SSE headers may already have been sent, so a
-missing header does not prove native streaming.
-
-FLUX uses the gateway's OpenAI-shaped `model`, `prompt`, `n`, `size` body,
-not the retired BFL-native width/height/safety fields; translation and the fixed
-safety posture belong to the gateway. Speech retains `input`, `voice`,
-`response_format` and its configured audio timeout. Embeddings explicitly ask for
-`encoding_format: "float"`; changing the configured embedding model/dimension
-would require separate review of existing vectors/indexes and is not part of
-this source change.
-
-The shared **1 MiB request limit** and existing HTTPX timeout profiles remain:
-chat 120 seconds, image 180 seconds, audio 120 seconds by default. These phase/read
-timeouts are not a total wall-clock deadline; the gateway's published 240-second
-backend timeout is per attempt, not an app SLA. No app retry, redirect following,
-model substitution, physical deployment selection or legacy/direct fallback is
-introduced. HTTP status plus `apim-request-id` still classifies gateway errors.
-
-Remaining consumer-contract requirements are real-app qualification of these
-shapes, application-owner acceptance and rollback evidence; native MAI streaming,
-MAI tools/other shapes, audio-chat, exhausted-quota enforcement and complete
-monetary accounting are not qualified. The gateway's live MAI price remains
-unknown; preserve native usage and mismatched totals as unknown cost rather
-than treating them as free.
-
-After separate release approval, the minimal MAI qualification is **one bounded,
-owner-authenticated AI4IA `/api/chat` call on a 0%-traffic preview** (browser
-`stream=true`, text, `max_tokens=256`, tools and automatic memory denied).
-Bind the exact image/head and preview to gateway correlation and native usage
-plus central `MissingCostAccounting`/unpriced evidence, then obtain app-owner
-acceptance and retain the prior producer receipt/rollback disposition. The
-gateway workload receipt alone does not satisfy this. Separately approve one
-real speech feature call and one image feature call per FLUX model. An
-`embed-v-4-0` feature call is needed only if selecting that backend is approved
-with compatible dimensions and data handling. `gpt-audio-1.5` first needs a
-separately designed feature, not a qualification call against nonexistent UI.
-Keep gateway issue
-[`ian-t-adams/planetexpress-gateway#43`](https://github.com/ian-t-adams/planetexpress-gateway/issues/43)
-open until its rollout, owner acceptance and rollback criteria are evidenced.
-
-### Whisper transcription thin adapter (default off)
-
-`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` (API-only `Settings`, default
-`false`, not wired into IaC, azd or repository variables) admits a thin adapter
-for the existing `POST /api/voice/transcriptions` feature (`routers/voice.py`).
-It follows the gateway's **draft, disabled, unpublished and unqualified** audio
-candidate at commit
-[`b9c026d`](https://github.com/ian-t-adams/planetexpress-gateway/commit/b9c026d170052a737d6b71979b1b99242f1c6b52),
-policy SHA-256
-`6161feeafaad63017c997599f0ecb512d7f991e5a75b84852ef2d2ba8e3143b9`. That
-policy currently returns an unconditional 503 before any other check.
-
-Off is today's behavior, guaranteed in four places: the packaged
-`apps_gateway.json` is unchanged and has no `whisper` binding; the binding is
-injected only when the flag is on; the manifest loader refuses the transcription
-path unless the flag allows it; and the generic provider-native route still
-refuses transcription. Strict routing therefore keeps returning 400 for
-`whisper`. On requires `AI4IA_APPS_GATEWAY_ENABLED=true`, and a manifest that
-already declares `whisper` refuses startup.
-
-| Contract item | Adapter behavior |
-| --- | --- |
-| Route | One POST to `{baseUrl}/deployments/whisper/audio/transcriptions` (canonical key `whisper`), no query string, existing UAMI bearer only. |
-| Form | `response_format` (`json` or `text`), optional UTF-8 `language` of at most 8 characters, one `file` part. No `model` field: the model is fixed in the path. |
-| File | `audio/*`, `video/webm` or `video/mp4`; nonempty and at most 25,000,000 bytes (the router's unchanged cap). The filename is reduced to printable ASCII without `"` or `\`, at most 255 characters. |
-| Body | Built deterministically before token acquisition, with an explicit `Content-Length` equal to the body and no `Content-Encoding`. A body above 25,016,384 bytes including framing returns 413 before any dispatch. |
-| Attempts | Exactly one attempt; no retry, redirect following, legacy/direct fallback or model substitution. Transport failure keeps the existing 502 semantics, and response handling (JSON object with `text`) is unchanged. |
-
-The gateway owner states that transcription and TTS share AI4IA's existing
-gateway speech limit of **60 requests per minute**, with no separate
-transcription allowance. That is the gateway's source design, not evidence that
-the limit is enforced at runtime. The app adds no throttling for it; gateway 429
-responses keep their existing handling.
-
-This is offline unit/integration evidence only. Activation needs, in order: the
-gateway owner qualifies and publishes the `whisper` operation and removes the
-503; a separately approved release sets the flag on a 0%-traffic preview; one
-bounded, owner-authenticated `/api/voice/transcriptions` call is bound to
-gateway correlation; and the application owner accepts it with a retained
-rollback disposition. No flag change, release or live call is implied here.
-
 | Surface | Source route | Infrastructure future owner / AI4IA responsibility |
 | --- | --- | --- |
 | HTTP chat, Responses, agents, embeddings, image generation | FastAPI -> gateway-owned apps SimpleL7Proxy `/ai4ia/v1` -> gateway APIM -> Foundry | Gateway owns proxy, APIM routing and model accounts/deployments; AI4IA adapts requests and enforces user policy. |
@@ -185,7 +240,16 @@ references preserve current default names, endpoint derivation and consumed
 outputs; they require those resources to exist already. Conditional features
 still require their corresponding existing APIs/subscriptions/projects. No
 existing resource, assignment or data is deleted by removing a declaration.
-`AI4IA_DEPLOYMENT_ENABLED=false` must remain unchanged.
+`AI4IA_DEPLOYMENT_ENABLED=false` must remain unchanged. The single exception
+this guard admits is the reviewed direct-module Document Blob packet
+(`workflow_dispatch` on main, `operation` `preview` or `deploy`,
+`private_step=blob`, `provision=true`). It writes only the app-owned Blob private
+endpoint, `privatelink.blob` zone, VNet link and zone group, and no gateway-owned
+resource. See "Document Blob private-path repair" in `deployment.md`. Its
+read-only companion, `private_step=blob-verify` (`operation=preview`,
+`provision=false`), runs only an ARM what-if of the same packet and applies
+nothing; it is the repeatable proof that resource-group-scoped deploy rights
+still cover the packet.
 
 Before any actual handoff, the gateway owner collects exact subscription/RG,
 names/IDs and import/adoption order for the legacy proxy, APIM parent/model APIs,
@@ -210,10 +274,22 @@ preserved APIM principal grant to that account is not transfer approval.
 
 Operational writer retirement remains a **separate adoption blocker**. The
 hosted proxy service, image and APIM model APIs are removed from `azure.yaml`,
-`deploy.yml` and Bicep; postprovision defaults, model-capacity and other named helpers have gateway control
-plane mutations. The Bicep guard does not authorize or retire them. Do not run
+`deploy.yml` and Bicep; postprovision is now read-only toward gateway resources
+(Content Understanding defaults are verified with GET only), while model-capacity
+and other named helpers still have gateway control-plane mutations. The Bicep guard does not authorize or retire them. Do not run
 them to validate this PR. Before enabling releases, the coordinated gateway
 review must assign/retire each writer and verify the existing-resource outputs.
+
+Purging soft-deleted Cognitive Services (Foundry) accounts is a **gateway-owned
+lifecycle operation** (`gatewayOwnedOperations` in
+`infra/resource-ownership.json`): manual and coordinator-approved until a gateway
+procedure exists. AI4IA's `purge-soft-deleted.ps1` purges only approved AI4IA Key
+Vaults and refuses Cognitive Services names; the ownership guard fails if any
+operational source contains a Cognitive Services purge. `teardown.ps1` refuses any
+resource group holding a gateway-owned resource, from both the policy's
+`gatewayOwnedResources`/gateway types and a live read-only listing (a failed
+listing refuses), so it never deletes gateway resources. AI4IA therefore has no
+remaining Cognitive Services control-plane writer.
 The AI4IA toolbox/skill reconciler and its Foundry asset workflow stay app-owned,
 with their independent admission controls unchanged. Manual producer/Foundry
 gates are independent of the ordinary deployment flag; that flag alone is not

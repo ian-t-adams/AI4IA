@@ -18,16 +18,24 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
+import httpx
 import pytest
+from azure.core.credentials import AccessToken
+from azure.core.pipeline.policies import _authentication
 
-from ai4ia_api.agents.mcp_client import FakeMcpConnector, McpAuth, McpToolResult
+from ai4ia_api.agents.mcp_client import (
+    FakeMcpConnector, HttpxMcpConnector, McpAuth, McpGatewayError, McpToolResult,
+)
 from ai4ia_api.agents.mcp_protocol import McpRequestContext
 from ai4ia_api.agents.mcp_execution import McpPlane, build_mcp_turn_tools_multi, mcp_contract_metadata
 from ai4ia_api.agents.mcp_servers import (
     DiscoveredResource,
     DiscoveredTool,
     McpAuthMode,
+    McpConnectionError,
+    McpProtocolVersion,
     McpTransport,
     UserMcpServer,
     tool_alias,
@@ -39,13 +47,218 @@ from ai4ia_api.agents.official_mcp_service import (
 )
 from ai4ia_api.agents.tool_exec import ToolExecutionError
 from ai4ia_api.config import Settings
+from ai4ia_api.main import create_app
 from ai4ia_api.official_mcp_catalog import (
     OfficialMcpCatalog,
     OfficialMcpServer,
     load_official_mcp_catalog,
 )
+from tests.conftest import make_settings
 
 _PUBLIC_RESOLVER = lambda _host: ["93.184.216.34"]  # noqa: E731 - terse test stub
+_APPS_ENDPOINT = (
+    "https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io"
+    "/ai4ia/v1/foundry/toolboxes/ai4ia-toolbox/mcp"
+)
+_APPS_CALLER = "39f0bdd7-4df0-4862-858c-fd96208d87cc"
+_APPS_SCOPE = "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default"
+_APPS_VERSION = "2025-11-25"
+_APPS_CONTEXT = McpRequestContext(protocol_version=McpProtocolVersion.stateful_2025_11_25)
+_APPS_AUTH = McpAuth(mode=McpAuthMode.managed_identity)
+
+
+class _ChunkedToolResponse(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b": keep-alive\r\n\r\n"
+        yield b'event: message\r\ndata: {"jsonrpc":"2.0","id":2,"result":{"tools":'
+        yield b'[{"name":"tool_search","inputSchema":{}}]}}\r\n\r'
+        yield b"\n"
+        raise AssertionError("The client must stop after the matching SSE event.")
+
+
+def _initialize(body):
+    return httpx.Response(200, headers={"Mcp-Session-Id": "synthetic-session"}, json={
+        "jsonrpc": "2.0", "id": body["id"],
+        "result": {"protocolVersion": _APPS_VERSION, "capabilities": {"tools": {}, "resources": {}}},
+    })
+
+
+async def _mock_token():
+    return "synthetic-bearer"
+
+
+def _apps_connector(client):
+    return HttpxMcpConnector(
+        client=client, apps_toolbox_endpoint=_APPS_ENDPOINT, managed_identity_token=_mock_token,
+    )
+
+
+async def test_apps_toolbox_wiring_streams_sse_and_refreshes_managed_identity(monkeypatch):
+    now = 1_800_000_000
+    requests = []
+    credentials = []
+    scopes = []
+
+    class Credential:
+        def __init__(self, *, client_id):
+            credentials.append(client_id)
+
+        async def get_token(self, *scope, **kwargs):
+            scopes.append(scope)
+            return AccessToken(f"synthetic-token-{len(scopes)}", now + 3600)
+
+        async def close(self):
+            pass
+
+    def handle(request):
+        nonlocal now
+        body = json.loads(request.content)
+        requests.append((request, body))
+        if body["method"] == "initialize":
+            now += 3595 if len(requests) == 1 else 0
+            return _initialize(body)
+        if body["method"] == "notifications/initialized":
+            return httpx.Response(204)
+        if body["method"] == "tools/list":
+            return httpx.Response(
+                200, headers={"Content-Type": "text/event-stream"}, stream=_ChunkedToolResponse(),
+            )
+        assert body["method"] == "resources/list"
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"resources": []}})
+
+    monkeypatch.setattr("azure.identity.aio.ManagedIdentityCredential", Credential)
+    monkeypatch.setattr(_authentication, "time", SimpleNamespace(time=lambda: now))
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(httpx.AsyncClient, "_transport_for_url", lambda *_: transport)
+
+    app = create_app(make_settings(
+        env="dev", auth_provider="entra", allow_dev_auth=False,
+        entra_tenant_id="11111111-2222-4333-8444-555555555555",
+        entra_audience="api://synthetic-app", AZURE_CLIENT_ID=_APPS_CALLER,
+        apps_gateway_enabled=True, official_mcp_enabled=True,
+        official_mcp_gateway_url="https://legacy.example.invalid",
+        official_mcp_subscription_key="retained-synthetic-key",
+    ))
+    async with app.router.lifespan_context(app):
+        service = app.state.official_mcp_service
+        [server] = await service.list_all()
+        assert server.endpoint == _APPS_ENDPOINT
+        assert server.authMode is McpAuthMode.managed_identity
+        assert await service.secret_for(server) is None
+        assert [tool.name for tool in server.discoveredTools] == ["tool_search"]
+        assert server.lastError is None
+
+    assert credentials == [_APPS_CALLER]
+    assert scopes == [(_APPS_SCOPE,), (_APPS_SCOPE,)]
+    assert [body["method"] for _, body in requests] == [
+        "initialize", "notifications/initialized", "tools/list",
+        "initialize", "notifications/initialized", "resources/list",
+    ]
+    for index, (request, body) in enumerate(requests):
+        assert request.method == "POST"
+        assert str(request.url) == _APPS_ENDPOINT and not request.url.query
+        assert body["jsonrpc"] == "2.0"
+        assert ("id" in body) == (body["method"] != "notifications/initialized")
+        assert request.headers["authorization"] == f"Bearer synthetic-token-{1 if index == 0 else 2}"
+        assert request.headers["mcp-protocol-version"] == _APPS_VERSION
+        assert request.headers["accept"] == "application/json, text/event-stream"
+        assert request.headers["content-type"] == "application/json"
+        assert int(request.headers["content-length"]) == len(request.content)
+        assert request.headers.get("mcp-session-id") == (
+            None if body["method"] == "initialize" else "synthetic-session"
+        )
+        assert not {
+            "mcp-method", "mcp-name", "x-ms-user-identity", "ocp-apim-subscription-key",
+        } & request.headers.keys()
+        assert not any(name.startswith("mcp-param-") for name in request.headers)
+
+
+@pytest.mark.parametrize(("status", "code", "message"), [
+    (503, "foundry_route_disabled", "The toolbox is disabled at the gateway."),
+    (403, "caller_partition_not_authorized", "The app is not authorized for the toolbox gateway."),
+    (403, "toolbox_not_allowed", "The gateway does not allow this toolbox."),
+    (403, "mcp_method_not_allowed", "The gateway does not allow this MCP operation."),
+    (400, "invalid_jsonrpc", "The gateway rejected the JSON-RPC request."),
+    (400, "mcp_routing_header_not_allowed", "The gateway rejected an MCP routing header."),
+    (400, "mcp_protocol_version_not_allowed", "The gateway does not support the requested MCP version."),
+    (400, "unsupported_query_parameter", "The toolbox gateway does not accept query parameters."),
+    (400, "invalid_json_body", "The gateway rejected the JSON body."),
+    (411, "length_required", "The toolbox gateway requires a request length."),
+    (413, "request_body_too_large", "The toolbox gateway request is too large."),
+    (415, "unsupported_content_type", "The toolbox gateway requires a JSON request."),
+    (415, "unsupported_content_encoding", "The toolbox gateway does not accept encoded requests."),
+    (429, "synthetic-private-code", "The toolbox gateway rate limit was reached. Retry-After: 120."),
+    (403, "synthetic-private-code", "The toolbox gateway denied the request."),
+])
+async def test_apps_toolbox_gateway_errors_are_safe_and_not_replayed(status, code, message, caplog):
+    methods = []
+    request_id = "970be828-fc9a-4cc9-998b-0aa14f2e8692"
+    reject_notification = status == 429
+
+    def handle(request):
+        body = json.loads(request.content)
+        methods.append(body["method"])
+        if body["method"] == "initialize":
+            return _initialize(body)
+        if body["method"] == "notifications/initialized" and not reject_notification:
+            return httpx.Response(204)
+        return httpx.Response(
+            status, headers={"Retry-After": "120", "x-gw-request-id": request_id},
+            json={"error": {"type": "gateway_error", "code": code, "message": "synthetic-private-body"}},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(McpGatewayError) as error:
+            await _apps_connector(client).discover(endpoint=_APPS_ENDPOINT, auth=_APPS_AUTH, context=_APPS_CONTEXT)
+    assert str(error.value) == message
+    assert methods == ["initialize", "notifications/initialized"] + (
+        [] if reject_notification else ["tools/list"]
+    )
+    assert request_id in caplog.text
+    assert "synthetic-private" not in caplog.text
+
+
+async def test_apps_toolbox_posts_only_valid_bounded_json_and_never_cancels_after_timeout():
+    methods = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        methods.append(body["method"])
+        if body["method"] == "initialize":
+            return _initialize(body)
+        if body["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        assert body["method"] == "tools/call"
+        assert len(request.content) == 1 << 20
+        assert body["params"]["name"] == "tool_search"
+        assert not {"mcp-method", "mcp-name", "ocp-apim-subscription-key"} & request.headers.keys()
+        assert not any(name.startswith("mcp-param-") for name in request.headers)
+        raise httpx.ReadTimeout("synthetic timeout")
+
+    body = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "tool_search", "arguments": {"q": ""}}}
+    overhead = len(json.dumps(body).encode("utf-8"))
+    exact = "é" * (((1 << 20) - overhead) // 2) + "x" * (((1 << 20) - overhead) % 2)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        connector = _apps_connector(client)
+
+        async def call(arguments, *, endpoint=_APPS_ENDPOINT, auth=_APPS_AUTH):
+            return await connector.call_tool(
+                endpoint=endpoint, tool="tool_search", arguments=arguments, auth=auth, context=_APPS_CONTEXT,
+            )
+
+        with pytest.raises(McpConnectionError, match="Invalid apps toolbox endpoint"):
+            await call({"q": "test"}, endpoint=_APPS_ENDPOINT + "?api-version=v1")
+        with pytest.raises(McpConnectionError, match="Invalid apps toolbox endpoint"):
+            await call({"q": "test"}, auth=McpAuth(McpAuthMode.apim_subscription, "stale-key"))
+        assert methods == []
+        with pytest.raises(McpConnectionError, match="request too large"):
+            await call({"q": exact + "x"})
+        with pytest.raises(McpConnectionError, match="invalid JSON"):
+            await call({"q": {1: "numeric key", "1": "string key"}})
+        with pytest.raises(McpConnectionError, match="request timed out"):
+            await call({"q": exact})
+    assert methods == ["initialize", "notifications/initialized"] * 3 + ["tools/call"]
 
 
 def _tool(name: str = "go", schema: dict | None = None) -> DiscoveredTool:

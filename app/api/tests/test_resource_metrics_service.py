@@ -19,6 +19,7 @@ unset. These tests pin the fix: the Cosmos panel must request its own
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 
 import pytest
@@ -101,6 +102,30 @@ async def test_non_cosmos_panels_keep_the_default_granularity():
         if spec.key == "cosmos":
             continue
         assert granularity == DEFAULT_GRANULARITY_MINUTES
+
+
+async def test_resource_fanout_preserves_healthy_panels_after_one_resource_failure():
+    started = 0
+    all_started = asyncio.Event()
+
+    class FanoutQuerier(_RecordingQuerier):
+        async def query(self, resource_id, requests, *, window_minutes, granularity_minutes):
+            nonlocal started
+            started += 1
+            if started == len(PANEL_SPECS):
+                all_started.set()
+            await asyncio.wait_for(all_started.wait(), timeout=1)
+            if "/Microsoft.DocumentDB/" in resource_id:
+                raise RuntimeError("one resource unavailable")
+            return await super().query(
+                resource_id, requests, window_minutes=window_minutes,
+                granularity_minutes=granularity_minutes,
+            )
+
+    service = ResourceMetricsService(_settings_with_all_resource_ids(), querier=FanoutQuerier())
+    report = await service.resources()
+    assert [p.key for p in report.panels] == [s.key for s in PANEL_SPECS]
+    assert [p.status for p in report.panels] == ["ok", "unavailable", "ok"]
 
 
 @dataclass
@@ -218,63 +243,53 @@ def test_search_metrics_endpoint_reads_explicit_env(monkeypatch):
     "search_endpoint",
     [None, "", " ", _DEFAULT_ENDPOINT, _DEFAULT_ENDPOINT + "/", _SEARCH_ENDPOINT],
 )
-async def test_clients_are_cached_by_resolved_resource_endpoint(monkeypatch, search_endpoint):
+async def test_one_arm_client_is_cached_across_resource_regions(monkeypatch, search_endpoint):
     settings = _settings_with_all_resource_ids()
     settings.metrics_endpoint = _DEFAULT_ENDPOINT
     settings.metrics_search_endpoint = search_endpoint
-    created: dict[str, _ManagedQuerier] = {}
+    created: list[_ManagedQuerier] = []
 
-    def factory(endpoint):
-        assert endpoint not in created
-        created[endpoint] = _ManagedQuerier()
-        return created[endpoint]
+    def factory():
+        created.append(_ManagedQuerier())
+        return created[-1]
 
     monkeypatch.setattr("ai4ia_api.metrics.azure_monitor.AzureMonitorQuerier", factory)
     service = ResourceMetricsService(settings)
     for _ in range(2):
         assert all(panel.status == "ok" for panel in (await service.resources()).panels)
-    expected_search = (search_endpoint or "").strip().rstrip("/") or _DEFAULT_ENDPOINT
-    assert set(created) == {expected_search, _DEFAULT_ENDPOINT}
-    for endpoint, querier in created.items():
-        for resource_id, _, _ in querier.calls:
-            expected = expected_search if "/Microsoft.Search/" in resource_id else _DEFAULT_ENDPOINT
-            assert endpoint == expected
-    assert sum(len(querier.calls) for querier in created.values()) == 6
+    assert len(created) == 1
+    assert len(created[0].calls) == 6
     await service.close()
-    assert all(querier.closed == 1 for querier in created.values())
+    assert created[0].closed == 1
 
 
-@pytest.mark.parametrize("failed_endpoint", [_SEARCH_ENDPOINT, _DEFAULT_ENDPOINT])
-async def test_client_construction_failure_is_scoped_to_endpoint(monkeypatch, failed_endpoint):
+async def test_arm_client_construction_failure_is_cached(monkeypatch):
     settings = _settings_with_all_resource_ids()
     settings.metrics_endpoint = _DEFAULT_ENDPOINT
     settings.metrics_search_endpoint = _SEARCH_ENDPOINT
-    attempts: list[str] = []
+    attempts = []
 
-    def factory(endpoint):
-        attempts.append(endpoint)
-        if endpoint == failed_endpoint:
-            raise RuntimeError("client unavailable")
-        return _ManagedQuerier()
+    def factory():
+        attempts.append(True)
+        raise RuntimeError("client unavailable")
 
     monkeypatch.setattr("ai4ia_api.metrics.azure_monitor.AzureMonitorQuerier", factory)
     service = ResourceMetricsService(settings)
     for _ in range(2):
         report = await service.resources()
         for panel in report.panels:
-            endpoint = _SEARCH_ENDPOINT if panel.key == "search" else _DEFAULT_ENDPOINT
-            assert panel.status == ("unavailable" if endpoint == failed_endpoint else "ok")
-    assert sorted(attempts) == sorted([_SEARCH_ENDPOINT, _DEFAULT_ENDPOINT])
+            assert panel.status == "unavailable"
+    assert attempts == [True]
     await service.close()
 
 
-async def test_search_override_works_without_a_default_endpoint(monkeypatch):
+async def test_all_resources_work_without_regional_endpoints(monkeypatch):
     settings = _settings_with_all_resource_ids()
     settings.metrics_search_endpoint = _SEARCH_ENDPOINT
     endpoints = []
 
-    def factory(endpoint):
-        endpoints.append(endpoint)
+    def factory():
+        endpoints.append(True)
         return _ManagedQuerier()
 
     monkeypatch.setattr("ai4ia_api.metrics.azure_monitor.AzureMonitorQuerier", factory)
@@ -282,20 +297,20 @@ async def test_search_override_works_without_a_default_endpoint(monkeypatch):
     for _ in range(2):
         panels = {panel.key: panel for panel in (await service.resources()).panels}
         assert panels["search"].status == "ok"
-        assert panels["cosmos"].status == panels["containerApp"].status == "unavailable"
-    assert endpoints == [_SEARCH_ENDPOINT]
+        assert panels["cosmos"].status == panels["containerApp"].status == "ok"
+    assert endpoints == [True]
     await service.close()
 
 
-async def test_close_attempts_every_regional_client_after_failure(monkeypatch):
+async def test_close_handles_arm_client_failure(monkeypatch):
     settings = _settings_with_all_resource_ids()
     settings.metrics_endpoint = _DEFAULT_ENDPOINT
     settings.metrics_search_endpoint = _SEARCH_ENDPOINT
     created = []
 
-    def factory(endpoint):
+    def factory():
         querier = _ManagedQuerier()
-        querier.fail_close = endpoint == _SEARCH_ENDPOINT
+        querier.fail_close = True
         created.append(querier)
         return querier
 
@@ -303,7 +318,7 @@ async def test_close_attempts_every_regional_client_after_failure(monkeypatch):
     service = ResourceMetricsService(settings)
     await service.resources()
     await service.close()
-    assert len(created) == 2
+    assert len(created) == 1
     assert all(querier.closed == 1 for querier in created)
 
 
@@ -312,7 +327,7 @@ async def test_injected_querier_serves_all_regions_and_closes_once(monkeypatch):
     settings.metrics_endpoint = _DEFAULT_ENDPOINT
     settings.metrics_search_endpoint = _SEARCH_ENDPOINT
 
-    def unexpected_factory(endpoint):
+    def unexpected_factory():
         raise AssertionError("An injected querier must not construct an SDK client.")
 
     monkeypatch.setattr("ai4ia_api.metrics.azure_monitor.AzureMonitorQuerier", unexpected_factory)

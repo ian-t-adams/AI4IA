@@ -255,6 +255,255 @@ def activation_fixture():
 
 
 class PreviewTests(unittest.TestCase):
+    def blob_fixture(self):
+        bound, _, _ = fixture()
+        bound.update(packet="blob", phase="private")
+        prefix = f"/subscriptions/{bound['subscription']}/resourceGroups/rg-ai4ia-test/providers/"
+        storage = prefix + "Microsoft.Storage/storageAccounts/stsynthetic"
+        vnet = prefix + "Microsoft.Network/virtualNetworks/vnet-ai4ia-test-api-private"
+        zone = prefix + "Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
+        endpoint = prefix + "Microsoft.Network/privateEndpoints/pe-ai4ia-test-api-private-blob"
+        properties = [
+            (zone, "global", {}),
+            (zone + "/virtualNetworkLinks/ai4ia-test-api-private", "global",
+             {"registrationEnabled": False, "virtualNetwork": {"id": vnet}}),
+            (endpoint, "eastus2", {"subnet": {"id": vnet + "/subnets/cosmos"},
+             "privateLinkServiceConnections": [{"name": "document-blob", "properties": {
+                 "privateLinkServiceId": storage, "groupIds": ["blob"],
+             }}]}),
+            (endpoint + "/privateDnsZoneGroups/default", None, {"privateDnsZoneConfigs": [
+                {"name": "document-blob", "properties": {"privateDnsZoneId": zone}},
+            ]}),
+        ]
+        changes = []
+        for rid, location, props in properties:
+            parts = rid.split("/providers/")[1].split("/")
+            after = {"id": rid, "type": "/".join([parts[0], *parts[1::2]]), "properties": props}
+            if location is not None:
+                after["location"] = location
+            changes.append({"resourceId": rid, "changeType": "Create", "after": after})
+        return bound, {"status": "Succeeded", "changes": changes}, {"documentStorageAccountId": {"value": storage}}
+
+    def test_blob_preview_is_exactly_four_adds_and_refuses_network_or_account_changes(self):
+        bound, raw, params = self.blob_fixture()
+        self.assertEqual(len(PREVIEW.scope_preview(raw, bound, params)["changes"]), 4)
+        omitted_zone = deepcopy(raw)
+        del omitted_zone["changes"][0]["after"]["properties"]
+        self.assertEqual(len(PREVIEW.scope_preview(omitted_zone, bound, params)["changes"]), 4)
+        mutations = [
+            lambda r: r["changes"].pop(),
+            lambda r: r["changes"][0].update(changeType="Modify"),
+            lambda r: r["changes"][0].update(changeType="Delete"),
+            lambda r: r["changes"][0].update(changeType="Ignore"),
+            lambda r: r["changes"][0]["after"].update(location="eastus2"),
+            lambda r: r["changes"][0]["after"].update(properties=None),
+            lambda r: r["changes"][1]["after"]["properties"].update(registrationEnabled=True),
+            lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(id="foreign/subnet"),
+            lambda r: r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"][0]["properties"].update(groupIds=["file"]),
+            lambda r: r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"][0]["properties"].update(privateLinkServiceId="foreign"),
+            lambda r: r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"].clear(),
+            lambda r: r["changes"].append({"resourceId": params["documentStorageAccountId"]["value"],
+                                          "changeType": "Modify"}),
+        ]
+        for index, mutate in enumerate(mutations):
+            with self.subTest(index=index):
+                changed = deepcopy(raw)
+                mutate(changed)
+                with self.assertRaises(PREVIEW.PreviewError):
+                    PREVIEW.scope_preview(changed, bound, params)
+
+    def test_blob_preview_accepts_arm_reference_resource_group_only_for_the_packet_group(self):
+        bound, raw, params = self.blob_fixture()
+        observed = deepcopy(raw)
+        # Real FullResourcePayloads shape: the empty zone omits properties and both
+        # references echo the owning resource group beside their id.
+        del observed["changes"][0]["after"]["properties"]
+        observed["changes"][1]["after"]["properties"]["virtualNetwork"]["resourceGroup"] = "RG-ai4ia-test"
+        observed["changes"][2]["after"]["properties"]["subnet"]["resourceGroup"] = "rg-ai4ia-test"
+        report = PREVIEW.scope_preview(observed, bound, params)
+        self.assertEqual([row["changeType"] for row in report["changes"]], ["Create"] * 4)
+        refusals = {
+            "foreign link group": (lambda r: r["changes"][1]["after"]["properties"]["virtualNetwork"].update(
+                resourceGroup="rg-foreign"), "outside the packet resource group"),
+            "foreign subnet group": (lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(
+                resourceGroup="rg-foreign"), "outside the packet resource group"),
+            "non-string group": (lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(
+                resourceGroup=None), "outside the packet resource group"),
+            "extra link reference key": (lambda r: r["changes"][1]["after"]["properties"]["virtualNetwork"].update(
+                name="vnet"), "configuration changed"),
+            "extra subnet reference key": (lambda r: r["changes"][2]["after"]["properties"]["subnet"].update(
+                subscriptionId="x"), "configuration changed"),
+            "group on connection target": (lambda r: r["changes"][2]["after"]["properties"]
+                ["privateLinkServiceConnections"][0]["properties"].update(resourceGroup="rg-ai4ia-test"),
+                "configuration changed"),
+            "group on DNS zone config": (lambda r: r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"][0]
+                ["properties"].update(resourceGroup="rg-ai4ia-test"), "configuration changed"),
+            "extra connection": (lambda r: r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"].append(
+                deepcopy(r["changes"][2]["after"]["properties"]["privateLinkServiceConnections"][0])),
+                "configuration changed"),
+            "extra DNS config": (lambda r: r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"].append(
+                deepcopy(r["changes"][3]["after"]["properties"]["privateDnsZoneConfigs"][0])),
+                "configuration changed"),
+            "modify": (lambda r: r["changes"][2].update(changeType="Modify"), "four resource adds"),
+            "extra row": (lambda r: r["changes"].append({"resourceId": params["documentStorageAccountId"]["value"],
+                                                        "changeType": "Create"}), "four resource adds"),
+        }
+        for label, (mutate, message) in refusals.items():
+            with self.subTest(label):
+                changed = deepcopy(observed)
+                mutate(changed)
+                with self.assertRaisesRegex(PREVIEW.PreviewError, message):
+                    PREVIEW.scope_preview(changed, bound, params)
+
+    def test_blob_context_uses_serving_private_api_not_retired_legacy(self):
+        bound, _, params = self.blob_fixture()
+        env = {**ENV, "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_PRIVATE_STEP": "blob",
+               "AI4IA_PRIVATE_MIGRATION_PENDING": "false",
+               "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40,
+               "AZURE_TENANT_ID": "tenant", "AZURE_LOCATION": "eastus2",
+               "AI4IA_PRIVATE_COSMOS_ENDPOINT": "https://cosmos-test.documents.azure.com:443/"}
+        prefix = f"/subscriptions/{bound['subscription']}/resourceGroups/rg-ai4ia-test/providers/"
+        app = {"location": "eastus2", "tags": {}, "properties": {
+            "managedEnvironmentId": prefix + "Microsoft.App/managedEnvironments/cae-ai4ia-test-api-private",
+            "template": {"containers": [{"env": [
+                {"name": name, "value": value} for name, value in {
+                    "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL": "https://stsynthetic.blob.core.windows.net/",
+                    "AI4IA_ENV": "prod", "AI4IA_AUTH_PROVIDER": "entra", "AI4IA_ENTRA_TENANT_ID": "tenant",
+                }.items()
+            ]}]},
+        }}
+        storage = {"id": params["documentStorageAccountId"]["value"],
+                   "publicNetworkAccess": "Disabled", "allowSharedKeyAccess": False}
+        def read(args):
+            if args[0] == "storage":
+                self.assertEqual(args[args.index("-n") + 1], "stsynthetic")
+                return storage
+            self.assertEqual(args[0], "rest")
+            return {"rows": [bound["locationIdentity"]], "nextLink": None}
+        with patch.object(PREVIEW, "app_snapshot", return_value=app) as snapshot, \
+             patch.object(PREVIEW, "compile_module", return_value={"parameters": {}}):
+            _, actual, context, baseline, expected = PREVIEW.compiled_context(env, read)
+            self.assertEqual(actual["documentStorageAccountId"], params["documentStorageAccountId"])
+            self.assertEqual(context["packet"], "blob")
+            self.assertEqual(expected, actual)
+            self.assertIsNone(baseline)
+            snapshot.assert_called_once_with(env, "ca-api-private-test", read, app_read_only=False)
+            snapshot.reset_mock()
+            blob_env = {**env, "GITHUB_EVENT_NAME": "workflow_dispatch", "AI4IA_RELEASE_OPERATION": "deploy",
+                        "AI4IA_RELEASE_PROVISION": "true"}
+            PREVIEW.compiled_context(blob_env, read)
+            snapshot.assert_called_once_with(blob_env, "ca-api-private-test", read, app_read_only=True)
+            for key, value in (("publicNetworkAccess", "Enabled"), ("allowSharedKeyAccess", True)):
+                changed = deepcopy(storage)
+                storage[key] = value
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "Entra-only"):
+                    PREVIEW.compiled_context(env, read)
+                storage.clear()
+                storage.update(changed)
+            for phase in ("legacy", "candidate", "activate"):
+                with self.assertRaises(ValueError):
+                    PREVIEW.compiled_context({**env, "AI4IA_API_NETWORK_PHASE": phase}, read)
+            for pending in ("true", ""):
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "completed private cutover"):
+                    PREVIEW.compiled_context({**env, "AI4IA_PRIVATE_MIGRATION_PENDING": pending}, read)
+
+    def pinned_snapshot_cloud(self, *, mode="Multiple", traffic=None, detail=None):
+        name = "ca-api-private-test"
+        app_id = f"/subscriptions/{ENV['AZURE_SUBSCRIPTION_ID']}/resourceGroups/rg-ai4ia-test/providers/Microsoft.App/containerApps/{name}"
+        serving = {"containers": [{"image": "synthetic.azurecr.io/ai4ia/api-test@sha256:" + "1" * 64, "env": [
+            {"name": "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", "value": "https://stserving.blob.core.windows.net/"}]}],
+                   "scale": {"minReplicas": 1, "maxReplicas": 1}}
+        newest = {"containers": [{"image": "synthetic.azurecr.io/ai4ia/api-test@sha256:" + "2" * 64, "env": [
+            {"name": "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", "value": "https://stnewest.blob.core.windows.net/"}]}],
+                  "scale": {"minReplicas": 1, "maxReplicas": 1}}
+        state = {
+            "app": {"id": app_id, "location": "eastus2", "tags": {}, "properties": {
+                "latestRevisionName": name + "--newer",
+                "latestReadyRevisionName": name + "--newer" if mode == "Multiple" else name + "--ready",
+                "configuration": {"activeRevisionsMode": mode, "ingress": {"traffic": traffic if traffic is not None
+                                  else [{"revisionName": name + "--ready", "weight": 100}]}},
+                "template": newest,
+            }},
+            "detail": detail if detail is not None else {
+                "active": True, "healthState": "Healthy", "provisioningState": "Provisioned", "template": serving},
+            "calls": [],
+        }
+
+        def read(args):
+            state["calls"].append(args)
+            if args[:2] == ["containerapp", "show"]:
+                return deepcopy(state["app"])
+            self.assertEqual(args[:3], ["containerapp", "revision", "show"])
+            self.assertEqual(args[args.index("--revision") + 1], name + "--ready")
+            self.assertEqual(args[args.index("--query") + 1], PREVIEW.SERVING_REVISION)
+            return deepcopy(state["detail"])
+        return name, state, read
+
+    def test_blob_snapshot_binds_the_pinned_serving_revision_not_the_newest_template(self):
+        name, state, read = self.pinned_snapshot_cloud()
+        app = PREVIEW.app_snapshot(ENV, name, read, app_read_only=True)
+        self.assertEqual(app["properties"]["template"], state["detail"]["template"])
+        self.assertEqual(sum(call[:2] == ["containerapp", "show"] for call in state["calls"]), 2)
+        self.assertEqual(sum(call[:3] == ["containerapp", "revision", "show"] for call in state["calls"]), 2)
+        # Every other packet keeps the Single-mode settled-template requirement.
+        _, state, read = self.pinned_snapshot_cloud()
+        state["app"]["properties"]["latestReadyRevisionName"] = name + "--ready"
+        with self.assertRaisesRegex(PREVIEW.PreviewError, "unsettled template"):
+            PREVIEW.app_snapshot(ENV, name, read)
+
+    def test_blob_snapshot_refuses_unpinned_unhealthy_or_moving_serving_revisions(self):
+        name = "ca-api-private-test"
+        for traffic in ([], [{"revisionName": name + "--ready", "weight": 50},
+                             {"revisionName": name + "--newer", "weight": 50}],
+                        [{"revisionName": name + "--ready", "weight": 99}],
+                        [{"latestRevision": True, "weight": 100}]):
+            with self.subTest(traffic=traffic):
+                _, _, read = self.pinned_snapshot_cloud(traffic=traffic)
+                with self.assertRaisesRegex(ValueError, "exactly one named revision"):
+                    PREVIEW.app_snapshot(ENV, name, read, app_read_only=True)
+        healthy = {"active": True, "healthState": "Healthy", "provisioningState": "Provisioned",
+                   "template": {"containers": []}}
+        for field, value in (("active", False), ("healthState", "Unhealthy"),
+                             ("provisioningState", "Failed"), ("template", None)):
+            with self.subTest(field=field):
+                _, _, read = self.pinned_snapshot_cloud(detail={**healthy, field: value})
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "active, healthy and provisioned"):
+                    PREVIEW.app_snapshot(ENV, name, read, app_read_only=True)
+        for target in ("app", "detail"):
+            with self.subTest(moved=target):
+                _, state, inner = self.pinned_snapshot_cloud()
+
+                def moving(args, state=state, inner=inner, target=target):
+                    result = inner(args)
+                    if target == "app" and args[:2] == ["containerapp", "show"]:
+                        state["app"]["properties"]["configuration"]["ingress"]["traffic"][0]["revisionName"] += "x"
+                    if target == "detail" and args[:3] == ["containerapp", "revision", "show"]:
+                        state["detail"]["healthState"] = "Degraded"
+                    return result
+                with self.assertRaisesRegex(PREVIEW.PreviewError, "changed during snapshot"):
+                    PREVIEW.app_snapshot(ENV, name, moving, app_read_only=True)
+        # Single mode is still accepted for the Blob packet through the unchanged settled path.
+        _, state, read = self.pinned_snapshot_cloud(mode="Single")
+        state["app"]["properties"]["latestReadyRevisionName"] = name + "--newer"
+
+        def single(args, state=state):
+            state.setdefault("calls", []).append(args)
+            if args[:2] == ["containerapp", "show"]:
+                return deepcopy(state["app"])
+            return deepcopy(state["app"]["properties"]["template"])
+        self.assertEqual(PREVIEW.app_snapshot(ENV, name, single, app_read_only=True), state["app"])
+
+    def test_blob_prepare_never_routes_to_activation_patch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**ENV, "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_PRIVATE_STEP": "blob",
+                   "GITHUB_OUTPUT": str(Path(directory) / "output")}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(sys, "argv", ["preview-api-private.py", "prepare"]), \
+                 patch.object(PREVIEW, "activation_patch_command", side_effect=AssertionError("app write forbidden")), \
+                 patch.object(PREVIEW, "compiled_context", side_effect=AssertionError("direct Blob packet reached")):
+                with self.assertRaisesRegex(AssertionError, "direct Blob packet reached"):
+                    PREVIEW.main()
+
     def test_bounded_command_reports_safe_arm_class_code_target_and_message(self):
         error = {"error": {
             "code": "InvalidTemplate", "target": "apiApp",
@@ -887,7 +1136,8 @@ class PreviewTests(unittest.TestCase):
         }[name]) as compiled:
             template, params, bound, baseline, expected = PREVIEW.compiled_context(env, read)
         self.assertEqual(template, network)
-        self.assertEqual(set(params), set(network["parameters"]))
+        self.assertEqual(set(params), set(network["parameters"]) - {"documentStorageAccountId"})
+        self.assertEqual(network["parameters"]["documentStorageAccountId"]["defaultValue"], "")
         self.assertEqual(expected["apiAuthProvider"], {"value": "entra"})
         self.assertEqual(bound["packet"], "foundation")
         self.assertEqual(bound["logAnalyticsCustomerId"], "00000000-0000-0000-0000-000000000001")

@@ -20,7 +20,48 @@ from .shared_gateway_contract import (
 )
 
 CLAUDE_MESSAGES_PATH = "/messages"
+FOUNDRY_TOOLBOX_MCP_PATH = "/foundry/toolboxes/ai4ia-toolbox/mcp"
+CONTENT_UNDERSTANDING_PATH = "/contentunderstanding"
 _CLAUDE_PLACEMENTS = {"global", "us-data-zone"}
+TRANSCRIPTION_OPERATION_PATH = "/deployments/{deployment}/audio/transcriptions"
+TRANSCRIPTION_MAX_BODY_BYTES = 26_214_400
+TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
+
+# Apps-lane speech contract (gateway workstream C): POST {baseUrl}/audio/speech
+# with exactly model, input, voice and an optional response_format. Any other
+# field (instructions, speed, stream_format, stream=true) is refused upstream as
+# invalid_speech_request, so the app refuses it before egress.
+APPS_SPEECH_PATH = "/audio/speech"
+APPS_SPEECH_MAX_INPUT_CHARS = 4000
+APPS_SPEECH_VOICES = frozenset({
+    "alloy", "ash", "ballad", "cedar", "coral", "echo", "fable",
+    "marin", "nova", "onyx", "sage", "shimmer", "verse",
+})
+APPS_SPEECH_FORMATS = frozenset({"aac", "flac", "mp3", "opus", "wav"})
+
+
+class AppsSpeechRequestError(ValueError):
+    """A speech request outside the apps-lane allowlist; never sent."""
+
+
+def apps_speech_body(
+    *, model: str, text: str, voice: str, response_format: str | None,
+    extra: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """The exact apps-lane speech wire body, or ``AppsSpeechRequestError``."""
+    extra = dict(extra or {})
+    if extra.pop("stream", False) is not False or extra:
+        raise AppsSpeechRequestError("Speech supports only input, voice and response_format.")
+    if not isinstance(text, str) or not text.strip() or len(text) > APPS_SPEECH_MAX_INPUT_CHARS:
+        raise AppsSpeechRequestError("Speech input must be nonblank and at most 4000 characters.")
+    if voice not in APPS_SPEECH_VOICES:
+        raise AppsSpeechRequestError("Unsupported speech voice.")
+    body: dict[str, object] = {"model": model, "input": text, "voice": voice}
+    if response_format is not None:
+        if response_format not in APPS_SPEECH_FORMATS:
+            raise AppsSpeechRequestError("Unsupported speech response format.")
+        body["response_format"] = response_format
+    return body
 
 
 @dataclass(frozen=True)
@@ -50,6 +91,8 @@ class ThinGatewayManifest:
     models: dict[str, str]
     model_operations: dict[str, frozenset[str]] | None = None
     claude_messages: tuple[ClaudeMessagesBinding, ...] = ()
+    foundry_toolbox_mcp_path: str | None = None
+    content_understanding_path: str | None = None
 
     def claude_models(
         self, catalog: ModelCatalog, *, allow_unqualified: bool, max_tokens: int,
@@ -89,24 +132,15 @@ class ThinGatewayManifest:
         return list(entries.values())
 
 
-# Draft gateway audio contract (planetexpress-gateway b9c026d1). The deployment is
-# fixed in the path, so only the exact ``whisper`` key/canonical name may use it,
-# and only when AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED admits it.
-WHISPER_TRANSCRIPTION_KEY = "whisper"
-WHISPER_TRANSCRIPTION_PATH = "/deployments/whisper/audio/transcriptions"
-TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
-TRANSCRIPTION_MAX_BODY_BYTES = 25_016_384
-
-
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
-    if entry.category == "transcription" and entry.id == WHISPER_TRANSCRIPTION_KEY:
-        return WHISPER_TRANSCRIPTION_PATH
+    if entry.category == "transcription" and entry.format == "OpenAI" and entry.api == "chat":
+        return TRANSCRIPTION_OPERATION_PATH
     if entry.category == "document-ocr" and entry.api == "mistral_ocr":
         return "/deployments/{deployment}/document/ocr"
     if entry.category == "embedding":
         return "/embeddings"
     if entry.category == "tts" and entry.api == "chat":
-        return "/audio/speech"
+        return APPS_SPEECH_PATH
     if entry.category == "image":
         return {
             "chat": "/images/generations", "bfl": "/images/generations",
@@ -115,7 +149,6 @@ def thin_gateway_operation(entry: ModelEntry) -> str | None:
     if entry.conversational:
         return {
             "chat": "/chat/completions", "responses": "/responses",
-            "mai": "/mai/chat/completions",
             "anthropic": CLAUDE_MESSAGES_PATH,
         }.get(entry.api)
     return None
@@ -154,7 +187,8 @@ def load_thin_gateway_manifest(
         raise SharedGatewayManifestError("Thin gateway configuration is invalid JSON.") from exc
     required = {"baseUrl", "audience", "scope", "callerClientId", "models"}
     value = _object(
-        value, required | ({"modelOperations", "claudeMessages"} & value.keys()
+        value, required | ({"modelOperations", "claudeMessages", "foundryToolboxMcpPath", "contentUnderstandingPath"}
+                           & value.keys()
                            if isinstance(value, dict) else set()),
         "thin gateway",
     )
@@ -207,10 +241,8 @@ def load_thin_gateway_manifest(
         allowed = {
             "/chat/completions", "/responses", "/embeddings",
             "/images/generations", "/mai/images/generations",
-            "/mai/chat/completions",
-            "/audio/speech",
-            "/deployments/{deployment}/document/ocr",
-        } | ({WHISPER_TRANSCRIPTION_PATH} if allow_transcription else set())
+            "/deployments/{deployment}/document/ocr", APPS_SPEECH_PATH,
+        } | ({TRANSCRIPTION_OPERATION_PATH} if allow_transcription else set())
         if (
             not isinstance(operations, dict) or set(operations) != set(models)
             or any(
@@ -223,14 +255,11 @@ def load_thin_gateway_manifest(
             raise SharedGatewayManifestError("Thin gateway model operation allowlist is invalid.")
         parsed_operations = {key: frozenset(paths) for key, paths in operations.items()}
         if any(
-            WHISPER_TRANSCRIPTION_PATH in paths and (
-                key != WHISPER_TRANSCRIPTION_KEY or models[key] != WHISPER_TRANSCRIPTION_KEY
-                or len(paths) != 1
-            )
-            for key, paths in parsed_operations.items()
+            TRANSCRIPTION_OPERATION_PATH in paths and len(paths) != 1
+            for paths in parsed_operations.values()
         ):
             raise SharedGatewayManifestError(
-                "Thin gateway transcription is fixed to the exact whisper deployment path."
+                "Thin gateway transcription requires an exclusive operation binding."
             )
     elif allow_transcription:
         raise SharedGatewayManifestError(
@@ -240,4 +269,13 @@ def load_thin_gateway_manifest(
         _claude_messages(value["claudeMessages"], set(models) | set(models.values()))
         if "claudeMessages" in value else ()
     )
-    return ThinGatewayManifest(base, caller, value["scope"], dict(models), parsed_operations, claude_messages)
+    toolbox_path = value.get("foundryToolboxMcpPath")
+    if "foundryToolboxMcpPath" in value and toolbox_path != FOUNDRY_TOOLBOX_MCP_PATH:
+        raise SharedGatewayManifestError("Apps gateway requires the exact AI4IA Foundry toolbox MCP path.")
+    cu_path = value.get("contentUnderstandingPath")
+    if "contentUnderstandingPath" in value and cu_path != CONTENT_UNDERSTANDING_PATH:
+        raise SharedGatewayManifestError("Apps gateway requires the exact Content Understanding path.")
+    return ThinGatewayManifest(
+        base, caller, value["scope"], dict(models), parsed_operations, claude_messages, toolbox_path,
+        cu_path,
+    )

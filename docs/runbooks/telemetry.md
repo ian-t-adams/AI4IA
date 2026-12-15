@@ -19,12 +19,83 @@ transcripts.
 | Security blocks | `security_block` custom events in `AppEvents` | Bounded category/reason/source for HTTP/admin auth, tool authorization, SSRF, and realtime denial |
 | Platform resources | Azure Monitor Metrics | One-hour window; `—` means no datapoint |
 
-Azure Monitor's batch endpoint must match the resource's region. API and Cosmos
-use `AI4IA_METRICS_ENDPOINT`; Search receives
-`AI4IA_METRICS_SEARCH_ENDPOINT`, derived from the same location used to deploy
-Search. The service reuses clients for identical endpoints. A Search service in
-East US must not be queried through the API's East US 2 endpoint; no resource
-move or additional role is needed to correct that routing.
+## Gateway tracing and receipt summaries (opt-in)
+
+`AI4IA_GATEWAY_TRACING_ENABLED` defaults to `false`. With the existing Application
+Insights connection configured, enabling it adds W3C `traceparent` and optional
+`tracestate` to governed outbound calls. It does not forward baggage, user,
+session, or feature headers. It neither enables payload capture nor changes
+Azure Monitor's sampler (the pinned SDK defaults to a rate-limited 5 traces/s).
+
+Alongside the existing `chat`, Responses `generate_content`, and Claude `chat`
+spans, the app records `embeddings`, `generate_image`, `edit_image`,
+`text_to_speech`, `speech_to_text`, `analyze_document` (gateway OCR), and
+`realtime_inference` (the separately routed APIM relay). Content Understanding
+uses `analyze` with `content_understanding.poll` children; the Foundry toolbox
+uses the JSON-RPC method name. AI4IA-specific operations follow the
+[GenAI client conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md);
+toolbox calls use the [MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/mcp.md)
+with correlation in HTTP headers, leaving the gateway JSON-RPC contract unchanged.
+Attributes include the provider, operation, catalog-verified model, host/port,
+HTTP status, known native counts, and bounded error classes. Governance events
+contain only decision type/outcome; no prompt, response, tool data, credentials,
+identity, or exception text is captured.
+
+The optional [`gwtrace.summary/v1`](../schemas/trace-summary.v1.schema.json)
+projection is collected in-process **at the same instrumentation hooks**, even
+when OTel drops those spans. Its W3C trace ID may have no exported match. It is
+written with the existing assistant execution receipt or top-level library
+document, never via a separate write or container. If Cosmos rejects a document
+patch on size, the same conditional patch is retried without the summary.
+Durable workflow step receipts retain their own trace IDs; the run receipt
+references the latest observed activity rather than combining unrelated traces.
+Summaries retain at most 32
+spans and may be trimmed further to preserve the receipt byte budget. Unknown
+counts and gateway metadata stay `null`. The adapter uses the unmodified
+`ai4ia_api/_vendor/gwtrace.py` v1.0.0 collector and exchange helpers, pinned to
+`partyninja/dootz-n-mittenz@0961df8b25a64142c5cd269c1622c503a44b010f`
+by its adjacent provenance manifest and a byte-level SHA-256 test. AI4IA retains
+its stricter catalog, identifier, numeric, decision and receipt projections.
+Only metadata reaches the shared helpers; body/stream buffers and attribution
+headers remain unused. The shared `new_traceparent` formatter preserves the
+active OTel IDs while the standard propagator retains sampling flags/tracestate.
+
+Platform panels use [Metrics - List (2023-10-01)](https://learn.microsoft.com/en-us/rest/api/monitor/metrics/list?view=rest-monitor-2023-10-01):
+`GET https://management.azure.com/{resourceId}/providers/Microsoft.Insights/metrics`.
+The API identity inherits Monitoring Reader from the app resource group; it does
+not require subscription scope. Search, Cosmos and the API Container App must all
+be in that RG (`rg-ai4ia-slurmfactory` in the current environment). Gateway and
+Foundry resources are not platform panel targets. Cross-RG targets require an
+explicit ownership review, not additional grants in this template.
+
+The maintainer's serving API env readback at **2026-12-12 15:39Z**
+(`gwon-f0db185`) confirmed these metric targets in subscription
+`e852113b-6cb5-441c-ac68-26cff884e479`:
+
+| Panel | Resource name | Resource group |
+|---|---|---|
+| Search | `srch-ai4ia-vypvgrncoed2o` (East US) | `rg-ai4ia-slurmfactory` |
+| Cosmos | `cosmos-ai4ia-slurmfactory-vypvgrncoed2o` | `rg-ai4ia-slurmfactory` |
+| API | `ca-api-private-slurmfactory` | `rg-ai4ia-slurmfactory` |
+
+The maintainer also confirmed both effective `gatewayResourceGroupName` and
+`foundryResourceGroupName` resolve to that RG. The existing Log Analytics
+workspace `log-ai4ia-slurmfactory` is in the same RG but is not a metrics target.
+
+One pooled client serves all regions, with at most four in-flight resource GETs.
+Legacy `AI4IA_METRICS_ENDPOINT` and `AI4IA_METRICS_SEARCH_ENDPOINT` remain accepted
+but are ignored. The one-hour window, per-panel time grains, aggregation grouping,
+latest non-null bucket and response shape are unchanged. A failed aggregation or
+metric remains unknown with an error; healthy siblings remain available. No
+datapoint is never converted to zero. ARM GETs retry transient 408/429/500/502/503/504
+and connection/timeout failures, with at most three attempts total, exponential
+full jitter and `Retry-After` capped at five seconds. Connect/read timeouts retain
+the former SDK's 300-second default; each aggregation group also has a 300-second
+wall-clock deadline covering credential acquisition, concurrency wait and retries.
+
+This is a source-only narrowing: the existing live subscription role assignment
+`033aa08d...` must remain until the separately approved retirement phase. Neither
+the runtime nor incremental Bicep provisioning removes it.
 
 ## Querying it by hand (incident response)
 
@@ -369,6 +440,20 @@ not wholesale framework instrumentation. Framework documentation may demonstrate
 [opt-in content recording](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-agent-framework);
 those examples are not authorization to enable it in AI4IA.
 
+## Protected `AppGenAIContent` table
+
+`infra/modules/monitoring.bicep` declares the workspace's `AppGenAIContent` table
+with `protectionLevel: 'Protected'` at `Microsoft.OperationalInsights/workspaces/tables`
+api-version `2026-03-01`; earlier versions silently ignore the property. The table is
+deny-by-default ([protected tables, preview](https://learn.microsoft.com/azure/azure-monitor/logs/protected-tables-configure)):
+standard read and custom roles no longer see its rows. Reads require
+**Privileged Monitoring Data Reader** (or an equivalent ABAC-conditioned custom role),
+and AI4IA makes no such grant. Plan `Analytics` and 90/90-day retention are pinned to
+the live values so provisioning changes nothing else; no schema is declared.
+`DataActionsOnly` mode, role assignments, alerts and other tables are unchanged.
+Today the table holds only tool definitions; AI4IA content capture stays off, and
+protection is not authorization to enable it.
+
 ## Behavioral evaluations are not production telemetry
 
 The [offline behavioral evaluator](../behavioral-evaluations.md) exercises real
@@ -381,7 +466,8 @@ The dormant live authored-synthetic client and its schedule are retired; the
 API's configured actor denials and owner cleanup remain, as documented in the
 [evaluation guide](../behavioral-evaluations.md#retired-live-client-and-retained-identity-safeguards).
 A paid judge and
-production-content ingestion remain disabled. No `AppGenAIContent` routing,
+production-content ingestion remain disabled. Apart from the
+[protected `AppGenAIContent` table](#protected-appgenaicontent-table), no routing,
 RBAC, retention or consent policy is established by source tests or by running
 the offline evaluator. Keep the telemetry compatibility pair and no-content
 export contract intact.

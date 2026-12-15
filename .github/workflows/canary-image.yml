@@ -93,6 +93,11 @@ jobs:
       - name: Check runtime import without network
         run: docker run --rm --network none ai4ia-canary:local python -c "import ai4ia_api.main"
 
+      - name: Create empty ignorefile for exact scan
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/canary-empty.trivyignore"
+
       - name: Scan exact loaded image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -101,7 +106,7 @@ jobs:
           exit-code: "1"
           format: json
           output: scan.json
-          trivyignores: /dev/null
+          trivyignores: ${{ runner.temp }}/canary-empty.trivyignore
           version: v0.71.2
 
       - name: Inventory exact loaded image
@@ -140,8 +145,10 @@ jobs:
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Existing main-ref federation on the deployment identity (also used by Pages).
-    # No production environment, source checkout, or source-code execution here.
+    # Dedicated id-ai4ia-canary identity (AcrPush + Reader on the AI4IA registry
+    # only), reusing the existing main-ref federation subject
+    # repo:ian-t-adams/AI4IA:ref:refs/heads/main. No production environment,
+    # source checkout, or source-code execution here.
     permissions:
       id-token: write
     outputs:
@@ -172,23 +179,32 @@ jobs:
           [[ "$(docker image inspect --format '{{index .Config.Labels "io.ai4ia.canary.run"}}' "$IMAGE_ID")" == "$GITHUB_RUN_ID" ]]
           [[ "$(docker image inspect --format '{{index .Config.Labels "io.ai4ia.canary.attempt"}}' "$IMAGE_ID")" == "$GITHUB_RUN_ATTEMPT" ]]
 
-      - name: Require existing authentication configuration
+      - name: Require dedicated canary registry identity
         env:
+          AI4IA_CANARY_CLIENT_ID: ${{ vars.AI4IA_CANARY_CLIENT_ID }}
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
         run: |
           set -euo pipefail
-          : "${AZURE_CLIENT_ID:?Existing identity required}"
+          : "${AI4IA_CANARY_CLIENT_ID:?Dedicated canary registry identity required}"
           : "${AZURE_TENANT_ID:?Existing tenant required}"
           : "${AZURE_SUBSCRIPTION_ID:?Existing subscription required}"
           : "${AZURE_ENV_NAME:?Existing environment name required}"
+          if ! [[ "$AI4IA_CANARY_CLIENT_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::AI4IA_CANARY_CLIENT_ID must be a GUID client ID for the dedicated id-ai4ia-canary identity."
+            exit 1
+          fi
+          if [[ -n "${AZURE_CLIENT_ID:-}" && "${AI4IA_CANARY_CLIENT_ID,,}" == "${AZURE_CLIENT_ID,,}" ]]; then
+            echo "::error::AI4IA_CANARY_CLIENT_ID must not reuse the deployment identity (AZURE_CLIENT_ID)."
+            exit 1
+          fi
 
-      - name: Log in using existing main-ref OIDC
+      - name: Log in using the dedicated canary registry identity
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.AI4IA_CANARY_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
@@ -201,27 +217,46 @@ jobs:
           AI4IA_WORKLOAD: ${{ vars.AI4IA_WORKLOAD }}
         run: |
           set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
           rg="rg-${AI4IA_WORKLOAD:-ai4ia}-${AZURE_ENV_NAME}"
-          registry="$(az acr list --subscription "$AZURE_SUBSCRIPTION_ID" -g "$rg" --query "[].loginServer" -o tsv)"
-          [[ "$registry" =~ ^[a-z0-9]+\.azurecr\.io$ ]]
+          registry="$(az acr list --subscription "$AZURE_SUBSCRIPTION_ID" -g "$rg" --query "[].loginServer" -o tsv)" \
+            || fail "Could not list the ACR login server in $rg."
+          [[ "$registry" =~ ^[a-z0-9]+\.azurecr\.io$ ]] || fail "ACR login server is malformed."
           acr="${registry%%.*}"
           repository=ai4ia/canary/api
           tag="sha-${SOURCE_SHA}-run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"
-          [[ "$tag" =~ ^sha-[0-9a-f]{40}-run-[0-9]+-attempt-[0-9]+$ ]]
-          az acr login --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr"
+          [[ "$tag" =~ ^sha-[0-9a-f]{40}-run-[0-9]+-attempt-[0-9]+$ ]] || fail "Canary tag is malformed."
+          az acr login --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" || fail "ACR login failed."
           # A failed inventory is not an absent repository/tag.
-          repositories="$(az acr repository list --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" -o json)"
-          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$repositories" > /dev/null
+          repositories="$(az acr repository list --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" -o json)" \
+            || fail "Could not list ACR repositories."
+          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$repositories" > /dev/null \
+            || fail "ACR repository inventory is malformed."
           if jq -e --arg repo "$repository" 'index($repo) != null' <<< "$repositories" > /dev/null; then
-            tags="$(az acr repository show-tags --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --repository "$repository" -o json)"
-            jq -e --arg tag "$tag" 'type == "array" and all(.[]; type == "string") and index($tag) == null' <<< "$tags" > /dev/null
+            tags="$(az acr repository show-tags --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --repository "$repository" -o json)" \
+              || fail "Could not list tags for $repository."
+            jq -e --arg tag "$tag" 'type == "array" and all(.[]; type == "string") and index($tag) == null' <<< "$tags" > /dev/null \
+              || fail "Canary tag $tag already exists or the tag inventory is malformed."
           fi
           reference="$registry/$repository:$tag"
-          docker tag ai4ia-canary:local "$reference"
-          pushed="$(docker push --quiet "$reference")"
-          [[ "$pushed" =~ ^sha256:[0-9a-f]{64}$ ]]
-          digest="$(az acr repository show --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --image "$repository:$tag" --query digest -o tsv)"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$digest" == "$pushed" ]]
+          docker tag ai4ia-canary:local "$reference" || fail "docker tag failed."
+          # Read the manifest digest from docker push's `<tag>: digest: sha256:...` summary line.
+          # Quiet-mode output is not a stable contract across Docker versions.
+          push_log="$RUNNER_TEMP/canary-push.log"
+          if ! docker push "$reference" > "$push_log" 2>&1; then
+            cat "$push_log"
+            fail "docker push of $reference failed."
+          fi
+          cat "$push_log"
+          pushed_digests="$(grep -oE 'digest: sha256:[0-9a-f]{64}' "$push_log" | sort -u || true)"
+          [[ "$(grep -c . <<< "$pushed_digests")" == 1 ]] \
+            || fail "docker push output did not contain exactly one manifest digest."
+          pushed="${pushed_digests#digest: }"
+          if ! digest="$(az acr repository show --subscription "$AZURE_SUBSCRIPTION_ID" --name "$acr" --image "$repository:$tag" --query digest -o tsv)"; then
+            fail "Could not read the registry digest for $repository:$tag."
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Registry returned a malformed digest."
+          [[ "$digest" == "$pushed" ]] || fail "Registry digest $digest differs from pushed digest $pushed."
           image="$registry/$repository@$digest"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           jq -n --arg image "$image" --arg source "$SOURCE_SHA" \

@@ -58,6 +58,7 @@ from ..auth.base import AuthCredentials, AuthError, AuthenticatedUser
 from ..catalog import DeploymentOption, ModelCatalog
 from ..config import Environment, GatewayAuthMode, Settings
 from ..conversations.policy import resolve_conversation_policy
+from ..gateway_tracing import client_operation, inject_trace_headers
 from ..logging_setup import emit_custom_event, emit_security_block, new_correlation_id, set_correlation_id
 from ..realtime_canary import (
     SETUP_INPUT, SETUP_MAX_SECONDS, RealtimeSetup, RealtimeSetupRejected,
@@ -91,9 +92,11 @@ from ..publishing.execution import bind_execution, prepare_execution, publicatio
 from ..publishing.models import PublicationError
 from ..publishing.refs import AssetVersionRef
 from ..receipts import (
+    with_trace_summary,
     ReceiptAvatarCost, ReceiptAvatarEvidence, ReceiptRuntime, ReceiptToolCall, build_receipt,
     enforce_receipt_budget, json_payload, safe_tool_label, text_payload,
 )
+from ..trace_summary import summary_outcome
 from ..voice_delivery import (
     VOICE_DELIVERY_GUIDANCE_VERSION, VOICE_DELIVERY_RECEIPT_NOTE, compose_voice_instructions,
 )
@@ -2549,7 +2552,7 @@ async def _record_avatar_receipt(
             source=MessageSource.voice, fromCommand=True,
             content="Avatar voice session ended.", agent=session.agentName,
             status=MessageStatus.error if outcome.status == "error" else MessageStatus.complete,
-            executionReceipt=enforce_receipt_budget(receipt),
+            executionReceipt=with_trace_summary(enforce_receipt_budget(receipt)),
         ))
     except Exception as exc:  # noqa: BLE001 - evidence is best effort after the session
         logger.warning("voice-live avatar receipt write failed (%s)", type(exc).__name__)
@@ -2854,9 +2857,24 @@ async def voice_live(websocket: WebSocket) -> None:
                 required=settings.hard_quota_enabled,
                 policy_required=settings.group_policy_enabled,
             ))
+            provider = (
+                "azure.ai.openai" if provider_resolution.provider.id == AZURE_OPENAI_PROVIDER_ID
+                else "azure.ai.speech"
+            )
+            telemetry = stack.enter_context(client_operation(
+                f"realtime_inference {provider_resolution.model_id}", "model", url, {
+                    "gen_ai.operation.name": "realtime_inference", "gen_ai.provider.name": provider,
+                    "gen_ai.system": provider, "gen_ai.request.model": provider_resolution.model_id,
+                },
+                enabled=True,
+            ))
+            telemetry.attribute("gen_ai.request.stream", True)
+            if telemetry.span is not None:
+                telemetry.tool_kinds = ["function"] if bridge.tools else []
             try:
                 async with connector.connect(
-                    url=url, headers=headers, timeout=settings.realtime_timeout_seconds
+                    url=url, headers=inject_trace_headers(headers, telemetry.span),
+                    timeout=settings.realtime_timeout_seconds,
                 ) as upstream:
                     connected = True
                     if avatar is not None:
@@ -2874,6 +2892,9 @@ async def voice_live(websocket: WebSocket) -> None:
                         quota.report()
                         if avatar_quota is not None:
                             avatar_quota.report()
+                    telemetry.outcome = summary_outcome(outcome.status)
+                    if outcome.status in {"error", "cancelled"}:
+                        telemetry.error("execution" if outcome.status == "error" else "cancelled")
                     return outcome
             finally:
                 if avatar is not None:
@@ -2936,7 +2957,7 @@ async def voice_live(websocket: WebSocket) -> None:
                 source=MessageSource.voice, fromCommand=True,
                 content="Published voice session ended.", agent=session.agentName,
                 status=MessageStatus.error if outcome.status == "error" else MessageStatus.complete,
-                executionReceipt=enforce_receipt_budget(receipt),
+                executionReceipt=with_trace_summary(enforce_receipt_budget(receipt)),
             ))
 
     with realtime_setup_scope(setup):

@@ -16,6 +16,7 @@ Ownership is enforced by the ``/userId`` partition *and* re-checked on read.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from enum import Enum
@@ -40,6 +41,7 @@ from .repository import (
 )
 
 MAX_COSMOS_PATCH_OPERATIONS = 10
+logger = logging.getLogger(__name__)
 
 
 def _patch_value(value: object) -> object:
@@ -220,40 +222,49 @@ class CosmosDocumentLibraryRepository:
         from azure.core import MatchConditions
         from azure.cosmos.exceptions import (
             CosmosAccessConditionFailedError,
+            CosmosHttpResponseError,
             CosmosResourceNotFoundError,
         )
 
         etag = document._etag
-        for _attempt in range(3):
-            if len(changes) + 1 > MAX_COSMOS_PATCH_OPERATIONS:
-                raise ValueError(
-                    "ingest field patch exceeds the Cosmos 10-operation limit"
-                )
-            operations = [
-                {
-                    "op": "set",
-                    "path": f"/{field_name}",
-                    "value": _patch_value(value),
-                }
-                for field_name, value in changes.items()
-            ]
-            operations.append(
-                {
-                    "op": "set",
-                    "path": "/updatedAt",
-                    "value": datetime.now(timezone.utc)
-                    .isoformat()
-                    .replace("+00:00", "Z"),
-                }
+        operations = [
+            {"op": "set", "path": f"/{name}", "value": _patch_value(value)}
+            for name, value in changes.items()
+        ]
+        if len(operations) + 1 > MAX_COSMOS_PATCH_OPERATIONS:
+            raise ValueError("ingest field patch exceeds the Cosmos 10-operation limit")
+
+        async def patch():
+            return await self._docs.patch_item(
+                item=document.id,
+                partition_key=document.userId,
+                patch_operations=[
+                    *operations,
+                    {
+                        "op": "set",
+                        "path": "/updatedAt",
+                        "value": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    },
+                ],
+                etag=etag,
+                match_condition=MatchConditions.IfNotModified,
             )
+
+        for _attempt in range(3):
             try:
-                updated = await self._docs.patch_item(
-                    item=document.id,
-                    partition_key=document.userId,
-                    patch_operations=operations,
-                    etag=etag,
-                    match_condition=MatchConditions.IfNotModified,
-                )
+                try:
+                    updated = await patch()
+                except CosmosHttpResponseError as exc:
+                    # Cosmos explicitly rejected the patch; never retry an
+                    # ambiguous write just to remove optional telemetry.
+                    if exc.status_code != 413 or "traceSummary" not in changes:
+                        raise
+                    base = [op for op in operations if op["path"] != "/traceSummary"]
+                    if len(base) == len(operations):
+                        raise
+                    operations = base
+                    logger.warning("Document size limit rejected trace summary; retrying without it.")
+                    updated = await patch()
                 return self._from_document(updated)
             except CosmosResourceNotFoundError as exc:
                 raise DocumentNotFoundError(document.id) from exc

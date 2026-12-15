@@ -66,6 +66,7 @@ class McpAuthMode(str, Enum):
     # APIM front door; the key is app-global (not per-user) and supplied by the
     # runtime, never user-entered. Not selectable for BYO servers.
     apim_subscription = "apim_subscription"
+    managed_identity = "managed_identity"  # server-owned apps toolbox route only
 
 
 class McpTransport(str, Enum):

@@ -1,0 +1,10 @@
+{
+  "repository": "partyninja/dootz-n-mittenz",
+  "commit": "0961df8b25a64142c5cd269c1622c503a44b010f",
+  "path": "agent-service/gwtrace.py",
+  "version": "1.0.0",
+  "sha256": "a583f1ae5822cb070ff177d6bd850b7c368cceb78ea7df3f96ff9689c22b4a7e",
+  "bytes": 24058,
+  "license": "MIT",
+  "licensePath": "LICENSE"
+}

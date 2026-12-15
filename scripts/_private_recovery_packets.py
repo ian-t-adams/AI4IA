@@ -12,6 +12,7 @@ SECRET_NAMES = frozenset({
 })
 MODULES = {
     "foundation": "api-private-network.bicep",
+    "blob": "blob-private-network.bicep",
     "candidate": "api.bicep",
 }
 PATCH_FORBIDDEN_KEYS = frozenset({"configuration", "identity", "secrets", "ingress", "tags", "location"})

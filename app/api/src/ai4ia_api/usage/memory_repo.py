@@ -8,6 +8,14 @@ from .repository import UsageRecordConflict
 
 
 class InMemoryUsageRepository:
+    async def list_for_user(
+        self, user_id: str, *, since: datetime, through: datetime,
+    ) -> list[UsageRecord]:
+        return sorted(
+            [row for row in self._by_user.get(user_id, []) if since <= row.createdAt <= through],
+            key=lambda row: (row.createdAt, row.id), reverse=True,
+        )
+
     def __init__(self) -> None:
         self._by_user: dict[str, list[UsageRecord]] = {}
 

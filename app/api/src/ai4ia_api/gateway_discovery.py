@@ -31,15 +31,18 @@ _DATA = Path(__file__).parent / "data" / "gateway_consumer_catalog.json"
 
 # App release holds, keyed by issued model name. These stay non-callable even
 # when the gateway enables an operation; lifting one belongs to its own PR.
-RELEASE_HOLDS: dict[str, tuple[str, ...]] = {
-    "mistral-ocr-4-0": ("#763", "#762"),
-    "mistral-document-ai-2512": ("#763", "#762"),
-    "whisper": ("#767",),
-}
+RELEASE_HOLDS: dict[str, tuple[str, ...]] = {}
 
 # Issued models whose gateway enablement is not runtime qualification.
 RUNTIME_UNQUALIFIED: dict[str, str] = {
+    "flux-2-pro": "candidate-not-qualified: app-origin image generation acceptance remains open.",
+    "flux-2-flex": "candidate-not-qualified: app-origin image generation acceptance remains open.",
+    "embed-v-4-0": "candidate-not-qualified: app-origin embedding acceptance remains open.",
     "mistral-large-3": "Unresolved AI4IA-origin backend 429 then 400; not runtime-qualified.",
+    "mistral-ocr-4-0": "candidate-not-qualified; app-origin OCR acceptance remains unproven.",
+    "mistral-document-ai-2512": "candidate-not-qualified; app-origin OCR acceptance remains unproven.",
+    "whisper": "candidate-not-qualified; app-origin transcription acceptance remains unproven.",
+    "gpt-4o-mini-tts": "candidate-not-qualified; app-origin speech acceptance remains unproven.",
 }
 
 # Routing promises, not fixed models: never a picker default.
@@ -162,7 +165,7 @@ def build_discovery(
                 operation=op, granted=grant["modelNameGranted"], enabled=op in enabled,
                 appSupported=supported,
                 callable=(
-                    supported and op in enabled and not holds and in_projection
+                    supported and op in enabled and grant["modelNameGranted"] and not holds and in_projection
                     and manifest.models.get(display_id) == name
                     and _operation_path(op) in mapped_ops
                 ),
@@ -182,6 +185,9 @@ def build_discovery(
             state = "unsupported-operation"
         else:
             state = "not-mapped"
+        runtime_note = RUNTIME_UNQUALIFIED.get(name)
+        if entry is not None and entry.transcriptionGatewayPlacement is not None and is_callable:
+            runtime_note = "candidate-not-qualified; app-origin transcription acceptance remains unproven."
         discovered.append(GatewayDiscoveryEntry(
             id=display_id,
             displayName=entry.displayName if entry is not None else model["displayModel"],
@@ -193,8 +199,8 @@ def build_discovery(
             operations=operations,
             configuredButUnavailableOperations=list(grant["configuredButUnavailableOperations"]),
             releaseHolds=holds,
-            runtimeQualified=False if name in RUNTIME_UNQUALIFIED else None,
-            runtimeNote=RUNTIME_UNQUALIFIED.get(name),
+            runtimeQualified=False if runtime_note else None,
+            runtimeNote=runtime_note,
             pickerDefault=name not in NOT_PICKER_DEFAULT,
             providerCapabilities=(
                 model["providerCapabilities"]

@@ -11,6 +11,39 @@ new feature flag. They expose only capabilities already enabled by the authorita
 API settings below; disabled library, memory, voice, or telemetry sources return an
 explicit disabled/unavailable state.
 
+## Owner-private Activity
+
+`AI4IA_ACTIVITY_ENABLED` maps to the `activityEnabled` Bicep parameter and the
+API and Next.js runtime setting of the same name. It defaults **false** in code,
+modules and azd parameters. The deployment workflow forwards the repository
+variable; the API is authoritative even if the web setting differs.
+
+When enabled, **Activity** (`#/activity`) lists only the signed-in owner's
+retained receipts and usage ledger entries from the last 90 days: chat, voice
+(Voice Live, published and avatar sessions) and workflow (interactive, durable
+and scheduled runs) receipts stored on assistant messages, library document
+records, and ledger entries. Each row carries its surface (`chat`, `voice`,
+`workflow`, `library` or `usage`). `GET /api/activity?limit=25&cursor=...` returns at most 50 entries
+with an opaque keyset cursor and fixed upper time boundary; detail is
+`GET /api/activity/{actionIdOrTraceId}`. Identity is derived solely from the
+validated token/session. Foreign or expired IDs return 404. There are no
+cross-user/admin modes and no new container or model calls.
+
+The drawer displays a bounded
+[`gwtrace.summary/v1`](schemas/trace-summary.v1.schema.json) summary. Stored
+summaries are validated against that contract, then projected more strictly:
+labels that are not short identifier tokens (span names may be
+`{operation} {model}`) become null, and unpriced span costs drop their amount.
+Older records without a conforming summary show available metadata and ledger
+evidence, not invented spans. Missing
+counts, prices and timings display **Unknown**, never zero. Prompt/response
+text, tool arguments/results, document names and user identity fields are
+excluded. Receipt reads do not reprice historical usage. Ledger amounts are the
+billing values; span costs are separately labelled by source and are not added
+to ledger costs. Ledger entries with no exact session/correlation receipt link
+remain visible as usage actions. Library history without a durable ledger link
+does not guess at attribution. This list is not an additive billing report.
+
 ## Resumable workflow automation
 
 | Input and runtime variable | Bicep parameter | Default | Runtime contract |
@@ -52,8 +85,10 @@ See [memory architecture](memory.md) for the API and concurrency contract.
 
 `infra/modules/monitoring.bicep` exports the existing workspace customer id and
 `infra/modules/api.bicep` supplies both values to the API Container App. No workspace
-or RBAC resource is added. The existing subscription-scope Monitoring Reader posture
-is reused; if it cannot query the workspace, panels return `unavailable`.
+is added. Monitoring Reader on the app resource group covers the existing workspace
+and single-resource ARM metrics; if it cannot query the workspace, panels return
+`unavailable`. Legacy `AI4IA_METRICS_ENDPOINT` and `AI4IA_METRICS_SEARCH_ENDPOINT`
+are accepted but ignored by platform metrics; no regional endpoint is required.
 The operations queries consume metadata-only custom events in the existing
 workspace `AppEvents` table. No additional workspace, diagnostic setting, or role
 assignment is created.
@@ -63,7 +98,7 @@ assignment is created.
 | Purpose | azd / CI variable | Bicep parameter | Notes |
 | --- | --- | --- | --- |
 | Deployment posture | `AI4IA_APP_ENVIRONMENT` | `appEnvironment` | `dev` or `prod`; the template defaults to `dev`, but the deploy workflow requires an explicit value. Set `prod` for any real environment. Reaches both the API and web Container Apps. |
-| Model capacity profile | `AI4IA_MODEL_CAPACITY_PROFILE` | `modelCapacityProfile` | `baseline` (unchanged portable default), `production`, or operator-only `maximum`. Production requires a complete reviewed `productionCapacityPolicy` and explicit per-deployment selections in `infra/models.json`; it refuses missing policy before Azure reads and rechecks asserted pool reserves before ARM. The shipped catalog intentionally has no production assignments. Maximum retains its subscription-specific `maxCapacity` selection and baseline fallback; it can consume the full pool. See [production policy and offline recommendations](runbooks/deploy-to-azure.md#production-capacity-policy-and-offline-recommendations). |
+| Model capacity profile | `AI4IA_MODEL_CAPACITY_PROFILE` | `modelCapacityProfile` | `baseline` (unchanged portable default) or `production`. Production requires a complete reviewed `productionCapacityPolicy` and explicit per-deployment selections in `infra/models.json`; it refuses missing policy before Azure reads and rechecks asserted pool reserves before ARM. The shipped catalog intentionally has no production assignments. Model capacity writes belong to the gateway; these profiles select app verification expectations only. See [production policy and offline recommendations](runbooks/deploy-to-azure.md#production-capacity-policy-and-offline-recommendations). |
 | API schema and interactive docs | `AI4IA_OPENAPI_ENABLED` | `apiOpenapiEnabled` | Bicep explicitly emits true or false; the deployed default is false in both dev and prod. A raw local API with the setting unset retains its environment-dependent default. This reduces accidental surface exposure; it is not an authorization control. |
 | Accountable owner tag | `AI4IA_OWNER` | `owner` | Do not leave this as a personal fork default. It lands on resource tags. |
 | Auth provider | `AI4IA_AUTH_PROVIDER` | `apiAuthProvider` | `entra` or `dev`; **defaults to `dev`**. `dev` derives identity from the client-supplied `X-Dev-User` header, so it is only ever safe locally. Any deployed environment wants `entra`, which additionally requires `AI4IA_ENTRA_TENANT_ID`, `AI4IA_ENTRA_AUDIENCE`, and `AI4IA_ENTRA_WEB_CLIENT_ID`. The API refuses to start when its Entra values are incomplete, and the web renders a configuration-error screen rather than falling back to dev auth when its tenant, scope, or client ID is missing. |
@@ -104,6 +139,15 @@ validation and cause Bicep evaluation to fail even if that validation is bypasse
 The primary-region Content Understanding completion and embedding deployments
 remain required by unconditional infrastructure outputs even when document
 understanding is disabled; preflight rejects opting either required row out.
+The gateway alone sets primary-account Content Understanding defaults using
+receipt-backed manual REST until a gateway module exists. AI4IA postprovision
+only GETs defaults (`2025-11-01`) and analyzer readiness. The `gpt-5.2`,
+`prebuilt-analyzer-completion-mini` and `prebuilt-analyzer-completion` keys must
+exactly match `AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT`;
+`text-embedding-3-large` and `prebuilt-analyzer-embedding` must exactly match
+`AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT`. Missing/wrong keys fail
+immediately by key name only and require gateway correction. Only transient/auth
+GET errors retry, refreshing the token within a 15-minute budget.
 This is a desired-template
 opt-out, not deletion: the current incremental deployment mode does not delete an
 already-deployed resource when it is omitted. Physical cleanup requires a separate
@@ -114,14 +158,6 @@ capacity admission only after complete successful regional inventory proves
 absence. Unknown inventory and missing runtime-on/provisioning-off deployments
 remain blocking. Video categories remain rejected by gateway generation; this
 staging contract does not establish a video transport or enable a route.
-
-Maximum/quota-reduction sync planning likewise omits only proven optional
-absence. It explicitly refuses **every present provisioning-disabled catalog
-deployment**, before projecting away native identity evidence or writing a plan
-or catalog. This refusal applies to dry-run and `--apply`; retained capacity
-planning is unsupported, not an imagined reduction/increase or freed quota.
-Required missing deployments and malformed/continued inventories also refuse.
-Provisioning-on/runtime-off and legacy rows retain their ordinary planning.
 
 Capacity evidence retains both flag intentions and reports a conclusively absent
 optional deployment as `absent`, not an incomplete catalog inventory. Its usage
@@ -148,7 +184,7 @@ integer allocation within its reviewed bounds; it never substitutes a smaller
 selected capacity for a reduction the template will not execute. Outside
 allocation and all reserve components remain included. This conservative pool
 accounting does not reconcile a retained deployment to its selected capacity.
-Across baseline, production and maximum, preflight also rejects a present
+Across baseline and production, preflight also rejects a present
 provisioning-disabled deployment whose proven positive integer capacity differs
 from the selected profile's exact postprovision evidence. Unknown expected or
 actual capacity is blocking, not an inferred historical allocation. Provisioned
@@ -197,8 +233,7 @@ fleet-owned live rows outside that catalog. Its exact account ARM ID, deployment
 name, model format/name/version and SKU must match the complete live inventory;
 patterns, prefixes, extra fields, missing rows and mismatches fail closed.
 Matching declarations are reported as `INFO` and are excluded from Bicep,
-catalog inventory and AI4IA capacity planning. `sync-model-capacity.py` checks
-the same declarations and does not project them into its allocation plan.
+catalog inventory and AI4IA allocation.
 The five Fal video deployments moved into the gateway-owned account are no
 longer declared there; AI4IA must not recreate or re-capacity them.
 
@@ -244,9 +279,9 @@ the container — those names are *outputs*, not knobs you set.
 | Atomic request-count admission | `AI4IA_HARD_QUOTA_ENABLED`, `AI4IA_HARD_QUOTA_ROLLOUT_ID` | `hardQuotaEnabled`, `hardQuotaRolloutId` | `AI4IA_HARD_QUOTA_ENABLED`, `AI4IA_HARD_QUOTA_ROLLOUT_ID` | **Defaults `false` and empty.** Outside the explicitly seeded local test fake it requires Entra, Cosmos and an approved `hard_quota_rollout_v1` record selected by the id; API startup validates that record, single-write Session consistency and the no-TTL `usage` container, and refuses otherwise. Request-count scope only: token/USD caps, durable execution and workflow automation stay refused, API startup refuses while any global default token/USD cap (API-only `AI4IA_DEFAULT_TOKENS_PER_DAY`, `AI4IA_DEFAULT_COST_PER_DAY_MICRO_USD`, `AI4IA_DEFAULT_TOKENS_PER_MONTH`, `AI4IA_DEFAULT_COST_PER_MONTH_MICRO_USD`) is set, and owners without an operator-bootstrapped document (including new sign-ups) are refused. Group-policy spend limits stay soft. A flag/id is not proof of writer drain. See [hard admission](hard-quota-admission.md#request-count-activation-contract) before activation. |
 | Voice provider allowlist / default | n/a (server-authoritative) | `voiceProviderAllowlist`, `voiceDefaultProvider` | `AI4IA_VOICE_PROVIDER_ALLOWLIST` (default `azure_openai`), `AI4IA_VOICE_DEFAULT_PROVIDER` (default `azure_openai`) | Allowlist must always include `azure_openai`; default provider must be an allowlist member. The browser may only select an advertised, allowlisted provider. |
 | Data residency | API-only setting; not mapped through azd/CI | n/a (API setting) | `AI4IA_DATA_RESIDENCY` (default `global`) | `global` \| `zonal` \| `us` \| `eu`. Restricts model routing by processing boundary. The available model set depends on the current catalog, not a fixed count; see [Data residency](#data-residency). |
-| Document library / Content Understanding | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED` | `documentUnderstandingEnabled` | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED`, `DOCUMENT_LIBRARY_ENABLED` | Profile default `true`. Outside local, requires Cosmos, Blob, CU, configured Search and a catalog-resolved embedding deployment. Preprovision requires `searchEnabled=true`. CU endpoint defaults to the primary Foundry endpoint unless overridden. |
+| Document library / Content Understanding | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED` | `documentUnderstandingEnabled` | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED`, `DOCUMENT_LIBRARY_ENABLED` | Profile default `true`. Outside local, requires Cosmos, Blob, CU, configured Search and a catalog-resolved embedding deployment. Preprovision requires `searchEnabled=true`. CU endpoint defaults to the primary Foundry endpoint unless overridden. On the apps lane the packaged `contentUnderstandingPath` replaces that endpoint and any CU key with the apps route and lane identity, and caps library uploads at 44,040,192 bytes; see the [Content Understanding contract](runbooks/gateway-ownership.md#content-understanding-contract). |
 | Content Understanding preview | `AI4IA_CU_PREVIEW_ENABLED` | `cuPreviewEnabled` | `AI4IA_CU_PREVIEW_ENABLED` | Profile default `true`. Enables only explicitly selected `2026-06-01-preview` capabilities. Production keeps the automatic/default analyzer on GA `2025-11-01`; synchronous Read/Layout are the preview choices exposed when this is true. `AI4IA_CU_API_VERSION` is **not** the preview switch: it pins the automatic path and `validate_runtime` fails startup if it is set to anything but `2025-11-01`, because preview analyzers carry their own API version. Turning preview off while a preview-analyzed document is awaiting enrichment fails that document (`The selected analyzer is not currently available.`) rather than silently re-analyzing it with the default analyzer. |
-| Content Understanding Agentic analyzer | `AI4IA_CU_AGENTIC_ANALYZER_ID` | `cuAgenticAnalyzerId` | `AI4IA_CU_AGENTIC_ANALYZER_ID` | Existing, operator-created analyzer whose resolved `config.workflow` is `agentic.*`. Empty means unavailable. Provision validation requires preview and at least 400K TPM on the effective primary GPT-5.2 deployment. The portable 50K baseline is insufficient; a maximum profile is not a substitute for configuring and validating the analyzer. |
+| Content Understanding Agentic analyzer | `AI4IA_CU_AGENTIC_ANALYZER_ID` | `cuAgenticAnalyzerId` | `AI4IA_CU_AGENTIC_ANALYZER_ID` | Existing, operator-created analyzer whose resolved `config.workflow` is `agentic.*`. Empty means unavailable. Provision validation requires preview and at least 400K TPM on the effective primary GPT-5.2 deployment. The portable 50K baseline is insufficient; source capacity metadata is not a substitute for configuring and validating the analyzer. |
 | Azure AI Search | `AI4IA_SEARCH_ENABLED`, `AI4IA_SEARCH_LOCATION`, `AI4IA_SEARCH_SKU`, `AI4IA_SEARCH_SEMANTIC_PLAN`, `AI4IA_SEARCH_INDEX_PER_USER` | `searchEnabled`, `searchLocation`, `searchSku`, `searchSemanticPlan`, `searchIndexPerUser` | `AI4IA_SEARCH_ENDPOINT` and `AI4IA_SEARCH_INDEX_PER_USER` when provisioned | Profile default `true`; `AI4IA_SEARCH_LOCATION` profile default `eastus` (the raw Bicep default is empty, meaning "use the primary location"), and the region must have Search SKU capacity. Retrieval is hybrid vector + BM25, with the L2 semantic reranker on top when semantic ranking is on. `AI4IA_SEARCH_INDEX_NAME` (default `ai4ia-doc-chunks`) and `AI4IA_SEARCH_SEMANTIC_RANKING` (default `true`) are **API-side defaults that Bicep does not emit** — change them in code, not by setting a container env var, which a deploy would replace. **`AI4IA_SEARCH_INDEX_PER_USER=true` gives each user their own index** (`<AI4IA_SEARCH_INDEX_NAME>-u<hash>`), so the index name is a *prefix* in that mode; the per-user `user_id` filter is applied on every query either way, so isolation never rests on index routing alone. The trade is that the tier's index limit becomes a ceiling on **users** — 15 basic / **50 standard S1** / 200 S2-S3 — and the user past it cannot upload; that is raised as a named quota error, not a bare 400. Set `AI4IA_SEARCH_INDEX_PER_USER=false` for one shared index. Switching this value **strands existing chunks in the previous index** and needs a reindex (see [deployment runbook](runbooks/deployment.md#switching-the-search-index-tenancy-model)). Defaults are SKU `standard` (S1) and the **`standard` semantic plan**, which is billed per query (~$1 per 1,000) and has no monthly cap. Setting `AI4IA_SEARCH_SEMANTIC_PLAN=free` reverts to the free plan's 1,000 semantic queries/month, past which every semantic query fails, retrieval degrades to plain hybrid, and the store suppresses further semantic attempts for a cooldown that starts at 5 minutes, doubles per consecutive failure to a 1-hour cap, and clears on the first success. That breaker is retained on the paid plan too — only service-level failures (403/408/429/5xx/transport) open it; a request-specific rejection falls back for that query alone. Set `AI4IA_SEARCH_SEMANTIC_RANKING=false` to force plain hybrid. **`AI4IA_SEARCH_SKU` is not applied to an existing service by `azd provision`** — re-tier it explicitly with `az search service update --sku`, then align this value (see [deployment runbook](runbooks/deployment.md#changing-the-azure-ai-search-tier)). |
 | Durable workflow execution | `AI4IA_ENABLE_DURABLE_WORKFLOWS` | `enableDurableWorkflows`, `durableTaskSkuName`, `durableWorkflowTimeoutSeconds` | `AI4IA_DURABLE_WORKFLOWS_ENABLED`, `AI4IA_DURABLE_TASK_ENDPOINT`, `AI4IA_DURABLE_TASK_HUB_NAME`, `AI4IA_DURABLE_WORKFLOW_TIMEOUT_SECONDS` (default 1800) | **Provisions a paid Azure resource** (Durable Task Scheduler + task hub), so enabling it needs an approved deploy; the azd token is retained for per-environment opt-out. Requires `AI4IA_SESSION_STORE=cosmos` — durability without shared storage is theatre, since a resumed orchestration on another replica must see the same session state. Both the endpoint and hub name are required outside `local`; `validate_runtime` fails closed if either is missing. When off, `POST /api/workflows/{name}/run` with `"durable": true` returns **422**, never a silent synchronous fallback. |
 | Image generation | `AI4IA_IMAGE_GENERATION_ENABLED` | `imageGenerationEnabled` | `AI4IA_IMAGE_GENERATION_ENABLED` plus `AI4IA_IMAGE_BLOB_ACCOUNT_URL` when provisioned | Raw API/module default `false`; profile default `true`. The Boolean gates advertisement and generation, independently of storage presence. Enabled nonlocal generation requires durable media storage. |
@@ -257,7 +292,7 @@ the container — those names are *outputs*, not knobs you set.
 | Operator policy mapping | `AI4IA_GROUP_POLICY_JSON` | `groupPolicyJsonBase64` (decoded to `groupPolicyJson`) | `AI4IA_GROUP_POLICY_JSON` | Empty/unconfigured by default; at most 64 KiB. Version-1 strict JSON with domain defaults, exact claim mappings, optional spend limits, and a default-empty mapped-admin ceiling. Execution-actor markers may opt into restriction-only model categories and soft limits without changing ordinary defaults; see [group policy](runbooks/feature-enablement.md#group-policy-and-reviewed-publishing). No credentials or directory lookups. Set the raw JSON; `main.parameters.json` reads its derived `AI4IA_GROUP_POLICY_JSON_B64` transport, and the API still receives the raw value (see [JSON-valued variables](#json-valued-variables)). |
 | Reviewed asset publishing | `AI4IA_ASSET_PUBLISHING_ENABLED` | `assetPublishingEnabled` | `AI4IA_ASSET_PUBLISHING_ENABLED`; availability read from the API | Default `false`. Requires group policy, Entra, one tenant, and Cosmos outside local. Uses existing owner partitions; no migration, container, role assignment or publication is created by enabling the source gate. |
 | Resumable conversation deletion | `AI4IA_SESSION_DELETION_ENABLED`, `AI4IA_SESSION_DELETION_ROLLOUT_ID` | `sessionDeletionEnabled`, `sessionDeletionRolloutId` | Same API env names; status read from the API | Defaults `false` and empty. New conversations only; no automatic enrollment or background cleanup. Outside local requires Entra, Cosmos, an approved durable cutover/recovery record, single-write-region semantics and compatible no-TTL partitions. A flag/id is not proof that old workers drained. See the [deletion runbook](runbooks/conversation-deletion.md) before activation. |
-| Official MCP plane (APIM-fronted) | `AI4IA_ENABLE_OFFICIAL_MCP` | `enableOfficialMcp` | `AI4IA_OFFICIAL_MCP_ENABLED`, `AI4IA_OFFICIAL_MCP_GATEWAY_URL`, `AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY` (secret) | Profile default `true`. Requires the MCP-only product/subscription on shared APIM plus at least one `infra/mcp-servers.json` entry; enabled-without-gateway config fails closed at startup. |
+| Official MCP plane | `AI4IA_ENABLE_OFFICIAL_MCP` | `enableOfficialMcp` | `AI4IA_OFFICIAL_MCP_ENABLED`; legacy only: `AI4IA_OFFICIAL_MCP_GATEWAY_URL`, `AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY` (secret) | Profile default `true`. The apps lane requires the packaged `foundryToolboxMcpPath` and `ai4ia-toolbox` catalog entry, uses the existing apps managed identity, and ignores both legacy settings. Outside the apps lane, the legacy APIM URL and key are required when enabled. |
 | Foundry toolbox (bridge) | `AI4IA_ENABLE_FOUNDRY_TOOLBOX` | `enableFoundryToolbox` (+ `enableOfficialMcp`) | consumed via the official MCP plane; `AZURE_FOUNDRY_PROJECT_ENDPOINT` output feeds `scripts/provision-foundry-toolbox.py` | Profile default `true`, but the toolbox asset itself is provisioned separately. The flag grants project-scoped Foundry User to the MCP APIM identity and deployment principal. See [`foundry-toolbox.md`](foundry-toolbox.md). |
 | Private tool catalog (API Center) | `AI4IA_ENABLE_PRIVATE_TOOL_CATALOG`, `AI4IA_API_CENTER_LOCATION` | `enablePrivateToolCatalog`, `apiCenterLocation` | IaC creates MCP APIs, versions, definitions, an APIM environment, and active deployments | Profile default `true`; requires `enableOfficialMcp`. Every deployment uses the APIM consumer URL, never a raw upstream. Preview. |
 | WebIQ search and retrieval | `AI4IA_WEB_SEARCH_ENABLED`, `AI4IA_WEBIQ_API_KEY` (secret), `AI4IA_WEBIQ_BASE_URL` | `webSearchEnabled`, `webIqApiKey`, `webIqBaseUrl` | Same names; `AI4IA_WEBIQ_USE_ENTRA=true` is derived when enabled without a key | Profile default `true`. Eleven tools use fixed WebIQ v3 routes through the official SDK's public auth/transport. Empty base URL uses `https://api.microsoft.ai/v3`. API key or entitled managed identity required; individual endpoints, especially beta autosuggest, may require additional upstream access. No new Azure resources. |
@@ -414,33 +449,62 @@ admits only that Entra object ID, and only for health checks,
 main FQDN and custom domain ignore it; see the
 [staged proof procedure](runbooks/deployment.md#staged-proof-apps-stage-apps-promote-apps-discard).
 
+The API-only `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults **unset** and
+follows exact transcription operation issuance in the resolved apps manifest. The packaged
+manifest selects `"whisper": "whisper"` with
+`"/deployments/{deployment}/audio/transcriptions"` in `modelOperations`, so
+**no production environment change is required** after release. Explicit `false`
+disables the model and transport; `true` cannot bypass the manifest, gateway
+enabled-operation intersection or any remaining release hold. The strict apps
+lane is required; no grant is injected. The default prefers `gpt-transcribe`
+once the owner publishes its manifest and matching snapshot grant for US Data
+Zone. Whisper remains available only while its operation is still issued.
+The gateway owner confirmed LIVE on 2026-12-11; app-origin acceptance remains
+`candidate-not-qualified` until the owner runs the separately approved proof.
+See the [transcription migration and Whisper provenance](runbooks/gateway-ownership.md#whisper-transcription-contract).
+
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
-defaults to `false`: every apps-lane JSON body, including OCR, is limited to
-1 MiB. Setting it to `true` raises **only** the `document_ocr` request limit to
+defaults to unset: on the apps lane it follows issuance of an OCR operation in
+the resolved manifest. The packaged manifest issues OCR, so no new environment
+variable is needed. Explicit `false` retains the 1 MiB OCR cap; `true` raises
+**only** the `document_ocr` request limit to
 44,040,192 bytes (42 MiB), inclusive; 44,040,193 bytes is rejected locally with
 413 before dispatch. All other scopes retain exactly 1 MiB, with no configurable
 increase. The larger limit fits a 30 MiB source document after base64 encoding plus its
 JSON envelope; the existing 30-page limit and ingest concurrency of four remain.
-This is the **candidate contract limit**, not evidence of a live-issued route.
-The setting is not an azd/CI variable and does not issue or activate OCR.
+The setting is not an azd/CI variable and cannot itself issue an OCR operation.
 The gateway-issued consumer manifest must separately map the catalog OCR model
 to its canonical name and explicitly allow
 `/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
-Missing model/operation bindings refuse startup or dispatch; the packaged
-manifest remains unchanged and OCR stays unavailable until issuance.
-For the candidate, the issued canonical names are `mistral-document-ai-2512`
-and `mistral-ocr-4-0`: both URL deployment and body `model` use that manifest-owned
+Missing model/operation bindings or snapshot enablement refuse startup or dispatch.
+
+The packaged manifest also maps `gpt-4o-mini-tts` with only `/audio/speech`
+(gateway workstream C). `POST /api/voice/speech` sends `POST <baseUrl>/audio/speech`
+with the apps-lane managed identity and a body of exactly `model`, `input`
+(nonblank, at most 4,000 characters), `voice` and `response_format`. Voices are
+`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`,
+`onyx`, `sage`, `shimmer` and `verse`; formats are `aac`, `flac`, `mp3`, `opus`
+and `wav` (no `pcm`). The API refuses any other field, including `instructions`,
+`speed`, `stream_format` and `stream`, before egress, makes one attempt and
+passes the binary audio through unchanged. The mapping is source-callable but
+not runtime-qualified until a live app-origin acceptance. `tts-hd` is retired
+(`runtimeEnabled: false`, deployment row retained): a saved or selected
+`tts-hd` choice is served by `gpt-4o-mini-tts`.
+The packaged bindings are `mistral-ocr-4-0` (preferred) and
+`mistral-document-ai-2512`: both URL deployment and body `model` use that manifest-owned
 name, never a legacy regional catalog deployment. Legacy non-shared routing is
 unchanged. OCR keeps the 180-second image timeout, page-based billing, existing
 raw-response storage/parsing, and no retry, failover or legacy fallback.
-No source merge is authorized by this contract: gateway operation activation
-must precede the separately gated AI4IA release, followed by receipt verification.
+Requests use JSON with Content-Length, no chunked transfer or Content-Encoding.
+A 502, 504 or client timeout is an unknown, potentially billed outcome, never
+permission to replay. The 2512 model is deprecated December 15, 2026 and retires
+February 15, 2027. Source readiness is not deployment or live OCR acceptance;
+the separately approved AI4IA release and receipt verification remain required.
 
 The apps lane supports only nonstreaming JSON chat completions, stateless
 Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
-image generation in the packaged manifest, Claude Messages on an issued
-placement, plus explicitly issued document OCR
-when supplied by a reviewed consumer manifest. Browser SSE remains an application delivery facade: one
+image generation, document OCR in the packaged manifest, and Claude Messages on an issued
+placement. Browser SSE remains an application delivery facade: one
 nonstreaming model response is translated to the existing chunks, including
 tool calls, private stateless continuation, usage and incomplete state.
 There is no application retry, redirect following or cross-model fallback.
@@ -481,19 +545,12 @@ retired features. They are listed in machine-readable form, with operation,
 request/response shape and acceptance criteria, in
 `docs/apps-gateway-requirements.json`. While the switch is on they stay
 unavailable; there is no direct or legacy fallback.
-`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` (API-only, default `false`, not wired
-into IaC or the repository variables) admits the source-ready thin Whisper
-transcription adapter. Off, the packaged manifest is used unchanged and
-`whisper` stays unmapped and refused. On, it requires
-`AI4IA_APPS_GATEWAY_ENABLED=true` and injects only the `whisper` ->
-`/deployments/whisper/audio/transcriptions` binding; a manifest that already
-declares `whisper` refuses startup. See the
-[contract and activation boundary](runbooks/gateway-ownership.md#whisper-transcription-thin-adapter-default-off).
 Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
-FLUX, MAI Thinking, Mistral document OCR, Cohere embeddings, audio, transcription
-and TTS have no eligible model route. Saved choices are refused, not aliased.
+FLUX, MAI Thinking, Cohere embeddings, audio chat
+and unissued TTS have no eligible model route. Offline transcription is manifest-selected.
+Other saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/
 Cosmos services and toolbox MCP through APIM are not inference routing.
@@ -663,7 +720,6 @@ comma-separated list, empty by default) names its scope:
 | `images` | image generation for OpenAI, MAI and BFL image rows |
 | `document_ocr` | Mistral document OCR |
 | `decision` | the Decision playground |
-| `mai_chat` | nonstreaming MAI chat completions, only for a caller whose own scope (or the plain chat turn) is also selected |
 | `speech` | text-to-speech (`tts` rows), binary audio response |
 | `image_edits` | multipart image edits for `imageEditing` image rows (the row also needs `images`) |
 | `transcription` | multipart speech-to-text (`transcription` rows) |
@@ -699,21 +755,13 @@ operation allowlist may declare these nonstreaming paths, and only a
 | `images` | `/deployments/{deployment}/images/generations` |
 | `document_ocr` | `/deployments/{deployment}/document/ocr` |
 | `decision` | `/deployments/{deployment}/systemone` |
-| `mai_chat` | `/deployments/{deployment}/chat/completions` |
 | `speech` | `/deployments/{deployment}/audio/speech` |
 | `image_edits` | `/deployments/{deployment}/images/edits` (multipart) |
 | `transcription` | `/deployments/{deployment}/audio/transcriptions` (multipart) |
 
 The adapter sends to `{baseUrl}` plus that path with the native deployment
 name. It keeps the legacy request body and query string, including the BFL and
-Mistral `api-version`. Shared MAI chat sets the body `model` to the native
-deployment because the provider requires it; MAI streaming stays legacy.
-A streaming MAI tool turn's non-stream fallback (after an error, empty or
-unknown-outcome stream, or a pre-dispatch failure) also stays legacy.
-`mai_chat` never opts a surface in by itself: summarization, memory planning,
-document processing and tool loops also need their own scope, and a shared MAI
-dispatch that times out, fails or returns no answer is terminal, never replayed
-without tools or on the legacy route. Shared image generation and OCR keep the
+Mistral `api-version`. Shared image generation and OCR keep the
 configured image timeout rather than the shared HTTP client's default.
 Decision keeps `Accept-Encoding: identity`. Shared speech keeps the legacy
 JSON body (including `model`), the audio `api-version` and the audio timeout,

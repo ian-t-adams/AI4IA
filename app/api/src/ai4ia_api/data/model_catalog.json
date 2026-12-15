@@ -1428,6 +1428,13 @@
         {
           "region": "eastus2",
           "dataZone": "US",
+          "sku": "DataZoneStandard",
+          "modelVersion": "1",
+          "deploymentName": "mistral-ocr-4-0-dz"
+        },
+        {
+          "region": "eastus2",
+          "dataZone": "US",
           "sku": "GlobalStandard",
           "modelVersion": "1",
           "deploymentName": "mistral-ocr-4-0-slurmfactory-eastus2-glbl"
@@ -1759,6 +1766,30 @@
       ]
     },
     {
+      "id": "gpt-transcribe",
+      "displayName": "gpt-transcribe",
+      "category": "transcription",
+      "format": "OpenAI",
+      "api": "chat",
+      "requiredRealtimeProtocol": null,
+      "contextWindow": null,
+      "maxOutputTokens": null,
+      "toolCalling": false,
+      "inputModalities": [
+        "audio"
+      ],
+      "imageSizes": null,
+      "imageQualities": null,
+      "reasoningEffort": null,
+      "transcriptionGatewayPlacement": {
+        "region": "eastus2",
+        "sku": "DataZoneStandard",
+        "modelVersion": "2026-07-28",
+        "dataZone": "US"
+      },
+      "options": []
+    },
+    {
       "id": "gpt-4o-mini-tts",
       "displayName": "gpt-4o-mini-tts",
       "category": "tts",
@@ -1788,6 +1819,7 @@
       "id": "tts-hd",
       "displayName": "tts-hd",
       "category": "tts",
+      "runtimeEnabled": false,
       "format": "OpenAI",
       "api": "chat",
       "requiredRealtimeProtocol": null,
@@ -1807,39 +1839,6 @@
           "sku": "Standard",
           "modelVersion": "001",
           "deploymentName": "tts-hd-slurmfactory-swedencentral-std"
-        }
-      ]
-    },
-    {
-      "id": "MAI-Thinking-1",
-      "displayName": "MAI Thinking 1",
-      "category": "reasoning",
-      "format": "Microsoft",
-      "api": "mai",
-      "requiredRealtimeProtocol": null,
-      "contextWindow": 256000,
-      "maxOutputTokens": 64000,
-      "toolCalling": null,
-      "inputModalities": [
-        "text"
-      ],
-      "imageSizes": null,
-      "imageQualities": null,
-      "reasoningEffort": [],
-      "options": [
-        {
-          "region": "eastus2",
-          "dataZone": "US",
-          "sku": "GlobalStandard",
-          "modelVersion": "2026-06-01",
-          "deploymentName": "MAI-Thinking-1-slurmfactory-eastus2-glbl"
-        },
-        {
-          "region": "swedencentral",
-          "dataZone": "EU",
-          "sku": "GlobalStandard",
-          "modelVersion": "2026-06-01",
-          "deploymentName": "MAI-Thinking-1-slurmfactory-swedencentral-glbl"
         }
       ]
     },

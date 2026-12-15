@@ -57,6 +57,7 @@ from ..agents.approvals import ApprovalPolicy
 from ..agents.consent import ToolConsentState
 from ..agents.consent_service import execution_tools_for_state, run_consent_checker
 from ..catalog import DeploymentOption
+from ..gateway_tracing import traced_background
 from ..receipts import ReceiptRuntime, json_payload
 from ..sessions.models import Message, MessageRole, MessageStatus, Session
 from ..usage.models import TokenUsage, UsageTarget
@@ -708,6 +709,7 @@ class DurableWorkflowService:
             step=step, index=index, previous=previous, context=context,
         )
 
+    @traced_background("ai4ia.workflow.activity", surface="workflow", job="durable_workflow_step")
     async def _execute_step_owned(
         self, *, step, index: int, previous: str, context: dict[str, Any]
     ) -> dict[str, Any]:
@@ -837,6 +839,7 @@ class DurableWorkflowService:
                 ),
                 correlation_id=context.get("correlationId"),
                 consent=consent.grant if consent else None,
+                run_id=context.get("runId"),
             ),
         )
         if payload.get("checkpoint"):

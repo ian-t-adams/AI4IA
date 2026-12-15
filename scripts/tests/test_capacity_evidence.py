@@ -44,7 +44,7 @@ def catalog_document(sku: str = "GlobalStandard") -> dict:
             "name": "model-a", "format": "OpenAI",
             "deployments": [
                 {"region": region, "sku": sku, "version": "1", "capacity": 10,
-                 "maxCapacity": 900, "maxCapacityPool": "global"}
+                 }
                 for region in ("eastus2", "swedencentral")
             ],
         }],
@@ -345,7 +345,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.first_usage(report)["total"], 0)
         self.assertEqual(self.first_usage(report)["samples"], 24)
         self.assertEqual(self.first_usage(report)["zeroSamples"], 24)
-        self.assertEqual(report["deployments"][0]["catalog"]["declaredPool"], "global")
+        self.assertIsNone(report["deployments"][0]["catalog"]["declaredPool"])
         self.assertEqual(report["deployments"][0]["catalog"]["poolAuthority"], "unverified_catalog_declaration")
         self.assertIsNone(report["quotaCounters"][0]["headroom"])
         self.assertEqual(report["cost"]["status"], "unknown")
@@ -1621,7 +1621,7 @@ class BoundsAndCliTests(unittest.TestCase):
         self.assertTrue(any("modelFormat=Black+Forest+Labs" in c[c.index("--url") + 1] for c in fixture.calls))
 
     def test_real_catalog_stays_read_only_and_uses_existing_naming(self):
-        paths = [ROOT / "infra" / "models.json", ROOT / "scripts" / "sync-model-capacity.py"]
+        paths = [ROOT / "infra" / "models.json", ROOT / "scripts" / "_model_naming.py"]
         before = {path: path.read_bytes() for path in paths}
         catalog = capacity.load_catalog(paths[0])
         naming = load_script("capacity_original_naming_test", paths[1])

@@ -29,6 +29,7 @@ from typing import Any
 
 from ..gateway.client import ModelGatewayClient, ModelGatewayError
 from ..model_evidence import ModelCallRecorder
+from ..gateway_tracing import record_decision
 from ..receipts import ReceiptRuntime, json_payload, text_payload
 from ..usage.models import TokenUsage
 from ..usage.pricing import PricingBook
@@ -179,6 +180,7 @@ def build_delegate_capability(
             }
 
         budget["used"] += 1
+        record_decision("delegation", "started")
         checkpoint = None
         invocation_approvals = frozenset()
         if ctx.child_checkpoint is not None:

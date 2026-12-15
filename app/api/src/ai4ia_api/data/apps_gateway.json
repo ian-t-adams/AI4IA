@@ -3,6 +3,8 @@
   "audience": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256",
   "scope": "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default",
   "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc",
+  "foundryToolboxMcpPath": "/foundry/toolboxes/ai4ia-toolbox/mcp",
+  "contentUnderstandingPath": "/contentunderstanding",
   "claudeMessages": {
     "claude-sonnet-5": {"global": true, "us-data-zone": false},
     "claude-sonnet-5-5": {"global": false, "us-data-zone": false},
@@ -32,11 +34,6 @@
     "model-router": "model-router",
     "DeepSeek-V3.2": "deepseek-v3-2",
     "DeepSeek-V4-Flash": "deepseek-v4-flash",
-    "MAI-Thinking-1": "mai-thinking-1",
-    "FLUX.2-pro": "flux-2-pro",
-    "FLUX.2-flex": "flux-2-flex",
-    "gpt-4o-mini-tts": "gpt-4o-mini-tts",
-    "embed-v-4-0": "embed-v-4-0",
     "gpt-image-1.5": "gpt-image-1-5",
     "gpt-image-2": "gpt-image-2",
     "gpt-image-2.5-flare": "gpt-image-2-5-flare",
@@ -44,7 +41,14 @@
     "gpt-image-1-mini": "gpt-image-1-mini",
     "MAI-Image-2.6": "mai-image-2-6",
     "MAI-Image-2.6-Flash": "mai-image-2-6-flash",
-    "text-embedding-3-large": "text-embedding-3-large"
+    "text-embedding-3-large": "text-embedding-3-large",
+    "embed-v-4-0": "embed-v-4-0",
+    "FLUX.2-pro": "flux-2-pro",
+    "FLUX.2-flex": "flux-2-flex",
+    "mistral-ocr-4-0": "mistral-ocr-4-0",
+    "mistral-document-ai-2512": "mistral-document-ai-2512",
+    "whisper": "whisper",
+    "gpt-4o-mini-tts": "gpt-4o-mini-tts"
   },
   "modelOperations": {
     "gpt-6-astra": ["/responses"],
@@ -68,11 +72,6 @@
     "model-router": ["/chat/completions"],
     "DeepSeek-V3.2": ["/chat/completions"],
     "DeepSeek-V4-Flash": ["/chat/completions"],
-    "MAI-Thinking-1": ["/mai/chat/completions"],
-    "FLUX.2-pro": ["/images/generations"],
-    "FLUX.2-flex": ["/images/generations"],
-    "gpt-4o-mini-tts": ["/audio/speech"],
-    "embed-v-4-0": ["/embeddings"],
     "gpt-image-1.5": ["/images/generations"],
     "gpt-image-2": ["/images/generations"],
     "gpt-image-2.5-flare": ["/images/generations"],
@@ -80,6 +79,13 @@
     "gpt-image-1-mini": ["/images/generations"],
     "MAI-Image-2.6": ["/mai/images/generations"],
     "MAI-Image-2.6-Flash": ["/mai/images/generations"],
-    "text-embedding-3-large": ["/embeddings"]
+    "text-embedding-3-large": ["/embeddings"],
+    "embed-v-4-0": ["/embeddings"],
+    "FLUX.2-pro": ["/images/generations"],
+    "FLUX.2-flex": ["/images/generations"],
+    "mistral-ocr-4-0": ["/deployments/{deployment}/document/ocr"],
+    "mistral-document-ai-2512": ["/deployments/{deployment}/document/ocr"],
+    "whisper": ["/deployments/{deployment}/audio/transcriptions"],
+    "gpt-4o-mini-tts": ["/audio/speech"]
   }
 }

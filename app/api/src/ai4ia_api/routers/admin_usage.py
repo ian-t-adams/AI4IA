@@ -535,7 +535,7 @@ async def metrics_official_mcp(
         # Disabled (or enabled-but-unbuildable): report posture, never 500.
         return OfficialMcpHealthReport(
             enabled=bool(settings.official_mcp_enabled),
-            gatewayConfigured=bool(settings.official_mcp_gateway_url),
+            gatewayConfigured=bool(settings.apps_toolbox_mcp_endpoint or settings.official_mcp_gateway_url),
             servers=[],
         )
     if refresh:
@@ -543,7 +543,7 @@ async def metrics_official_mcp(
     servers = await service.list_all()
     return OfficialMcpHealthReport(
         enabled=bool(settings.official_mcp_enabled),
-        gatewayConfigured=bool(settings.official_mcp_gateway_url),
+        gatewayConfigured=bool(settings.apps_toolbox_mcp_endpoint or settings.official_mcp_gateway_url),
         servers=[
             OfficialMcpServerHealth(
                 name=s.name,

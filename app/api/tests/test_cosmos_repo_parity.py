@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from azure.cosmos.exceptions import (
     CosmosAccessConditionFailedError,
+    CosmosHttpResponseError,
     CosmosResourceNotFoundError,
 )
 
@@ -322,6 +323,28 @@ async def test_ingest_patch_rejects_more_than_cosmos_ten_operation_limit():
         await repo.patch_ingest_fields(
             doc, {f"field{index}": index for index in range(10)}
         )
+
+
+async def test_optional_trace_summary_cannot_block_terminal_patch_on_size_limit(monkeypatch):
+    doc = _doc(user="alice", status=DocumentStatus.analyzing)
+    repo, fake = _repo(existing={**doc.model_dump(mode="json"), "_etag": "e1"})
+    doc._etag = "e1"
+    patch_item = fake.patch_item
+    attempts = []
+
+    async def size_limited_patch(**kwargs):
+        attempts.append(kwargs["etag"])
+        if any(op["path"] == "/traceSummary" for op in kwargs["patch_operations"]):
+            raise CosmosHttpResponseError(status_code=413, message="Too large")
+        return await patch_item(**kwargs)
+
+    monkeypatch.setattr(fake, "patch_item", size_limited_patch)
+    saved = await repo.patch_ingest_fields(
+        doc, {"status": DocumentStatus.ready, "traceSummary": {"traceId": "synthetic"}},
+        require_status=DocumentStatus.analyzing,
+    )
+    assert attempts == ["e1", "e1"]
+    assert saved.status == DocumentStatus.ready and saved.traceSummary is None
 
 
 # --- sharing-lookup parity: the Cosmos repo issues the right

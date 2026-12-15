@@ -4,7 +4,7 @@
 // browser's back/forward buttons and deep links work without a route change
 // that would unmount the conversation (and any live voice session) behind them.
 
-export type WorkspaceView = "chat" | "library" | "avatars" | "studio" | "decisions" | "settings";
+export type WorkspaceView = "chat" | "library" | "avatars" | "studio" | "decisions" | "settings" | "activity";
 
 const VIEW_SLUGS: Record<Exclude<WorkspaceView, "chat">, string> = {
   library: "library",
@@ -12,6 +12,7 @@ const VIEW_SLUGS: Record<Exclude<WorkspaceView, "chat">, string> = {
   studio: "studio",
   decisions: "decisions",
   settings: "settings",
+  activity: "activity",
 };
 
 export function viewFromHash(hash: string): WorkspaceView {
@@ -33,4 +34,5 @@ export const VIEW_TITLES: Record<WorkspaceView, string> = {
   studio: "Agents & workflows",
   decisions: "Decisions",
   settings: "Settings",
+  activity: "Activity",
 };

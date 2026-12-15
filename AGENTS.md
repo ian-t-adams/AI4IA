@@ -52,10 +52,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    `openai` model API and their generated policies are removed from source.
    Realtime/Voice Live, photo avatars and Code Interpreter are **not
    served (refused under apps-lane strict mode)**. The only accepted exceptions
-   are not inference: toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API
-   (`AI4IA_OFFICIAL_MCP_GATEWAY_URL`) and direct non-model control/data planes
-   such as Content Understanding, WebIQ grounding, Azure Monitor, Key Vault,
-   Blob, Cosmos, and Azure AI Search. Startup refuses
+   are direct non-model control/data planes
+   such as WebIQ grounding, Azure Monitor, Key Vault,
+   Blob, Cosmos, and Azure AI Search (Content Understanding is direct only off
+   the apps lane). Startup refuses
    `AI4IA_APPS_GATEWAY_ENABLED=false` without a legacy model gateway URL, so a
    deleted path is never silently revived; flag-off is not a rollback.
    The shared-gateway v2 selector is API-only and default-off. Enabling it
@@ -67,12 +67,12 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    API-only, startup-validated `AI4IA_SHARED_GATEWAY_SCOPES` names its scope:
    `tool_loop` (agent/workflow loops, streaming loops and the post-tool-loop
    plain answer), `summarization`, `memory_planner`, `document_processing`,
-   `embeddings`, `images`, `document_ocr`, `decision`, `mai_chat`, `speech`,
-   `image_edits` or `transcription`. The last seven are nonstreaming
+   `embeddings`, `images`, `document_ocr`, `decision`, `speech`,
+   `image_edits` or `transcription`. The last six are nonstreaming
    provider-native paths (JSON requests, except multipart edits/transcription
    forwarded unparsed; speech returns the unchanged binary audio), accepted only on a 2.2.0
    lane manifest with a `deployment-name` key. They keep the legacy body and
-   query (MAI chat adds the native `model`) and get no legacy glbl failover.
+   query and get no legacy glbl failover.
    Unknown scopes, or any scope with the selector off or pilot
    isolation on, refuse startup; each callsite names its scope in
    `shared_gateway_options_for`, and opted-in callers share exact catalog SKU
@@ -87,10 +87,16 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    The apps lane can admit synchronous document OCR only through an explicitly
    issued per-model `/deployments/{deployment}/document/ocr` operation and
    manifest-owned canonical name in both path and body. The API-only
-   `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults false (1 MiB);
-   true raises only that scope to the candidate 44,040,192-byte inclusive limit.
+   `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults unset and follows
+   manifest OCR issuance on the apps lane (packaged OCR: 44,040,192 bytes inclusive).
+   Explicit false retains the OCR 1 MiB cap; true raises only that scope.
    It neither issues a route nor authorizes activation; all other scopes remain
-   at 1 MiB and the packaged manifest stays unchanged until reviewed issuance.
+   at 1 MiB. The packaged manifest maps both issued Mistral OCR models; snapshot
+   enablement remains an independent dispatch gate. It also maps
+   `gpt-4o-mini-tts` to `/audio/speech` only: the body is exactly model, input,
+   voice and optional response_format within the closed voice/format allowlists;
+   every other field is refused before egress. `tts-hd` is retired and a saved
+   tts-hd choice is served by gpt-4o-mini-tts.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and user
    attribution remain unavailable; never reuse memory/tool consent, invent
@@ -108,6 +114,23 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    by restaging a prior known-good producer receipt. Unmapped models and operations
    are open requirements in `docs/apps-gateway-requirements.json`: fail closed,
    never add a hidden direct path.
+   Offline transcription uses only the apps manifest's exact
+   `/deployments/{deployment}/audio/transcriptions` operation and the
+   owner-published gateway snapshot delta. Unset
+   `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows issuance; explicit false
+   disables it with no fallback. Prefer the catalog's gateway-only US Data Zone
+   placement when the manifest and snapshot issue it; Whisper remains the fallback
+   only while issued. Gateway-only placement metadata adds no desired deployment
+   or capacity. Issuance is not app-origin qualification. Build bounded multipart with
+   Content-Length, no model form field/query, and one attempt only.
+   On the apps lane, Content Understanding uses only the packaged exact
+   `contentUnderstandingPath` on the apps base with the lane identity/scope; the
+   retained direct `AI4IA_CU_BASE_URL` and key are ignored, never a fallback.
+   Issued operations are raw-body `:analyzeBinary`/`:analyzeBinaryInline`, the
+   exact rewritten `analyzerResults` poll and analyzer GET. Submit once (502/504/
+   timeout is outcome unknown), refuse foreign poll URLs before sending a token,
+   and cap library uploads at 44,040,192 bytes inclusive (GR-6) before egress.
+   Candidate-not-qualified until the one-attempt app-origin proof.
    The packaged `claudeMessages` capability is a separate exact model/placement
    allowlist. Only qualified placements are callable by default (Sonnet 5
    Global); the API's unqualified-placement opt-in remains off. Route only
@@ -117,13 +140,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    outcome. Logical choices carry no provider deployment, region, version or
    tariff. See the [apps gateway configuration](docs/configuration-reference.md).
    The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
-   manifest-issued operations and forbids every legacy
+   manifest-issued chat/Responses/embedding models and forbids every legacy
    model route, including separately configured realtime/Voice Live, Claude,
    photo-avatar and Code Interpreter transports. Legacy credentials are ignored,
    not fallback authority; see the deployment runbook's strict-mode boundary.
-   MAI chat uses its exact `/mai/chat/completions` operation with no tools or
-   native streaming. Browser SSE is buffered non-streaming adaptation, not
-   provider streaming qualification; telemetry records the actual request mode.
    `infra/models.json` is the source of truth; generated runtime catalog data must
    match it. `runtimeEnabled` is a strict optional Boolean, default true: false
    retains the row's desired deployments, capacity and retirement inventory but
@@ -156,7 +176,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    operator-reviewed version lists.
    `scripts/external-model-deployments.json` is a separate, exact-identity
    declaration for fleet-owned deployments only. The postprovision hard gate
-   and `sync-model-capacity.py` require the full account ARM ID, literal
+   requires the full account ARM ID, literal
    deployment name, model format/name/version and SKU to match; wildcard,
    prefix and extra-field declarations refuse. Matching rows are informational
    only, never Bicep/catalog inventory or AI4IA allocation. Undeclared, missing
@@ -171,9 +191,8 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    reviewed bounds, outside allocation and reserves. All profiles also refuse
    present provisioning-disabled capacity that cannot match exact selected
    postprovision evidence; accounting is not a capacity reconciliation.
-   Baseline/maximum preflight and sync planning omit only proven dual-disabled
-   absence. Sync refuses all present provisioning-disabled catalog deployments
-   before lossy inventory projection or plan/catalog writes; recommendations
+   Baseline preflight omits only proven dual-disabled
+   absence. Recommendations
    hold such pools without a proposed budget. Evidence preserves optional
    absence separately from unknown inventory and unknown usage, retaining actual
    allocation and outside usage. See the configuration reference before adding
@@ -480,10 +499,15 @@ Content-free GenAI model spans reuse `logging_setup`'s exporter gate and observe
 post-admission adapted requests/native responses, including streamed Responses
 and Claude. Keep the pinned development-semantic contract and its fixed
 `gen_ai.system` exporter-compatibility alias across telemetry dependency upgrades.
-No payload, URL, identity, event, exception message or provider-internal reasoning
-belongs on these spans. Cumulative usage is recorded once per logical model call,
+No payload, URL, identity, exception message or provider-internal reasoning belongs
+on these spans. Only fixed governance decisions may be emitted as events under the
+default-off gateway tracing flag. Cumulative usage is recorded once per logical model call,
 not added across chunks or copied onto parent spans. The SDK/exporter capture
 controls and existing offline no-export controls must stay non-vacuous.
+The request-local `TraceSummarySource` projection is independent of export sampling.
+Keep `gwtrace.summary/v1` bounded and content-free; save it only inside existing
+owner records, never in a new store. Extend its wire shape additively and do not
+enable gateway identity headers or raw gateway response enrichment.
 
 Request spans instrument the actual `create_app` instance through the public
 FastAPI instrumentor, not the distro's replacement of a prebound constructor.
@@ -839,6 +863,12 @@ execution boundary. Readiness alone proves neither worker activation nor owner
 options acceptance. Retain signed-image/owner-options evidence before each
 approved transition; never add a model call, public restore or automatic drain.
 See `docs/runbooks/deployment.md#api-only-private-cosmos-recovery`.
+Document Blob repair after completed private cutover uses the direct
+`private_step=blob` preview/apply packet (four endpoint/DNS resources only),
+never foundation replay or root reconciliation. It binds the serving API's
+private, Entra-only account and reuses the endpoint subnet without VNet writes.
+Document Blob public access stays Disabled in phase `private`; other phases
+retain their previous setting. See the runbook's document Blob repair subsection.
 Pending migration pushes are terminal previews on trusted main, not resource
 deployment. Every later mutation/canary/rollback step needs the separate
 execution gate. Foundation and candidate use direct RG modules,
@@ -1056,7 +1086,10 @@ Operational guards must distinguish a failed Azure read from a missing resource.
 The custom-domain preflight fails closed on inventory/query errors. Teardown
 requires explicit `-Force` plus data-loss acknowledgement, honors `-WhatIf`
 through nested purges, and rejects all protected groups before the first Azure
-call. Its behavioral tests must record stub calls even while preview mode is on.
+call. It refuses any target group holding a gateway-owned resource (ownership
+policy plus a live listing; a failed listing refuses) before deleting anything,
+and never purges Cognitive Services accounts, which is gateway-owned.
+Its behavioral tests must record stub calls even while preview mode is on.
 
 Runtime media gates must be explicit Booleans, not inferred from artifact-store
 construction or Blob URLs. Enabled image generation outside local requires
@@ -1064,8 +1097,9 @@ durable storage. Video generation, clip playback and the Sora desired deployment
 are removed; stored `kind: "video"` attachments render as an inert unavailable
 notice with no serve route or Blob configuration. Do not delete retained clips,
 records or cloud resources without separate approval.
-Regional batch metrics must follow each resource's location;
-Search may differ from the API/Cosmos region. Preprovision naming validation
+Platform metrics use single-resource ARM GETs and Monitoring Reader on the app
+resource group, not the subscription batch API. Regional metrics endpoint settings
+are retained for compatibility but ignored. Preprovision naming validation
 preserves the full uniqueness suffix without renaming existing resources.
 
 The provider preflight derives deployed namespaces from Bicep and also carries the
@@ -1357,6 +1391,14 @@ Four rules follow:
   packaged Foundry Toolbox selects November after a live initialize response
   reported that version. `2026-07-28` remains an explicit per-server stateless
   opt-in, never an error-triggered downgrade/upgrade policy.
+- On the apps lane, the official toolbox uses only the exact
+  `foundryToolboxMcpPath` in the apps manifest, the existing apps-lane managed
+  identity, and the trusted gateway HTTP client. Do not consult legacy APIM
+  settings, add a direct fallback, or weaken the BYO public-IP/DNS checks.
+  Send one JSON-RPC message per POST (1 MiB max) with the stateful version and
+  session headers, no query or routing mirrors, and no automatic replay or
+  cancellation notification. The toolbox manifest digest and tool governance
+  remain independent of the transport.
 - Verify wire contracts against the official versioned specification/schema.
   Stateful initialization must confirm the exact selected version; subsequent
   requests and notifications retain that version and session. The APIM stateful
@@ -1483,22 +1525,10 @@ default reasoning; tool continuation would require private reasoning replay.
 Strip `reasoning_content` from JSON and raw SSE while preserving native numerical
 usage/model identity. Missing cache evidence remains cost-unknown.
 
-Model deployment `capacity` is the portable baseline. Optional `maxCapacity` values
-are subscription-specific output from `scripts/sync-model-capacity.py`; never
-hand-copy portal bars or set every regional deployment to the same global limit.
-Bicep uses them only when `AI4IA_MODEL_CAPACITY_PROFILE=maximum`.
-A sync plan refuses unproven outside/shared-counter allocation before any
-healthy-recorded-pool shortcut or write. Neither planner may allocate one
-counter independently to multiple versions; missing quota usage is never zero.
-Declared regional/data-zone maximum pool labels must match each deployment's
-catalog region/dataZone through the shared source validator. That consistency
-does not prove an Azure pool boundary or change warning-only nonproduction
-currentValue checks.
-Maximum preflight must compare regional counter identity/limit observations
-within each declared pool, not accept whichever replica was merged first.
-Its regional quota index rejects duplicate/overlapping selected lookup aliases,
-including loose candidates, rather than choosing one counter by response order.
-Unrelated ambiguous keys are omitted without blocking unambiguous selected keys.
+Model deployment `capacity` is the portable baseline used by existing-resource
+records and verification evidence. Capacity decisions and deployment writes
+belong to the gateway. AI4IA has no catalog capacity recorder or quota-filling
+profile; do not restore either or copy live quota bars into the catalog.
 A GlobalStandard usage counter reported with the same limit in every region is
 often one subscription-wide pool, not per-region headroom: `gpt-image-2.5-*`
 has a single 2-unit pool, so its eastus2 replica consumed it and the swedencentral
@@ -1513,7 +1543,7 @@ reserves and sizing assumptions. Selection requires reviewed source hashes and
 every enabled deployment's capacity; missing metadata refuses before Azure/ARM,
 never falls back. `infra/capacity.bicep` must preserve that strict selection.
 The normal preflight rechecks exact asserted counters and all-version allocations
-without using maximum's pool heuristics. Keep the shipped profile at baseline and
+without inferring pool scope. Keep the shipped profile at baseline and
 the catalog unconfigured until the owner accepts actual values.
 
 `scripts/recommend-model-capacity.py` is an **offline**, stdout-only consumer of
@@ -1530,7 +1560,7 @@ match it anew. See the
 
 `scripts/report-model-capacity.py` is a separate **read-only evidence collector**,
 not another planner. It reuses the existing deployment naming function but never
-calls the maximum planner, its collectors, or its write path. Every Azure read
+writes the catalog or changes gateway-owned deployments. Every Azure read
 names an explicit subscription; exact RG, environment tags, AIServices account
 naming and deployment resource IDs bind inventory and aggregate metrics. It uses
 fixed ARM GET operations with bounded process time, bytes, inventory, hourly
@@ -1555,7 +1585,7 @@ remove deployment/model/version proof to accommodate a schema difference.
 
 Quota counter replicas and `modelCapacities` are observations, not pool identity.
 Never infer scope from equal numbers, publisher names, SKU processing geography,
-or catalog `maxCapacityPool`. Optional fresh, subscription-bound **operator
+or catalog metadata. Optional fresh, subscription-bound **operator
 assertions** enable separately labeled pool arithmetic only when counter/unit,
 all-version membership, regional coverage and live allocation evidence agree.
 Overlapping declarations cannot split one counter across versions; counter usage
@@ -1755,7 +1785,7 @@ public `2026-05-07`. No automatic runtime date cutoff is introduced.
 
 Phase 1 adds GA-only `gpt-realtime-1.5` (`2026-02-23`), `gpt-realtime-2.1` and
 `gpt-realtime-2.1-mini` (both `2026-07-07`), each only in eastus2 GlobalStandard at
-portable baseline 10 without a guessed maximum/pool. The supplied September 23
+portable baseline 10 without a guessed pool. The supplied September 23
 observations report both successors GenerallyAvailable through July 31, 2027;
 equal 0/10 regional quota counters are not independent-pool or allocation proof.
 Keep the existing realtime metadata shape: conflicting public context limits do

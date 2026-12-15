@@ -24,8 +24,8 @@ from urllib.parse import quote
 import httpx
 
 from .response_metadata import (
-    gateway_buffered_nonstreaming, gateway_dispatch_started, gateway_response_received,
-    log_claude_gateway_response,
+    gateway_dispatch_started, gateway_response_received, log_claude_gateway_response,
+    log_mistral_ocr_gateway_response,
 )
 from ..config import (
     SHARED_GATEWAY_SCOPES,
@@ -70,9 +70,10 @@ from .attempts import (
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
 from ..thin_gateway_contract import (
-    CLAUDE_MESSAGES_PATH, TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
-    WHISPER_TRANSCRIPTION_KEY, WHISPER_TRANSCRIPTION_PATH, ClaudeMessagesBinding,
-    ThinGatewayManifest, thin_gateway_operation,
+    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsSpeechRequestError, ClaudeMessagesBinding,
+    ThinGatewayManifest, apps_speech_body, thin_gateway_operation,
+    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
+    TRANSCRIPTION_OPERATION_PATH,
 )
 
 if TYPE_CHECKING:
@@ -518,73 +519,9 @@ def _responses_json_to_chat(obj: dict[str, Any]) -> dict[str, Any]:
 _REQUEST_FAILED = "Model gateway request failed."
 _SHARED_UNKNOWN_OUTCOME = "Shared gateway request failed or timed out; outcome may be unknown."
 _STREAM_FAILED = "Model stream failed."
-MAI_API = "mai"
 BFL_API = "bfl"
-CHAT_COMPLETIONS_APIS = frozenset({"chat", MAI_API})
-TOOL_CALLING_APIS = CHAT_COMPLETIONS_APIS | frozenset({"responses"})
+TOOL_CALLING_APIS = frozenset({"chat", "responses"})
 _KNOWN_APIS = TOOL_CALLING_APIS | frozenset({ANTHROPIC_API})
-
-_TRANSCRIPTION_MEDIA_TYPE = re.compile(r"audio/[a-z0-9!#$&^_.+-]+|video/webm|video/mp4")
-
-
-def _thin_transcription_body(
-    *, audio: bytes, filename: str, content_type: str, language: str | None, response_format: str,
-) -> tuple[bytes, str]:
-    """Build the exact draft-gateway multipart body, or refuse before dispatch.
-
-    Text parts carry only Content-Disposition; the file part adds its media type.
-    The boundary is derived from the body content, so the bytes are deterministic.
-    """
-    media_type = content_type.strip().lower()
-    if (
-        response_format not in {"json", "text"}
-        or _TRANSCRIPTION_MEDIA_TYPE.fullmatch(media_type) is None
-        or language is not None and (
-            not 1 <= len(language) <= 8
-            or any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in language)
-        )
-        or not audio
-    ):
-        raise ModelGatewayError(
-            400, "Transcription request is not supported by the gateway contract.", shared_gateway=True,
-        )
-    if len(audio) > TRANSCRIPTION_MAX_FILE_BYTES:
-        raise ModelGatewayError(413, "Transcription audio exceeds the gateway limit.", shared_gateway=True)
-    safe_name = "".join(
-        ch if 0x20 <= ord(ch) < 0x7F and ch not in '"\\' else "_" for ch in filename
-    )[:255] or "audio"
-    fields = [("response_format", response_format)]
-    if language is not None:
-        fields.append(("language", language))
-    digest = hashlib.sha256(audio)
-    for name, value in fields:
-        digest.update(f"\0{name}\0{value}".encode())
-    digest.update(f"\0{safe_name}\0{media_type}".encode())
-    seed = digest.hexdigest()
-    for attempt in range(8):
-        boundary = f"ai4ia-{hashlib.sha256(f'{seed}:{attempt}'.encode()).hexdigest()[:40]}"
-        delimiter = f"--{boundary}".encode("ascii")
-        if delimiter in audio or any(delimiter in value.encode() for _, value in fields):
-            continue
-        parts = [
-            delimiter + b"\r\n"
-            + f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
-            + value.encode("utf-8") + b"\r\n"
-            for name, value in fields
-        ]
-        parts.append(
-            delimiter + b"\r\n"
-            + f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'.encode("ascii")
-            + f"Content-Type: {media_type}\r\n\r\n".encode("ascii")
-            + audio + b"\r\n"
-        )
-        body = b"".join(parts) + delimiter + b"--\r\n"
-        if len(body) > TRANSCRIPTION_MAX_BODY_BYTES:
-            raise ModelGatewayError(
-                413, "Transcription request exceeds the gateway body limit.", shared_gateway=True,
-            )
-        return body, boundary
-    raise ModelGatewayError(400, "Transcription multipart boundary is unavailable.", shared_gateway=True)
 
 
 def _resolved_api(api: str, deployment: str) -> str:
@@ -628,6 +565,61 @@ class ModelGatewayError(Exception):
         if self.retry_after_seconds is not None:
             return f"Model gateway throttled this request. Try again in {self.retry_after_seconds} seconds."
         return "Model gateway throttled this request. Try again later."
+
+
+class TranscriptionGatewayError(ModelGatewayError):
+    """Fixed user-safe messages; gateway response bodies are never surfaced."""
+
+    def __init__(
+        self, status: int, *, reason: str | None = None, retry_after_seconds: int | None = None,
+    ) -> None:
+        detail = {
+            (404, "model_operation_not_enabled"): "Transcription is not available through the gateway.",
+            (411, "content_length_required"): "Transcription requires a fixed-length upload.",
+            (413, "request_too_large"): "Transcription upload exceeds the gateway limit.",
+            (415, "multipart_required"): "Transcription requires a multipart audio upload.",
+            (415, "unsupported_content_encoding"): "Compressed transcription uploads are not supported.",
+            (503, "transcription_disabled"): "Transcription is currently disabled by the gateway.",
+        }.get((status, reason or ""), "Transcription request failed.")
+        if status == 429 or status >= 500:
+            delay = (
+                f" in {retry_after_seconds} seconds" if retry_after_seconds is not None else " later"
+            )
+            detail += f" Try again{delay}; this request was not retried."
+        super().__init__(
+            status, detail, shared_gateway=True, retry_after_seconds=retry_after_seconds,
+        )
+
+
+def _thin_transcription_body(
+    *, audio: bytes, filename: str, content_type: str, data: dict[str, str],
+) -> tuple[bytes, dict[str, str]]:
+    media_type = content_type.strip().lower()
+    language = data.get("language")
+    if (
+        not audio or data["response_format"] != "json"
+        or re.fullmatch(r"audio/[a-z0-9!#$&^_.+-]+|video/webm|video/mp4", media_type) is None
+        or language is not None and (
+            not 1 <= len(language) <= 8 or not language.isalpha() or not language.isascii()
+        )
+    ):
+        raise ModelGatewayError(400, "Unsupported transcription upload.", shared_gateway=True)
+    if len(audio) > TRANSCRIPTION_MAX_FILE_BYTES:
+        raise TranscriptionGatewayError(413, reason="request_too_large")
+    safe_name = "".join(
+        ch if 0x20 <= ord(ch) < 0x7f and ch not in '"\\' else "_" for ch in filename
+    )[:255] or "audio"
+    multipart = httpx.Request(
+        "POST", "https://multipart.invalid", data=data,
+        files={"file": (safe_name, audio, media_type)},
+    )
+    body = multipart.read()
+    if len(body) > TRANSCRIPTION_MAX_BODY_BYTES:
+        raise TranscriptionGatewayError(413, reason="request_too_large")
+    return body, {
+        "Content-Type": multipart.headers["content-type"],
+        "Content-Length": str(len(body)),
+    }
 
 
 class ClaudeMessagesError(ModelGatewayError):
@@ -780,9 +772,7 @@ class ModelGatewayClient:
         self._shared_enabled = settings.shared_gateway_enabled
         self._thin_mode = settings.shared_gateway_consumer_mode == "thin"
         self._apps_gateway = settings.apps_gateway_enabled
-        self._thin_transcription = (
-            settings.apps_gateway_enabled and settings.apps_gateway_transcription_enabled
-        )
+        self._thin_transcription = settings.apps_gateway_transcription_enabled
         self._apps_ocr_large_body = settings.apps_gateway_document_ocr_large_body_enabled
         self._strict = settings.shared_gateway_strict
         self._thin_catalog: ModelCatalog | None = None
@@ -861,6 +851,28 @@ class ModelGatewayClient:
         self._claude_enabled = settings.claude_runtime_enabled
         self._data_residency = settings.data_residency
 
+    def apps_toolbox_token_provider(self) -> Callable[[], Awaitable[str]]:
+        manifest = self._thin_manifest
+        if not self._apps_gateway or manifest is None or not manifest.foundry_toolbox_mcp_path:
+            raise RuntimeError("Apps gateway toolbox authentication is unavailable.")
+        if self._shared_credential is not None:
+            from azure.identity.aio import get_bearer_token_provider
+
+            # Reuse the lane's credential; the bearer policy refreshes before expiry.
+            return get_bearer_token_provider(self._shared_credential, manifest.scope)
+        return lambda: self._shared_token(manifest)
+
+    def apps_content_understanding_token_provider(self) -> Callable[[], Awaitable[str]]:
+        manifest = self._thin_manifest
+        if not self._apps_gateway or manifest is None or not manifest.content_understanding_path:
+            raise RuntimeError("Apps gateway Content Understanding authentication is unavailable.")
+        if self._shared_credential is not None:
+            from azure.identity.aio import get_bearer_token_provider
+
+            # Same lane credential and scope; the bearer policy refreshes before expiry.
+            return get_bearer_token_provider(self._shared_credential, manifest.scope)
+        return lambda: self._shared_token(manifest)
+
     def shared_gateway_options(
         self, deployment: str, api: str, *, scope: str, streaming: bool = False,
     ) -> dict[str, Any]:
@@ -869,14 +881,11 @@ class ModelGatewayClient:
         if self._thin_selected(deployment):
             self._require_thin_operation(deployment, api)
             return {"shared_gateway_eligible": True}
-        # MAI chat needs both the caller's own scope and ``mai_chat``; its
-        # streaming stays legacy, so a streaming caller never becomes eligible.
         if (
             not self._shared_enabled or self._chat_pilot_isolation
             or scope not in self._shared_scopes
             or deployment not in self._shared_deployments
-            or api not in {"chat", "responses", "embedding", MAI_API}
-            or api == MAI_API and (streaming or "mai_chat" not in self._shared_scopes)
+            or api not in {"chat", "responses", "embedding"}
         ):
             return {}
         from ..catalog import load_catalog
@@ -938,9 +947,9 @@ class ModelGatewayClient:
                 return
             raise ClaudeMessagesError(403, reason="model_placement_not_granted")
         expected = "embedding" if profile is not None and profile.category == "embedding" else (
-            profile.api if profile is not None and profile.conversational else None
+            profile.api if profile is not None else None
         )
-        if api not in {"chat", "responses", "embedding", MAI_API} or api != expected:
+        if api not in {"chat", "responses", "embedding"} or api != expected:
             raise ModelGatewayError(
                 400, "Thin gateway model or operation is unavailable.", shared_gateway=True,
             )
@@ -964,11 +973,6 @@ class ModelGatewayClient:
     ) -> None:
         if self._thin_selected(deployment):
             self._require_thin_operation(deployment, api)
-            if api == MAI_API and params is not None and set(params) - {"max_tokens"}:
-                raise ModelGatewayError(
-                    400, "Thin MAI chat supports only text messages and max_tokens; tools are unavailable.",
-                    shared_gateway=True,
-                )
             if api == "responses" and params is not None and (
                 any(key in params for key in ("previous_response_id", "background", "conversation"))
                 or "store" in params and params["store"] is not False
@@ -1037,7 +1041,7 @@ class ModelGatewayClient:
                 raise ModelGatewayError(
                     400, "Thin gateway only supports stateless Responses.", shared_gateway=True,
                 )
-            if (self._apps_gateway or api == MAI_API) and req.json.get("stream") is True:
+            if self._apps_gateway and req.json.get("stream") is True:
                 raise ModelGatewayError(
                     400, "Apps gateway streaming is not qualified.", shared_gateway=True,
                 )
@@ -1046,36 +1050,15 @@ class ModelGatewayClient:
             binding = self._claude_bindings.get(deployment)
             path = (
                 CLAUDE_MESSAGES_PATH if binding else
-                {
-                    "chat": "/chat/completions", "responses": "/responses",
-                    "embedding": "/embeddings", MAI_API: "/mai/chat/completions",
-                }[api]
+                {"chat": "/chat/completions", "responses": "/responses", "embedding": "/embeddings"}[api]
             )
             headers = {"Content-Type": "application/json"}
             body = {**req.json, "model": binding.model if binding else deployment}
+            if api == "embedding":
+                body["encoding_format"] = "float"
             if binding is not None:
                 headers["anthropic-version"] = ANTHROPIC_VERSION
                 headers["x-claude-placement"] = binding.placement
-            if api == "embedding":
-                body["encoding_format"] = "float"
-            if api == MAI_API:
-                if (
-                    set(body) - {"model", "messages", "max_tokens", "stream"}
-                    or "max_tokens" in body and (
-                        type(body["max_tokens"]) is not int or body["max_tokens"] < 1
-                    )
-                    or any(
-                        set(message) - {"role", "content"}
-                        or message.get("role") not in {"system", "user", "assistant"}
-                        or not isinstance(message.get("content"), str)
-                        for message in body.get("messages", [])
-                    )
-                ):
-                    raise ModelGatewayError(
-                        400, "Thin MAI chat supports only text messages and max_tokens; tools are unavailable.",
-                        shared_gateway=True,
-                    )
-                body["stream"] = False
             token = await self._shared_token(manifest)
             headers["Authorization"] = f"Bearer {token}"
             return GatewayRequest(
@@ -1195,8 +1178,8 @@ class ModelGatewayClient:
             path = thin_gateway_operation(profile) if profile else None
             if not edit and not streaming and (
                 scope == "images" and path in {"/images/generations", "/mai/images/generations"}
-                or scope == "speech" and path == "/audio/speech"
                 or scope == "document_ocr" and path == "/deployments/{deployment}/document/ocr"
+                or scope == "speech" and path == APPS_SPEECH_PATH
             ):
                 self._require_thin_path(deployment, path)
                 if scope == "document_ocr" and (
@@ -1325,41 +1308,6 @@ class ModelGatewayClient:
             base_url,
         )
 
-    async def _thin_transcription_request(
-        self, *, deployment: str, audio: bytes, filename: str, content_type: str,
-        language: str | None, response_format: str,
-    ) -> tuple[str, dict[str, str], str, dict[str, Any]]:
-        """Prepare the one draft-gateway Whisper POST, refusing before any token.
-
-        The deployment is fixed in the path: no query string and no ``model``
-        field. The body is built here so its exact length is known and bounded.
-        """
-        manifest = self._thin_manifest
-        if (
-            not self._thin_transcription or manifest is None or manifest.model_operations is None
-            or WHISPER_TRANSCRIPTION_PATH not in manifest.model_operations.get(WHISPER_TRANSCRIPTION_KEY, frozenset())
-        ):
-            raise ModelGatewayError(
-                400, "This operation is not supported by the thin gateway consumer.", shared_gateway=True,
-            )
-        self._require_thin_path(deployment, WHISPER_TRANSCRIPTION_PATH)
-        body, boundary = _thin_transcription_body(
-            audio=audio, filename=filename, content_type=content_type,
-            language=language, response_format=response_format,
-        )
-        if no_replay_selected():
-            raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
-        token = await self._shared_token(manifest)
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Content-Length": str(len(body)),
-        }
-        return (
-            f"{manifest.base_url}{WHISPER_TRANSCRIPTION_PATH}", headers, manifest.base_url,
-            {"headers": headers, "content": body},
-        )
-
     @property
     def attempt_capability(self) -> AttemptEnvelope | None:
         """Availability only; admission requires the exact prepared request proof."""
@@ -1413,8 +1361,10 @@ class ModelGatewayClient:
                     execution.dispatched = True
                     with telemetry.http_scope():
                         async with client.stream(
-                            "POST", url, headers=headers, json=admission.payload, follow_redirects=False,
+                            "POST", url, headers=telemetry.headers(headers, url),
+                            json=admission.payload, follow_redirects=False,
                         ) as response:
+                            telemetry.http_response(response)
                             execution.provider_completed = response.status_code == 200
                             if shared_gateway_url is not None and 300 <= response.status_code < 400:
                                 raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
@@ -1455,6 +1405,7 @@ class ModelGatewayClient:
                     } if usage.known else None
                     admission.report(native_usage)
                     telemetry.usage(native_usage, completed=True)
+                    telemetry.response_metadata(raw)
                     return {
                         "reportedModel": model, "answers": answers,
                         "usage": {
@@ -1498,6 +1449,7 @@ class ModelGatewayClient:
         gateway_url: str | None = None,
         scope: str | None = None,
         usage_verified: bool = True,
+        on_response: Callable[[httpx.Response], None] | None = None,
         **kwargs: Any,
     ) -> httpx.Response:
         if self._strict and gateway_url is None:
@@ -1558,6 +1510,8 @@ class ModelGatewayClient:
                     kwargs.pop("json", None)
                     kwargs["content"] = attempt.body
                     kwargs["follow_redirects"] = False
+                if telemetry is not None:
+                    kwargs["headers"] = telemetry.headers(kwargs.get("headers", {}), url)
                 with telemetry.http_scope() if telemetry is not None else nullcontext():
                     if self._apps_gateway:
                         gateway_dispatch_started()
@@ -1571,8 +1525,12 @@ class ModelGatewayClient:
                         response = await stack.enter_async_context(
                             client.stream("POST", url, **kwargs)
                         )
+                        if telemetry is not None:
+                            telemetry.http_response(response)
                         if self._apps_gateway:
                             gateway_response_received(response.status_code, response.headers)
+                        if on_response is not None:
+                            on_response(response)
                         if claude is not None:
                             deny_reason = log_claude_gateway_response(
                                 response.status_code, response.headers,
@@ -1591,7 +1549,16 @@ class ModelGatewayClient:
                                 deployment,
                             )
                         response = await client.post(url, **kwargs)
+                        if telemetry is not None:
+                            telemetry.http_response(response)
+                        if on_response is not None:
+                            on_response(response)
                 if self._apps_gateway and response.is_error:
+                    if surface == "transcription":
+                        raise TranscriptionGatewayError(
+                            response.status_code, reason=response.headers.get("x-gw-error"),
+                            retry_after_seconds=_retry_after_seconds(response, shared=True),
+                        )
                     if claude is not None:
                         raise ClaudeMessagesError(
                             response.status_code, reason=deny_reason,
@@ -1673,6 +1640,8 @@ class ModelGatewayClient:
                     client = await stack.enter_async_context(bounded_http_client(self._timeout))
                     headers = attempt.claim(admission.payload, headers)
                     body_args = {"content": attempt.body, "follow_redirects": False}
+                if telemetry is not None:
+                    headers = telemetry.headers(headers, url)
                 with telemetry.http_scope() if telemetry is not None else nullcontext():
                     if self._chat_pilot_isolation and api == "chat":
                         self._require_chat_pilot_dispatch_output_tokens(
@@ -1682,6 +1651,8 @@ class ModelGatewayClient:
                     response = await stack.enter_async_context(client.stream(
                         "POST", url, headers=headers, **body_args,
                     ))
+                if telemetry is not None:
+                    telemetry.http_response(response)
                 if attempt is not None:
                     attempt.check_response(response)
                 if gateway_url is not None and 300 <= response.status_code < 400:
@@ -1762,10 +1733,7 @@ class ModelGatewayClient:
             raise ValueError("Decision deployments cannot serve chat.")
         if profile is not None and profile.conversational and not profile.supportsTools:
             require_text_only(messages, body, profile="catalog")
-        # Thin MAI keeps its qualified native max_tokens, not the legacy
-        # reasoning-family max_completion_tokens adaptation.
-        if not (self._thin_mode and profile is not None and profile.api == MAI_API):
-            _normalize_params_for_deployment(body, deployment, profile)
+        _normalize_params_for_deployment(body, deployment, profile)
         if self._chat_pilot_isolation:
             _cap_chat_pilot_output_tokens(body, profile)
             self._require_chat_pilot_dispatch_output_tokens(body, deployment)
@@ -2022,6 +1990,7 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "image", extended=True)
         try:
             if shared_gateway_url is not None:
                 try:
@@ -2029,6 +1998,7 @@ class ModelGatewayClient:
                         client, surface="image", deployment=deployment, payload=req.json,
                         url=req.url, gateway_url=shared_gateway_url,
                         headers=req.headers, json=req.json, timeout=self._image_timeout,
+                        telemetry=telemetry,
                     )
                 except (httpx.HTTPError, TimeoutError):
                     raise ModelGatewayError(
@@ -2037,7 +2007,8 @@ class ModelGatewayClient:
             else:
                 resp = await self._post(
                     client, surface="image", deployment=deployment, payload=req.json,
-                    url=req.url, headers=req.headers, json=req.json, timeout=self._image_timeout
+                    url=req.url, headers=req.headers, json=req.json, timeout=self._image_timeout,
+                    telemetry=telemetry,
                 )
             if resp.status_code >= 400:
                 raise ModelGatewayError(
@@ -2048,7 +2019,9 @@ class ModelGatewayClient:
                     shared_gateway=shared_gateway_url is not None,
                 )
             if shared_gateway_url is None:
-                return resp.json()
+                result = resp.json()
+                telemetry.completed_response(result)
+                return result
             try:
                 result = resp.json()
             except ValueError:
@@ -2059,8 +2032,13 @@ class ModelGatewayClient:
                 raise ModelGatewayError(
                     502, _REQUEST_FAILED, shared_gateway=True, provider_responded=True,
                 )
+            telemetry.completed_response(result)
             return result
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2134,12 +2112,14 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "image_edits", extended=True)
         try:
             try:
                 resp = await self._post(
                     client, url, surface="image", deployment=deployment, payload=payload,
                     gateway_url=shared_gateway_url,
                     headers=headers, data=data, files=files, timeout=self._image_timeout,
+                    telemetry=telemetry,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2153,14 +2133,20 @@ class ModelGatewayClient:
                     shared_gateway=shared_gateway_url is not None,
                 )
             try:
-                return resp.json()
+                result = resp.json()
+                telemetry.completed_response(result)
+                return result
             except ValueError:
                 if shared_gateway_url is None:
                     raise
                 # A 200 the provider answered stays a provider-completed outcome
                 # (ImageEditService meters it); only the decoder detail is dropped.
                 raise ValueError(_REQUEST_FAILED) from None
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2174,16 +2160,9 @@ class ModelGatewayClient:
     ) -> GatewayRequest:
         """Build a Mistral document/OCR request through the governed gateway.
 
-        The proxy-facing deployment path exists only so SimpleL7Proxy can stamp
-        the server-owned model header. APIM rewrites it to the provider OCR path
-        and binds the regional failover deployment in ``model``.
-
-        The ``api-version`` below is inert: the generated APIM policy sets the
-        Mistral provider version with ``exists-action="override"``
-        (``infra/policies/simplel7proxy_backend_32.xml``), so the gateway owns it
-        and whatever the client sends is discarded. Do not read this value as the
-        version actually used, and do not "fix" a mismatch here — change the
-        policy generator instead.
+        The apps lane binds the manifest-owned canonical name in both path and
+        body and drops the legacy query. The gateway owns the provider version;
+        this request never establishes the version actually used.
         """
 
         url = (
@@ -2232,6 +2211,17 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._image_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "document", extended=True)
+        # Captured only when a provider/gateway HTTP response was actually
+        # received; a pure transport failure leaves this empty and nothing is
+        # logged, since there is no gateway metadata to report.
+        gw_response: dict[str, Any] = {}
+
+        def _capture_gw_response(resp: httpx.Response) -> None:
+            gw_response["status"] = resp.status_code
+            gw_response["headers"] = resp.headers
+
+        pages: int | None = None
         try:
             if shared_gateway_url is not None:
                 try:
@@ -2240,6 +2230,7 @@ class ModelGatewayClient:
                         payload=req.json, gateway_url=shared_gateway_url,
                         scope="document_ocr",
                         headers=req.headers, json=req.json, timeout=self._image_timeout,
+                        telemetry=telemetry, on_response=_capture_gw_response,
                     )
                 except (httpx.HTTPError, TimeoutError):
                     raise ModelGatewayError(
@@ -2251,6 +2242,8 @@ class ModelGatewayClient:
                     headers=req.headers,
                     json=req.json,
                     timeout=self._image_timeout,
+                    telemetry=telemetry,
+                    on_response=_capture_gw_response,
                 )
             if response.status_code >= 400:
                 # The provider body can echo the base64 document back at us, so
@@ -2281,8 +2274,20 @@ class ModelGatewayClient:
                     502, "malformed provider document response",
                     shared_gateway=True, provider_responded=True,
                 )
+            if isinstance(parsed, dict) and isinstance(parsed.get("pages"), list):
+                pages = len(parsed["pages"])
+            telemetry.completed_response(parsed)
             return parsed
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            if "status" in gw_response:
+                log_mistral_ocr_gateway_response(
+                    gw_response["status"], gw_response.get("headers", {}),
+                    deployment=deployment, request_bytes=len(data), pages=pages,
+                )
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2335,6 +2340,18 @@ class ModelGatewayClient:
             extra=extra,
             correlation_id=correlation_id,
         )
+        if self._thin_selected(deployment):
+            # Apps lane: exactly model/input/voice/response_format, one attempt.
+            try:
+                exact = apps_speech_body(
+                    model=deployment, text=text, voice=voice,
+                    response_format=response_format, extra=extra,
+                )
+            except AppsSpeechRequestError as exc:
+                raise ModelGatewayError(
+                    400, f"invalid_speech_request: {exc}", shared_gateway=True,
+                ) from None
+            req = GatewayRequest(url=req.url, headers=req.headers, json=exact)
         req, shared_gateway_url = await self._shared_provider_request(
             req, deployment=deployment, scope="speech",
         )
@@ -2342,12 +2359,13 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._audio_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "speech", extended=True)
         try:
             try:
                 resp = await self._post(
                     client, req.url, surface="speech", deployment=deployment, payload=req.json,
                     gateway_url=shared_gateway_url, headers=req.headers, json=req.json,
-                    timeout=self._audio_timeout,
+                    timeout=self._audio_timeout, telemetry=telemetry,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2361,8 +2379,13 @@ class ModelGatewayClient:
                     shared_gateway=shared_gateway_url is not None,
                 )
             # Binary audio passes through byte-for-byte on either route.
+            telemetry.completed_response()
             return resp.content
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2383,23 +2406,46 @@ class ModelGatewayClient:
         content_type: str,
         language: str | None = None,
         response_format: str = "json",
+        prompt: str | None = None,
+        temperature: float | None = None,
         correlation_id: str | None = None,
     ) -> dict[str, Any]:
-        """Transcribe audio (speech-to-text). Sends multipart/form-data with the
-        audio ``file`` part; returns the parsed provider JSON (``{text: ...}``).
-        Openai-compatible style adds ``model`` as a form field."""
+        """Send multipart audio once. Apps-lane transcription uses only its issued path,
+        fixed framing and JSON text; legacy compatible routes retain ``model``."""
         url = self.transcription_url(deployment)
         data: dict[str, str] = {"response_format": response_format}
         if language:
             data["language"] = language
-        metadata = {"audioDigest": hashlib.sha256(audio).hexdigest(),
-                    "filename": filename, "contentType": content_type}
+        if prompt is not None:
+            data["prompt"] = prompt
+        if temperature is not None:
+            if not math.isfinite(temperature) or not 0 <= temperature <= 1:
+                raise ModelGatewayError(400, "Invalid transcription temperature.")
+            data["temperature"] = str(temperature)
+        thin = self._thin_selected(deployment)
         post_kwargs: dict[str, Any]
-        if self._thin_selected(deployment):
-            url, headers, shared_gateway_url, post_kwargs = await self._thin_transcription_request(
-                deployment=deployment, audio=audio, filename=filename,
-                content_type=content_type, language=language, response_format=response_format,
+        if thin:
+            manifest = self._thin_manifest
+            if (
+                not self._thin_transcription
+                or not self._apps_gateway or manifest is None
+                or manifest.model_operations is None
+            ):
+                raise ModelGatewayError(400, "Transcription is unavailable.", shared_gateway=True)
+            self._require_thin_path(deployment, TRANSCRIPTION_OPERATION_PATH)
+            catalog = self._request_catalog()
+            profile = catalog.for_deployment(deployment)
+            if profile is None or not catalog.available(profile):
+                raise ModelGatewayError(400, "Transcription is unavailable.", shared_gateway=True)
+            body, headers = _thin_transcription_body(
+                audio=audio, filename=filename, content_type=content_type, data=data,
             )
+            if no_replay_selected():
+                raise QuotaError("Shared routing is unavailable for no-replay dispatches.")
+            headers["Authorization"] = f"Bearer {await self._shared_token(manifest)}"
+            url = f"{manifest.base_url}{TRANSCRIPTION_OPERATION_PATH.format(deployment=deployment)}"
+            shared_gateway_url = manifest.base_url
+            post_kwargs = {"headers": headers, "content": body}
         else:
             if self._style != GatewayProviderStyle.azure_openai_native:
                 data["model"] = deployment
@@ -2409,18 +2455,22 @@ class ModelGatewayClient:
                 deployment=deployment, scope="transcription",
             )
             post_kwargs = {"headers": headers, "data": data, "files": files}
-        metadata = {**data, **metadata}
+        metadata = {key: value for key, value in data.items() if not thin or key != "prompt"}
+        if thin and prompt is not None:
+            metadata["promptDigest"] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         if self._http is not None:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._audio_timeout), True
+        telemetry = self._model_telemetry.start(deployment, "transcription", extended=True)
         try:
             try:
                 resp = await self._post(
                     client, url, surface="transcription", deployment=deployment,
-                    payload=metadata,
+                    payload={**metadata, "audioDigest": hashlib.sha256(audio).hexdigest(),
+                             "filename": filename, "contentType": content_type},
                     gateway_url=shared_gateway_url,
-                    timeout=self._audio_timeout, **post_kwargs,
+                    timeout=self._audio_timeout, telemetry=telemetry, **post_kwargs,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2440,18 +2490,29 @@ class ModelGatewayClient:
                 result = resp.json()
             except ValueError:
                 if response_format == "text":
+                    telemetry.completed_response()
                     return {"text": resp.text}
                 raise ModelGatewayError(
                     502, "Unexpected non-JSON transcription response",
                     shared_gateway=shared_gateway_url is not None,
                 ) from None
+            if thin and (not isinstance(result, dict) or not isinstance(result.get("text"), str)):
+                raise ModelGatewayError(
+                    502, "Transcription returned no text.", shared_gateway=True,
+                )
             if shared_gateway_url is None or isinstance(result, dict):
+                telemetry.completed_response(result)
                 return result
             if response_format == "text":
+                telemetry.completed_response()
                 return {"text": resp.text}
             # Legacy returns any JSON value; the shared lane accepts only an object.
             raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2511,23 +2572,13 @@ class ModelGatewayClient:
                 stream=False,
                 correlation_id=correlation_id,
             )
-        if resolved_api == MAI_API and not self._thin_selected(deployment):
-            # Only a caller that resolved its own surface's eligibility may move
-            # MAI; the ``mai_chat`` scope alone never opts a surface in.
-            shared_gateway_url = None
-            if shared_gateway_eligible:
-                req, shared_gateway_url = await self._shared_provider_request(
-                    req, deployment=deployment, scope="mai_chat", native_model=True,
-                    sku=shared_gateway_sku,
-                )
-        else:
-            req, shared_gateway_url = await self._shared_request(
-                req,
-                deployment=deployment,
-                api=resolved_api,
-                eligible=shared_gateway_eligible,
-                sku=shared_gateway_sku,
-            )
+        req, shared_gateway_url = await self._shared_request(
+            req,
+            deployment=deployment,
+            api=resolved_api,
+            eligible=shared_gateway_eligible,
+            sku=shared_gateway_sku,
+        )
 
         evidence = begin_model_call(deployment, resolved_api, catalog=self._request_catalog())
         if evidence is not None:
@@ -2595,10 +2646,7 @@ class ModelGatewayClient:
                 and not self._shared_manifest.terminal_usage_verified
             ):
                 data.pop("usage", None)
-            if (
-                not tools_allowed()
-                or resolved_api == MAI_API and self._thin_selected(deployment)
-            ) and contains_tool_output(data):
+            if not tools_allowed() and contains_tool_output(data):
                 raise ModelGatewayError(502, "Provider returned a tool on a tool-free request.")
             if resolved_api == "responses":
                 if data.get("status") == "failed":
@@ -2623,7 +2671,7 @@ class ModelGatewayClient:
             telemetry.error(exc)
             raise
         finally:
-            telemetry.finish()
+            telemetry.finish(evidence)
             if timing is not None and timing_started is not None:
                 timing.gateway_finished(timing_started)
             if owned:
@@ -2649,22 +2697,30 @@ class ModelGatewayClient:
             sku=options.get("shared_gateway_sku"),
         )
         client, owned = self._client()
+        telemetry = self._model_telemetry.start(deployment, "embedding", extended=True)
         try:
             resp = await self._post(
                 client, req.url, surface="embedding", deployment=deployment, payload=req.json,
                 headers=req.headers, json=req.json,
                 gateway_url=shared_gateway_url,
+                telemetry=telemetry,
             )
             if resp.status_code >= 400:
                 raise ModelGatewayError(
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
                     shared_gateway=shared_gateway_url is not None,
                 )
-            data = resp.json().get("data") or []
+            body = resp.json()
+            data = body.get("data") or []
             # The API may not guarantee order; sort by the declared index.
             ordered = sorted(data, key=lambda item: item.get("index", 0))
+            telemetry.completed_response(body)
             return [item.get("embedding") or [] for item in ordered]
+        except BaseException as exc:
+            telemetry.error(exc)
+            raise
         finally:
+            telemetry.finish()
             if owned:
                 await client.aclose()
 
@@ -2679,18 +2735,13 @@ class ModelGatewayClient:
         shared_gateway_eligible: bool = False,
         shared_gateway_sku: str | None = None,
     ) -> AsyncGenerator[ChatChunk, None]:
-        if self._apps_gateway or (
-            self._thin_mode and _resolved_api(api, deployment) == MAI_API and self._thin_selected(deployment)
-        ):
-            # Buffered non-streaming adaptation, not provider streaming qualification.
-            # complete() owns telemetry and records the actual non-streaming request.
+        if self._apps_gateway:
             data = await self.complete(
                 deployment=deployment, messages=messages, params=params,
                 correlation_id=correlation_id, api=api,
                 shared_gateway_eligible=shared_gateway_eligible,
                 shared_gateway_sku=shared_gateway_sku,
             )
-            gateway_buffered_nonstreaming()
             choices = data.get("choices") or []
             for choice in choices:
                 message = choice.get("message") or {}
@@ -2723,6 +2774,7 @@ class ModelGatewayClient:
         client: httpx.AsyncClient | None = None
         owned = False
         telemetry: ModelSpan | None = None
+        evidence: CapturedModelCall | None = None
         try:
             resolved_api = _resolved_api(api, deployment)
             self._guard_thin_params(deployment, resolved_api, params)
@@ -2865,7 +2917,7 @@ class ModelGatewayClient:
             raise
         finally:
             if telemetry is not None:
-                telemetry.finish()
+                telemetry.finish(evidence)
             if timing is not None and timing_started is not None:
                 timing.gateway_finished(timing_started)
             if owned and client is not None:

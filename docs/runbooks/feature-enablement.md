@@ -17,6 +17,24 @@ feature posture.
 > modality outside that decision still requires review; an enabled gate is not
 > evidence that all safety signals are captured.
 
+## Owner-private Activity (ships dark)
+
+Leave `AI4IA_ACTIVITY_ENABLED=false` until reviewed rollout. The flag is shared
+by the API and web runtime, and disabled endpoints return 404. Enabling this
+read-only view does not enable metering, create a store, change retention or
+grant access to another owner. Historical ledger rows remain the billing source
+of truth even when metering is currently disabled.
+
+Before enabling, reconcile the source-defined composite `/createdAt DESC,
+/id DESC` indexes on the existing `messages`, `userDocuments` and `usage`
+containers and wait for index transformation to finish. The feature fails
+explicitly if a source read fails; it does not replace failed stores with empty
+data. Messages additionally re-check their parent session's owner/active state.
+Only retained data within the 90-day lookback is eligible; deletion and existing
+retention remain authoritative. No backfill is needed for receipts without a
+trace summary. Turn the flag off on both runtimes to hide the page and receipt
+links and refuse new Activity reads.
+
 ## Unmerged-branch canary image producer
 
 `.github/workflows/canary-image.yml` is a manual-only, build-only API producer,
@@ -36,17 +54,21 @@ never checks out or executes branch source, never runs the image, and verifies
 the same-run archive hash, image ID, source/run/attempt labels before login.
 There are no environment or secret build arguments.
 
-Authentication reuses the existing deployment identity and its already-required
-main-ref federation, also used by the Pages status build:
-`repo:ian-t-adams/AI4IA:ref:refs/heads/main`. The publisher has only
-`id-token: write`, no GitHub environment and no checkout permission. This is
-workflow separation, **not registry-only Azure RBAC isolation**: the existing
-identity retains its current grants. Repository-scoped `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_ENV_NAME` and optional
-`AI4IA_WORKLOAD` select the same registry discovery pattern as the private
-producers. Missing configuration, federation, inventory access or registry
-permission fails closed; do not add a credential, role, environment or trust
-subject to make a run succeed. Source review is not live authentication proof.
+Authentication uses a dedicated least-privilege identity, `id-ai4ia-canary`
+(repository variable `AI4IA_CANARY_CLIENT_ID`), scoped to AcrPush and Reader on
+the AI4IA registry only — not the deployment identity's broader grants. It
+reuses the same already-required main-ref federation subject as the Pages
+status build, `repo:ian-t-adams/AI4IA:ref:refs/heads/main`, with no GitHub
+environment and no checkout permission beyond `id-token: write`. A guard step
+immediately before `azure/login` fails closed if `AI4IA_CANARY_CLIENT_ID` is
+empty, not a GUID, or equal (case-insensitively) to the deployment identity
+(`AZURE_CLIENT_ID`), so the dedicated identity can never silently fall back to
+the shared one. Repository-scoped `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+`AZURE_ENV_NAME` and optional `AI4IA_WORKLOAD` select the same registry
+discovery pattern as the private producers. Missing configuration, federation,
+inventory access or registry permission fails closed; do not add a credential,
+role, environment or trust subject to make a run succeed. Source review is not
+live authentication proof.
 
 Only `ai4ia/canary/api:sha-<source-sha>-run-<run-id>-attempt-<attempt>` is written.
 Run serialization and unique run/attempt tags prevent this workflow from racing
@@ -179,7 +201,7 @@ release quota.
 | Image generation | `AI4IA_IMAGE_GENERATION_ENABLED` | server-advertised imagery controls | `imageGenerationEnabled` | Image-capable deployment and durable media Blob storage outside local; storage presence alone does not enable generation |
 | Image editing | `AI4IA_IMAGE_EDITING_ENABLED` | server-advertised `editingEnabled` from `/api/images/options` | `imageEditingEnabled` | Default `false`. **Not served (refused under apps-lane strict mode)**; forced off while the apps gateway is selected. Requires image generation (startup and preprovision refuse otherwise) and its durable storage. Advertisement and execution check both flags, the store and a runtime-enabled `imageEditing` catalog model together. See [Image editing](#image-editing) |
 | Custom MCP tools | `AI4IA_CUSTOM_TOOLS_ENABLED` | `CUSTOM_TOOLS_ENABLED` | `customToolsEnabled` | Cosmos, Key Vault URI, Entra auth outside local |
-| Official MCP plane | `AI4IA_OFFICIAL_MCP_ENABLED` | none | `enableOfficialMcp` | MCP-only product/subscription on the shared active Basic v2 APIM + ≥1 server in `infra/mcp-servers.json`; gateway URL + key auto-wired |
+| Official MCP plane | `AI4IA_OFFICIAL_MCP_ENABLED` | none | `enableOfficialMcp` | Apps lane: manifest-issued toolbox route with the app's managed identity. Legacy lane: MCP-only APIM product/subscription and ≥1 catalog entry. |
 | Foundry toolbox (bridge) | consumed via the official MCP plane (no dedicated flag) | none | `enableFoundryToolbox` (+ `enableOfficialMcp`) | Provisioned toolbox in the default Foundry project + a `foundry-toolbox` entry in `infra/mcp-servers.json`; grants APIM MI the project "Foundry User" role. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
 | Private tool catalog (API Center) | admin/IaC only (no app-runtime env) | none | `enablePrivateToolCatalog` | Requires `enableOfficialMcp`; IaC registers each official MCP server with an APIM-fronted deployment. Preview. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
 | Web IQ search tools | `AI4IA_WEB_SEARCH_ENABLED` | none | `webSearchEnabled` | Web IQ API key or Entra managed identity outside local |
@@ -189,7 +211,7 @@ release quota.
 | Resumable exact-call workflow approvals | `AI4IA_WORKFLOW_APPROVALS_ENABLED` | owner inbox and resumable run controls; availability from API | `workflowApprovalsEnabled` | Default `false`; existing DTS host, metering, finite runtime and approved v1 conversation readiness. Entra + Cosmos outside local. No standing grant or existing-session enrollment. |
 | Safe-only workflow scheduling | `AI4IA_WORKFLOW_SCHEDULING_ENABLED` | existing workflow builder; availability from API | `workflowSchedulingEnabled` | Default `false`; requires resumable approvals. Finite once/daily/weekly schedules, current owner/policy checks and explicit no-hard-dollar-cap mode. No new resource or Graph authority. See [workflow automation](../workflow-automation.md). |
 | Resumable conversation deletion | `AI4IA_SESSION_DELETION_ENABLED` | owner deletion status / explicit resume | `sessionDeletionEnabled`, `sessionDeletionRolloutId` | Default `false`; new conversations only, approved rollout record selected by `AI4IA_SESSION_DELETION_ROLLOUT_ID`, Entra + single-write-region Cosmos + no-TTL layout. No background cleanup or automatic existing-record enrollment. |
-| Admin resource panels | `AI4IA_RESOURCE_METRICS_ENABLED` + resource ids | admin dashboard | resource-id env from modules | Monitoring Reader and ARM resource ids |
+| Admin resource panels | `AI4IA_RESOURCE_METRICS_ENABLED` + resource ids | admin dashboard | resource-id env from modules | Monitoring Reader on the app RG; single-resource ARM metrics GETs |
 | Azure Monitor alerting baseline | n/a (infra only) | none | `enableAlerts`, `alertEmail` | Action group + api-5xx / Cosmos-429 metric alerts. An action group with **no** receiver is legal ARM and notifies nobody — see the note below |
 | Key Vault purge protection | n/a (infra only) | none | `keyVaultPurgeProtection` (`AI4IA_KEYVAULT_PURGE_PROTECTION`) | None — but enabling it is **irreversible**, and it reserves the vault name for the soft-delete retention window, which blocks teardown-and-redeploy of the same environment name. Default `false` for that reason; see the note below |
 | Durable workflow execution | `AI4IA_DURABLE_WORKFLOWS_ENABLED` | none | `enableDurableWorkflows`, `durableTaskSkuName`, `durableWorkflowTimeoutSeconds` (`AI4IA_ENABLE_DURABLE_WORKFLOWS`, `AI4IA_DURABLE_TASK_SKU`, `AI4IA_DURABLE_WORKFLOW_TIMEOUT_SECONDS`) | **Provisions a paid Azure resource** (Durable Task Scheduler + task hub); the azd token allows a per-environment opt-out. Also requires `AI4IA_SESSION_STORE=cosmos`, a region that offers `Microsoft.DurableTask`, and that provider registered. See the note below |
@@ -343,8 +365,8 @@ end-to-end exercise of every modality, toolbox operation, or WebIQ entitlement.
 | Azure Monitor alerts | `${AI4IA_ENABLE_ALERTS=false}` | Enabled with a recipient |
 
 The same observation found 115 model deployments across 48 enabled catalog
-entries in exact name/version/SKU/region/capacity parity with the `maximum`
-profile; Claude remained off. This is temporal evidence, not a portable quota
+entries in exact name/version/SKU/region/capacity parity with the then-selected
+capacity profile (now retired); Claude remained off. This is temporal evidence, not a portable quota
 allocation. The primary GPT-5.2 Global Standard deployment was 500K TPM, but no
 Agentic analyzer id was configured.
 
@@ -394,31 +416,43 @@ loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, FLUX, legacy Claude,
-audio/TTS/transcription, Mistral document OCR, Cohere embeddings and MAI
+audio chat/TTS, Cohere embeddings and MAI
 Thinking. Required follow-up operations must be qualified by the gateway owner,
-not restored through an app escape path. The API-only, default-off
-`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` adapter for Whisper is source-ready
-only; do not set it until the gateway qualifies and publishes the operation and
-a separate release is approved. See
-[the Whisper boundary](gateway-ownership.md#whisper-transcription-thin-adapter-default-off).
-The only accepted non-gateway
+not restored through an app escape path. The only accepted non-gateway
 exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
 inference) and Content Understanding (a non-model control plane). Search, Blob,
 Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
 
-Synchronous OCR has a source-only candidate adapter, not an issued packaged
-route. A reviewed consumer manifest must explicitly map its OCR model and allow
+Whisper transcription is currently selected by the packaged apps manifest and its
+owner-authorized snapshot operation delta. Gateway LIVE confirmation was received
+2026-12-11T21:58:13Z; app-origin acceptance is still candidate-not-qualified.
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults unset and follows exact
+manifest issuance, so **no env change is needed** when releasing on the serving
+template. Explicit `false` disables catalog availability and dispatch. An issued
+`gpt-transcribe` operation and matching snapshot grant make that US Data Zone
+model the default without a flag change. Until then, Whisper remains the
+fallback while issued. The app owner separately
+merges, releases and runs one acceptance call. See the
+[contract and activation details](gateway-ownership.md#whisper-transcription-contract).
+
+Synchronous OCR is mapped in the packaged apps manifest for `mistral-ocr-4-0`
+(preferred) and `mistral-document-ai-2512`. A reviewed consumer manifest must
+explicitly map its OCR model and allow
 `/deployments/{deployment}/document/ocr`; the manifest's canonical deployment
-is used in both path and body. The API-only
-`AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults `false` (1 MiB).
-Only `true` admits up to 44,040,192 bytes for `document_ocr`; every other scope
-stays at 1 MiB. This candidate limit does not issue the operation, authorize a
-source merge or bypass existing release gates. Gateway activation precedes the
-separately approved app release and receipt verification. The 180-second timeout,
+is used in both path and body, with gateway snapshot enablement also required.
+The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` defaults unset,
+following manifest OCR issuance on the apps lane: the packaged configuration
+admits up to 44,040,192 bytes for `document_ocr` without a new environment variable.
+Explicit `false` restores the OCR 1 MiB cap; every other scope stays at 1 MiB.
+This size setting cannot grant an operation or bypass existing release gates.
+The separately approved app release and receipt verification remain required;
+source checks are not live OCR acceptance. The 180-second timeout,
 no-retry/no-fallback posture, raw-response handling, page billing and four-way
-ingest concurrency are unchanged.
+ingest concurrency are unchanged. A 502, 504 or client timeout may be billed
+and must not be replayed. The 2512 model is deprecated December 15, 2026 and
+retires February 15, 2027; prefer OCR 4.0.
 
 For completed nonstreaming HTTP requests, the API forwards only bounded native
 gateway headers (`x-gw-request-id`, `apim-request-id`, `x-gw-partition`,
@@ -461,7 +495,7 @@ opt-in list against the model catalog, and the caller managed-identity client
 ID against the API's existing `AZURE_CLIENT_ID`. The opt-in list alone moves only
 the ordinary chat router's stateless final dispatch; tool loops, summarization,
 memory planning, document processing, embeddings and the provider-native
-image, OCR, Decision, MAI chat, speech, image-edit and transcription routes additionally need their named scope in the API-only `AI4IA_SHARED_GATEWAY_SCOPES`, which is not wired
+image, OCR, Decision, speech, image-edit and transcription routes additionally need their named scope in the API-only `AI4IA_SHARED_GATEWAY_SCOPES`, which is not wired
 through Bicep or `deploy.yml` and needs its own reviewed release and canary (see
 the configuration reference). The C3/C4 cutover builder refuses that env unless it is absent or the
 exact literal empty value, including secret-backed and case-variant names.
@@ -1048,6 +1082,16 @@ the tenancy mode or starting an automatic reindex.
 Keep rollout work open until configuration compatibility and the approved
 rollout's retrieval and source-access behavior are evidenced.
 
+**On the apps gateway lane** Content Understanding uses only the packaged
+manifest's `contentUnderstandingPath` on the apps base with the lane identity; the
+serving template's direct `AI4IA_CU_BASE_URL` and any key are ignored, so the apps
+release needs no environment change. Library uploads are capped at 44,040,192
+bytes (GR-6), submits are never resent, and a disabled gateway hold (503
+`content_understanding_disabled`) fails the document rather than going direct.
+Rollback is the gateway hold or restaging a prior producer receipt. See the
+[Content Understanding contract](gateway-ownership.md#content-understanding-contract)
+for the operation allowlist, error mapping, evidence and the one-attempt proof.
+
 Gaps: the web upload UI is document-centric, custom analyzer authoring is not
 surfaced, folder-level sharing is not implemented, and `public` documents remain
 tenant-walled rather than anonymous public links.
@@ -1160,10 +1204,11 @@ To register a server and enable the plane:
 
 3. Set `enableOfficialMcp=true`.
 
-Provision creates/retains the shared `apim-mcp-*` Basic v2 APIM and, when enabled, exposes one governed MCP server per entry at
-`https://<mcp-apim>/<name>/mcp`, and wires the gateway URL + subscription key into
-the API (`AI4IA_OFFICIAL_MCP_GATEWAY_URL` plus a Container App secret). Startup
-fails closed if the plane is enabled without both. Official servers are
+On the apps lane the API uses the packaged `foundryToolboxMcpPath` and the
+existing apps managed identity. Both legacy MCP env settings are ignored, so no
+serving-template update is needed. Outside that lane, provision wires the
+legacy APIM gateway URL and subscription key; startup fails closed if either is
+missing. Official servers are
 admin-curated and marked trusted for discovery/attachment; that standing trust is
 **not invocation approval**. Interactive external/destructive calls on both
 official and BYO planes still use the exact-argument approval policy described
@@ -1174,9 +1219,9 @@ inherit an unattended approval bypass.
 ### Foundry Agent Service toolbox (bridge)
 
 A Foundry **toolbox** is itself an MCP endpoint, so AI4IA consumes it as a single
-entry in the official MCP plane above — **no new runtime code, no dedicated app
-flag**. This routes the toolbox tools (web/AI search, code interpreter, and tool
-search) through the same MCP APIM front door. **Activated in this
+entry in the official MCP plane above, with **no dedicated app flag**. This
+routes toolbox tools and skills through the apps gateway on the apps lane.
+**Activated in this
 repo:** `foundry/toolbox.manifest.json` is the canonical `ai4ia-toolbox` and
 `enableOfficialMcp`/`enableFoundryToolbox` are `true`.
 

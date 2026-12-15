@@ -149,6 +149,8 @@ jobs:
           suites = [
               "scripts.tests.test_postprovision_hard_gates.ModelDeploymentHardGateTests",
               "scripts.tests.test_postprovision_hard_gates.WindowsPowerShell51ModelDeploymentTests",
+              "scripts.tests.test_azure_cli_safety.TeardownGatewayGuardTests",
+              "scripts.tests.test_azure_cli_safety.WindowsPowerShell51TeardownGatewayGuardTests",
           ]
           suite = unittest.defaultTestLoader.loadTestsFromNames(suites)
           result = unittest.TextTestRunner(verbosity=2).run(suite)
@@ -365,8 +367,9 @@ jobs:
           set -euo pipefail
           # Execute the real Azure-facing PowerShell scripts with az stubbed:
           # native failures and wrong-subscription state must stop before later
-          # reads/writes, inventory failures must exit incomplete, and typed exact
-          # purge approvals must never cross resource kinds.
+          # reads/writes, inventory failures must exit incomplete, Key Vault purge
+          # approvals stay exact, Cognitive Services purges are refused, and teardown
+          # refuses groups holding gateway-owned resources.
           python3 -m unittest scripts.tests.test_azure_cli_safety
           # teardown.ps1 deletes an RG and PURGES the Key Vault holding per-user MCP
           # credentials. -Force only ever acknowledged the infrastructure, which azd

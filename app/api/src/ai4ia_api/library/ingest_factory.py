@@ -67,9 +67,14 @@ def build_document_ingestor(
 
     settings.validate_document_search(catalog)
     blob_store = _build_blob_store(settings)
-    cu_client = (
-        ContentUnderstandingClient(settings) if settings.cu_base_url else None
-    )
+    cu_client = None
+    if settings.apps_content_understanding_enabled:
+        # Only the issued apps route and lane token; never the legacy direct URL.
+        cu_client = ContentUnderstandingClient(
+            settings, token_provider=gateway.apps_content_understanding_token_provider(),
+        )
+    elif settings.cu_base_url:
+        cu_client = ContentUnderstandingClient(settings)
     mistral_client = MistralDocumentClient(gateway, catalog)
 
     embedder: GatewayEmbedder | None = None

@@ -12,6 +12,8 @@ sharing was not a schema change.
 """
 from __future__ import annotations
 
+from ..trace_summary import TraceSummary
+
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
@@ -391,6 +393,7 @@ class UserDocument(BaseModel):
     # Analyzer selected/used to crack this document (a builtin or custom id).
     analyzerId: str | None = None
     analysis: DocumentAnalysis | None = None
+    traceSummary: TraceSummary | None = Field(default=None, exclude_if=lambda value: value is None)
     # Legacy flat fields remain readable for manifests written before analysis
     # provenance was compacted into one Cosmos patch operation.
     analysisProvider: str | None = None

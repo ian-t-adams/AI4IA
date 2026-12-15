@@ -638,7 +638,7 @@ def test_responses_model_gets_no_notice_when_no_capabilities_were_possible():
         client.__exit__(None, None, None)
 
 
-@pytest.mark.parametrize("model", ["gpt-5.2", "MAI-Thinking-1"])
+@pytest.mark.parametrize("model", ["gpt-5.2", "grok-4.7"])
 def test_chat_completions_model_still_gets_tools_not_a_notice(model):
     # The chat-completions path must be untouched: real tools, and never the
     # "you have no tools" notice (which would be an outright lie there).

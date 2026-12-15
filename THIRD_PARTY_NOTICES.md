@@ -9,6 +9,11 @@ AI4IA depends on third-party open-source software through its application packag
 
 ## Tooling, containers, and actions
 
+- `app/api/src/ai4ia_api/_vendor/gwtrace.py` is copied unmodified from
+  `partyninja/dootz-n-mittenz` under the MIT license (Copyright (c) 2026 Ian
+  Adams; the same notice is retained in this repository's `LICENSE`).
+  Its adjacent provenance manifest records the exact source, version and hash.
+
 - Container images are based on Python Alpine images and Node Alpine images as declared in Dockerfiles.
 - GitHub Actions workflows use pinned actions and tools such as CodeQL, Trivy, gitleaks, actionlint, PSScriptAnalyzer, hadolint, yamllint, Bicep, and check-jsonschema.
 

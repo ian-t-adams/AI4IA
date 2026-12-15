@@ -13,7 +13,8 @@
     "Names are opaque; applications must not infer physical deployments, routing or fallback.",
     "enabled is configuration eligibility, not application integration, release or runtime qualification.",
     "Unknown capability values are null, never inferred from model families.",
-    "No video, OCR, transcription, realtime, stateful/background Responses or Claude operation is issued here.",
+    "No video, transcription, realtime, stateful/background Responses or Claude operation is issued here.",
+    "Only the two OCR entries incorporate the owner-authorized ai4ia operation delta recorded in their operationSource; candidate-not-qualified is not app-origin runtime acceptance.",
     "Responses requires store:false; no previous_response_id or background mode.",
     "Preserve existing app release holds, embedding dimensions and approved direct-service exceptions.",
     "GPT-6.2 Astra/Sol are deployed DataZoneStandard but omitted by current fleet routing and not granted.",
@@ -1653,81 +1654,6 @@
       }
     },
     {
-      "name": "mai-image-2-7",
-      "displayModel": "MAI-Image-2.7",
-      "modelVersion": "2026-11-02",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/images/generations"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text,image",
-        "outputModalities": "image",
-        "contextWindow": 32000,
-        "maxOutputTokens": 4096,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
-      }
-    },
-    {
-      "name": "mai-image-2-7-flash",
-      "displayModel": "MAI-Image-2.7-Flash",
-      "modelVersion": "2026-11-02",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/images/generations"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text,image",
-        "outputModalities": "image",
-        "contextWindow": 32000,
-        "maxOutputTokens": 4096,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
-      }
-    },
-    {
-      "name": "mai-thinking-1",
-      "displayModel": "MAI-Thinking-1",
-      "modelVersion": "2026-06-01",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/chat/completions"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text",
-        "outputModalities": "text",
-        "contextWindow": 256000,
-        "maxOutputTokens": 64000,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "03/02/2027 00:00:00 +00:00"
-      }
-    },
-    {
       "name": "mai-transcribe-2-streaming",
       "displayModel": "MAI-Transcribe-2-Streaming",
       "modelVersion": "2026-08-06",
@@ -1744,11 +1670,19 @@
       "name": "mistral-document-ai-2512",
       "displayModel": "mistral-document-ai-2512",
       "modelVersion": "1",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "1814098236eb81e713479058785d1760cace0590",
+        "path": "infra/generated/gr1-ocr-candidate/ai4ia/manifest-delta.json",
+        "sha256": "7edb5fa0f2e7f0a0a0e02ade759bab2332db44b8ca10b1ba028d10e7a3f48b7e"
+      },
       "ai4ia": {
         "modelNameGranted": true,
-        "enabledOperations": [],
+        "enabledOperations": [
+          "deployments/{deployment}/document/ocr"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "operation-not-enabled"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null
@@ -1808,11 +1742,19 @@
       "name": "mistral-ocr-4-0",
       "displayModel": "mistral-ocr-4-0",
       "modelVersion": "1",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "1814098236eb81e713479058785d1760cace0590",
+        "path": "infra/generated/gr1-ocr-candidate/ai4ia/manifest-delta.json",
+        "sha256": "7edb5fa0f2e7f0a0a0e02ade759bab2332db44b8ca10b1ba028d10e7a3f48b7e"
+      },
       "ai4ia": {
         "modelNameGranted": true,
-        "enabledOperations": [],
+        "enabledOperations": [
+          "deployments/{deployment}/document/ocr"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "operation-not-enabled"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null
@@ -1934,11 +1876,22 @@
       "name": "whisper",
       "displayModel": "whisper",
       "modelVersion": "001",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "b3fe67c2a2e08c417bfff2aef747800699079b73",
+        "path": "infra/generated/ai4ia-transcription/manifest.json",
+        "sha256": "0f8d3a7c7f90a86b64d01a0ca26d4157baf69f330e1607d693392635480c1ac7",
+        "contractPath": "docs/ai4ia-transcription-operation.md",
+        "sourceStatus": "source-only-not-applied",
+        "publicationDecision": "Gateway workstream C live notice and acceptance request, 2026-12-11T21:58:13Z; app-origin acceptance remains unproven."
+      },
       "ai4ia": {
-        "modelNameGranted": false,
-        "enabledOperations": [],
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "deployments/{deployment}/audio/transcriptions"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "not-granted"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null

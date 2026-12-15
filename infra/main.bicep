@@ -34,11 +34,10 @@ param foundryAccountNameOverrides object = {}
 ])
 param location string = 'eastus2'
 
-@description('Model capacity profile. baseline is portable; production requires a complete reviewed catalog policy and explicit capacities with reserved headroom; operator-only maximum uses subscription-specific maxCapacity, falling back to baseline where no maximum was recorded. No profile is selected automatically.')
+@description('Model capacity verification profile. baseline is portable; production requires a complete reviewed catalog policy and explicit capacities with reserved headroom. No profile is selected automatically; deployment writes belong to the gateway.')
 @allowed([
   'baseline'
   'production'
-  'maximum'
 ])
 param modelCapacityProfile string = 'baseline'
 
@@ -173,6 +172,9 @@ param apiTrafficRevisionName string = ''
 
 @description('Enable the default-off text-only chat-pilot UI compatibility path. This does not select or verify the API target.')
 param chatPilotUiEnabled bool = false
+
+@description('Owner-private Activity page and metadata-only receipt/ledger reads. Default OFF.')
+param activityEnabled bool = false
 
 @description('Exact API hostname allowed for the pilot web proxy; required when the pilot UI is enabled.')
 param chatPilotApiAllowedHost string = ''
@@ -438,15 +440,12 @@ var apiIdentity = filter(identity.outputs.identities, x => x.service == 'api')[0
 // The web identity runs the Next.js frontend container (ACR pull only).
 var webIdentity = filter(identity.outputs.identities, x => x.service == 'web')[0]
 // The api managed identity reads Azure Monitor platform metrics for the admin
-// dashboard's resource panels via the batch metrics API (metrics:getBatch), which
-// requires Monitoring Reader at SUBSCRIPTION scope — per-resource grants are not
-// sufficient. This single read-only assignment replaces the four former
-// per-resource Monitoring Reader grants; it is acceptable because Monitoring Reader
-// is read-only and this subscription is dedicated to AI4IA. It lives in a
-// subscription-scoped module so the assignment name (a guid over the principalId)
-// is calculable at deployment start (BCP120 — principalId must cross as a param).
-module apiMonitoringReaderSub 'modules/monitoring-reader-sub.bicep' = {
-  name: 'apiMonitoringReaderSub'
+// dashboard via single-resource ARM GETs. All metric targets are in the app RG;
+// this read-only grant does not write any gateway-owned resources. The former
+// live subscription grant is retired separately, never by this template/runtime.
+module apiMonitoringReaderRg 'modules/monitoring-reader-rg.bicep' = {
+  name: 'apiMonitoringReaderRg'
+  scope: rg
   params: {
     principalId: apiIdentity.principalId
   }
@@ -488,6 +487,7 @@ module data 'modules/data.bicep' = {
     // Document library blob storage. Gated on the feature flag, so the
     // storage account + container + RBAC are created only when enabled — default OFF.
     deployDocumentStorage: documentUnderstandingEnabled
+    documentStoragePrivate: apiNetworkPhase == 'private'
     // Generated-image blob storage. Dedicated, independent of the
     // library account; gated on the image-generation flag — default OFF.
     deployImageStorage: imageGenerationEnabled
@@ -684,6 +684,7 @@ module apiPrivateNetwork 'modules/api-private-network.bicep' = if (apiNetworkPha
     environmentName: environmentName
     logAnalyticsName: monitoring.outputs.logAnalyticsName
     cosmosAccountId: data.outputs.cosmosId
+    documentStorageAccountId: data.outputs.documentStorageId
     vnetAddressPrefix: apiPrivateVnetPrefix
     apiSubnetPrefix: apiPrivateSubnetPrefix
     privateEndpointSubnetPrefix: cosmosPrivateEndpointSubnetPrefix
@@ -711,6 +712,7 @@ module api 'modules/api.bicep' = {
     apiIdentityClientId: apiIdentity.clientId
     acrLoginServer: platform.outputs.acrLoginServer
     sharedGatewayEnabled: sharedGatewayEnabled
+    activityEnabled: activityEnabled
     sharedGatewayConsumerMode: sharedGatewayConsumerMode
     sharedGatewayStrict: sharedGatewayStrict
     appsGatewayEnabled: appsGatewayEnabled
@@ -774,8 +776,7 @@ module api 'modules/api.bicep' = {
     searchEndpoint: search.outputs.searchEndpoint
     searchIndexPerUser: searchIndexPerUser
     // Admin resource-metric panels: ARM ids of the provisioned resources the api
-    // reads Azure Monitor metrics from via the batch metrics API (Monitoring Reader
-    // is granted once at subscription scope above, as the batch API requires).
+    // reads via single-resource ARM metrics GETs (Monitoring Reader on rg above).
     // Empty when a resource is not deployed -> that panel stays 'unavailable'.
     metricsSearchResourceId: search.outputs.searchId
     metricsSearchLocation: effectiveSearchLocation
@@ -825,6 +826,7 @@ module web 'modules/web.bicep' = {
     acrLoginServer: platform.outputs.acrLoginServer
     apiBaseUrl: servingApiUrl
     chatPilotUiEnabled: chatPilotUiEnabled
+    activityEnabled: activityEnabled
     chatPilotApiAllowedHost: chatPilotApiAllowedHost
     appEnvironment: appEnvironment
     // Dev user only matters while the api runs the dev auth provider.
