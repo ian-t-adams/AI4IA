@@ -432,10 +432,10 @@ owner-authorized snapshot operation delta. Gateway LIVE confirmation was receive
 manifest issuance, so **no env change is needed** when releasing on the serving
 template. Explicit `false` disables catalog availability and dispatch. An issued
 `gpt-transcribe` operation and matching snapshot grant make that US Data Zone
-model the default without a flag change. Until then, Whisper remains the
-fallback while issued. The app owner separately
+model the default when eligible, without a flag change. Whisper remains
+selectable and a pre-dispatch fallback while issued. The app owner separately
 merges, releases and runs one acceptance call. See the
-[contract and activation details](gateway-ownership.md#whisper-transcription-contract).
+[contract and activation details](gateway-ownership.md#apps-lane-transcription-contract).
 
 Synchronous OCR is mapped in the packaged apps manifest for `mistral-ocr-4-0`
 (preferred) and `mistral-document-ai-2512`. A reviewed consumer manifest must

@@ -32,6 +32,11 @@ WHISPER_TRANSCRIPTION_PATH = TRANSCRIPTION_OPERATION_PATH.format(deployment="whi
 _SUCCESSOR_ALIAS = "issued-stt-us"
 
 
+async def _packaged_token(scope):
+    assert scope == "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default"
+    return "synthetic-app-identity"
+
+
 def _settings_for_transcription(tmp_path, *, mapped=True, **changes):
     return _apps_settings(
         tmp_path, apps_gateway_transcription_enabled=True,
@@ -91,7 +96,7 @@ async def test_unmapped_default_refuses_without_token_or_dispatch(tmp_path):
     assert requests == []
 
 
-def test_packaged_manifest_selects_whisper_without_environment_changes(monkeypatch):
+def test_packaged_manifest_selects_transcription_without_environment_changes(monkeypatch):
     monkeypatch.delenv("AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED", raising=False)
     packaged_path = Path(__file__).parents[1] / "src/ai4ia_api/data/apps_gateway.json"
     raw = packaged_path.read_text(encoding="utf-8")
@@ -102,37 +107,49 @@ def test_packaged_manifest_selects_whisper_without_environment_changes(monkeypat
     )
     assert settings.shared_gateway_activation_manifest == raw
     assert settings.apps_gateway_transcription_enabled is True
-    assert packaged["models"]["whisper"] == "whisper"
-    assert packaged["modelOperations"]["whisper"] == [TRANSCRIPTION_OPERATION_PATH]
-    assert "whisper" not in gateway_discovery.RELEASE_HOLDS
     projected = settings.gateway_consumer_catalog(load_catalog())
-    assert projected.resolve_deployment("whisper").deploymentName == "whisper"
-    discovery = next(item for item in projected.gatewayDiscovery if item.id == "whisper")
-    assert discovery.callable and discovery.runtimeQualified is False
-    assert "candidate-not-qualified" in discovery.runtimeNote
+    for model in ("gpt-transcribe", "whisper"):
+        assert packaged["models"][model] == model
+        assert packaged["modelOperations"][model] == [TRANSCRIPTION_OPERATION_PATH]
+        assert projected.resolve_deployment(model).deploymentName == model
+        discovery = next(item for item in projected.gatewayDiscovery if item.id == model)
+        assert discovery.callable and not discovery.releaseHolds
+        assert discovery.runtimeQualified is False
+        assert "candidate-not-qualified" in discovery.runtimeNote
 
 
-async def test_explicit_false_disables_packaged_whisper_without_fallback():
+async def test_explicit_false_disables_packaged_transcription_without_fallback():
     settings = _packaged_settings(apps_gateway_transcription_enabled=False)
-    assert settings.gateway_consumer_catalog(load_catalog()).get("whisper") is None
-    requests = []
-    with pytest.raises(ModelGatewayError):
-        await _call(settings, requests)
-    assert requests == []
+    projected = settings.gateway_consumer_catalog(load_catalog())
+    for model in ("gpt-transcribe", "whisper"):
+        assert projected.get(model) is None
+        requests = []
+        with pytest.raises(ModelGatewayError):
+            await _call(settings, requests, deployment=model)
+        assert requests == []
 
 
-def test_authorized_whisper_delta_changes_no_other_snapshot_models():
+def test_authorized_gpt_transcribe_delta_changes_no_other_snapshot_models():
     snapshot = gateway_discovery.load_gateway_consumer_catalog()
-    retained = [model for model in snapshot["models"] if model["name"] != "whisper"]
+    retained = [model for model in snapshot["models"] if model["name"] != "gpt-transcribe"]
     assert hashlib.sha256(
         json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
-    ).hexdigest() == "77829a036a06bf583b949e20e4226a15d70837d0b4b76a89d0ea8e4c9c1e81b5"
-    whisper = next(model for model in snapshot["models"] if model["name"] == "whisper")
-    assert whisper["runtimeQualification"] == "candidate-not-qualified"
-    assert whisper["ai4ia"]["enabledOperations"] == [TRANSCRIPTION_OPERATION_PATH.lstrip("/")]
-    assert whisper["operationSource"]["sha256"] == (
-        "0f8d3a7c7f90a86b64d01a0ca26d4157baf69f330e1607d693392635480c1ac7"
-    )
+    ).hexdigest() == "f2dd7691a29b98871765907c1cd434b9fb88cf4c40108c5851732c8ac8b58eac"
+    successor = next(model for model in snapshot["models"] if model["name"] == "gpt-transcribe")
+    assert successor["runtimeQualification"] == "candidate-not-qualified"
+    assert successor["ai4ia"]["availability"] == "enabled"
+    assert successor["ai4ia"]["enabledOperations"] == [TRANSCRIPTION_OPERATION_PATH.lstrip("/")]
+    assert successor["operationSource"] == {
+        "gatewaySourceCommit": "2e02c5e85dc459cbb5be950e1ce91daccb1d78c4",
+        "path": "infra/generated/ai4ia-transcription-v2/manifest.json",
+        "sha256": "2a6c4d5c5ce0625099e4639604ffa49830b5efe339045caeef3eeadcbda62b94",
+        "contractPath": "docs/ai4ia-transcription-operation.md",
+        "sourceStatus": "source-only-not-applied",
+        "publicationDecision": (
+            "gateway workstream C live notice 2026-12-15T12:47Z "
+            "(gateway PR #174, lease apim-transcription-v2-20261215)"
+        ),
+    }
 
 
 @pytest.mark.parametrize("missing", ["manifest", "gateway-operation", "release"])
@@ -192,6 +209,7 @@ async def test_default_transcription_uses_only_issued_models(
         models["gpt-transcribe"] = _SUCCESSOR_ALIAS
     successor = next(m for m in synthetic_issuance["models"] if m["name"] == "gpt-transcribe")
     successor["name"] = _SUCCESSOR_ALIAS
+    successor["ai4ia"].update(enabledOperations=[], availability="operation-not-enabled")
     if package in {"both", "successor-only", "successor-snapshot-only"}:
         successor["ai4ia"].update(
             enabledOperations=[TRANSCRIPTION_OPERATION_PATH.lstrip("/")], availability="enabled",
@@ -315,7 +333,8 @@ async def test_exact_multipart_wire_contract(tmp_path, synthetic_issuance):
     assert "transfer-encoding" not in request.headers
     assert "content-encoding" not in request.headers
     assert "S7P-KEY" not in request.headers
-    assert request.extensions["timeout"]["read"] == 41
+    assert request.extensions["timeout"]["read"] == 240
+    assert request.extensions["timeout"]["connect"] == 41
     parts = _parts(request)
     assert set(parts) == {"file", "response_format", "language", "prompt", "temperature"}
     assert parts["file"].get_payload(decode=True) == b"RIFFsynthetic"
@@ -333,7 +352,14 @@ async def test_optional_fields_omitted(tmp_path, synthetic_issuance):
     assert set(_parts(requests[0])) == {"file", "response_format"}
 
 
-async def test_packaged_voice_endpoint_uses_real_adapter_with_mocked_transport():
+@pytest.mark.parametrize("model,language,expected", [
+    (None, "en", "gpt-transcribe"),
+    (None, None, "gpt-transcribe"),
+    ("whisper", None, "whisper"),
+])
+async def test_packaged_voice_endpoint_uses_real_adapter_with_mocked_transport(
+    model, language, expected, monkeypatch,
+):
     from ai4ia_api.auth.base import AuthenticatedUser
     from ai4ia_api.auth.dependencies import get_current_user
     from ai4ia_api.main import create_app
@@ -348,31 +374,96 @@ async def test_packaged_voice_endpoint_uses_real_adapter_with_mocked_transport()
         issuer="synthetic-issuer", provider="entra",
     )
 
-    async def token(scope):
-        assert scope == "api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default"
-        return "synthetic-app-identity"
-
     def handler(request):
         requests.append(request)
-        return httpx.Response(200, json={"text": "synthetic transcript"})
+        return httpx.Response(200, json={
+            "text": "synthetic transcript",
+            **({"usage": {"seconds": 12.5}} if expected == "gpt-transcribe" else {}),
+        })
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         with TestClient(app) as client:
-            app.state.gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+            app.state.gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_packaged_token)
+            usage = app.state.usage
+            meter = AsyncMock(wraps=usage.record_completion)
+            monkeypatch.setattr(usage, "record_completion", meter)
             result = client.post(
                 "/api/voice/transcriptions",
                 files={"file": ("clip.wav", b"RIFFsynthetic", "audio/wav")},
-                data={"model": "whisper", "language": "en"},
+                data={key: value for key, value in {"model": model, "language": language}.items()
+                      if value is not None},
             )
+            if expected == "gpt-transcribe":
+                listing = client.get("/api/models")
+                assert listing.status_code == 200
+                entry = next(m for m in listing.json()["models"] if m["id"] == expected)
+                assert entry["options"] == [{
+                    "deploymentName": expected, "region": "eastus2", "sku": "DataZoneStandard",
+                    "dataZone": "US", "residency": "us", "modelVersion": "2026-07-28",
+                }]
     assert result.status_code == 200, result.text
-    assert result.json()["text"] == "synthetic transcript"
+    assert result.json() == {"text": "synthetic transcript", "model": expected, "deployment": expected}
     assert len(requests) == 1
-    assert str(requests[0].url) == (
+    request = requests[0]
+    assert str(request.url) == (
         "https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io"
-        f"/ai4ia/v1{WHISPER_TRANSCRIPTION_PATH}"
+        f"/ai4ia/v1{TRANSCRIPTION_OPERATION_PATH.format(deployment=expected)}"
     )
-    assert set(_parts(requests[0])) == {"file", "response_format", "language"}
-    assert int(requests[0].headers["content-length"]) == len(requests[0].content)
+    parts = _parts(request)
+    assert parts.pop("response_format").get_payload(decode=True) == b"json"
+    if language:
+        assert parts.pop("language").get_payload(decode=True) == language.encode()
+    assert set(parts) == {"file"}
+    assert int(request.headers["content-length"]) == len(request.content)
+    assert "transfer-encoding" not in request.headers and "content-encoding" not in request.headers
+    assert request.extensions["timeout"]["read"] >= 240
+    meter.assert_awaited_once()
+    record = usage.build_record(agent=None, **meter.await_args.kwargs)
+    assert (record.billableUnits, record.billingUnit) == (
+        (12.5, "second") if expected == "gpt-transcribe" else (None, None)
+    )
+    assert not record.costKnown
+
+
+@pytest.mark.parametrize("seconds,padding_bytes,expected", [
+    (0, 0, 0),
+    (True, 0, None),
+    (86401, 0, None),
+    (12.5, 1024 * 1024, None),
+])
+async def test_packaged_transcription_only_retains_bounded_audio_seconds(seconds, padding_bytes, expected):
+    result = await _call(
+        _packaged_settings(), [], deployment="gpt-transcribe", token=_packaged_token,
+        response=httpx.Response(200, json={
+            "text": "synthetic", "usage": {"seconds": seconds}, "pad": "x" * padding_bytes,
+        }),
+    )
+    assert result["text"] == "synthetic"
+    assert result.get("audio_seconds") == expected
+
+
+async def test_packaged_transcription_refuses_physical_deployment_name():
+    async def no_token(scope):
+        pytest.fail("The physical deployment name must not acquire credentials")
+
+    requests = []
+    with pytest.raises(ModelGatewayError):
+        await _call(_packaged_settings(), requests, deployment="gpt-transcribe-dz", token=no_token)
+    assert requests == []
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_packaged_successor_failure_does_not_dispatch_whisper(status):
+    requests = []
+    with pytest.raises(TranscriptionGatewayError) as caught:
+        await _call(
+            _packaged_settings(), requests, deployment="gpt-transcribe", token=_packaged_token,
+            response=httpx.Response(status),
+        )
+    assert caught.value.status_code == status
+    assert [request.url.path for request in requests] == [
+        "/ai4ia/v1/deployments/gpt-transcribe/audio/transcriptions",
+    ]
 
 
 async def test_actual_inclusive_body_limit_with_multipart_overhead(tmp_path, synthetic_issuance):

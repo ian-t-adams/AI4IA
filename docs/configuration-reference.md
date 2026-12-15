@@ -451,17 +451,17 @@ main FQDN and custom domain ignore it; see the
 
 The API-only `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults **unset** and
 follows exact transcription operation issuance in the resolved apps manifest. The packaged
-manifest selects `"whisper": "whisper"` with
+manifest issues `gpt-transcribe` and `whisper` with
 `"/deployments/{deployment}/audio/transcriptions"` in `modelOperations`, so
 **no production environment change is required** after release. Explicit `false`
 disables the model and transport; `true` cannot bypass the manifest, gateway
 enabled-operation intersection or any remaining release hold. The strict apps
-lane is required; no grant is injected. The default prefers `gpt-transcribe`
-once the owner publishes its manifest and matching snapshot grant for US Data
-Zone. Whisper remains available only while its operation is still issued.
-The gateway owner confirmed LIVE on 2026-12-11; app-origin acceptance remains
-`candidate-not-qualified` until the owner runs the separately approved proof.
-See the [transcription migration and Whisper provenance](runbooks/gateway-ownership.md#whisper-transcription-contract).
+lane is required; no grant is injected. The packaged snapshot grants both
+operations. The default is `gpt-transcribe` in East US 2 (US Data Zone) when
+eligible; Whisper stays selectable while issued and is only a pre-dispatch
+fallback. Apps-lane transcription has a 240-second minimum read timeout.
+Both bindings remain `candidate-not-qualified` pending separate app-origin
+acceptance. See the [transcription contract and provenance](runbooks/gateway-ownership.md#apps-lane-transcription-contract).
 
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to unset: on the apps lane it follows issuance of an OCR operation in

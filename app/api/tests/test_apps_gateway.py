@@ -1089,7 +1089,7 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
         entry["catalogId"] for entry in doc["requirements"]
         if entry.get("runtimeQualification") == "candidate-not-qualified"
     }
-    assert candidates == {"mistral-ocr-4-0", "mistral-document-ai-2512", "whisper", "gpt-4o-mini-tts"}
+    assert candidates == {"mistral-ocr-4-0", "mistral-document-ai-2512", "gpt-transcribe", "whisper", "gpt-4o-mini-tts"}
     assert [entry["catalogId"] for entry in doc["retiredRequirements"]] == ["tts-hd", "MAI-Thinking-1"]
     assert "tts-hd" not in ids and "tts-hd" not in manifest.models
     assert "MAI-Thinking-1" not in ids and "MAI-Thinking-1" not in manifest.models
@@ -1147,11 +1147,11 @@ def test_vendored_consumer_catalog_is_reduced_and_opaque():
 def test_operation_snapshot_refresh_preserves_every_other_model():
     retained = [
         model for model in load_gateway_consumer_catalog()["models"]
-        if model["name"] not in {"mistral-ocr-4-0", "mistral-document-ai-2512", "whisper"}
+        if model["name"] not in {"mistral-ocr-4-0", "mistral-document-ai-2512", "gpt-transcribe", "whisper"}
     ]
     assert hashlib.sha256(
         json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
-    ).hexdigest() == "92147c930c868326d641780188831d03b8f9dcd79219e8c37b74c882d4d4bf3e"
+    ).hexdigest() == "c23bccfdb2da7f2c5e8840f67b6e6d81b4bf150fd01fa1f20c47fcc916e460b3"
 
 
 def test_every_snapshot_model_and_catalog_model_is_annotated():
@@ -1185,12 +1185,12 @@ def test_callable_is_exactly_the_projected_allowlist():
     projected, discovery = _discovery()
     callable_ids = {item.id for item in discovery.values() if item.callable}
     assert callable_ids == {entry.id for entry in projected.models}
-    assert len(callable_ids) == 34
+    assert len(callable_ids) == 35
     counts = {}
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 34, "release-held": 7, "not-granted": 4, "operation-not-enabled": 60,
+        "callable": 35, "release-held": 7, "not-granted": 4, "operation-not-enabled": 59,
         "not-integrated": 6, "unsupported-operation": 1,
     }
 
@@ -1283,6 +1283,7 @@ def test_packaged_ocr_is_callable_but_not_runtime_qualified(model_id):
     ("gpt-5.4", "gpt-5-4"),
     ("mistral-ocr-4-0", "mistral-ocr-4-0"),
     ("mistral-document-ai-2512", "mistral-document-ai-2512"),
+    ("gpt-transcribe", "gpt-transcribe"),
     ("whisper", "whisper"),
     ("gpt-4o-mini-tts", "gpt-4o-mini-tts"),
 ])

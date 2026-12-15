@@ -88,6 +88,31 @@
     }
   },
   "referenceModalityModels": {
+    "gpt-transcribe": {
+      "provider": "OpenAI",
+      "sourceUrl": "https://github.com/ian-t-adams/planetexpress-gateway/blob/2e02c5e85dc459cbb5be950e1ce91daccb1d78c4/infra/generated/ai4ia-transcription-v2/pricing.json",
+      "observedAt": "2026-12-14",
+      "catalogVersion": "2026-07-28",
+      "currency": "USD",
+      "basis": "per_audio_hour",
+      "retailPricesVerified": true,
+      "azureBillingVerified": false,
+      "runtimeEstimate": "unknown",
+      "retailSource": {
+        "serviceName": "Foundry Models",
+        "productName": "Azure OpenAI Media",
+        "armRegionName": "eastus2",
+        "deploymentSku": "DataZoneStandard",
+        "type": "Consumption",
+        "unitOfMeasure": "1 Hour",
+        "tierMinimumUnits": 0,
+        "isPrimaryMeterRegion": true,
+        "effectiveStartDate": "2026-08-01T00:00:00Z",
+        "meterId": "1b91bea6-9590-5683-bc7b-cb9fced28e3a"
+      },
+      "audio": { "perHourUsd": 0.297 },
+      "notes": "Gateway-vendored retail meter candidate only; enforcement was not applied. Reported audio seconds are not billed cost or an admission bound."
+    },
     "gpt-realtime-1.5": {
       "provider": "OpenAI",
       "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-realtime-1.5",

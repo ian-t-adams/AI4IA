@@ -26,6 +26,9 @@ _CLAUDE_PLACEMENTS = {"global", "us-data-zone"}
 TRANSCRIPTION_OPERATION_PATH = "/deployments/{deployment}/audio/transcriptions"
 TRANSCRIPTION_MAX_BODY_BYTES = 26_214_400
 TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
+TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS = 240.0
+TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES = 1_048_576
+TRANSCRIPTION_MAX_USAGE_SECONDS = 86_400
 
 # Apps-lane speech contract (gateway workstream C): POST {baseUrl}/audio/speech
 # with exactly model, input, voice and an optional response_format. Any other

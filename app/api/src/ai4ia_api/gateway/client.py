@@ -72,7 +72,8 @@ from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway
 from ..thin_gateway_contract import (
     APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsSpeechRequestError, ClaudeMessagesBinding,
     ThinGatewayManifest, apps_speech_body, thin_gateway_operation,
-    TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
+    TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS, TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
+    TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES, TRANSCRIPTION_MAX_USAGE_SECONDS,
     TRANSCRIPTION_OPERATION_PATH,
 )
 
@@ -2455,6 +2456,10 @@ class ModelGatewayClient:
             client, owned = self._http, False
         else:
             client, owned = self._new_client(timeout=self._audio_timeout), True
+        timeout = (
+            httpx.Timeout(self._audio_timeout, read=max(self._audio_timeout, TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS))
+            if thin else self._audio_timeout
+        )
         telemetry = self._model_telemetry.start(deployment, "transcription", extended=True)
         try:
             try:
@@ -2463,7 +2468,7 @@ class ModelGatewayClient:
                     payload={**metadata, "audioDigest": hashlib.sha256(audio).hexdigest(),
                              "filename": filename, "contentType": content_type},
                     gateway_url=shared_gateway_url,
-                    timeout=self._audio_timeout, telemetry=telemetry, **post_kwargs,
+                    timeout=timeout, telemetry=telemetry, **post_kwargs,
                 )
             except (httpx.HTTPError, TimeoutError):
                 if shared_gateway_url is None:
@@ -2489,10 +2494,24 @@ class ModelGatewayClient:
                     502, "Unexpected non-JSON transcription response",
                     shared_gateway=shared_gateway_url is not None,
                 ) from None
-            if thin and (not isinstance(result, dict) or not isinstance(result.get("text"), str)):
-                raise ModelGatewayError(
-                    502, "Transcription returned no text.", shared_gateway=True,
-                )
+            if thin:
+                if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+                    raise ModelGatewayError(502, "Transcription returned no text.", shared_gateway=True)
+                telemetry.completed_response(result)
+                reply = {"text": result["text"]}
+                if (
+                    resp.is_success
+                    and len(resp.content) <= TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES
+                    and resp.headers.get("content-encoding", "").strip().lower() in {"", "identity"}
+                ):
+                    usage = result.get("usage")
+                    seconds = usage.get("seconds") if isinstance(usage, dict) else None
+                    if (
+                        isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+                        and 0 <= seconds <= TRANSCRIPTION_MAX_USAGE_SECONDS
+                    ):
+                        reply["audio_seconds"] = seconds
+                return reply
             if shared_gateway_url is None or isinstance(result, dict):
                 telemetry.completed_response(result)
                 return result
