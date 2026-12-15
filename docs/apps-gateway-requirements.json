@@ -387,33 +387,36 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Gateway owner confirmed LIVE 2026-12-11T21:58:13Z at b3fe67c2; candidate-not-qualified until app-origin acceptance. Packaged manifest selects Whisper with no env change; unset AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED follows issuance, explicit false disables. Owner-authorized snapshot delta and manifest provenance retained; only #767 hold lifted. Boundary-bearing multipart, no model form field or query; fixed Content-Length <=26214400, existing 25000000-byte file cap, no chunked upload or Content-Encoding. Gateway pins api-version 2024-10-21; 6 requests/minute, one attempt, no retry/failover/direct fallback. Honor Retry-After on 429/5xx for a later user action only. Whisper is the issued fallback until the gpt-transcribe cutover and retires 2027-02-26."
+      "notes": "Gateway owner confirmed LIVE 2026-12-11T21:58:13Z at b3fe67c2; candidate-not-qualified until app-origin acceptance. Whisper remains selectable and is the default fallback only when the preferred gpt-transcribe choice is unavailable before dispatch. It retires 2027-02-26. Unset AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED follows issuance; explicit false disables transcription. Boundary-bearing multipart, no model form field or query; fixed Content-Length <=26214400, existing 25000000-byte file cap, no chunked upload or Content-Encoding. Gateway pins api-version 2024-10-21; it shares the 6 requests/minute counter with gpt-transcribe. One attempt, no retry/failover/direct fallback. Honor Retry-After on 429/5xx for a later user action only."
     },
     {
       "catalogId": "gpt-transcribe",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "OpenAI",
         "name": "gpt-transcribe",
         "version": "2026-07-28"
       },
       "operation": "audio/transcriptions",
-      "gatewayPath": "/deployments/{deployment}/audio/transcriptions",
+      "gatewayPath": "/deployments/gpt-transcribe/audio/transcriptions",
       "streaming": false,
       "request": {
         "contentType": "multipart/form-data; boundary=<boundary>",
         "maxBodyBytes": 26214400,
         "contentLengthRequired": true,
         "query": false,
+        "chunked": false,
+        "contentEncoding": false,
         "fields": {
           "file": "audio bytes (at most 25000000 bytes)",
           "response_format": "json",
-          "language": "optional"
+          "language": "optional ISO-639-1 hint, forwarded unchanged"
         }
       },
       "response": {
         "text": "string"
       },
-      "notes": "Operation not issued. Gateway owner must publish the opaque name and exact operation in the apps manifest and the matching enabled operation in the consumer snapshot, backed exclusively by eastus2 DataZoneStandard (US Data Zone). Confirm the backend v1 adaptation, upload limits, and one-attempt behavior. Requires separate app-origin acceptance; target cutover 2027-02-19."
+      "notes": "Gateway workstream C live notice 2026-12-15T12:47Z. Both packages issue gpt-transcribe, the default when eligible, backed exclusively by eastus2 DataZoneStandard (US Data Zone). Send the issued name only in the path. Azure OpenAI 2024-10-21 accepts json or text; AI4IA requests json. 240 s backend timeout and minimum app read timeout; 6 requests/minute shared with Whisper, one attempt, no retries or failover. App-origin acceptance remains separate; target cutover 2027-02-19."
     },
     {
       "catalogId": "gpt-4o-mini-tts",

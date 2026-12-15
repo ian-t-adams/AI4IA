@@ -9,86 +9,68 @@ app network, Search, Cosmos, storage and app Key Vault, user/data/tool
 authorization, agents, tools, data connections, MCP children, Content Understanding
 custom analyzers, endpoint integration and app acceptance.
 
-## Whisper transcription contract
+## Apps-lane transcription contract
 
-The gateway owner confirmed the operation **LIVE at 2026-12-11T21:58:13Z** and
-requested app-origin acceptance. AI4IA source is **candidate-not-qualified**:
-merging is not an app release or runtime acceptance. Main did not contain the
-adapter from merged PR #767; this change restores its transport and selects the
-issued operation, not its former synthetic manifest injection.
+The gateway confirmed Whisper live on **2026-12-11T21:58:13Z** and published
+`gpt-transcribe` for `ai4ia` on **2026-12-15 12:42:20-12:42:39Z**, reported in
+workstream C's 12:47Z live notice. Both remain **candidate-not-qualified** until
+app-origin acceptance. AI4IA's two packaged files issue the exact transcription
+operation for both aliases. When eligible, `gpt-transcribe` version `2026-07-28`
+in East US 2 (`DataZoneStandard`, US) is the default. Whisper stays selectable
+and is a fallback only during model selection, never after dispatch.
 
-**No production environment change is required.** The packaged `apps_gateway.json`
-selects `"whisper": "whisper"` and its sole operation
-`"/deployments/{deployment}/audio/transcriptions"`. Unset API-only
-`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows that exact manifest issuance,
-so the packaged apps lane admits Whisper after release using the serving template.
-Explicit `false` disables Whisper in both the callable catalog and transport,
-without legacy fallback; `true` still requires the issued manifest and gateway
-snapshot intersection. The strict apps lane is mandatory. Remove the Whisper
-manifest binding and operation together for a source rollback, or restage a prior
-producer receipt. Only the `#767` hold is lifted; all other model holds remain.
+**No production environment change is required.** Unset API-only
+`AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` follows issuance; explicit `false`
+disables both models without legacy fallback. `true` still requires the exact
+manifest and snapshot grants. To roll back the default, revert the successor's
+two bindings or restage a prior known-good producer receipt. Whisper retires
+**2027-02-26**, with the migration target **2027-02-19**. Remove the Whisper grant
+only after separate successor acceptance; source removal does not delete Azure
+deployments.
 
-The only vendored snapshot model changed is Whisper. Its `operationSource` pins
-gateway commit `b3fe67c2a2e08c417bfff2aef747800699079b73`,
-[generated operation manifest](https://github.com/ian-t-adams/planetexpress-gateway/blob/b3fe67c2a2e08c417bfff2aef747800699079b73/infra/generated/ai4ia-transcription/manifest.json), verified SHA-256
-`0f8d3a7c7f90a86b64d01a0ca26d4157baf69f330e1607d693392635480c1ac7`, and
-[transcription contract](https://github.com/ian-t-adams/planetexpress-gateway/blob/b3fe67c2a2e08c417bfff2aef747800699079b73/docs/ai4ia-transcription-operation.md). The artifact's historical
-`source-only-not-applied` status is retained, not rewritten as proof. Workstream C's
-live notice and acceptance request authorize this narrow publication delta, as with
-OCR; the baseline snapshot's historical constraints and every other model stay
-unchanged. Do not hand-edit other availability/capabilities or infer app-origin
-qualification from issuance.
+The snapshot records the successor's
+[v2 operation manifest](https://github.com/ian-t-adams/planetexpress-gateway/blob/2e02c5e85dc459cbb5be950e1ce91daccb1d78c4/infra/generated/ai4ia-transcription-v2/manifest.json)
+and preserves Whisper's
+[v1 operation manifest](https://github.com/ian-t-adams/planetexpress-gateway/blob/b3fe67c2a2e08c417bfff2aef747800699079b73/infra/generated/ai4ia-transcription/manifest.json).
+Both artifacts retain their historical `source-only-not-applied` status; the live
+notices authorize publication, not app-origin qualification.
 
-The transport targets
-`POST https://ca-pegw-eus2-s7p-apps.thankfulbay-dd5d4573.eastus2.azurecontainerapps.io/ai4ia/v1/deployments/whisper/audio/transcriptions`
-using app managed identity client `39f0bdd7-4df0-4862-858c-fd96208d87cc` and scope
-`api://1fbab12a-6526-44b5-ac43-b8dd54a25256/.default`, resolved from the issued
-apps manifest, not hardcoded transport credentials.
+The transport targets `POST /ai4ia/v1/deployments/gpt-transcribe/audio/transcriptions`
+(or the `whisper` alias) using the apps manifest's managed identity and scope.
+The model goes only in the path. Do not send the physical deployment name: the
+gateway refuses it with `404 model_operation_not_enabled`.
 
-- Boundary-bearing `multipart/form-data`: one `file`, `response_format=json`
-  and optional `language`, `prompt`, `temperature`. No `model` form field.
+- Boundary-bearing `multipart/form-data`: one `file` and `response_format=json`.
+  The gateway also accepts `text` for `gpt-transcribe`, but AI4IA only requests
+  JSON. An optional ISO-639-1 `language` hint is forwarded unchanged to
+  Azure OpenAI; absent hints are omitted. No `model` form field.
 - Build and bound the whole body before acquiring a token. Explicit
   `Content-Length` equals the byte length, at most **26,214,400 bytes inclusive**.
   The existing 25,000,000-byte audio-file cap remains. No chunked upload or
   `Content-Encoding`.
 - No client query string. The gateway drops it and pins `api-version=2024-10-21`;
   credential query keys are rejected with 400.
-- **6 requests/minute**, one attempt per user action, no automatic retry,
-  redirect following, gateway retry/failover or direct-provider fallback.
-  On 429/5xx, expose the bounded parsed `Retry-After` for a later user action;
-  never replay within the current action. Accept only JSON with a string `text`.
+- **6 requests/minute shared by both aliases**, a 240-second backend timeout
+  and at least 240 seconds of app read time. One attempt per user action, no retry,
+  redirect following, gateway failover or direct-provider fallback. On 429/5xx,
+  expose the bounded parsed `Retry-After` for a later user action, without replay
+  or a transcript. Accept only JSON with a string `text`.
 - Map `x-gw-error` to fixed safe messages: 404 `model_operation_not_enabled`,
   411 `content_length_required`, 413 `request_too_large`,
   415 `multipart_required` / `unsupported_content_encoding`, and
   503 `transcription_disabled`. Unknown errors never expose response bodies.
-  Existing bounded response metadata retains `x-gw-request-id` for correlation.
+  Success evidence for the successor is `x-gw-model: gpt-transcribe`, an opaque
+  `x-gw-backend`, `x-gw-region: eastus2`, `x-gw-attempts: 1` and
+  `x-gw-qualification: candidate-not-qualified`. Existing metadata capture is
+  unchanged. The ledger records bounded `usage.seconds` when reported in a small
+  uncompressed JSON success; absent duration and billed cost stay unknown.
+  The $0.297 per audio hour retail meter is reference-only, not an enforced price.
 
 After the separately approved merge/release, the app owner runs one bounded
 `POST /api/voice/transcriptions` acceptance upload using synthetic audio and
-`model=whisper` on the **app-facing** form. That app selection is not forwarded
-as a gateway form field. Require HTTP 200, string `text`, and matching gateway
-request/partition/caller evidence. No live call is part of source validation.
-
-Whisper retires **2027-02-26**. The approved replacement is `gpt-transcribe` in
-East US 2, `DataZoneStandard` (US Data Zone), with cutover by **2027-02-19**.
-The catalog declares that intended placement without an app-owned deployment
-or price. The checked-in manifest and snapshot do not issue the successor yet.
-The owner package must bind the opaque route name and exact transcription
-operation in both files to that placement; do not extend the binding to Global
-or EU backends. At startup the app prefers the issued successor when allowed by
-its residency policy. It keeps Whisper available only while issued; a failed
-request is never retried on Whisper. Explicit model requests are not aliased.
-
-The app's existing JSON `{text}` exchange, optional language hint and 25 MB file
-limit match the [Foundry audio model listing](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#audio-models)
-and [Azure OpenAI v1 audio reference](https://learn.microsoft.com/azure/foundry/openai/reference-preview-latest#create-transcription).
-It requests no verbose output, timestamps, diarization or streaming. Preserve the
-bounded multipart envelope and one-attempt semantics; the gateway owner must
-confirm the successor's native v1 route/body adaptation, including its provider
-model selector, and applicable ingress/duration limits. Separately approve
-app-origin proof using the successor before removing the Whisper binding,
-snapshot grant and source catalog row. Source cleanup does not delete Azure
-deployments.
+no explicit model to exercise default selection. Require HTTP 200, string `text`,
+the issued successor alias, and matching gateway request/partition/caller and
+placement evidence. No live call is part of source validation.
 
 ## Content Understanding contract
 

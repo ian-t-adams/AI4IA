@@ -47,6 +47,7 @@
     "FLUX.2-flex": "flux-2-flex",
     "mistral-ocr-4-0": "mistral-ocr-4-0",
     "mistral-document-ai-2512": "mistral-document-ai-2512",
+    "gpt-transcribe": "gpt-transcribe",
     "whisper": "whisper",
     "gpt-4o-mini-tts": "gpt-4o-mini-tts"
   },
@@ -85,6 +86,7 @@
     "FLUX.2-flex": ["/images/generations"],
     "mistral-ocr-4-0": ["/deployments/{deployment}/document/ocr"],
     "mistral-document-ai-2512": ["/deployments/{deployment}/document/ocr"],
+    "gpt-transcribe": ["/deployments/{deployment}/audio/transcriptions"],
     "whisper": ["/deployments/{deployment}/audio/transcriptions"],
     "gpt-4o-mini-tts": ["/audio/speech"]
   }
