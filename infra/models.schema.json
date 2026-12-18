@@ -79,6 +79,20 @@
               "version": { "type": "string", "minLength": 1 }
             }
           },
+          "chatGatewayPlacement": {
+            "description": "Gateway-issued chat/Responses target with no app-owned deployment or capacity. The gateway issues the route name; a DataZoneStandard placement is a single data-zone target, never an alias of a Global name.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sku", "version"],
+            "properties": {
+              "sku": { "enum": ["GlobalStandard", "DataZoneStandard"] },
+              "dataZone": { "enum": ["US", "EU"] },
+              "version": { "type": "string", "minLength": 1 }
+            },
+            "if": { "properties": { "sku": { "const": "DataZoneStandard" } } },
+            "then": { "required": ["dataZone"] },
+            "else": { "not": { "required": ["dataZone"] } }
+          },
           "samplingRequiresNoReasoning": {
             "type": "boolean",
             "default": false,
@@ -234,7 +248,19 @@
                 "deployments": { "maxItems": 0 }
               }
             },
-            "else": { "properties": { "deployments": { "minItems": 1 } } }
+            "else": {
+              "if": { "required": ["chatGatewayPlacement"] },
+              "then": {
+                "not": { "required": ["deploymentTarget"] },
+                "properties": {
+                  "category": { "enum": ["chat", "chat-fast", "reasoning", "reasoning-oss", "router", "research"] },
+                  "api": { "enum": ["chat", "responses"] },
+                  "deployments": { "maxItems": 0 }
+                },
+                "required": ["api"]
+              },
+              "else": { "properties": { "deployments": { "minItems": 1 } } }
+            }
           },
           {
             "if": { "properties": { "category": { "const": "decision" } }, "required": ["category"] },

@@ -224,6 +224,54 @@
       ]
     },
     {
+      "name": "gpt-6-1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "format": "OpenAI",
+      "category": "chat",
+      "api": "responses",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "chatGatewayPlacement": { "sku": "GlobalStandard", "version": "2026-10-26" },
+      "deployments": []
+    },
+    {
+      "name": "gpt-6-2-sol-dz",
+      "displayName": "GPT-6.2 Sol (US Data Zone)",
+      "format": "OpenAI",
+      "category": "chat",
+      "api": "responses",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "chatGatewayPlacement": { "sku": "DataZoneStandard", "dataZone": "US", "version": "2026-11-17" },
+      "deployments": []
+    },
+    {
+      "name": "gpt-6-2-astra-dz",
+      "displayName": "GPT-6.2 Astra (US Data Zone)",
+      "format": "OpenAI",
+      "category": "chat",
+      "api": "responses",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "chatGatewayPlacement": { "sku": "DataZoneStandard", "dataZone": "US", "version": "2026-11-17" },
+      "deployments": []
+    },
+    {
+      "name": "gpt-6-3-astra",
+      "displayName": "GPT-6.3 Astra",
+      "format": "OpenAI",
+      "category": "chat",
+      "api": "responses",
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "chatGatewayPlacement": { "sku": "GlobalStandard", "version": "2026-12-11" },
+      "deployments": []
+    },
+    {
       "name": "gpt-5.6-sol",
       "format": "OpenAI",
       "category": "chat",

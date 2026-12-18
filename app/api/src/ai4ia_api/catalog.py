@@ -119,6 +119,27 @@ class TranscriptionGatewayPlacement(BaseModel):
     modelVersion: str
 
 
+class ChatGatewayPlacement(BaseModel):
+    """Gateway-issued chat/Responses target with no app-owned deployment.
+
+    The issued name is the route; this records only the processing scope and
+    baseline version. A data-zone placement is a single target, never an alias
+    of a Global name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sku: Literal["GlobalStandard", "DataZoneStandard"]
+    dataZone: Literal["US", "EU"] | None = None
+    modelVersion: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def zone_matches_sku(self) -> ChatGatewayPlacement:
+        if (self.sku == "DataZoneStandard") is (self.dataZone is None):
+            raise ValueError("A DataZoneStandard placement requires exactly one data zone.")
+        return self
+
+
 class RoutingModel(BaseModel):
     format: str
     name: str = Field(min_length=1, max_length=128)
@@ -146,6 +167,7 @@ class ModelEntry(BaseModel):
     # The gateway routes by this flag; the field is informational to the UI.
     api: str = "chat"
     transcriptionGatewayPlacement: TranscriptionGatewayPlacement | None = None
+    chatGatewayPlacement: ChatGatewayPlacement | None = None
     routing: ModelRouting | None = None
     deploymentTarget: Literal["source", "external-claude"] = "source"
     samplingSupported: bool | None = None
@@ -191,7 +213,7 @@ class ModelEntry(BaseModel):
     def compatible_profile(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         result = handler(self)
         for key, default in (
-            ("transcriptionGatewayPlacement", None),
+            ("transcriptionGatewayPlacement", None), ("chatGatewayPlacement", None),
             ("deploymentTarget", "source"), ("samplingSupported", None), ("anthropicThinking", None),
             ("runtimeEnabled", True), ("imageEditing", False), ("imageEditingDefault", False),
             ("routing", None),
@@ -210,6 +232,12 @@ class ModelEntry(BaseModel):
             self.category != "transcription" or self.api != "chat" or self.format != "OpenAI"
         ):
             raise ValueError("Gateway transcription placement requires an OpenAI transcription profile.")
+        if self.chatGatewayPlacement is not None and (
+            not self.conversational or self.api not in {"chat", "responses"}
+            or self.deploymentTarget != "source" or self.routing is not None
+            or self.transcriptionGatewayPlacement is not None
+        ):
+            raise ValueError("Gateway chat placement requires a conversational chat/Responses profile.")
         if (self.api == "decision" or self.category == "decision") and (
             self.api != "decision" or self.category != "decision" or self.format != "Microsoft"
             or self.toolCalling is not False or self.samplingSupported is not False
@@ -390,11 +418,18 @@ class ModelCatalog(BaseModel):
                 # reports its real zone instead of silently claiming "global"
                 # once routed through the gateway.
                 placement = entry.transcriptionGatewayPlacement
+                chat_placement = entry.chatGatewayPlacement
                 if placement is not None:
                     option = DeploymentOption(
                         deploymentName=models[entry.id], region=placement.region,
                         dataZone=placement.dataZone, sku=placement.sku,
                         modelVersion=placement.modelVersion,
+                    )
+                elif chat_placement is not None:
+                    option = DeploymentOption(
+                        deploymentName=models[entry.id], region="gateway",
+                        dataZone=chat_placement.dataZone, sku=chat_placement.sku,
+                        modelVersion=chat_placement.modelVersion,
                     )
                 else:
                     physical = self.eligible_options(entry)
@@ -549,6 +584,11 @@ def _transform_infra_models(raw: dict[str, Any]) -> dict[str, Any]:
                     "modelVersion": placement["version"],
                     "dataZone": regions[placement["region"]]["dataZone"],
                 }} if (placement := model.get("transcriptionGatewayPlacement")) else {}),
+                **({"chatGatewayPlacement": {
+                    "sku": chat_placement["sku"],
+                    "modelVersion": chat_placement["version"],
+                    **({"dataZone": chat_placement["dataZone"]} if "dataZone" in chat_placement else {}),
+                }} if (chat_placement := model.get("chatGatewayPlacement")) else {}),
                 **({"routing": model["routing"]} if "routing" in model else {}),
                 "requiredRealtimeProtocol": model.get("requiredRealtimeProtocol"),
                 "contextWindow": model.get("contextWindow"),
@@ -617,4 +657,6 @@ def load_catalog(
         model.require_external_profile(source_only=True)
         if model.transcriptionGatewayPlacement is not None and model.options:
             raise ValueError("Gateway transcription placement cannot declare a legacy deployment.")
+        if model.chatGatewayPlacement is not None and model.options:
+            raise ValueError("Gateway chat placement cannot declare a legacy deployment.")
     return catalog

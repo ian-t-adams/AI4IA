@@ -44,6 +44,10 @@ RUNTIME_UNQUALIFIED: dict[str, str] = {
     "gpt-4o-mini-tts": "candidate-not-qualified; app-origin speech acceptance remains unproven.",
     "flux-2-pro": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
     "flux-2-flex": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
+    "gpt-6-1-terra": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
+    "gpt-6-2-sol-dz": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
+    "gpt-6-2-astra-dz": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
+    "gpt-6-3-astra": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
 }
 
 # Routing promises, not fixed models: never a picker default.
