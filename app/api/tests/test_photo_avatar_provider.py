@@ -49,6 +49,7 @@ NOT_FOUND = {"error": {"code": "NotFound", "message": "The avatar fixture was no
 
 def _settings(**extra):
     values = dict(
+        speech_transport="legacy_gateway",
         model_gateway_url="https://proxy.test/openai",
         model_gateway_auth_mode="api_key",
         model_gateway_api_key="proxy-ingress-key",
