@@ -67,6 +67,60 @@ def apps_speech_body(
     return body
 
 
+# Apps-lane FLUX.2 generation: the gateway translates an OpenAI-shaped
+# ``/images/generations`` body and owns every provider field (safety, output
+# format, dimensions). The app sends only model, prompt, n=1 and an optional size.
+APPS_FLUX_SIZES = frozenset({"1024x1024", "1024x1536", "1536x1024"})
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+class AppsFluxImageError(ValueError):
+    """A FLUX request or response outside the apps-lane contract."""
+
+
+def apps_flux_image_body(
+    *, model: str, prompt: str, n: int, size: str | None,
+    extra: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """The exact apps-lane FLUX wire body, or ``AppsFluxImageError`` (never sent)."""
+    if extra:
+        raise AppsFluxImageError("FLUX generation accepts only prompt and size.")
+    if n != 1:
+        raise AppsFluxImageError("FLUX generation supports exactly one image per request.")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise AppsFluxImageError("FLUX generation requires a nonblank prompt.")
+    body: dict[str, object] = {"model": model, "prompt": prompt, "n": 1}
+    if size is not None:
+        if size not in APPS_FLUX_SIZES:
+            raise AppsFluxImageError("Unsupported FLUX image size.")
+        body["size"] = size
+    return body
+
+
+def parse_apps_flux_image(result: object) -> str:
+    """Return the single PNG ``b64_json`` payload, or ``AppsFluxImageError``.
+
+    URLs are never fetched: a URL-only, empty, multi-item or non-PNG response
+    fails closed.
+    """
+    import base64
+    import binascii
+
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+        raise AppsFluxImageError("FLUX generation must return exactly one image.")
+    payload = data[0].get("b64_json")
+    if not isinstance(payload, str) or not payload:
+        raise AppsFluxImageError("FLUX generation returned no inline image.")
+    try:
+        head = base64.b64decode(payload[:16], validate=True)
+    except (binascii.Error, ValueError):
+        raise AppsFluxImageError("FLUX generation returned an invalid image payload.") from None
+    if not head.startswith(_PNG_SIGNATURE):
+        raise AppsFluxImageError("FLUX generation returned a non-PNG image.")
+    return payload
+
+
 @dataclass(frozen=True)
 class ClaudeMessagesBinding:
     model: str
@@ -146,7 +200,8 @@ def thin_gateway_operation(entry: ModelEntry) -> str | None:
         return APPS_SPEECH_PATH
     if entry.category == "image":
         return {
-            "chat": "/images/generations", "mai": "/mai/images/generations",
+            "chat": "/images/generations", "bfl": "/images/generations",
+            "mai": "/mai/images/generations",
         }.get(entry.api)
     if entry.conversational:
         return {

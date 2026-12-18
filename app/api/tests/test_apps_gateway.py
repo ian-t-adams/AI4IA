@@ -1089,7 +1089,10 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
         entry["catalogId"] for entry in doc["requirements"]
         if entry.get("runtimeQualification") == "candidate-not-qualified"
     }
-    assert candidates == {"mistral-ocr-4-0", "mistral-document-ai-2512", "gpt-transcribe", "whisper", "gpt-4o-mini-tts"}
+    assert candidates == {
+        "mistral-ocr-4-0", "mistral-document-ai-2512", "gpt-transcribe", "whisper", "gpt-4o-mini-tts",
+        "FLUX.2-pro", "FLUX.2-flex",
+    }
     assert [entry["catalogId"] for entry in doc["retiredRequirements"]] == ["tts-hd", "MAI-Thinking-1"]
     assert "tts-hd" not in ids and "tts-hd" not in manifest.models
     assert "MAI-Thinking-1" not in ids and "MAI-Thinking-1" not in manifest.models
@@ -1185,12 +1188,12 @@ def test_callable_is_exactly_the_projected_allowlist():
     projected, discovery = _discovery()
     callable_ids = {item.id for item in discovery.values() if item.callable}
     assert callable_ids == {entry.id for entry in projected.models}
-    assert len(callable_ids) == 35
+    assert len(callable_ids) == 37
     counts = {}
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 35, "release-held": 7, "not-granted": 4, "operation-not-enabled": 59,
+        "callable": 37, "release-held": 5, "not-granted": 4, "operation-not-enabled": 59,
         "not-integrated": 6, "unsupported-operation": 1,
     }
 
@@ -1199,7 +1202,7 @@ def test_release_holds_stay_non_callable_even_when_gateway_enabled():
     projected, discovery = _discovery()
     by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
     held = [item for item in discovery.values() if item.releaseHolds]
-    assert len(held) == len(RELEASE_HOLDS) == 3
+    assert len(held) == len(RELEASE_HOLDS) == 1
     assert any(by_name[name]["ai4ia"]["enabledOperations"] for name in RELEASE_HOLDS)
     for item in held:
         assert item.state == "release-held" and not item.callable
@@ -1332,12 +1335,9 @@ def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
 # ---- Apps-lane speech (gateway workstream C remap) ----
 
 
-def test_only_the_gpt_4o_mini_tts_release_hold_was_lifted():
+def test_only_the_gpt_4o_mini_tts_and_flux_release_holds_were_lifted():
     assert "gpt-4o-mini-tts" not in RELEASE_HOLDS
-    assert RELEASE_HOLDS == {
-        "flux-2-pro": ("#765",), "flux-2-flex": ("#765",),
-        "embed-v-4-0": ("#765",),
-    }
+    assert RELEASE_HOLDS == {"embed-v-4-0": ("#765",)}
 
 
 def test_packaged_speech_is_callable_and_tts_hd_is_retired():

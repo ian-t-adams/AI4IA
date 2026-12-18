@@ -365,7 +365,7 @@ class ModelCatalog(BaseModel):
                         or entry.category == "transcription" and entry.format == "OpenAI"
                         and entry.api == "chat"
                         or entry.category == "tts" and entry.api == "chat"
-                        or entry.category == "image" and entry.api in {"chat", "mai"})
+                        or entry.category == "image" and entry.api in {"chat", "mai", "bfl"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
         for entry in self.models:

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from ..catalog import DeploymentOption, ModelCatalog
 from ..config import Settings
 from ..gateway.client import ModelGatewayClient, ModelGatewayError
+from ..thin_gateway_contract import AppsFluxImageError, parse_apps_flux_image
 from ..usage.models import ProviderCompletion, TokenUsage
 
 logger = logging.getLogger(__name__)
@@ -255,6 +256,18 @@ class ImageGenerationService:
             for d in data
             if isinstance(d, dict) and d.get("b64_json")
         ]
+        if entry.api == "bfl":
+            try:
+                images = [parse_apps_flux_image(result)]
+            except AppsFluxImageError as exc:
+                logger.warning(
+                    "image generation response refused (model=%s, correlation_id=%s)",
+                    model_id,
+                    correlation_id,
+                )
+                raise ImageGenerationError(
+                    502, str(exc), provider_completion=completion,
+                ) from None
         if not images:
             raise ImageGenerationError(
                 502,
