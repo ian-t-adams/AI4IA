@@ -957,7 +957,10 @@ executes this command against a live service.
 relay retains browser authentication, Origin validation, policy and metering.
 Apps Voice Live requires an active owner-scoped avatar grant. It uses the
 existing apps bearer in the server WebSocket handshake, never a browser
-credential or gateway key. It uses the pinned catalog model and does not offer
+credential or gateway key. The handshake goes to the separately configured
+`AI4IA_SPEECH_APPS_REALTIME_ORIGIN` (`wss://` gateway origin), never the apps
+REST host. It uses the startup-configured `AI4IA_SPEECH_APPS_MODEL`
+(recommended: `gpt-realtime`); startup refuses either one unset or invalid. It does not offer
 client-reference echo cancellation. Refusals do not trigger another transport.
 See the [API settings](../configuration-reference.md#speech-voice-live-second-voice-provider).
 This source change does not configure the application or its existing web Voice

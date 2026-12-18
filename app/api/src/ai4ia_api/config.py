@@ -68,6 +68,35 @@ class SpeechTransport(str, Enum):
     apps_gateway = "apps_gateway"
 
 
+def speech_apps_realtime_base(value: str) -> str:
+    """Canonical ``wss://host`` for the separately configured apps Voice Live origin.
+
+    The origin is its own gateway setting: it is never derived from or
+    compared to the apps REST base, and nothing falls back to that host.
+    """
+    error = RuntimeError(
+        "AI4IA_SPEECH_APPS_REALTIME_ORIGIN must be a wss:// origin with a host and no path, "
+        "query, fragment, user information or port other than 443."
+    )
+    raw = (value or "").strip()
+    if not raw or raw != value or "?" in raw or "#" in raw or any(ch.isspace() for ch in raw):
+        raise error
+    parsed = urlparse(raw)
+    try:
+        port = parsed.port
+    except ValueError:
+        raise error from None
+    host = parsed.hostname or ""
+    if (
+        parsed.scheme != "wss" or not host or "@" in parsed.netloc
+        or parsed.username is not None or parsed.password is not None
+        or port not in (None, 443) or parsed.path not in ("", "/")
+        or parsed.params or parsed.query or parsed.fragment
+    ):
+        raise error
+    return f"wss://{host}"
+
+
 _DIRECT_MODEL_GATEWAY_HOST_SUFFIXES = (
     "openai.azure.com",
     "services.ai.azure.com",
@@ -307,6 +336,7 @@ class Settings(BaseSettings):
     # the API validates the allowlist and default provider at startup.
     speech_transport: SpeechTransport = SpeechTransport.off
     speech_apps_model: str = ""
+    speech_apps_realtime_origin: str = ""
     speech_voice_live_enabled: bool = False
     voice_provider_allowlist: str = "azure_openai"
     voice_default_provider: str = "azure_openai"
@@ -1677,6 +1707,7 @@ class Settings(BaseSettings):
                     "AI4IA_SPEECH_TRANSPORT=apps_gateway requires the existing apps gateway lane."
                 )
             if self.speech_voice_live_enabled:
+                speech_apps_realtime_base(self.speech_apps_realtime_origin)
                 speech = load_voice_provider_catalog().get(SPEECH_VOICE_LIVE_PROVIDER_ID)
                 model = speech.get_managed_model(self.speech_apps_model) if isinstance(speech, SpeechVoiceProvider) else None
                 if model is None or model.apiVersion != SPEECH_APPS_REALTIME_API_VERSION:

@@ -1107,11 +1107,14 @@ API-only settings; no azd/IaC propagation is provided:
 | Variable | Contract |
 |---|---|
 | `AI4IA_SPEECH_TRANSPORT` | `off` (default), `legacy_gateway` (existing routing and credentials where already configured; not admitted on strict lanes), or `apps_gateway` (requires the existing apps lane; the only Speech transport admitted on strict lanes). Chosen at startup; no fallback. |
-| `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. The browser cannot select a different one. |
+| `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`; no code default. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. Recommended value: `gpt-realtime`. The browser cannot select a different one. |
+| `AI4IA_SPEECH_APPS_REALTIME_ORIGIN` | Required when enabling Speech Voice Live in `apps_gateway`; no default. The separately configured gateway WebSocket origin: `wss://` with a host only (no path other than `/`, query, fragment, user information, or port other than 443). Startup refuses it unset or invalid. It is never derived from the apps REST base host, and nothing falls back to that host. |
 
 The apps transport uses the existing apps bearer and audience, never a
-subscription key. REST uses the apps base; live avatar sessions use a fixed
-WebSocket route on that same host. The app does not choose or create a project,
+subscription key. REST uses the apps base. Live avatar sessions connect to
+`{AI4IA_SPEECH_APPS_REALTIME_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=<AI4IA_SPEECH_APPS_MODEL>`:
+exactly those two query parameters, with the model taken only from the
+validated startup value. The app does not choose or create a project,
 connect directly to Speech, or retry a failed apps request. The
 `AI4IA_PHOTO_AVATARS_ENABLED` switch gates management; live avatars also need
 `AI4IA_SPEECH_VOICE_LIVE_ENABLED`. Set both `AI4IA_VOICE_PROVIDER_ALLOWLIST` and

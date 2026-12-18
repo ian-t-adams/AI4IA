@@ -1,16 +1,17 @@
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from aiohttp import ClientConnectionError, web
 from aiohttp.test_utils import TestServer
 
-from ai4ia_api.config import SpeechTransport
+from ai4ia_api.config import SpeechTransport, speech_apps_realtime_base
 from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.gateway.priority import PRIORITY_HEADER, set_request_priority
 from ai4ia_api.photo_avatars.availability import CapabilityProbe
 from ai4ia_api.photo_avatars.provider import PhotoAvatarGateway, build_create_body
-from ai4ia_api.routers.realtime import AiohttpRealtimeConnector
+from ai4ia_api.routers.realtime import AiohttpRealtimeConnector, _resolve_live_voice_provider
 from tests.conftest import make_settings
 from tests.test_thin_gateway_consumer import AUDIENCE, _manifest, _settings as thin_settings
 
@@ -46,14 +47,62 @@ def test_speech_is_off_unless_transport_is_selected():
         make_settings(speech_transport="apps_gateway").validate_runtime()
 
 
-@pytest.mark.parametrize("model", ["", "not-a-catalog-model", "gpt-4.1"])
-def test_apps_voice_startup_model_and_strict_matrix(tmp_path, model):
-    settings = apps_settings(
-        tmp_path, speech_voice_live_enabled=True, speech_apps_model=model,
-        voice_provider_allowlist="speech_voice_live", voice_default_provider="speech_voice_live",
-        realtime_allowed_origins="https://web.example.invalid",
+VOICE_ORIGIN = "wss://synthetic-voice.example.invalid"
+
+
+def _voice_settings(tmp_path, **overrides):
+    return apps_settings(
+        tmp_path, **{
+            "speech_voice_live_enabled": True, "speech_apps_model": "gpt-realtime",
+            "speech_apps_realtime_origin": VOICE_ORIGIN,
+            "voice_provider_allowlist": "speech_voice_live", "voice_default_provider": "speech_voice_live",
+            "realtime_allowed_origins": "https://web.example.invalid",
+            **overrides,
+        },
     )
-    if model != "gpt-4.1":
+
+
+@pytest.mark.parametrize("origin", [
+    "",
+    "https://synthetic-voice.example.invalid",
+    "ws://synthetic-voice.example.invalid",
+    "wss://",
+    "wss://synthetic-voice.example.invalid/ai4ia-realtime",
+    "wss://synthetic-voice.example.invalid/?",
+    "wss://synthetic-voice.example.invalid?api-version=2026-04-10",
+    "wss://synthetic-voice.example.invalid#fragment",
+    "wss://user@synthetic-voice.example.invalid",
+    "wss://user:secret@synthetic-voice.example.invalid",
+    "wss://synthetic-voice.example.invalid:8443",
+    " wss://synthetic-voice.example.invalid",
+])
+def test_apps_voice_startup_refuses_a_missing_or_invalid_realtime_origin(tmp_path, origin):
+    with pytest.raises(RuntimeError, match="AI4IA_SPEECH_APPS_REALTIME_ORIGIN"):
+        _voice_settings(tmp_path, speech_apps_realtime_origin=origin).validate_runtime()
+
+
+@pytest.mark.parametrize("origin", [VOICE_ORIGIN, VOICE_ORIGIN + "/", VOICE_ORIGIN + ":443"])
+def test_apps_voice_realtime_origin_is_independent_of_the_apps_host(tmp_path, origin):
+    settings = _voice_settings(tmp_path, speech_apps_realtime_origin=origin)
+    settings.validate_runtime()
+    assert speech_apps_realtime_base(origin) == VOICE_ORIGIN
+    # Control: the apps REST base is a different host and is never consulted.
+    assert settings.apps_speech_base == APPS_BASE
+    resolution = _resolve_live_voice_provider(
+        SimpleNamespace(), settings, "speech_voice_live", model=None, region=None,
+    )
+    assert resolution.apps_speech_url == (
+        f"{VOICE_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=gpt-realtime"
+    )
+    assert "synthetic-apps.example.invalid" not in resolution.apps_speech_url
+    # Photo avatars alone do not need the realtime origin.
+    apps_settings(tmp_path, photo_avatars_enabled=True).validate_speech_transport()
+
+
+@pytest.mark.parametrize("model", ["", "not-a-catalog-model", "gpt-realtime"])
+def test_apps_voice_startup_model_and_strict_matrix(tmp_path, model):
+    settings = _voice_settings(tmp_path, speech_apps_model=model)
+    if model != "gpt-realtime":
         with pytest.raises(RuntimeError, match="AI4IA_SPEECH_APPS_MODEL"):
             settings.validate_runtime()
         return

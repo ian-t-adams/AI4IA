@@ -42,7 +42,7 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import aiohttp
 import anyio
@@ -56,7 +56,7 @@ from ..agents.tools import ToolRegistry
 from ..agents.consent import tool_contract_hash
 from ..auth.base import AuthCredentials, AuthError, AuthenticatedUser
 from ..catalog import DeploymentOption, ModelCatalog
-from ..config import Environment, GatewayAuthMode, Settings, SpeechTransport
+from ..config import Environment, GatewayAuthMode, Settings, SpeechTransport, speech_apps_realtime_base
 from ..conversations.policy import resolve_conversation_policy
 from ..gateway_tracing import client_operation, inject_trace_headers
 from ..logging_setup import emit_custom_event, emit_security_block, new_correlation_id, set_correlation_id
@@ -385,10 +385,17 @@ def _resolve_live_voice_provider(
         if model is not None and model != settings.speech_apps_model:
             raise LiveVoiceProviderError("Apps Speech Voice Live uses the configured model only.")
         selected_model_id = settings.speech_apps_model
-        apps_url = urlsplit(settings.apps_speech_base)._replace(
-            scheme="wss", path="/ai4ia-realtime/voice-live/realtime",
-            query=f"api-version={SPEECH_APPS_REALTIME_API_VERSION}",
-        ).geturl()
+        try:
+            apps_origin = speech_apps_realtime_base(settings.speech_apps_realtime_origin)
+        except RuntimeError:
+            raise LiveVoiceProviderError("Apps Speech Voice Live is not fully configured.") from None
+        # Separately configured gateway WSS origin, never the apps REST host;
+        # exactly two query parameters, the model only from startup config.
+        apps_url = (
+            f"{apps_origin}/ai4ia-realtime/voice-live/realtime"
+            f"?api-version={quote(SPEECH_APPS_REALTIME_API_VERSION, safe='')}"
+            f"&model={quote(selected_model_id, safe='')}"
+        )
     else:
         selected_model_id = provider.defaultManagedModelId if model is None else model
     managed = provider.get_managed_model(selected_model_id)

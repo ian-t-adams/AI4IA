@@ -1754,7 +1754,8 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
                 return "synthetic-token"
 
             c.app.state.settings = apps_settings(
-                tmp_path, allow_dev_auth=True, admin_subjects="alice", speech_apps_model="gpt-4.1",
+                tmp_path, allow_dev_auth=True, admin_subjects="alice", speech_apps_model="gpt-realtime",
+                speech_apps_realtime_origin="wss://synthetic-voice.example.invalid",
                 photo_avatars_enabled=True, speech_voice_live_enabled=True,
                 voice_provider_allowlist="speech_voice_live", voice_default_provider="speech_voice_live",
                 realtime_allowed_origins="http://localhost:3000",
@@ -1762,18 +1763,20 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
             c.app.state.speech_apps_connector = connector
             c.app.state.speech_apps_token = token
             public = c.get("/api/voice/live/config").json()["providers"][0]
-            assert public["defaultManagedModelId"] == "gpt-4.1"
-            assert [model["id"] for model in public["managedModels"]] == ["gpt-4.1"]
+            assert public["defaultManagedModelId"] == "gpt-realtime"
+            assert [model["id"] for model in public["managedModels"]] == ["gpt-realtime"]
             assert public["capabilities"]["echoCancellation"]["clientReference"] is None
-            for refused in ("?provider=speech_voice_live", AVATAR_QUERY + "&model=gpt-realtime",
+            for refused in ("?provider=speech_voice_live", AVATAR_QUERY + "&model=gpt-4.1",
                             AVATAR_QUERY + "&echoRef=client"):
                 with pytest.raises(WebSocketDisconnect), c.websocket_connect(
                     f"/api/voice/live{refused}", subprotocols=[DEV_SUBPROTOCOL, "alice"], headers=_origin(),
                 ):
                     pytest.fail("Unexpected apps Speech admission.")
             assert not token_calls and not connector.connects and not legacy.connects
+        # Browser-supplied extras (even the configured model again) never reach the upstream URL.
+        extra = "&model=gpt-realtime&api-version=1999-01-01&deployment=other&project=other&key=x" if apps else ""
         with c.websocket_connect(
-            f"/api/voice/live{AVATAR_QUERY}", subprotocols=[DEV_SUBPROTOCOL, "alice"],
+            f"/api/voice/live{AVATAR_QUERY}{extra}", subprotocols=[DEV_SUBPROTOCOL, "alice"],
             headers=_origin(),
         ) as ws:
             assert json.loads(ws.receive_text()) == {
@@ -1800,7 +1803,8 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
         if apps:
             assert token_calls == [True]
             assert request["url"] == (
-                "wss://synthetic-apps.example.invalid/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10"
+                "wss://synthetic-voice.example.invalid/ai4ia-realtime/voice-live/realtime"
+                "?api-version=2026-04-10&model=gpt-realtime"
             )
             assert request["headers"]["Authorization"] == "Bearer synthetic-token"
             assert "Ocp-Apim-Subscription-Key" not in request["headers"]
