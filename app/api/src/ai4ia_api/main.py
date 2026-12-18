@@ -26,6 +26,7 @@ from .catalog import load_catalog
 from .config import Environment, Settings, SpeechTransport, get_settings
 from .chat_pilot import IsolatedChatPilot
 from .proof_host import RevisionHostGuard
+from .speech_direct import SpeechDirectCredential
 from .official_mcp_catalog import load_official_mcp_catalog
 from .errors import error_response, register_error_handlers
 from .entitlements.factory import build_default_entitlement, build_entitlement_store
@@ -186,15 +187,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.document_library = build_document_library(settings)
         gateway = ModelGatewayClient(settings, http_client=http)
         app.state.gateway = gateway
+        # Voice Live: the upstream realtime-WS connector. Default OFF,
+        # so this is unused unless settings.realtime_enabled is true. Swappable in
+        # tests (a fake socket) the same way app.state.gateway is.
         app.state.realtime_connector = AiohttpRealtimeConnector()
-        apps_speech_token = None
-        if settings.speech_transport == SpeechTransport.apps_gateway and (
-            settings.photo_avatars_enabled or settings.speech_voice_live_enabled
-        ):
-            apps_speech_token = gateway.apps_speech_token_provider()
-        if settings.speech_transport == SpeechTransport.apps_gateway and settings.speech_voice_live_enabled:
-            app.state.speech_apps_connector = AiohttpRealtimeConnector(single_attempt=True)
-            app.state.speech_apps_token = apps_speech_token
+        # Direct Speech transport: one managed identity bearer, built only when selected.
+        app.state.speech_direct = (
+            SpeechDirectCredential(settings)
+            if settings.speech_transport == SpeechTransport.direct
+            and (settings.photo_avatars_enabled or settings.speech_voice_live_enabled)
+            else None
+        )
         app.state.voice_provider_catalog = load_voice_provider_catalog()
         app.state.catalog = settings.gateway_consumer_catalog(load_catalog(
             settings.model_catalog_path,
@@ -414,7 +417,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # container is constructed.
         app.state.photo_avatars = build_photo_avatar_service(
             settings, entitlements=app.state.entitlements, usage=app.state.usage,
-            policy=app.state.policy, apps_token_provider=apps_speech_token,
+            policy=app.state.policy,
+            speech_token_provider=(
+                app.state.speech_direct.token_provider if app.state.speech_direct is not None else None
+            ),
         )
         # Durable store for over-cap ``process_document`` results.
         # Same shared-instance rationale as images/video; reuses the document
@@ -538,6 +544,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ("gateway", "close", "model gateway"),
                 ("image_artifacts", "close", "image artifact store"),
                 ("photo_avatars", "close", "photo avatar service"),
+                ("speech_direct", "close", "direct Speech credential"),
                 ("document_artifacts", "close", "document artifact store"),
                 ("inline_attachment_store", "close", "inline attachment store"),
             ):

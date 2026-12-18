@@ -72,11 +72,6 @@ class CapabilityProbe:
             else:
                 # Exact ordinal membership: a similar name is not the approval.
                 state = "entitled" if self._required in features else "not_entitled"
-            if (
-                state == "entitled" and self._gateway.requires_existing_project
-                and await self._gateway.get_project() != "present"
-            ):
-                state = "unknown"
             self._state = state
             self._expires = self._clock() + (self._error_ttl if state == "unknown" else self._ttl)
             return state

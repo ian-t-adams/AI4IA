@@ -4,12 +4,18 @@ The creation surface is the Foundry portal's own endpoint (``/CustomAvatar/...``
 ``2023-12-01-preview``); it is not in the public REST reference and can change
 without notice. Everything provider-shaped that FastAPI needs lives here:
 
-* the exact, separate legacy and apps gateway front paths;
+* AI4IA's front paths on the governed route (FastAPI -> SimpleL7Proxy ->
+  ``ai4ia-photo-avatars-v1`` on APIM). APIM maps them to the provider path and
+  pins the api-version, both rendered from the catalog, so FastAPI never learns
+  the home account or project name;
+* with ``AI4IA_SPEECH_TRANSPORT=direct`` instead, the provider paths themselves
+  on one validated Speech endpoint, with a managed identity bearer and the
+  catalog api-version (the mapping the retired APIM policy applied);
 * provider avatar id generation and validation;
 * the create body, response parsing, bounded error codes and the state machine
   (an unrecognized state is pending, never success);
-* the transport: one admitted, single-attempt create; legacy-only GET retries;
-  a single-attempt delete.
+* the transport: one admitted, single-attempt create; GET reads with the
+  shared transient retry; a single-attempt delete.
 
 Observed contract (read-only, 2026-09-26): ``GET .../photoavatars/{id}`` returns
 ``{id, projectId, state, createdAt, lastUpdatedAt, supportedModels,
@@ -29,15 +35,15 @@ import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 
 from ..config import GatewayAuthMode, Settings, SpeechTransport
-from ..gateway.client import ModelGatewayError
 from ..gateway.priority import PRIORITY_HEADER, get_request_priority
 from ..hard_quota.dispatch import admitted_dispatch
 from ..http_retry import request_with_retry
-from .catalog import ATTRIBUTE_NAMES, load_photo_avatar_catalog
+from .catalog import ATTRIBUTE_NAMES, PhotoAvatarCatalog, load_photo_avatar_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -217,28 +223,49 @@ DeleteKind = Literal["deleted", "absent", "rejected", "failed"]
 ProjectState = Literal["present", "absent", "unknown"]
 
 
+class _DirectAuthUnavailable(httpx.TransportError):
+    """The managed identity token could not be acquired; nothing was sent."""
+
+
+DIRECT_CREATE_BODY_MAX_BYTES = 16384
+
+
 class PhotoAvatarGateway:
-    """Fixed legacy or apps gateway transport for photo avatars."""
+    """Transport to the photo avatar provider, fixed at startup.
+
+    ``legacy_gateway`` authenticates to SimpleL7Proxy with the API's existing
+    proxy-ingress credential; the proxy's dedicated host injects the API-scoped
+    APIM key, and APIM authenticates to the home account with its managed
+    identity. ``direct`` calls the configured Speech endpoint with the API's own
+    managed identity bearer and never sends a key. Neither falls back to the other.
+    """
 
     def __init__(
         self, settings: Settings, *, http_client: httpx.AsyncClient | None = None,
-        apps_token_provider: Callable[[], Awaitable[str]] | None = None,
+        token_provider: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
         settings.validate_speech_transport()
-        apps = settings.speech_transport == SpeechTransport.apps_gateway
-        if settings.shared_gateway_strict and not apps:
-            raise RuntimeError("Photo avatars are unavailable in strict shared gateway mode.")
+        self._direct = settings.speech_transport == SpeechTransport.direct
         if settings.speech_transport == SpeechTransport.off:
-            raise RuntimeError("Photo avatar transport is disabled.")
-        if apps:
-            if not settings.apps_speech_base or apps_token_provider is None:
-                raise RuntimeError("The apps gateway route and bearer are required for photo avatars.")
-            self._root = f"{settings.apps_speech_base}/photo-avatars"
+            raise RuntimeError("Photo avatars require AI4IA_SPEECH_TRANSPORT=legacy_gateway or direct.")
+        if settings.shared_gateway_strict and not self._direct:
+            raise RuntimeError("Photo avatars are unavailable in strict shared gateway mode.")
+        self._token_provider = token_provider if self._direct else None
+        self._catalog: PhotoAvatarCatalog | None = None
+        if self._direct:
+            if token_provider is None:
+                raise RuntimeError("Direct photo avatars require the managed identity token provider.")
+            catalog = load_photo_avatar_catalog()
+            origin = settings.speech_direct_origin
+            project = quote(settings.speech_direct_project + catalog.projectSuffix, safe="")
+            self._root = f"{origin}/CustomAvatar/projects/{project}"
+            self._features_url = f"{origin}/customavatar/features/"
+            self._api_version = catalog.apiVersion
+            self._project_body = {"kind": "PhotoAvatar", "foundryProjectName": settings.speech_direct_project}
+            self._catalog = catalog
         else:
             base = httpx.URL(settings.model_gateway_url)
             self._root = str(base.copy_with(path=f"/{API_PATH}", query=None, fragment=None))
-        self._apps_token_provider = apps_token_provider if apps else None
-        self._catalog = load_photo_avatar_catalog() if apps else None
         self._auth_mode = settings.model_gateway_auth_mode
         self._api_key = settings.model_gateway_api_key
         self._api_key_header = settings.model_gateway_api_key_header
@@ -258,19 +285,26 @@ class PhotoAvatarGateway:
         return self._root
 
     @property
-    def requires_existing_project(self) -> bool:
-        return self._apps_token_provider is not None
+    def direct(self) -> bool:
+        return self._direct
 
     def url(self, route: str) -> str:
-        if not self.requires_existing_project or route in {"/features", "/project"}:
+        if not self._direct:
             return f"{self._root}{route}"
-        raise ValueError("Unsupported apps photo avatar operation.")
+        # The provider paths and pinned api-version the retired APIM policy applied.
+        if route == "/features":
+            base = self._features_url
+        elif route == "/project":
+            base = self._root
+        elif route.startswith("/photoavatars/") and valid_provider_avatar_id(route.removeprefix("/photoavatars/")):
+            base = f"{self._root}{route}"
+        else:
+            raise ValueError("Unsupported direct photo avatar operation.")
+        return f"{base}?api-version={quote(self._api_version, safe='')}"
 
     def avatar_url(self, provider_id: str) -> str:
         if not valid_provider_avatar_id(provider_id):
             raise ValueError("Not an AI4IA-issued provider avatar id.")
-        if self.requires_existing_project:
-            return f"{self._root}/{provider_id}"
         return self.url(f"/photoavatars/{provider_id}")
 
     async def _headers(
@@ -280,15 +314,19 @@ class PhotoAvatarGateway:
         headers: dict[str, str] = {}
         if json_body:
             headers["Content-Type"] = "application/json"
-        if self._apps_token_provider is not None:
-            try:
-                async with asyncio.timeout(timeout):
-                    headers["Authorization"] = f"Bearer {await self._apps_token_provider()}"
-            except (ModelGatewayError, TimeoutError) as exc:
-                raise httpx.TransportError("Apps gateway Speech authentication is unavailable.") from exc
-            return headers
         if correlation_id:
             headers["x-correlation-id"] = correlation_id
+        if self._direct:
+            provider = self._token_provider
+            try:
+                if provider is None:
+                    raise RuntimeError("no token provider")
+                async with asyncio.timeout(timeout):
+                    token = await provider()
+            except Exception as exc:  # noqa: BLE001 - any credential failure is a closed transport
+                raise _DirectAuthUnavailable("Direct Speech authentication is unavailable.") from exc
+            headers["Authorization"] = f"Bearer {token}"
+            return headers
         if self._auth_mode == GatewayAuthMode.api_key and self._api_key:
             headers[self._api_key_header] = self._api_key
         elif self._auth_mode == GatewayAuthMode.bearer and self._api_key:
@@ -302,12 +340,8 @@ class PhotoAvatarGateway:
 
     async def _get(self, url: str, correlation_id: str | None, timeout: float) -> httpx.Response:
         headers = await self._headers(correlation_id, timeout=timeout)
-        if self.requires_existing_project:
-            return await self._client.get(url, headers=headers, timeout=timeout, follow_redirects=False)
         return await request_with_retry(
-            lambda: self._client.get(
-                url, headers=headers, timeout=timeout, follow_redirects=False,
-            ),
+            lambda: self._client.get(url, headers=headers, timeout=timeout),
             method="GET",
             policy=self._retry_policy,
         )
@@ -334,19 +368,23 @@ class PhotoAvatarGateway:
         return "unknown"
 
     async def create_project(self, *, correlation_id: str | None = None) -> bool:
-        """Create the avatar project. On the legacy path APIM owns the body.
+        """Create the avatar project. APIM owns the legacy body; direct sends the same body.
 
         The only unmetered provider write: it creates a free container for
         avatars, never an avatar. Callers run it only after ``get_project``
         reported the project absent, so an existing project is never replaced.
         """
-        if self.requires_existing_project:
-            raise RuntimeError("The apps gateway never creates or replaces the avatar project.")
         try:
-            response = await self._client.put(
-                self.url("/project"), headers=await self._headers(correlation_id),
-                content=b"", timeout=READ_TIMEOUT_SECONDS, follow_redirects=False,
-            )
+            if self._direct:
+                response = await self._client.put(
+                    self.url("/project"), headers=await self._headers(correlation_id, json_body=True),
+                    json=self._project_body, timeout=READ_TIMEOUT_SECONDS,
+                )
+            else:
+                response = await self._client.put(
+                    self.url("/project"), headers=await self._headers(correlation_id), content=b"",
+                    timeout=READ_TIMEOUT_SECONDS,
+                )
         except (httpx.HTTPError, OSError):
             return False
         return response.status_code in {200, 201, 409}
@@ -363,12 +401,17 @@ class PhotoAvatarGateway:
         status read, never repeated.
         """
         url = self.avatar_url(provider_id)
-        if self._catalog is not None and not self._valid_apps_create(body):
+        if self._direct and not self._valid_direct_create(body):
+            # The retired APIM policy refused any other shape; direct refuses it here.
             return CreateOutcome("rejected", 400, error_code="invalid_photo_avatar_request")
         try:
-            headers = await self._headers(correlation_id, json_body=True, ttl=CREATE_PROXY_TTL_SECONDS)
-        except httpx.TransportError:
-            logger.warning("photo avatar create could not authenticate to the apps gateway")
+            # A direct token failure happens before admission: nothing was sent.
+            headers = await self._headers(
+                correlation_id, json_body=True,
+                ttl=None if self._direct else CREATE_PROXY_TTL_SECONDS,
+            )
+        except _DirectAuthUnavailable:
+            logger.warning("photo avatar create could not authenticate to direct Speech")
             return CreateOutcome("not_sent")
         payload = {
             "operation": "photo_avatar.create",
@@ -387,7 +430,6 @@ class PhotoAvatarGateway:
                     headers=headers,
                     json=body,
                     timeout=CREATE_TIMEOUT_SECONDS,
-                    follow_redirects=False,
                 )
                 state["response"] = response
                 if response.is_success:
@@ -417,9 +459,8 @@ class PhotoAvatarGateway:
             return CreateOutcome("unknown", response.status_code)
 
     async def get_avatar(self, provider_id: str, *, correlation_id: str | None = None) -> ReadOutcome:
-        url = self.avatar_url(provider_id)
         try:
-            response = await self._get(url, correlation_id, READ_TIMEOUT_SECONDS)
+            response = await self._get(self.avatar_url(provider_id), correlation_id, READ_TIMEOUT_SECONDS)
         except (httpx.HTTPError, OSError):
             return ReadOutcome("unknown")
         if response.status_code == 200:
@@ -433,7 +474,6 @@ class PhotoAvatarGateway:
         try:
             response = await self._client.delete(
                 url, headers=await self._headers(correlation_id), timeout=READ_TIMEOUT_SECONDS,
-                follow_redirects=False,
             )
         except (httpx.HTTPError, OSError):
             return "failed"
@@ -445,7 +485,8 @@ class PhotoAvatarGateway:
             return "rejected"
         return "failed"
 
-    def _valid_apps_create(self, body: dict[str, Any]) -> bool:
+    def _valid_direct_create(self, body: dict[str, Any]) -> bool:
+        """The exact create shape the retired APIM policy admitted."""
         catalog = self._catalog
         properties = body.get("properties")
         if catalog is None or set(body) != {"properties"} or not isinstance(properties, dict):
@@ -455,13 +496,15 @@ class PhotoAvatarGateway:
             return False
         if set(properties) - {"prompt", *ATTRIBUTE_NAMES}:
             return False
-        if any(name in properties and properties[name] not in catalog.attributes.options(name)
-               for name in ATTRIBUTE_NAMES):
+        if any(
+            name in properties and properties[name] not in catalog.attributes.options(name)
+            for name in ATTRIBUTE_NAMES
+        ):
             return False
         try:
-            return (
-                len(prompt.encode("utf-16-le")) <= 2 * catalog.promptMaxChars
-                and len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()) <= 16384
+            encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+            return len(prompt.encode("utf-16-le")) <= 2 * catalog.promptMaxChars and (
+                len(encoded) <= DIRECT_CREATE_BODY_MAX_BYTES
             )
         except UnicodeEncodeError:
             return False

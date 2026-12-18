@@ -85,10 +85,7 @@ class Provider:
 
 class Rig:
     def __init__(self, *, policy: PolicyService | None = None, **settings) -> None:
-        values = dict(
-            photo_avatars_enabled=True, speech_transport="legacy_gateway",
-            model_gateway_url="https://proxy.test/openai",
-        )
+        values = dict(photo_avatars_enabled=True, speech_transport="legacy_gateway", model_gateway_url="https://proxy.test/openai")
         values.update(settings)
         self.settings = make_settings(**values)
         self.provider, self.clock, self.records = Provider(), Clock(), InMemoryRecordStore()
@@ -231,7 +228,7 @@ async def test_the_flag_and_residency_are_rechecked(enabled, residency, reason):
     error = await refusal(rig, person("alice"))
     assert (error.code, error.reason) == ("photo_avatars_unavailable", reason)
     assert rig.provider.reads("/features") == 0  # the predicate stops before probing
-    control = Rig(photo_avatars_enabled=True, data_residency="us")
+    control = Rig(photo_avatars_enabled=True, speech_transport="legacy_gateway", data_residency="us")
     await control.seed()
     assert await control.service.resolve_live_avatar(person("alice"), RECORD_ID)
 
