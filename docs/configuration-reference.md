@@ -548,8 +548,15 @@ unavailable; there is no direct or legacy fallback.
 Code Interpreter is tracked separately in that file's `separateRequirements`
 (Responses `code_interpreter` tool plus Files upload/delete); it is not one of
 the model requirements and is not served.
-FLUX, MAI Thinking, Cohere embeddings, audio chat
+MAI Thinking, Cohere embeddings, audio chat
 and unissued TTS have no eligible model route. Offline transcription is manifest-selected.
+FLUX.2-pro and FLUX.2-flex are optional, generation-only image choices on the
+existing `/images/generations` route (never the default image model or an edit
+target). The app sends only `model`, `prompt`, `n=1` and an optional size of
+`1024x1024`, `1024x1536` or `1536x1024`; the gateway owns every provider field.
+Only one inline PNG `data[0].b64_json` is accepted; URL-only, empty, multi-item
+or non-PNG responses fail closed. They share the existing image request limits,
+and their cost remains an estimate, not billed usage.
 Other saved choices are refused, not aliased.
 Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/

@@ -32,8 +32,6 @@ _DATA = Path(__file__).parent / "data" / "gateway_consumer_catalog.json"
 # App release holds, keyed by issued model name. These stay non-callable even
 # when the gateway enables an operation; lifting one belongs to its own PR.
 RELEASE_HOLDS: dict[str, tuple[str, ...]] = {
-    "flux-2-pro": ("#765",),
-    "flux-2-flex": ("#765",),
     "embed-v-4-0": ("#765",),
 }
 
@@ -44,6 +42,8 @@ RUNTIME_UNQUALIFIED: dict[str, str] = {
     "mistral-document-ai-2512": "candidate-not-qualified; app-origin OCR acceptance remains unproven.",
     "whisper": "candidate-not-qualified; app-origin transcription acceptance remains unproven.",
     "gpt-4o-mini-tts": "candidate-not-qualified; app-origin speech acceptance remains unproven.",
+    "flux-2-pro": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
+    "flux-2-flex": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
 }
 
 # Routing promises, not fixed models: never a picker default.

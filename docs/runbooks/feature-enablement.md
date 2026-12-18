@@ -415,9 +415,10 @@ All app model clients share strict dispatch: chat, Responses, agents/tool
 loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
 Realtime, Voice Live, photo avatars and Code Interpreter are **not served
-(refused under apps-lane strict mode)**, as are image edits, FLUX, legacy Claude,
+(refused under apps-lane strict mode)**, as are image edits, legacy Claude,
 audio chat/TTS, Cohere embeddings and MAI
-Thinking. Required follow-up operations must be qualified by the gateway owner,
+Thinking. FLUX.2 is served for generation only through the manifest-issued
+`/images/generations` operation. Required follow-up operations must be qualified by the gateway owner,
 not restored through an app escape path. The only accepted non-gateway
 exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
 inference) and Content Understanding (a non-model control plane). Search, Blob,
