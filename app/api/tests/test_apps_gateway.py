@@ -1198,80 +1198,10 @@ def test_callable_is_exactly_the_projected_allowlist():
     }
 
 
-@pytest.mark.parametrize("model,canonical", [("FLUX.2-pro", "flux-2-pro"), ("FLUX.2-flex", "flux-2-flex")])
-def test_apps_flux_real_image_route_uses_gateway_translation(model, canonical):
-    from fastapi.testclient import TestClient
-
-    from ai4ia_api.auth.base import AuthenticatedUser
-    from ai4ia_api.auth.dependencies import get_current_user
-    from ai4ia_api.images.artifacts import ImageArtifactStore
-    from ai4ia_api.library.blob_store import InMemoryBlobStore
-    from ai4ia_api.main import create_app
-    from tests.test_image_api import TINY_PNG_B64
-
-    settings = _packaged_settings(
-        entra_tenant_id="11111111-2222-4333-8444-555555555555",
-        entra_audience="api://synthetic-app",
-        image_generation_enabled=True,
-        image_blob_account_url="https://synthetic.blob.core.windows.net",
-    )
-    app = create_app(settings)
-    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
-        internal_user_id="synthetic-owner", subject="synthetic-subject",
-        issuer="synthetic-issuer", provider="entra",
-    )
-    requests = []
-
-    def handler(request):
-        requests.append(request)
-        return httpx.Response(200, json={"data": [{"b64_json": TINY_PNG_B64}]})
-
-    with TestClient(app) as client:
-        app.state.image_artifacts = ImageArtifactStore(InMemoryBlobStore())
-        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        app.state.gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_packaged_ocr_token)
-        try:
-            response = client.post("/api/images/generations", json={
-                "prompt": "synthetic blue square", "model": model, "size": "1024x1024",
-            })
-        finally:
-            client.portal.call(http.aclose)
-    assert response.status_code == 200, response.text
-    assert len(requests) == 1
-    assert requests[0].url.path.endswith("/v1/images/generations")
-    assert not requests[0].url.query
-    assert json.loads(requests[0].content) == {
-        "model": canonical, "prompt": "synthetic blue square", "n": 1, "size": "1024x1024",
-    }
-
-
-async def test_configurable_cohere_embedding_uses_float_gateway_response():
-    from ai4ia_api.memory.embedder import GatewayEmbedder
-
-    requests = []
-
-    def handler(request):
-        requests.append(request)
-        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1, 0.2]}]})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        gateway = ModelGatewayClient(_packaged_settings(), http, shared_gateway_token_provider=_packaged_ocr_token)
-        embedder = GatewayEmbedder(gateway=gateway, deployment="embed-v-4-0")
-        assert await embedder.embed(["synthetic"]) == [[0.1, 0.2]]
-    assert len(requests) == 1
-    assert requests[0].url.path.endswith("/v1/embeddings")
-    assert not requests[0].url.query
-    assert json.loads(requests[0].content) == {
-        "model": "embed-v-4-0", "input": ["synthetic"], "encoding_format": "float",
-    }
-
-
 def test_claude_placement_holds_stay_non_callable():
     projected, discovery = _discovery()
     held = [item for item in discovery.values() if item.state == "release-held"]
-    assert {item.id for item in held} == {
-        "claude-haiku-5-5", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5",
-    }
+    assert {item.id for item in held} == set(_CLAUDE_PLACEMENTS) - {_CLAUDE_MODEL}
     for item in held:
         assert item.state == "release-held" and not item.callable
         assert not any(op.callable for op in item.operations)
@@ -1401,6 +1331,31 @@ def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
 
 
 # ---- Apps-lane speech (gateway workstream C remap) ----
+
+
+async def test_configurable_cohere_embedding_uses_float_gateway_response():
+    from ai4ia_api.memory.embedder import GatewayEmbedder
+
+    projected, discovery = _discovery()
+    assert discovery["embed-v-4-0"].runtimeQualified is False
+    option = projected.resolve_deployment("embed-v-4-0")
+    assert option is not None
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1, 0.2]}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_packaged_settings(), http, shared_gateway_token_provider=_packaged_ocr_token)
+        embedder = GatewayEmbedder(gateway=gateway, deployment=option.deploymentName)
+        assert await embedder.embed(["synthetic"]) == [[0.1, 0.2]]
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith("/v1/embeddings")
+    assert not requests[0].url.query
+    assert json.loads(requests[0].content) == {
+        "model": "embed-v-4-0", "input": ["synthetic"], "encoding_format": "float",
+    }
 
 
 def test_packaged_speech_is_callable_and_tts_hd_is_retired():

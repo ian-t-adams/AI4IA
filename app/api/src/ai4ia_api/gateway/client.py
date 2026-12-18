@@ -70,8 +70,9 @@ from .attempts import (
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
 from ..thin_gateway_contract import (
-    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsSpeechRequestError, ClaudeMessagesBinding,
-    ThinGatewayManifest, apps_speech_body, thin_gateway_operation,
+    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsFluxImageError, AppsSpeechRequestError,
+    ClaudeMessagesBinding, ThinGatewayManifest, apps_flux_image_body, apps_speech_body,
+    thin_gateway_operation,
     TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS, TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
     TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES, TRANSCRIPTION_MAX_USAGE_SECONDS,
     TRANSCRIPTION_OPERATION_PATH,
@@ -1898,6 +1899,7 @@ class ModelGatewayClient:
         api: str = "chat",
         correlation_id: str | None = None,
         model_id: str | None = None,
+        apps_lane: bool = False,
     ) -> GatewayRequest:
         """Build an image-generation request. Uses the image-specific api-version
         (image models may track a different supported version than chat) and the
@@ -1910,11 +1912,14 @@ class ModelGatewayClient:
         """
         path = self._images_path.format(deployment=deployment)
         url = f"{self._base}{path if path.startswith('/') else '/' + path}"
-        if api == BFL_API and self._thin_selected(deployment):
-            # The gateway owns BFL translation and its fixed safety posture.
-            body = {"model": deployment, "prompt": prompt, "n": n}
-            if size:
-                body["size"] = size
+        if api == BFL_API and apps_lane:
+            # The gateway owns every provider field; send only the issued name.
+            try:
+                body = apps_flux_image_body(
+                    model=deployment, prompt=prompt, n=n, size=size, extra=extra,
+                )
+            except AppsFluxImageError as exc:
+                raise ModelGatewayError(400, str(exc), shared_gateway=True) from None
         elif api == BFL_API:
             body = {
                 "model": deployment.lower(),
@@ -1968,7 +1973,8 @@ class ModelGatewayClient:
     ) -> dict[str, Any]:
         """Generate one or more images; returns the parsed provider JSON
         (``{data: [{b64_json}], usage, ...}``). Uses the longer image timeout."""
-        if self._thin_selected(deployment):
+        apps_lane = self._thin_selected(deployment)
+        if apps_lane:
             profile = self._thin_catalog.for_deployment(deployment) if self._thin_catalog else None
             if profile is None or profile.category != "image" or profile.api != api:
                 raise ModelGatewayError(
@@ -1983,6 +1989,7 @@ class ModelGatewayClient:
             api=api,
             correlation_id=correlation_id,
             model_id=model_id,
+            apps_lane=apps_lane,
         )
         req, shared_gateway_url = await self._shared_provider_request(
             req, deployment=deployment, scope="images",

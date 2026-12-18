@@ -35,14 +35,14 @@ RELEASE_HOLDS: dict[str, tuple[str, ...]] = {}
 
 # Issued models whose gateway enablement is not runtime qualification.
 RUNTIME_UNQUALIFIED: dict[str, str] = {
-    "flux-2-pro": "candidate-not-qualified: app-origin image generation acceptance remains open.",
-    "flux-2-flex": "candidate-not-qualified: app-origin image generation acceptance remains open.",
-    "embed-v-4-0": "candidate-not-qualified: app-origin embedding acceptance remains open.",
     "mistral-large-3": "Unresolved AI4IA-origin backend 429 then 400; not runtime-qualified.",
     "mistral-ocr-4-0": "candidate-not-qualified; app-origin OCR acceptance remains unproven.",
     "mistral-document-ai-2512": "candidate-not-qualified; app-origin OCR acceptance remains unproven.",
     "whisper": "candidate-not-qualified; app-origin transcription acceptance remains unproven.",
     "gpt-4o-mini-tts": "candidate-not-qualified; app-origin speech acceptance remains unproven.",
+    "flux-2-pro": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
+    "flux-2-flex": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
+    "embed-v-4-0": "candidate-not-qualified; app-origin embedding acceptance remains unproven.",
 }
 
 # Routing promises, not fixed models: never a picker default.

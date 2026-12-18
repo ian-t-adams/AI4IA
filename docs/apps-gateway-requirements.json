@@ -54,7 +54,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Source-callable through the packaged /images/generations mapping. The gateway owns translation of the OpenAI-shaped request and provider safety settings. Live app-origin image acceptance remains open."
+      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-pro with width/height, num_images, output_format=png and server-owned safety_tolerance=2. Mapped in apps_gateway.json with only /images/generations as an optional, generation-only choice (never the default image model and never offered for editing). The body carries exactly model, prompt, n=1 and an optional size of 1024x1024, 1024x1536 or 1536x1024; the gateway owns every provider field. Only a single PNG data[0].b64_json is accepted; URL, empty, multi-item or non-PNG responses fail closed. Shares the image request bucket; cost is a retail estimate, not billed usage. Live app-origin acceptance remains open."
     },
     {
       "catalogId": "FLUX.2-flex",
@@ -102,7 +102,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Source-callable through the packaged /images/generations mapping. The gateway owns translation of the OpenAI-shaped request and provider safety settings. Live app-origin image acceptance remains open."
+      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-flex with width/height, num_images, output_format=png and server-owned safety_tolerance=2. Mapped in apps_gateway.json with only /images/generations as an optional, generation-only choice (never the default image model and never offered for editing). The body carries exactly model, prompt, n=1 and an optional size of 1024x1024, 1024x1536 or 1536x1024; the gateway owns every provider field. Only a single PNG data[0].b64_json is accepted; URL, empty, multi-item or non-PNG responses fail closed. Shares the image request bucket; cost is a retail estimate, not billed usage. Live app-origin acceptance remains open."
     },
     {
       "catalogId": "mistral-document-ai-2512",
