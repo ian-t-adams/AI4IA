@@ -1091,7 +1091,7 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
     }
     assert candidates == {
         "mistral-ocr-4-0", "mistral-document-ai-2512", "gpt-transcribe", "whisper", "gpt-4o-mini-tts",
-        "FLUX.2-pro", "FLUX.2-flex",
+        "FLUX.2-pro", "FLUX.2-flex", "embed-v-4-0",
     }
     assert [entry["catalogId"] for entry in doc["retiredRequirements"]] == ["tts-hd", "MAI-Thinking-1"]
     assert "tts-hd" not in ids and "tts-hd" not in manifest.models
@@ -1188,22 +1188,20 @@ def test_callable_is_exactly_the_projected_allowlist():
     projected, discovery = _discovery()
     callable_ids = {item.id for item in discovery.values() if item.callable}
     assert callable_ids == {entry.id for entry in projected.models}
-    assert len(callable_ids) == 37
+    assert len(callable_ids) == 38
     counts = {}
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 37, "release-held": 5, "not-granted": 4, "operation-not-enabled": 59,
+        "callable": 38, "release-held": 4, "not-granted": 4, "operation-not-enabled": 59,
         "not-integrated": 6, "unsupported-operation": 1,
     }
 
 
-def test_release_holds_stay_non_callable_even_when_gateway_enabled():
+def test_claude_placement_holds_stay_non_callable():
     projected, discovery = _discovery()
-    by_name = {model["name"]: model for model in load_gateway_consumer_catalog()["models"]}
-    held = [item for item in discovery.values() if item.releaseHolds]
-    assert len(held) == len(RELEASE_HOLDS) == 1
-    assert any(by_name[name]["ai4ia"]["enabledOperations"] for name in RELEASE_HOLDS)
+    held = [item for item in discovery.values() if item.state == "release-held"]
+    assert {item.id for item in held} == set(_CLAUDE_PLACEMENTS) - {_CLAUDE_MODEL}
     for item in held:
         assert item.state == "release-held" and not item.callable
         assert not any(op.callable for op in item.operations)
@@ -1335,9 +1333,29 @@ def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
 # ---- Apps-lane speech (gateway workstream C remap) ----
 
 
-def test_only_the_gpt_4o_mini_tts_and_flux_release_holds_were_lifted():
-    assert "gpt-4o-mini-tts" not in RELEASE_HOLDS
-    assert RELEASE_HOLDS == {"embed-v-4-0": ("#765",)}
+async def test_configurable_cohere_embedding_uses_float_gateway_response():
+    from ai4ia_api.memory.embedder import GatewayEmbedder
+
+    projected, discovery = _discovery()
+    assert discovery["embed-v-4-0"].runtimeQualified is False
+    option = projected.resolve_deployment("embed-v-4-0")
+    assert option is not None
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1, 0.2]}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_packaged_settings(), http, shared_gateway_token_provider=_packaged_ocr_token)
+        embedder = GatewayEmbedder(gateway=gateway, deployment=option.deploymentName)
+        assert await embedder.embed(["synthetic"]) == [[0.1, 0.2]]
+    assert len(requests) == 1
+    assert requests[0].url.path.endswith("/v1/embeddings")
+    assert not requests[0].url.query
+    assert json.loads(requests[0].content) == {
+        "model": "embed-v-4-0", "input": ["synthetic"], "encoding_format": "float",
+    }
 
 
 def test_packaged_speech_is_callable_and_tts_hd_is_retired():

@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. The two OCR entries, gpt-transcribe and Whisper transcription, gpt-4o-mini-tts speech and the two FLUX.2 image-generation entries are source-callable candidates, not runtime-qualified: live app-origin acceptance remains open. tts-hd is retired as an AI4IA speech choice (see retiredRequirements); a saved tts-hd choice is served by gpt-4o-mini-tts. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
+  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. Entries marked candidate-not-qualified are source-callable, but still need live app-origin acceptance. tts-hd is retired as an AI4IA speech choice (see retiredRequirements); a saved tts-hd choice is served by gpt-4o-mini-tts. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
@@ -223,6 +223,7 @@
     },
     {
       "catalogId": "embed-v-4-0",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "Cohere",
         "name": "embed-v-4-0",
@@ -273,7 +274,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "/embeddings already exists on the gateway; only a canonical model name and its operation entry are missing."
+      "notes": "Source-callable through the packaged /embeddings mapping with float encoding. Existing embedding defaults and dimensions are unchanged. Qualify an app-origin call and verify index and vector compatibility before selecting this backend."
     },
     {
       "catalogId": "gpt-audio-1.5",
