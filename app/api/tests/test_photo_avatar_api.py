@@ -162,7 +162,10 @@ class Blob(httpx.AsyncBaseTransport):
 
 class Harness:
     def __init__(self, **settings) -> None:
-        values = dict(photo_avatars_enabled=True, speech_transport="legacy_gateway", model_gateway_url="https://proxy.test/openai")
+        values = dict(
+            photo_avatars_enabled=True, speech_transport="legacy_gateway",
+            model_gateway_url="https://proxy.test/openai",
+        )
         values.update(settings)
         self.app = create_app(make_settings(**values))
         self.client = TestClient(self.app)

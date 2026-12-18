@@ -18,13 +18,13 @@ from .store import build_photo_avatar_store
 def build_photo_avatar_service(
     settings: Settings, *, entitlements: EntitlementService, usage: UsageService,
     policy: PolicyService | None = None,
-    speech_token_provider: Callable[[], Awaitable[str]] | None = None,
+    apps_token_provider: Callable[[], Awaitable[str]] | None = None,
 ) -> PhotoAvatarService | None:
     """``None`` while ``AI4IA_PHOTO_AVATARS_ENABLED`` is off: no client, store or Blob."""
     if not settings.photo_avatars_enabled:
         return None
     catalog = load_photo_avatar_catalog()
-    gateway = PhotoAvatarGateway(settings, token_provider=speech_token_provider)
+    gateway = PhotoAvatarGateway(settings, apps_token_provider=apps_token_provider)
     return PhotoAvatarService(
         settings=settings,
         catalog=catalog,

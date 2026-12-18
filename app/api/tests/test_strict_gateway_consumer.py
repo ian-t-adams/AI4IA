@@ -269,7 +269,8 @@ async def test_issued_operations_remain_shared_only_without_proxy_credentials(st
 @pytest.mark.parametrize("strict", [False, True])
 def test_separate_realtime_transports_cannot_resolve_in_strict_mode(provider, strict):
     settings = _settings(
-        shared_gateway_strict=strict, speech_voice_live_enabled=True, speech_transport="legacy_gateway",
+        shared_gateway_strict=strict, speech_voice_live_enabled=True,
+        speech_transport="legacy_gateway",
         speech_voice_live_base_url="https://legacy.example.invalid/voice",
         speech_voice_live_gateway_api_key="unused",
         voice_provider_allowlist="azure_openai,speech_voice_live",

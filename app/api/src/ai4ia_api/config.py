@@ -27,7 +27,9 @@ from .official_mcp_catalog import load_official_mcp_catalog
 from .realtime_protocol import RealtimeProtocol
 from .voice_provider_catalog import (
     EXPECTED_PROVIDER_IDS,
+    SPEECH_APPS_REALTIME_API_VERSION,
     SPEECH_VOICE_LIVE_PROVIDER_ID,
+    SpeechVoiceProvider,
     load_voice_provider_catalog,
 )
 
@@ -61,46 +63,9 @@ class GatewayAuthMode(str, Enum):
 
 
 class SpeechTransport(str, Enum):
-    """Startup-fixed transport for photo avatars and Speech Voice Live.
-
-    ``off`` serves neither. ``legacy_gateway`` is the APIM/proxy route with its
-    gateway credential. ``direct`` calls one Azure Speech endpoint with the
-    app's managed identity. There is never a fallback between transports.
-    """
-
     off = "off"
     legacy_gateway = "legacy_gateway"
-    direct = "direct"
-
-
-SPEECH_DIRECT_SCOPE = "https://cognitiveservices.azure.com/.default"
-_SPEECH_DIRECT_HOST = re.compile(
-    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:cognitiveservices\.azure\.com|services\.ai\.azure\.com)$"
-)
-_SPEECH_DIRECT_PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
-
-
-def speech_direct_base(value: str) -> str:
-    """The canonical ``https://<host>`` origin of a direct Speech endpoint.
-
-    Only an HTTPS Azure Cognitive Services / AI Services host is accepted, with
-    no userinfo, port, path, query or fragment.
-    """
-    raw = (value or "").strip()
-    url = urlparse(raw)
-    host = (url.hostname or "").lower()
-    if (
-        url.scheme != "https" or not _SPEECH_DIRECT_HOST.fullmatch(host)
-        or url.username is not None or url.password is not None or "@" in url.netloc
-        or url.port is not None or url.netloc.lower() != host
-        or url.path not in {"", "/"} or url.params or url.query or url.fragment
-        or "?" in raw or "#" in raw
-    ):
-        raise RuntimeError(
-            "AI4IA_SPEECH_DIRECT_ENDPOINT must be https://<resource>.cognitiveservices.azure.com "
-            "or https://<resource>.services.ai.azure.com without userinfo, port, path, query or fragment."
-        )
-    return f"https://{host}"
+    apps_gateway = "apps_gateway"
 
 
 _DIRECT_MODEL_GATEWAY_HOST_SUFFIXES = (
@@ -340,17 +305,13 @@ class Settings(BaseSettings):
     realtime_allowed_origins: str | None = None
     # Voice provider rollout. The browser may only select an allowlisted provider;
     # the API validates the allowlist and default provider at startup.
+    speech_transport: SpeechTransport = SpeechTransport.off
+    speech_apps_model: str = ""
     speech_voice_live_enabled: bool = False
     voice_provider_allowlist: str = "azure_openai"
     voice_default_provider: str = "azure_openai"
     speech_voice_live_base_url: str = ""
     speech_voice_live_gateway_api_key: str = ""
-    # Startup-fixed photo avatar / Speech Voice Live transport (SpeechTransport).
-    # ``direct`` uses only the endpoint below and a managed identity bearer;
-    # the project names the existing Foundry project for photo avatar REST.
-    speech_transport: SpeechTransport = SpeechTransport.off
-    speech_direct_endpoint: str = ""
-    speech_direct_project: str = ""
     # Server-side governed tool calling inside a live session. Default OFF and, like
     # every realtime knob, inert unless ``realtime_enabled`` is also true — so the
     # app's default behavior stays byte-for-byte unchanged. When BOTH are on, the
@@ -524,6 +485,7 @@ class Settings(BaseSettings):
     # Legacy lane only: app-global APIM subscription key.
     official_mcp_subscription_key: str | None = None
     _apps_toolbox_mcp_endpoint: str | None = PrivateAttr(default=None)
+    _apps_speech_base: str | None = PrivateAttr(default=None)
     _apps_content_understanding: bool = PrivateAttr(default=False)
     # Optional explicit path to the packaged catalog (tests/overrides). When unset
     # the loader uses the packaged copy, then the infra dev fallback.
@@ -1202,22 +1164,25 @@ class Settings(BaseSettings):
         self.shared_gateway_scopes = None
         self.shared_gateway_claude_messages_enabled = False
         self.shared_gateway_video_jobs_enabled = False
-        direct_speech = self.speech_transport == SpeechTransport.direct
         for name in (
             "realtime_enabled", "realtime_ga_enabled",
             "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
             "document_compute_enabled", "inline_document_compute_enabled",
             "image_editing_enabled",
-            *(() if direct_speech else ("speech_voice_live_enabled", "photo_avatars_enabled")),
         ):
             setattr(self, name, False)
-        # Realtime is off in this lane; retained legacy selectors must not refuse startup.
-        # Only the direct Speech transport keeps Speech Voice Live and photo avatars.
         self.realtime_protocol = RealtimeProtocol.preview
+        # Retained legacy selectors must not enable Speech or refuse apps startup.
+        if self.speech_transport != SpeechTransport.apps_gateway:
+            self.speech_voice_live_enabled = False
+            self.photo_avatars_enabled = False
         if not self.speech_voice_live_enabled:
             self.voice_provider_allowlist = "azure_openai"
             self.voice_default_provider = "azure_openai"
         manifest = self.validate_shared_gateway()
+        self._apps_speech_base = manifest.base_url if manifest and (
+            self.speech_transport == SpeechTransport.apps_gateway
+        ) else None
         self.official_mcp_gateway_url = None
         self.official_mcp_subscription_key = None
         self._apps_toolbox_mcp_endpoint = (
@@ -1259,6 +1224,10 @@ class Settings(BaseSettings):
         return self._apps_toolbox_mcp_endpoint if self.apps_gateway_enabled else None
 
     @property
+    def apps_speech_base(self) -> str | None:
+        return self._apps_speech_base if self.apps_gateway_enabled else None
+
+    @property
     def apps_content_understanding_enabled(self) -> bool:
         """Content Understanding goes only through the issued apps gateway route."""
         return self.apps_gateway_enabled and self._apps_content_understanding
@@ -1292,13 +1261,12 @@ class Settings(BaseSettings):
                     "AI4IA_SHARED_GATEWAY_STRICT requires AI4IA_SHARED_GATEWAY_ENABLED=true "
                     "and AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin."
                 )
-            unsupported: tuple[str, ...] = (
+            unsupported = (
                 "realtime_enabled", "realtime_ga_enabled",
                 "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
                 "document_compute_enabled", "inline_document_compute_enabled",
             )
-            if self.speech_transport != SpeechTransport.direct:
-                # Only the direct Speech transport is independent of the legacy gateway.
+            if self.speech_transport != SpeechTransport.apps_gateway:
                 unsupported += ("speech_voice_live_enabled", "photo_avatars_enabled")
             if any(getattr(self, name) for name in unsupported):
                 raise RuntimeError(
@@ -1702,36 +1670,24 @@ class Settings(BaseSettings):
                 "Staging does not supply a verified runtime capability."
             )
 
-    @property
-    def speech_direct_origin(self) -> str | None:
-        """The validated direct Speech origin, only while ``direct`` is selected."""
-        if self.speech_transport != SpeechTransport.direct:
-            return None
-        return speech_direct_base(self.speech_direct_endpoint)
-
     def validate_speech_transport(self) -> None:
-        """Fail closed on a Speech feature without exactly one usable transport."""
-        speech_features = self.photo_avatars_enabled or self.speech_voice_live_enabled
-        if self.speech_transport == SpeechTransport.off:
-            if speech_features:
+        if self.speech_transport == SpeechTransport.apps_gateway:
+            if not self.apps_speech_base:
                 raise RuntimeError(
-                    "AI4IA_PHOTO_AVATARS_ENABLED and AI4IA_SPEECH_VOICE_LIVE_ENABLED require "
-                    "AI4IA_SPEECH_TRANSPORT=legacy_gateway or direct."
+                    "AI4IA_SPEECH_TRANSPORT=apps_gateway requires the existing apps gateway lane."
                 )
-            return
-        if self.speech_transport != SpeechTransport.direct:
-            return
-        speech_direct_base(self.speech_direct_endpoint)
-        if self.speech_voice_live_gateway_api_key:
-            raise RuntimeError(
-                "AI4IA_SPEECH_TRANSPORT=direct authenticates with managed identity only; "
-                "unset AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY."
-            )
-        if self.photo_avatars_enabled and not _SPEECH_DIRECT_PROJECT.fullmatch(self.speech_direct_project):
-            raise RuntimeError(
-                "Direct photo avatars require AI4IA_SPEECH_DIRECT_PROJECT to name the existing "
-                "Foundry project (letters, digits, '_' or '-', at most 63 characters)."
-            )
+            if self.speech_voice_live_enabled:
+                speech = load_voice_provider_catalog().get(SPEECH_VOICE_LIVE_PROVIDER_ID)
+                model = speech.get_managed_model(self.speech_apps_model) if isinstance(speech, SpeechVoiceProvider) else None
+                if model is None or model.apiVersion != SPEECH_APPS_REALTIME_API_VERSION:
+                    raise RuntimeError(
+                        "Apps Speech Voice Live requires AI4IA_SPEECH_APPS_MODEL to name a catalog model "
+                        "offered at the pinned apps Voice Live API version."
+                    )
+        elif self.speech_transport == SpeechTransport.off and (
+            self.speech_voice_live_enabled or self.photo_avatars_enabled
+        ):
+            raise RuntimeError("Photo avatars and Speech Voice Live require an enabled AI4IA_SPEECH_TRANSPORT.")
 
     def validate_photo_avatars(self) -> None:
         """Fail closed on an enabled photo avatar feature without its prerequisites.
@@ -2137,24 +2093,23 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "speech_voice_live requires AI4IA_SPEECH_VOICE_LIVE_ENABLED=true."
             )
-        direct_speech = self.speech_transport == SpeechTransport.direct
-        if self.speech_voice_live_enabled and not self.realtime_enabled and not direct_speech:
-            raise RuntimeError(
-                "Speech Voice Live requires AI4IA_REALTIME_ENABLED=true."
-            )
         if (
-            self.speech_voice_live_enabled and direct_speech and not self.realtime_enabled
-            and "azure_openai" in allowlist
+            self.speech_voice_live_enabled and not self.realtime_enabled
+            and self.speech_transport != SpeechTransport.apps_gateway
         ):
             raise RuntimeError(
-                "Direct Speech Voice Live without AI4IA_REALTIME_ENABLED requires "
-                "AI4IA_VOICE_PROVIDER_ALLOWLIST=speech_voice_live."
+                "Speech Voice Live requires AI4IA_REALTIME_ENABLED=true."
             )
         if self.speech_voice_live_enabled and SPEECH_VOICE_LIVE_PROVIDER_ID not in allowlist:
             raise RuntimeError(
                 "Speech Voice Live requires AI4IA_VOICE_PROVIDER_ALLOWLIST to include "
                 "speech_voice_live."
             )
+        if self.speech_voice_live_enabled and self.speech_transport == SpeechTransport.apps_gateway:
+            if not self.realtime_enabled and "azure_openai" in allowlist:
+                raise RuntimeError(
+                    "Apps Speech Voice Live requires a Speech-only voice provider allowlist."
+                )
         if self.speech_voice_live_enabled and self.speech_transport == SpeechTransport.legacy_gateway:
             if not self.speech_voice_live_base_url or not self.speech_voice_live_gateway_api_key:
                 raise RuntimeError(
@@ -2180,7 +2135,7 @@ class Settings(BaseSettings):
                     "Speech Voice Live requires an APIM-style HTTPS/WSS base URL at "
                     "/speech/voice-live."
                 )
-        if self.speech_voice_live_gateway_api_key:
+        if self.speech_transport == SpeechTransport.legacy_gateway and self.speech_voice_live_gateway_api_key:
             if self.speech_voice_live_gateway_api_key == self.realtime_gateway_api_key:
                 raise RuntimeError(
                     "Speech Voice Live requires a distinct gateway key; do not reuse "
@@ -2202,7 +2157,7 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "Voice Live requires an Origin allowlist outside local. Set "
                 "AI4IA_REALTIME_ALLOWED_ORIGINS to the web origin(s), or disable "
-                "the feature with AI4IA_REALTIME_ENABLED=false."
+                "the enabled live voice features."
             )
         if (
             self.document_understanding_enabled

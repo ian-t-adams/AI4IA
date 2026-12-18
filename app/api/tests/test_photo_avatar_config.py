@@ -17,7 +17,8 @@ PROD_READY = dict(
     entra_audience="api://audience",
     session_store="cosmos",
     cosmos_endpoint="https://cosmos.test:443/",
-    photo_avatars_enabled=True, speech_transport="legacy_gateway",
+    photo_avatars_enabled=True,
+    speech_transport="legacy_gateway",
     photo_avatar_blob_account_url="https://media.blob.core.windows.net",
 )
 
@@ -73,7 +74,9 @@ def test_each_missing_prerequisite_refuses_startup_only_while_enabled(override, 
 
 @pytest.mark.parametrize("residency, ok", [("global", True), ("zonal", True), ("us", True), ("eu", False)])
 def test_local_validation_checks_limits_and_residency_but_not_durable_storage(residency, ok):
-    settings = make_settings(photo_avatars_enabled=True, speech_transport="legacy_gateway", data_residency=residency)
+    settings = make_settings(
+        photo_avatars_enabled=True, data_residency=residency, speech_transport="legacy_gateway",
+    )
     if ok:
         settings.validate_runtime()
     else:

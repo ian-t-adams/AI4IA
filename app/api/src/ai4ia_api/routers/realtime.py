@@ -14,8 +14,8 @@ this relay:
    proxy that injects ``X-Dev-User``),
 4. resolves the realtime deployment from the catalog (the browser never sees it),
 5. runs the entitlement gate BEFORE opening the upstream socket,
-6. opens the upstream realtime WS through the model gateway with the gateway
-   credential, pumps text+binary frames in both directions until either side closes
+6. opens the upstream WS using the selected gateway transport,
+   pumps text+binary frames in both directions until either side closes
    (with an optional hard clamp), then meters one classified "unknown" call.
 
 The event protocol itself stays client-driven (the relay is a mostly-transparent
@@ -42,7 +42,7 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import aiohttp
 import anyio
@@ -102,6 +102,7 @@ from ..voice_delivery import (
 )
 from ..voice_provider_catalog import (
     AZURE_OPENAI_PROVIDER_ID,
+    SPEECH_APPS_REALTIME_API_VERSION,
     SPEECH_VOICE_LIVE_PROVIDER_ID,
     AzureOpenAIVoiceProvider,
     SpeechEchoClientReference,
@@ -293,8 +294,7 @@ class LiveVoiceProviderResolution:
     features: str | None = None
     # Speech Voice Live only: what the normalizer did with sampling and reasoning.
     parameter_evidence: SpeechParameterEvidence | None = None
-    # Direct Speech transport: the relay adds a managed identity bearer at connect.
-    direct_speech: bool = False
+    apps_speech_url: str | None = None
 
 
 class LiveVoiceProviderError(Exception):
@@ -310,10 +310,10 @@ def _resolve_live_voice_provider(
     region: str | None,
 ) -> LiveVoiceProviderResolution:
     requested = (provider_id or settings.voice_default_provider_id).strip().lower()
-    direct_speech = (
-        requested == SPEECH_VOICE_LIVE_PROVIDER_ID and settings.speech_transport == SpeechTransport.direct
+    apps_speech = (
+        requested == SPEECH_VOICE_LIVE_PROVIDER_ID and settings.speech_transport == SpeechTransport.apps_gateway
     )
-    if settings.shared_gateway_strict and not direct_speech:
+    if settings.shared_gateway_strict and not apps_speech:
         raise LiveVoiceProviderError("Realtime and Voice Live are unavailable in strict shared gateway mode.")
     catalog: VoiceProviderCatalog = getattr(
         state, "voice_provider_catalog", load_voice_provider_catalog()
@@ -326,9 +326,6 @@ def _resolve_live_voice_provider(
         raise LiveVoiceProviderError(f"Unknown voice provider: {requested}")
 
     if requested == AZURE_OPENAI_PROVIDER_ID:
-        if not settings.realtime_enabled and settings.speech_transport == SpeechTransport.direct:
-            # Direct Speech never enables Azure OpenAI realtime by itself.
-            raise LiveVoiceProviderError("Azure OpenAI realtime is disabled.")
         if not isinstance(provider, AzureOpenAIVoiceProvider):
             raise LiveVoiceProviderError("Azure OpenAI voice catalog entry is invalid.")
         protocol = settings.realtime_protocol
@@ -374,20 +371,26 @@ def _resolve_live_voice_provider(
         raise LiveVoiceProviderError(f"Unknown voice provider: {requested}")
     if not settings.speech_voice_live_enabled or settings.speech_transport == SpeechTransport.off:
         raise LiveVoiceProviderError("Speech Voice Live is disabled.")
-    direct_origin: str | None = None
-    if direct_speech:
-        try:
-            direct_origin = settings.speech_direct_origin
-        except RuntimeError as exc:
-            raise LiveVoiceProviderError("Direct Speech Voice Live is not fully configured.") from exc
-        if not direct_origin or not hasattr(state, "speech_direct") or state.speech_direct is None:
-            raise LiveVoiceProviderError("Direct Speech Voice Live is not fully configured.")
-    elif not settings.speech_voice_live_base_url or not settings.speech_voice_live_gateway_api_key:
+    if not apps_speech and (
+        not settings.speech_voice_live_base_url or not settings.speech_voice_live_gateway_api_key
+    ):
         raise LiveVoiceProviderError("Speech Voice Live is not fully configured.")
     if not isinstance(provider, SpeechVoiceProvider):
         raise LiveVoiceProviderError("Speech Voice Live catalog entry is invalid.")
 
-    selected_model_id = provider.defaultManagedModelId if model is None else model
+    apps_url = None
+    if apps_speech:
+        if not settings.apps_speech_base:
+            raise LiveVoiceProviderError("Apps Speech Voice Live is not fully configured.")
+        if model is not None and model != settings.speech_apps_model:
+            raise LiveVoiceProviderError("Apps Speech Voice Live uses the configured model only.")
+        selected_model_id = settings.speech_apps_model
+        apps_url = urlsplit(settings.apps_speech_base)._replace(
+            scheme="wss", path="/ai4ia-realtime/voice-live/realtime",
+            query=f"api-version={SPEECH_APPS_REALTIME_API_VERSION}",
+        ).geturl()
+    else:
+        selected_model_id = provider.defaultManagedModelId if model is None else model
     managed = provider.get_managed_model(selected_model_id)
     if managed is None:
         raise LiveVoiceProviderError("Speech Voice Live model is not available.")
@@ -408,16 +411,16 @@ def _resolve_live_voice_provider(
             target="managed_voice_live",
             region=managed.initialRegion,
         ),
-        base_url=f"{direct_origin}/voice-live" if direct_origin else settings.speech_voice_live_base_url,
+        base_url="" if apps_speech else settings.speech_voice_live_base_url,
         api_version=managed.apiVersion,
         target_param="model",
         target_name=managed.id,
-        auth_mode=GatewayAuthMode.none if direct_origin else GatewayAuthMode.api_key,
-        api_key="" if direct_origin else settings.speech_voice_live_gateway_api_key,
+        auth_mode=GatewayAuthMode.none if apps_speech else GatewayAuthMode.api_key,
+        api_key="" if apps_speech else settings.speech_voice_live_gateway_api_key,
         rewrite_client_frame=rewrite_client_frame,
         protocol="speech",
         parameter_evidence=evidence,
-        direct_speech=direct_origin is not None,
+        apps_speech_url=apps_url,
     )
 
 
@@ -435,6 +438,8 @@ def apply_echo_reference(resolution: LiveVoiceProviderResolution) -> LiveVoicePr
     flag, and every client ``session.update`` is rebuilt with the reference
     fields. Any other provider, or a catalog without the reference, refuses.
     """
+    if resolution.apps_speech_url is not None:
+        raise LiveVoiceProviderError("Apps Speech does not offer a client echo reference.")
     provider = resolution.provider
     managed = resolution.managed_model
     if not isinstance(provider, SpeechVoiceProvider) or managed is None:
@@ -990,13 +995,37 @@ class AiohttpRealtimeConnector:
     dropped); only the connect/handshake is time-bounded.
     """
 
+    def __init__(self, *, single_attempt: bool = False) -> None:
+        self._single_attempt = single_attempt
+
     @asynccontextmanager
     async def connect(
         self, *, url: str, headers: dict[str, str], timeout: float
     ) -> AsyncIterator[UpstreamConnection]:
         client_timeout = aiohttp.ClientTimeout(total=None, sock_connect=timeout)
-        async with aiohttp.ClientSession(timeout=client_timeout) as session:
-            async with session.ws_connect(url, headers=headers) as ws:
+        attempted = False
+
+        async def one_handshake(
+            request: aiohttp.ClientRequest, handler: aiohttp.ClientHandlerType,
+        ) -> aiohttp.ClientResponse:
+            nonlocal attempted
+            # aiohttp can transparently retry a disconnected GET.
+            if attempted:
+                raise aiohttp.ClientConnectionError("Apps Speech cannot retry its WebSocket handshake.")
+            attempted = True
+            response = await handler(request)
+            if 300 <= response.status < 400:
+                response.close()
+                raise aiohttp.ClientConnectionError("Apps Speech cannot redirect its WebSocket handshake.")
+            return response
+
+        async with aiohttp.ClientSession(
+            timeout=client_timeout, middlewares=(one_handshake,) if self._single_attempt else (),
+        ) as session:
+            async with AsyncExitStack() as stack:
+                # The apps handshake has a wall-clock bound; the relay does not.
+                with anyio.fail_after(timeout if self._single_attempt else None):
+                    ws = await stack.enter_async_context(session.ws_connect(url, headers=headers))
                 yield _AiohttpUpstream(ws)
 
 
@@ -2629,10 +2658,12 @@ async def voice_live(websocket: WebSocket) -> None:
     state = websocket.app.state
     settings: Settings = state.settings
 
-    # 1. Feature flag: inert by default. Refuse before doing anything else. Only
-    # direct Speech Voice Live runs without Azure OpenAI realtime.
+    # 1. Feature flag: inert by default. Refuse before doing anything else.
+    requested = (websocket.query_params.get("provider") or settings.voice_default_provider_id).strip().lower()
     if not settings.realtime_enabled and not (
-        settings.speech_voice_live_enabled and settings.speech_transport == SpeechTransport.direct
+        requested == SPEECH_VOICE_LIVE_PROVIDER_ID
+        and settings.speech_voice_live_enabled
+        and settings.speech_transport == SpeechTransport.apps_gateway
     ):
         await _deny(
             websocket, WS_POLICY_VIOLATION, security_reason="feature_disabled"
@@ -2704,6 +2735,9 @@ async def voice_live(websocket: WebSocket) -> None:
     # own record ids; a wrong provider or a malformed id never reaches a store.
     avatar_param = websocket.query_params.get(_avatar.AVATAR_QUERY_PARAM)
     avatar_record_id: str | None = None
+    if provider_resolution.apps_speech_url is not None and avatar_param is None:
+        await _deny(websocket, WS_POLICY_VIOLATION, security_reason="avatar_required")
+        return
     if avatar_param is not None:
         if provider_resolution.provider.id != SPEECH_VOICE_LIVE_PROVIDER_ID:
             await _deny(
@@ -2751,7 +2785,7 @@ async def voice_live(websocket: WebSocket) -> None:
 
     correlation_id = new_correlation_id()
     set_correlation_id(correlation_id)
-    url = build_upstream_url(
+    url = provider_resolution.apps_speech_url or build_upstream_url(
         provider_resolution.base_url,
         provider_resolution.api_version,
         provider_resolution.target_name,
@@ -2763,7 +2797,9 @@ async def voice_live(websocket: WebSocket) -> None:
         provider_resolution.api_key,
         correlation_id,
     )
-    connector: RealtimeConnector = state.realtime_connector
+    connector: RealtimeConnector = (
+        state.speech_apps_connector if provider_resolution.apps_speech_url is not None else state.realtime_connector
+    )
     # Resolve the avatar on every connection, before any admission or upstream:
     # ownership, readiness, re-verification, home and availability (avatar.use
     # enforced) come from layer 1's grant; the relay adds the target-region match
@@ -2858,6 +2894,9 @@ async def voice_live(websocket: WebSocket) -> None:
 
     async def dispatch_relay() -> RelayOutcome:
         nonlocal connected
+        if provider_resolution.apps_speech_url is not None:
+            with anyio.fail_after(settings.realtime_timeout_seconds):
+                headers["Authorization"] = f"Bearer {await state.speech_apps_token()}"
         async with AsyncExitStack() as stack:
             avatar_quota = None
             if avatar is not None:
@@ -2892,11 +2931,6 @@ async def voice_live(websocket: WebSocket) -> None:
             if telemetry.span is not None:
                 telemetry.tool_kinds = ["function"] if bridge.tools else []
             try:
-                if provider_resolution.direct_speech:
-                    # Managed identity only; a token failure ends the session, never a fallback.
-                    with anyio.fail_after(settings.realtime_timeout_seconds):
-                        token = await state.speech_direct.token_provider()
-                    headers["Authorization"] = f"Bearer {token}"
                 async with connector.connect(
                     url=url, headers=inject_trace_headers(headers, telemetry.span),
                     timeout=settings.realtime_timeout_seconds,

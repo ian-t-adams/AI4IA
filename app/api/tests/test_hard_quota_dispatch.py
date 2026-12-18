@@ -82,7 +82,6 @@ class Harness:
             cu_base_url="https://document.test", cu_auth_mode="none",
             code_interpreter_base_url="https://compute.test", code_interpreter_auth_mode="none",
             code_interpreter_model="fixture-compute", web_search_enabled=True,
-            speech_transport="legacy_gateway",
         )
 
     async def limits(self, **values):
@@ -180,7 +179,9 @@ async def outbound(request, harness):
         cu = ContentUnderstandingClient(harness.settings, http_client=http)
         compute = CodeInterpreterClient(harness.settings, http_client=http)
         mcp = HttpxMcpConnector(client=http, hard_quota_enabled=harness.settings.hard_quota_enabled)
-        avatars = PhotoAvatarGateway(harness.settings, http_client=http)
+        avatars = PhotoAvatarGateway(
+            harness.settings.model_copy(update={"speech_transport": "legacy_gateway"}), http_client=http,
+        )
 
         class WebTransport:
             async def request(self, **kwargs):

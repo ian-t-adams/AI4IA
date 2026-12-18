@@ -310,12 +310,13 @@ through the approved deployment path; off restores the account project URL and
 original catalog headers. See [regional dial host and rollback](foundry-toolbox.md#regional-dial-host-for-apim-v2);
 this does not remove the gateway-owned private endpoint or enable model egress.
 
-**Not served (refused under apps-lane strict mode).** Realtime and Voice Live
-(both providers), staged GA Realtime, legacy Claude, photo avatars, Code Interpreter
+**Not served (refused under apps-lane strict mode).** Azure OpenAI realtime,
+staged GA Realtime, legacy Speech gateway routes, legacy Claude, Code Interpreter
 library/inline/raw-file compute, the attempts-v1 staging API and the hosted
 SimpleL7Proxy settings are retired from the template and deploy workflow. The
 API forces the corresponding runtime switches off whenever the apps gateway is
-selected, so setting a leftover repository variable has no effect.
+selected, so setting a leftover repository variable has no effect. The optional
+apps Speech transport is API-only, not an IaC feature.
 
 ### JSON-valued variables
 
@@ -512,14 +513,15 @@ There is no application retry, redirect following or cross-model fallback.
 is a soft alert, not an application bill cap.
 
 The selected catalog contains only existing app models with gateway-issued
-routes. Image editing, realtime/Voice Live, photo avatars, legacy Claude
+routes. Image editing, Azure OpenAI realtime, the legacy Speech gateway, legacy Claude
 and Code Interpreter are **not served (refused under apps-lane strict mode)**.
 The only accepted non-gateway exceptions are toolbox MCP through the app APIM
 `ai4ia-toolbox-mcp` API (not inference) and Content Understanding (a non-model
 control plane).
 Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
 `AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
-their off-state defaults in that process so they cannot refuse startup.
+their off-state defaults in that process so they cannot refuse startup, except
+the provider allowlist/default when explicitly enabling apps Speech Voice Live.
 
 **Claude Messages (apps lane only).** The `claudeMessages` manifest block
 binds canonical models to `global` or `us-data-zone`; qualifying a pair is
@@ -1100,43 +1102,22 @@ only app-declared children are the toolbox MCP APIs (not inference).
 
 ### Speech Voice Live (second voice provider)
 
-**Not served (refused under apps-lane strict mode).** The Speech Voice Live APIM API, base URL and key are removed from source.
+API-only settings; no azd/IaC propagation is provided:
 
-### Speech transport for photo avatars and Speech Voice Live
+| Variable | Contract |
+|---|---|
+| `AI4IA_SPEECH_TRANSPORT` | `off` (default), `legacy_gateway` (existing routing and credentials where already configured; not admitted on strict lanes), or `apps_gateway` (requires the existing apps lane; the only Speech transport admitted on strict lanes). Chosen at startup; no fallback. |
+| `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. The browser cannot select a different one. |
 
-These are API container settings fixed at startup. They have no azd variable,
-Bicep parameter or deploy workflow wiring, and there is no fallback between
-transports at runtime.
-
-- `AI4IA_SPEECH_TRANSPORT`: `off` (default), `legacy_gateway` or `direct`.
-  - `off`: startup refuses if `AI4IA_PHOTO_AVATARS_ENABLED` or
-    `AI4IA_SPEECH_VOICE_LIVE_ENABLED` is on outside the apps lane. On the apps
-    lane both stay forced off, as before.
-  - `legacy_gateway`: exactly the previous behavior. Photo avatar REST uses the
-    model gateway proxy route and its key, and Speech Voice Live uses
-    `AI4IA_SPEECH_VOICE_LIVE_BASE_URL` with its gateway key.
-  - `direct`: calls one Azure Speech endpoint with a Microsoft Entra token from
-    the API's managed identity (`AZURE_CLIENT_ID`, scope
-    `https://cognitiveservices.azure.com/.default`). It never sends an API key.
-- `AI4IA_SPEECH_DIRECT_ENDPOINT`: required when the transport is `direct`. It
-  must be a bare `https://<name>.cognitiveservices.azure.com` or
-  `https://<name>.services.ai.azure.com` origin, with no path, query, fragment,
-  port or user information.
-- `AI4IA_SPEECH_DIRECT_PROJECT`: required for direct photo avatars. It is the
-  Foundry project name used to build the provider's custom avatar project
-  (`<project>_PhotoAvatar`).
-
-With `direct`, startup also refuses a configured
-`AI4IA_SPEECH_VOICE_LIVE_GATEWAY_API_KEY`. A retained
-`AI4IA_SPEECH_VOICE_LIVE_BASE_URL` is ignored. Speech Voice Live without
-`AI4IA_REALTIME_ENABLED` must allowlist only `speech_voice_live`. Under
-`AI4IA_SHARED_GATEWAY_STRICT` (and the apps lane), photo avatars and Speech Voice
-Live are admitted only with `direct`. Azure OpenAI realtime, staged GA realtime,
-Claude and document compute stay refused. Entitlements, group policy, hard quota,
-live avatar minute caps, the `CustomAvatar` capability probe, preview host checks
-and the AI-generated disclosure are unchanged on every transport. Granting the
-managed identity data-plane access to the Speech resource is separate operator
-work; see the [feature-enablement runbook](runbooks/feature-enablement.md#custom-photo-avatars).
+The apps transport uses the existing apps bearer and audience, never a
+subscription key. REST uses the apps base; live avatar sessions use a fixed
+WebSocket route on that same host. The app does not choose or create a project,
+connect directly to Speech, or retry a failed apps request. The
+`AI4IA_PHOTO_AVATARS_ENABLED` switch gates management; live avatars also need
+`AI4IA_SPEECH_VOICE_LIVE_ENABLED`. Set both `AI4IA_VOICE_PROVIDER_ALLOWLIST` and
+`AI4IA_VOICE_DEFAULT_PROVIDER` to `speech_voice_live`; keep Azure OpenAI realtime
+disabled and supply the existing browser Origin allowlist outside local.
+See the [Speech enablement boundary](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Conversation and request chat restrictions
 
