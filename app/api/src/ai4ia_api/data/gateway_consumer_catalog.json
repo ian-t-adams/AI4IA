@@ -17,7 +17,8 @@
     "Rows with operationSource retain owner-authorized ai4ia operation deltas; candidate-not-qualified is not app-origin runtime acceptance.",
     "Responses requires store:false; no previous_response_id or background mode.",
     "Preserve existing app release holds, embedding dimensions and approved direct-service exceptions.",
-    "The bare gpt-6-2-astra and gpt-6-2-sol names are not granted. The separately issued gpt-6-2-astra-dz and gpt-6-2-sol-dz US Data Zone names are distinct single-target rows, never aliases of the bare names.",
+    "GPT-6.2 Astra/Sol are deployed DataZoneStandard but omitted by current fleet routing and not granted.",
+    "Bare gpt-6-2-astra and gpt-6-2-sol remain not granted; the -dz names are separate issued identities with no Global fallback.",
     "Mistral-Large-3 has an unresolved AI4IA-origin backend 429 then 400; do not label it runtime-qualified.",
     "model-router is a routing promise, not a fixed model, and should not be a normal model picker default."
   ],
@@ -931,7 +932,7 @@
       "runtimeQualification": "candidate-not-qualified",
       "operationSource": {
         "sourceStatus": "owner-published-delta",
-        "sha256": "5a1f2d3a91579019ebf554ac5a6ea87c421986d60f6c59ba02720216d915cf28"
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
       },
       "ai4ia": {
         "modelNameGranted": true,
@@ -985,7 +986,7 @@
       "runtimeQualification": "candidate-not-qualified",
       "operationSource": {
         "sourceStatus": "owner-published-delta",
-        "sha256": "5a1f2d3a91579019ebf554ac5a6ea87c421986d60f6c59ba02720216d915cf28"
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
       },
       "ai4ia": {
         "modelNameGranted": true,
@@ -1039,7 +1040,7 @@
       "runtimeQualification": "candidate-not-qualified",
       "operationSource": {
         "sourceStatus": "owner-published-delta",
-        "sha256": "5a1f2d3a91579019ebf554ac5a6ea87c421986d60f6c59ba02720216d915cf28"
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
       },
       "ai4ia": {
         "modelNameGranted": true,
@@ -1070,7 +1071,7 @@
       "runtimeQualification": "candidate-not-qualified",
       "operationSource": {
         "sourceStatus": "owner-published-delta",
-        "sha256": "5a1f2d3a91579019ebf554ac5a6ea87c421986d60f6c59ba02720216d915cf28"
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
       },
       "ai4ia": {
         "modelNameGranted": true,

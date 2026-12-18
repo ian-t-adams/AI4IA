@@ -21,7 +21,7 @@ OPTIONAL = {
     "gpt-6-3-astra": "global",
 }
 BARE_6_2 = {"gpt-6-2-sol": "gpt-6.2-sol", "gpt-6-2-astra": "gpt-6.2-astra"}
-DELTA_SHA256 = "5a1f2d3a91579019ebf554ac5a6ea87c421986d60f6c59ba02720216d915cf28"
+DELTA_SHA256 = "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
 
 
 async def _token(scope):
