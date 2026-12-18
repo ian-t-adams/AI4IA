@@ -441,6 +441,18 @@ The allowlist contains `baseUrl`, `audience`, `scope`, `callerClientId`, `models
 and mandatory per-catalog-ID `modelOperations`. Canonical names are opaque;
 never derive a deployment name or infer another operation.
 
+Four optional, non-default GPT-6 chat choices are bound by their exact issued
+names, used unchanged as catalog IDs: `gpt-6-1-terra`, `gpt-6-2-sol-dz`,
+`gpt-6-2-astra-dz` and `gpt-6-3-astra`. Their `infra/models.json` rows declare
+a `chatGatewayPlacement` (SKU, baseline version and, for DataZoneStandard, the
+data zone) and no deployments, so AI4IA provisions, verifies and allocates
+nothing for them. The two `-dz` names are single US Data Zone targets with no
+Global fallback. They are not aliases of the bare `gpt-6-2-sol` and
+`gpt-6-2-astra` names, which remain not granted and uncallable. Each choice
+uses only stateless Responses (`store: false`) and is text-only, with no tool
+calling. Usage is cost-unknown because the price book has no rate for these
+models. All four are `candidate-not-qualified` pending app-origin acceptance.
+
 `AI4IA_PROOF_OWNER_OID` is not an azd or repository variable. Only
 `apps-stage` injects it into the single staged proof revision's template from
 the `proof_owner_oid` dispatch input. On revision and label hosts, the API then

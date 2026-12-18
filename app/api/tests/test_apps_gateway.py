@@ -1121,6 +1121,8 @@ def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):
 
 
 _SNAPSHOT_SHA256 = "1d41f2d86347e32c2257dffbef8f81d972aa0f1867cd47aca21345185ff4f8e0"
+# Rows merged from the owner-published GPT-6 delta; every other row is unchanged.
+_GPT6_DELTA = frozenset({"gpt-6-1-terra", "gpt-6-2-sol-dz", "gpt-6-2-astra-dz", "gpt-6-3-astra"})
 
 
 def _packaged_settings(**changes):
@@ -1141,7 +1143,7 @@ def test_vendored_consumer_catalog_is_reduced_and_opaque():
     snapshot = load_gateway_consumer_catalog()
     assert snapshot["source"]["sha256"] == _SNAPSHOT_SHA256
     assert snapshot["source"]["contractVersion"] == "2"
-    assert len(snapshot["models"]) == 107
+    assert len(snapshot["models"]) == 110
     text = json.dumps(snapshot)
     for forbidden in ("baseUrl", "deploymentName", "region", "eastus", "swedencentral", "retry"):
         assert forbidden not in text, forbidden
@@ -1150,18 +1152,20 @@ def test_vendored_consumer_catalog_is_reduced_and_opaque():
 def test_operation_snapshot_refresh_preserves_every_other_model():
     retained = [
         model for model in load_gateway_consumer_catalog()["models"]
-        if model["name"] not in {"mistral-ocr-4-0", "mistral-document-ai-2512", "gpt-transcribe", "whisper"}
+        if model["name"] not in {
+            "mistral-ocr-4-0", "mistral-document-ai-2512", "gpt-transcribe", "whisper", *_GPT6_DELTA,
+        }
     ]
     assert hashlib.sha256(
         json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
-    ).hexdigest() == "c23bccfdb2da7f2c5e8840f67b6e6d81b4bf150fd01fa1f20c47fcc916e460b3"
+    ).hexdigest() == "52a570558881a9bc9ea92b998758d0ce4a8fbc839041464773fa7b49682168e8"
 
 
 def test_every_snapshot_model_and_catalog_model_is_annotated():
     full = load_catalog()
     projected, discovery = _discovery()
     snapshot = load_gateway_consumer_catalog()
-    assert len(projected.gatewayDiscovery) == len(discovery) == 112
+    assert len(projected.gatewayDiscovery) == len(discovery) == 115
     # Existing display ids are preserved: every catalog row keeps its id.
     assert {entry.id for entry in full.models} <= set(discovery)
     represented = {item.id for item in discovery.values() if item.state != "not-issued"}
@@ -1188,12 +1192,12 @@ def test_callable_is_exactly_the_projected_allowlist():
     projected, discovery = _discovery()
     callable_ids = {item.id for item in discovery.values() if item.callable}
     assert callable_ids == {entry.id for entry in projected.models}
-    assert len(callable_ids) == 37
+    assert len(callable_ids) == 41
     counts = {}
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 37, "release-held": 5, "not-granted": 4, "operation-not-enabled": 59,
+        "callable": 41, "release-held": 5, "not-granted": 4, "operation-not-enabled": 58,
         "not-integrated": 6, "unsupported-operation": 1,
     }
 

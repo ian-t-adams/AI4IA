@@ -87,6 +87,11 @@ def build_catalog(models: dict) -> dict:
                     "modelVersion": placement["version"],
                     "dataZone": regions[placement["region"]]["dataZone"],
                 }} if (placement := model.get("transcriptionGatewayPlacement")) else {}),
+                **({"chatGatewayPlacement": {
+                    "sku": chat_placement["sku"],
+                    "modelVersion": chat_placement["version"],
+                    **({"dataZone": chat_placement["dataZone"]} if "dataZone" in chat_placement else {}),
+                }} if (chat_placement := model.get("chatGatewayPlacement")) else {}),
                 **{key: model[key] for key in (
                     "samplingSupported", "samplingRequiresNoReasoning", "maxTokensParameter",
                     "defaultMaxOutputTokens", "anthropicThinking", "defaultReasoningEffort",
