@@ -310,12 +310,13 @@ through the approved deployment path; off restores the account project URL and
 original catalog headers. See [regional dial host and rollback](foundry-toolbox.md#regional-dial-host-for-apim-v2);
 this does not remove the gateway-owned private endpoint or enable model egress.
 
-**Not served (refused under apps-lane strict mode).** Realtime and Voice Live
-(both providers), staged GA Realtime, legacy Claude, photo avatars, Code Interpreter
+**Not served (refused under apps-lane strict mode).** Azure OpenAI realtime,
+staged GA Realtime, legacy Speech gateway routes, legacy Claude, Code Interpreter
 library/inline/raw-file compute, the attempts-v1 staging API and the hosted
 SimpleL7Proxy settings are retired from the template and deploy workflow. The
 API forces the corresponding runtime switches off whenever the apps gateway is
-selected, so setting a leftover repository variable has no effect.
+selected, so setting a leftover repository variable has no effect. The optional
+apps Speech transport is API-only, not an IaC feature.
 
 ### JSON-valued variables
 
@@ -512,14 +513,15 @@ There is no application retry, redirect following or cross-model fallback.
 is a soft alert, not an application bill cap.
 
 The selected catalog contains only existing app models with gateway-issued
-routes. Image editing, realtime/Voice Live, photo avatars, legacy Claude
+routes. Image editing, Azure OpenAI realtime, the legacy Speech gateway, legacy Claude
 and Code Interpreter are **not served (refused under apps-lane strict mode)**.
 The only accepted non-gateway exceptions are toolbox MCP through the app APIM
 `ai4ia-toolbox-mcp` API (not inference) and Content Understanding (a non-model
 control plane).
 Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
 `AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
-their off-state defaults in that process so they cannot refuse startup.
+their off-state defaults in that process so they cannot refuse startup, except
+the provider allowlist/default when explicitly enabling apps Speech Voice Live.
 
 **Claude Messages (apps lane only).** The `claudeMessages` manifest block
 binds canonical models to `global` or `us-data-zone`; qualifying a pair is
@@ -1100,7 +1102,22 @@ only app-declared children are the toolbox MCP APIs (not inference).
 
 ### Speech Voice Live (second voice provider)
 
-**Not served (refused under apps-lane strict mode).** The Speech Voice Live APIM API, base URL and key are removed from source.
+API-only settings; no azd/IaC propagation is provided:
+
+| Variable | Contract |
+|---|---|
+| `AI4IA_SPEECH_TRANSPORT` | `off` (default), `legacy_gateway` (existing routing and credentials where already configured; not admitted on strict lanes), or `apps_gateway` (requires the existing apps lane; the only Speech transport admitted on strict lanes). Chosen at startup; no fallback. |
+| `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. The browser cannot select a different one. |
+
+The apps transport uses the existing apps bearer and audience, never a
+subscription key. REST uses the apps base; live avatar sessions use a fixed
+WebSocket route on that same host. The app does not choose or create a project,
+connect directly to Speech, or retry a failed apps request. The
+`AI4IA_PHOTO_AVATARS_ENABLED` switch gates management; live avatars also need
+`AI4IA_SPEECH_VOICE_LIVE_ENABLED`. Set both `AI4IA_VOICE_PROVIDER_ALLOWLIST` and
+`AI4IA_VOICE_DEFAULT_PROVIDER` to `speech_voice_live`; keep Azure OpenAI realtime
+disabled and supply the existing browser Origin allowlist outside local.
+See the [Speech enablement boundary](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Conversation and request chat restrictions
 

@@ -39,6 +39,7 @@ from ..voice_provider_catalog import (
     VoiceLiveRuntimeConfig,
     load_voice_provider_catalog,
 )
+from ..config import SpeechTransport
 from ..usage.models import TokenUsage
 from ..usage.service import UsageService
 
@@ -134,7 +135,12 @@ async def get_live_voice_config(request: Request) -> VoiceLiveRuntimeConfig:
     return VoiceLiveRuntimeConfig(
         defaultProviderId=settings.voice_default_provider_id,
         enabledProviderIds=enabled_provider_ids,
-        providers=catalog.public_providers(enabled_provider_ids),
+        providers=catalog.public_providers(
+            enabled_provider_ids,
+            apps_speech_model=(
+                settings.speech_apps_model if settings.speech_transport == SpeechTransport.apps_gateway else None
+            ),
+        ),
         openaiRealtimeProtocol=settings.realtime_protocol.value,
     )
 
