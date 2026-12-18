@@ -11,7 +11,6 @@ from ai4ia_api.catalog import load_catalog
 from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.gateway_discovery import load_gateway_consumer_catalog
 from tests.test_apps_gateway import _packaged_settings
-from tests.test_thin_gateway_consumer import _token
 
 PACKAGED = Path(__file__).parents[1] / "src/ai4ia_api/data/apps_gateway.json"
 OPTIONAL = {
@@ -23,6 +22,10 @@ OPTIONAL = {
 }
 BARE_6_2 = {"gpt-6-2-sol": "gpt-6.2-sol", "gpt-6-2-astra": "gpt-6.2-astra"}
 DELTA_SHA256 = "5a1f2d3a91579019ebf554ac5a6ea87c421986d60f6c59ba02720216d915cf28"
+
+
+async def _token(scope):
+    return "synthetic-bearer"
 
 
 def _projected(settings=None):
