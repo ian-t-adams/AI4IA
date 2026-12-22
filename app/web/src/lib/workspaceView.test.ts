@@ -11,6 +11,7 @@ describe("workspace view routing", () => {
     expect(hashForView("chat")).toBe("");
     expect(hashForView("avatars")).toBe("#/avatars");
     expect(hashForView("decisions")).toBe("#/decisions");
+    expect(hashForView("studio")).toBe("#/build");
   });
 
   it("accepts the short and slash forms, case-insensitively, ignoring any tail", () => {
@@ -18,6 +19,7 @@ describe("workspace view routing", () => {
     expect(viewFromHash("#/Library")).toBe("library");
     expect(viewFromHash("#/Decisions")).toBe("decisions");
     expect(viewFromHash("#/studio/runs/abc")).toBe("studio");
+    expect(viewFromHash("#/Build/runs/abc")).toBe("studio");
     expect(viewFromHash("#/settings?tab=appearance")).toBe("settings");
   });
 

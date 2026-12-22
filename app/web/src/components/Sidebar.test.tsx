@@ -59,19 +59,19 @@ describe("responsive sidebar", () => {
     const user = userEvent.setup();
     render(<Sidebar sessions={[makeChatSession("A")]} activeId="A"
       onSelect={vi.fn()} onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()}
-      onOpenDeletionStatus={vi.fn()} decisionsAvailable libraryAvailable photoAvatarsAvailable />);
+      onOpenDeletionStatus={vi.fn()} decisionsAvailable libraryAvailable photoAvatarsAvailable activityAvailable />);
     const destinations = screen.getByRole("list", { name: "Destinations" });
     expect(within(destinations).getAllByRole("button").map((button) => button.textContent))
-      .toEqual(["Chat", "Decisions", "Studio"]);
+      .toEqual(["Chat", "Build", "Document library", "Decisions", "Photo avatars"]);
     expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Document library" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
     expect(screen.getByRole("button", { name: "Session A" })).toBeVisible();
     const toggle = screen.getByRole("button", { name: "Settings & more" });
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const footer = screen.getByRole("group", { name: "Utilities and account" });
     expect(footer.closest('[data-testid="sidebar-scroll"]')).not.toBeNull();
-    for (const name of ["Document library", "Photo avatars", "Settings", "Deletion status"]) {
+    for (const name of ["Activity", "Settings", "Deletion status"]) {
       expect(within(footer).getByRole("button", { name })).toBeVisible();
     }
     for (const name of ["Documentation (opens in new tab)", "Status (opens in new tab)"]) {
@@ -337,7 +337,7 @@ describe("responsive sidebar", () => {
     await user.click(screen.getByRole("button", { name: "Settings & more" }));
     await user.click(screen.getByRole("button", { name: "Document library" }));
     await user.click(screen.getByRole("button", { name: "Photo avatars" }));
-    await user.click(screen.getByRole("button", { name: "Studio: Agents & workflows" }));
+    await user.click(screen.getByRole("button", { name: "Build: Agents & workflows" }));
     await user.click(screen.getByRole("button", { name: "Decisions" }));
     await user.click(screen.getByRole("button", { name: "Settings" }));
     expect(onNavigate.mock.calls.map(([target]) => target)).toEqual([
@@ -352,7 +352,7 @@ describe("responsive sidebar", () => {
     const reason = "Wait for the current reply to finish generating.";
     view.rerender(<Sidebar {...base} view="avatars" disabled disabledReason={reason} />);
     expect(screen.getByRole("button", { name: "Photo avatars" })).toHaveAttribute("aria-current", "page");
-    for (const name of ["Document library", "Studio: Agents & workflows", "Decisions"]) {
+    for (const name of ["Document library", "Build: Agents & workflows", "Decisions"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toHaveAttribute("aria-disabled", "true");
       expect(button).toHaveAccessibleDescription(reason);
@@ -378,7 +378,7 @@ describe("responsive sidebar", () => {
     expect(screen.queryByRole("button", { name: "Document library" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Photo avatars" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decisions" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Studio: Agents & workflows" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Build: Agents & workflows" })).toBeInTheDocument();
     expect(screen.getByText("No conversations yet.")).toBeInTheDocument();
   });
 

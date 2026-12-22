@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { MessageList, type DisplayMessage } from "./MessageList";
@@ -81,6 +81,27 @@ describe("MessageList retired video history", () => {
 });
 
 describe("MessageList", () => {
+  it("records visible text before completing a live run with an image", async () => {
+    vi.mocked(fetchImageArtifact).mockResolvedValueOnce(new Blob(["png"], { type: "image/png" }));
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+    URL.revokeObjectURL = vi.fn();
+    const clock = vi.fn((visible: boolean, complete: boolean) => ({
+      first: visible ? 12 : undefined, end: complete ? 35 : undefined,
+    }));
+    render(<MessageList messages={[msg({
+      id: "edit", role: "assistant", status: "complete", content: "Saved.", clock,
+      attachments: [{ id: "revision", kind: "image", mimeType: "image/png", prompt: "Garden", model: "paint", size: "square" }],
+    })]} />);
+    const timing = screen.getByText(/Browser · First visible/);
+    Object.defineProperty(timing.parentElement, "getClientRects", { value: () => [new DOMRect()] });
+    const image = await screen.findByRole("img", { name: "Garden" });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(timing).toHaveTextContent("First visible: 12 ms · End-to-end: Unknown"));
+    Object.defineProperty(image, "naturalWidth", { value: 64 });
+    fireEvent.load(image);
+    await waitFor(() => expect(timing).toHaveTextContent("First visible: 12 ms · End-to-end: 35 ms"));
+  });
+
   it.each([true, false])(
     "keeps real history text and gates speech, artifacts and citation actions (textOnly=%s)",
     async (textOnly) => {
@@ -1273,9 +1294,25 @@ describe("MessageList execution receipt", () => {
       runtime: { modelId: "router-fixture", modelCallCount: 2,
         modelCalls: [responseCall(1, "large-member", "v1"), responseCall(2, "small-member", "v2")] },
     });
+
     const label = screen.getByText("Answered by: small-member (v2)");
     expect(label).toBeVisible();
     expect(label.closest("details")).toBeNull();
+  });
+
+  it("separates catalog, endpoint and served identity and preserves unknown timing and cost", () => {
+    renderReceipt({
+      runtime: { modelId: "fixed", requestedModelVersion: "v1", region: "endpoint",
+        residency: "global", modelCallCount: 1, modelCalls: [responseCall(1, "fixed", "v2")] },
+      timing: { totalMs: 81, firstContentMs: null, gatewayMs: null, persistenceMs: null, stream: false, gatewayCalls: 1 },
+      traceSummary: { spans: [{ gateway: { xGwAttempts: 2 } }] },
+      usage: { known: true, complete: true, calls: 1, promptTokens: 8, completionTokens: 0 },
+    });
+    const summary = screen.getByText("Answered by: fixed (v2)").closest(".run-summary");
+    expect(summary).toHaveTextContent("Requested: fixed (v1)");
+    expect(summary).toHaveTextContent("Processing scope: global · Gateway region: Unknown");
+    expect(summary).toHaveTextContent("Server · First content: Unknown · Total: 81 ms");
+    expect(summary).toHaveTextContent("Usage: 8 in, 0 out · Estimate: Unknown · Gateway attempts per span: 2");
   });
 
   it.each(["not_reported", "unrecognized", "conflicting"] as const)(

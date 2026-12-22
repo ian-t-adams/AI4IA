@@ -23,7 +23,6 @@ import type {
   ActivityStep,
   AgentSummary,
   AttachmentCapabilities,
-  ChatParams,
   ChatRequestRestrictions,
   ConversationDraftDefaults,
   DeletionStatus,
@@ -87,6 +86,12 @@ import { MediaPlayer } from "./MediaPlayer";
 import { MessageList, type DisplayMessage, type EmptyAction } from "./MessageList";
 import type { CitationTarget } from "./Markdown";
 import { Composer, type UploadItem } from "./Composer";
+import { UnifiedComposer } from "./UnifiedComposer";
+import { voiceChoices } from "./ModelFinder";
+import { useComposerDraft } from "./useComposerDraft";
+import { useComposerRun } from "./useComposerRun";
+import { runClock, type RunClock } from "./RunSummary";
+import { directModels, replayableMessages } from "@/lib/composer";
 import { SessionToolConsentBanner, ToolConsentDetails } from "./ToolConsentControls";
 import { ToolApprovalPanel } from "./ToolApprovalPanel";
 import {
@@ -282,9 +287,9 @@ export function ChatApp({
   const customToolsConfig = useCustomToolsConfig();
   const customToolsEnabled = customToolsConfig.enabled;
   const {
-    preferences: voicePrefs,
+    preferences: savedVoicePrefs,
     hasStoredPreferences: hasSavedVoicePrefs,
-    updatePreferences: updateVoicePrefs,
+    updatePreferences: saveVoicePrefs,
   } = usePersistedVoicePreferences();
   const {
     view,
@@ -342,6 +347,11 @@ export function ChatApp({
   // pair one account's agent with another account's conversation.
   const [activeOwnerKey, setActiveOwnerKey] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [clocks, setClocks] = useState(new Map<string, RunClock>());
+  const recordResultClocks = useCallback((created: Message[], start: number) => {
+    const results = created.filter((m) => m.role === "assistant").map((m) => [m.id, runClock(start)] as const);
+    setClocks((previous) => new Map([...previous, ...results]));
+  }, []);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   // Library docs attached via the paperclip this view (only used when
   // libraryEnabled). Transient: cleared on new chat / session switch, but the
@@ -370,13 +380,18 @@ export function ChatApp({
     sessionId: string | null; memoryId: string | null; request: number;
   } | null>(null);
 
-  const [selectedModel, setSelectedModel] = useState<string | null>(null);
-  const [params, setParams] = useState<ChatParams>({
-    temperature: 0.7,
-    top_p: 1,
-    max_tokens: 1024,
-  });
-  const [systemPrompt, setSystemPrompt] = useState("");
+  const { draft, update: updateDraft, activate: activateDraft, discard: discardDraft, hasDrafts } =
+    useComposerDraft(activeOwnerKey ?? owner.key, activeId);
+  const [sessionModel, setSelectedModel] = useState<string | null>(null);
+  const selectedModel = draft.textModel ?? sessionModel;
+  const params = draft.params;
+  const voicePrefs = draft.voice ?? savedVoicePrefs;
+  const updateVoicePrefs = useCallback((next: VoicePreferences) => {
+    updateDraft({ voice: next });
+    saveVoicePrefs(next);
+  }, [saveVoicePrefs, updateDraft]);
+  const [sessionPrompt, setSystemPrompt] = useState("");
+  const systemPrompt = activeId ? sessionPrompt : draft.instructions ?? "";
   const emptyDraftDefaults = useMemo<ConversationDraftDefaults>(() => ({
     agentName: null,
     toolOverrides: { added: [], removed: [] },
@@ -397,10 +412,6 @@ export function ChatApp({
   const onSettingsPendingChange = useCallback((pending: boolean) => {
     settingsPendingRef.current = pending;
     setSettingsPending(pending);
-  }, []);
-  // Each request gets a new id, so the composer applies it exactly once.
-  const startImagePrompt = useCallback(() => {
-    setComposerPrefill((current) => ({ id: (current?.id ?? 0) + 1, text: "/generate_image " }));
   }, []);
   const [voiceProviderConfig, setVoiceProviderConfig] =
     useState<VoiceLiveProviderCatalogResponse | null>(null);
@@ -448,6 +459,24 @@ export function ChatApp({
   // Server-authoritative image-editing availability (flags, store and a
   // routable editing model). It only hides UI; the edit endpoint re-checks.
   const [imageOptions, setImageOptions] = useState<ImageOptionsResponse | null>(null);
+  const [catalogOwner, setCatalogOwner] = useState(owner);
+  if (catalogOwner !== owner) {
+    setCatalogOwner(owner);
+    setComposerPrefill(null);
+    setClocks(new Map());
+    setModels([]);
+    setImageOptions(null);
+    setVoiceProviderConfig(null);
+  }
+  const directImage = directModels(imageOptions).length > 0;
+  const startImagePrompt = useCallback(() => {
+    if (directImage) {
+      updateDraft({ task: "Image" });
+    } else {
+      updateDraft({ task: "Text" });
+      setComposerPrefill((current) => ({ id: (current?.id ?? 0) + 1, text: "/generate_image " }));
+    }
+  }, [directImage, updateDraft]);
   const [imageEditTarget, setImageEditTarget] = useState<{
     sessionId: string;
     source: ImageEditSource;
@@ -856,6 +885,7 @@ export function ChatApp({
       await Promise.allSettled([
         api.listModels().then(
           (catalog) => {
+            if (!owner.isCurrent() || deletionOwnerRef.current !== owner) return;
             setModels(catalog.models);
             setSelectedModel(pickDefaultModel(catalog.models));
           },
@@ -879,7 +909,7 @@ export function ChatApp({
       ]);
       if (!chatPilotCompatibilityEnabled) void loadAttachmentCapabilities();
     })();
-  }, [chatPilotCompatibilityEnabled, filterRemovedSessions, loadAttachmentCapabilities]);
+  }, [chatPilotCompatibilityEnabled, filterRemovedSessions, loadAttachmentCapabilities, owner]);
 
   useEffect(() => {
     if (chatPilotCompatibilityEnabled || !voiceLiveConfig.enabled) return;
@@ -895,7 +925,7 @@ export function ChatApp({
     return () => {
       cancelled = true;
     };
-  }, [chatPilotCompatibilityEnabled, voiceLiveConfig.enabled]);
+  }, [chatPilotCompatibilityEnabled, voiceLiveConfig.enabled, owner]);
 
   const refreshSessions = useCallback(async (
     isStillCurrent: () => boolean = () => true,
@@ -954,6 +984,7 @@ export function ChatApp({
       setActiveId(id);
       setActiveOwnerKey(null);
       setSessionLoading(true);
+      setClocks(new Map());
       setError(null);
       // Session-bound state must switch atomically. Keeping A's transcript,
       // attachments or approval grants under B's header lets the user interact
@@ -1027,7 +1058,7 @@ export function ChatApp({
             modelHydrationGeneration
           ) {
             persistedModelsRef.current.set(id, s.model);
-            if (s.model) setSelectedModel(s.model);
+            setSelectedModel(s.model ?? pickDefaultModel(models));
           }
           setSystemPrompt(s.systemPrompt ?? "");
           if (libraryEnabled && !chatPilotCompatibilityEnabled) {
@@ -1068,12 +1099,14 @@ export function ChatApp({
       filterRemovedSessions,
       chatPilotCompatibilityEnabled,
       libraryEnabled,
+      models,
       markAssistantResolved,
       scheduleReconciliation,
     ],
   );
 
   const resetConversationView = useCallback(() => {
+    setClocks(new Map());
     clearReconciliationTimers();
     selectionGenerationRef.current += 1;
     sessionIdRef.current = null;
@@ -1117,14 +1150,16 @@ export function ChatApp({
       return;
     }
     if (voiceActiveRef.current) voiceStopRef.current();
+    if (!activeId) updateDraft({ instructions: "", textModel: undefined });
     resetConversationView();
-  }, [resetConversationView]);
+  }, [activeId, resetConversationView, updateDraft]);
 
   const applyAcceptedDeletion = useCallback((
     id: string, notice?: { phase: DeletionNoticePhase; status?: DeletionStatus },
   ) => {
     if (!mountedRef.current || !owner.isCurrent() || deletionOwnerRef.current !== owner) return;
     removedSessionIdsRef.current.add(id);
+    discardDraft(id);
     sessionListGenerationRef.current += 1;
     pendingAssistantIdsRef.current.delete(id);
     persistedModelsRef.current.delete(id);
@@ -1145,7 +1180,7 @@ export function ChatApp({
     }
     if (notice) setDeletionNotice({ owner, sessionId: id, ...notice });
     updateDeletionFeedback(owner, id, () => null);
-  }, [owner, resetConversationView, updateDeletionFeedback]);
+  }, [owner, resetConversationView, updateDeletionFeedback, discardDraft]);
 
   // A late response for an earlier owner object must not replace the current
   // one's catalog, even after A→B→A makes the external key match again.
@@ -1804,6 +1839,8 @@ export function ChatApp({
         if (entry.consumerClaimed) {
           consumedSessionIdRef.current = id;
         }
+        activateDraft(id);
+        setSystemPrompt(systemPrompt);
         setActiveId(id);
         setActiveOwnerKey(
           owner.isCurrent() && deletionOwnerRef.current === owner ? owner.key : null,
@@ -1856,6 +1893,7 @@ export function ChatApp({
     [
       chatPilotCompatibilityEnabled,
       computeSessionIntentKey,
+      activateDraft,
       draftDefaults,
       owner,
       selectedModel,
@@ -2077,7 +2115,7 @@ export function ChatApp({
   // turns are excluded; empties are dropped.
   const voiceHistory = useMemo<VoiceTurnInput[]>(
     () =>
-      messages
+      replayableMessages(messages)
         .filter((m) => m.role !== "system" && m.content.trim())
         .map((m) => ({ role: m.role as "user" | "assistant", text: m.content })),
     [messages],
@@ -2185,12 +2223,13 @@ export function ChatApp({
         realtimeModelList[0]?.id ?? null,
         voiceLiveConfig.toolsAvailable,
         authorizedVoiceProviders.defaultProviderId,
-        hasSavedVoicePrefs,
+        hasSavedVoicePrefs || Boolean(draft.voice),
       );
     },
     [
       authorizedVoiceProviders.defaultProviderId,
       hasSavedVoicePrefs,
+      draft.voice,
       realtimeModelList,
       voiceLiveConfig.toolsAvailable,
       voicePrefs,
@@ -2363,7 +2402,44 @@ export function ChatApp({
   // its own shared hint; the header's standalone EditableSessionTitle gets
   // its own copy below via headerLockReasonId, since it lives outside the
   // Sidebar's DOM subtree and can't reference an id from there).
-  const sidebarDisabledReason = streaming
+  const ownerBlocked = activeId !== null && (activeOwnerKey === null || activeOwnerKey !== owner.key);
+  const reviewBlocked = ownerBlocked ? "Reopen this conversation to confirm ownership."
+    : visibleToolApprovals.length
+      ? "Resolve the pending tool approval before starting another task."
+      : null;
+  const { pending, run } = useComposerRun({
+    owner,
+    blocked: chatPilotCompatibilityEnabled || Boolean(reviewBlocked || draft.uncertain) ||
+      voiceSelectionLocked || uploading || sessionLoading || approvalBusy || sessionCreationPending,
+    ensureSession,
+    begin: () => {
+      if (!isLiveOwner(owner) || streamingRef.current || settingsPendingRef.current ||
+        activeUploadCountRef.current || sessionIdRef.current !== activeId) return null;
+      const generation = ++turnGenerationRef.current;
+      const selection = selectionGenerationRef.current;
+      const signOut = signOutGenerationRef.current;
+      clearReconciliationTimers();
+      streamingRef.current = true;
+      return {
+        current: () => mountedRef.current && isLiveOwner(owner) && selectionGenerationRef.current === selection &&
+          signOutGenerationRef.current === signOut && turnGenerationRef.current === generation,
+        release: () => {
+          if (turnGenerationRef.current === generation) streamingRef.current = false;
+        },
+      };
+    },
+    accept: (id, created, start) => {
+      if (sessionIdRef.current !== id || removedSessionIdsRef.current.has(id)) return;
+      if (start !== undefined) recordResultClocks(created, start);
+      setMessages((previous) => reconcileMessages(previous, created));
+      setInspectorVersion((value) => value + 1);
+      void refreshSessions(() => isLiveOwner(owner));
+    },
+    update: updateDraft,
+    report: setError,
+  });
+  const chatBusy = streaming || pending !== null;
+  const sidebarDisabledReason = chatBusy
     ? "Wait for the current reply to finish generating."
     : voiceExitLocked
       ? inlineVoice.active
@@ -2400,7 +2476,7 @@ export function ChatApp({
     ? "Reload after your voice session ends."
     : inlineVoice.saving || voiceExitLocked || inlineVoice.persistenceError
       ? "Reload after the voice transcript is saved."
-      : streaming
+      : chatBusy
         ? "Reload when the reply finishes."
         : uploading
           ? "Reload when your uploads finish."
@@ -2423,13 +2499,13 @@ export function ChatApp({
         : null;
   const reloadForNewVersion = useCallback(() => {
     if (
-      composerDraftRef.current &&
+      (composerDraftRef.current || hasDrafts) &&
       !window.confirm("Reload now? The message you haven't sent will be cleared.")
     ) {
       return;
     }
     reloadPage();
-  }, []);
+  }, [hasDrafts]);
   const discardVoicePersistence = inlineVoice.discardPersistence;
   const prepareSignOut = useCallback((): boolean => {
     const consequences: string[] = [];
@@ -2655,15 +2731,17 @@ export function ChatApp({
     return () => {
       cancelled = true;
     };
-  }, [chatPilotCompatibilityEnabled]);
+  }, [chatPilotCompatibilityEnabled, owner]);
 
   // Append a persisted edit exchange the same way voice turns are merged: the
   // server already stored both messages, so merge them into the view and then
   // reconcile against a fresh read. A response for a conversation the user has
   // since left is dropped from view (it is still in that conversation).
   const handleImageEdited = useCallback(
-    (sessionId: string, created: Message[]) => {
-      if (sessionIdRef.current !== sessionId) return;
+    (sessionId: string, created: Message[], start: number) => {
+      const current = () => isLiveOwner(owner) && sessionIdRef.current === sessionId;
+      if (!current()) return;
+      recordResultClocks(created, start);
       setMessages((previous) => {
         const createdIds = new Set(created.map((message) => message.id));
         return [
@@ -2674,20 +2752,24 @@ export function ChatApp({
       setInspectorVersion((value) => value + 1);
       void Promise.allSettled([
         api.listMessages(sessionId).then((fresh) => {
-          if (sessionIdRef.current === sessionId) {
+          if (current()) {
             setMessages((previous) => reconcileMessages(previous, fresh));
           }
         }),
-        refreshSessions(),
+        refreshSessions(current),
       ]);
     },
-    [refreshSessions],
+    [isLiveOwner, owner, recordResultClocks, refreshSessions],
   );
 
   const imageEditingAvailable =
-    imageOptions?.editingEnabled === true && activeId !== null && !streaming;
-  const activeLibraryScope =
-    sessions.find((candidate) => candidate.id === activeId)?.libraryDocumentIds ?? null;
+    imageOptions?.editingEnabled === true && activeId !== null && !chatBusy;
+  const activeLibraryScope = ownerBlocked || sessionLoading ? undefined
+    : activeId ? sessions.find((candidate) => candidate.id === activeId)?.libraryDocumentIds
+    : draftDefaults.libraryDocumentIds;
+  const scopeLabel = activeLibraryScope === undefined ? "Unknown"
+    : activeLibraryScope === null ? "All accessible"
+    : activeLibraryScope.length ? `${activeLibraryScope.length} selected` : "No library documents";
 
   // Resolve a clicked chat citation to a ready audio/video library document and
   // open the player at the cited moment.
@@ -2824,6 +2906,7 @@ export function ChatApp({
       continuation?: PendingToolApprovalPrompt,
     ) => {
       if (streamingRef.current || settingsPendingRef.current) return;
+      const clock = runClock(performance.now());
       if (!selectedModel) {
         setError("Select a model first.");
         return;
@@ -2949,6 +3032,7 @@ export function ChatApp({
       ).toISOString();
       const temporaryAssistantId = continuation?.messageId ?? `tmp-assistant-${optimisticUser.id.slice(4)}`;
       setStreamingStartedAt(assistantCreatedAt);
+      setClocks((previous) => new Map(previous).set(continuation?.messageId ?? "streaming", clock));
       setMessages((prev) => continuation
         ? prev.map((message) => message.id === continuation.messageId ? { ...message, status: "streaming" } : message)
         : [...prev, optimisticUser]);
@@ -3029,6 +3113,8 @@ export function ChatApp({
           bufferedText.length > 0 ||
           finalizedSteps.length > 0;
         if (hasFallback) {
+          const resultId = metadata?.assistantMessageId ?? temporaryAssistantId;
+          setClocks((previous) => new Map(previous).set(resultId, clock));
           const fallback: Message = {
             id:
               metadata?.assistantMessageId ??
@@ -3278,6 +3364,11 @@ export function ChatApp({
       .filter((m) => m.role !== "system" && !(streaming && !streamMaterialized && m.id === continuingMessageId))
       .map((m) => ({
         id: m.id,
+        clock: clocks.get(m.id),
+        fromCommand: m.fromCommand,
+        comparison: m.comparison,
+        model: m.model,
+        status: m.status,
         role: m.role,
         content: m.content,
         createdAt: m.createdAt,
@@ -3295,6 +3386,8 @@ export function ChatApp({
     if (streaming && !streamMaterialized) {
       base.push({
         id: continuingMessageId ?? "streaming",
+        clock: clocks.get(continuingMessageId ?? "streaming"),
+        model: selectedModel,
         role: "assistant",
         content: streamingText,
         createdAt: streamingStartedAt ?? undefined,
@@ -3313,6 +3406,8 @@ export function ChatApp({
     );
   }, [
     messages,
+    clocks,
+    selectedModel,
     streaming,
     streamMaterialized,
     streamingText,
@@ -3327,12 +3422,15 @@ export function ChatApp({
 
   // --- Shell: pages, drawers and the conversation stage -------------------
   const inspectorOpenerRef = useRef<HTMLElement | null>(null);
+  const contextOpenerRef = useRef<HTMLButtonElement | null>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const [inspectorFocusRequest, setInspectorFocusRequest] = useState(0);
+  const [focusSection, setFocusSection] = useState<"model" | "documents" | "usage">("model");
   // Set when the user brings the inspector back during a live avatar session
   // (see the stage below); every session starts without it.
   const [inspectorKeptForLive, setInspectorKeptForLive] = useState(false);
   const openModelSettings = useCallback(() => {
+    setFocusSection("model");
     setInspectorKeptForLive(true);
     openInspector();
     setInspectorFocusRequest((count) => count + 1);
@@ -3558,7 +3656,7 @@ export function ChatApp({
             onExpand={toggleLeftPanel}
             expandLabel={compact ? "Open conversation sidebar" : "Expand sidebar"}
             openerRef={sidebarReturnFocusRef}
-            disabled={streaming || voiceExitLocked}
+            disabled={chatBusy || voiceExitLocked}
             disabledReason={sidebarDisabledReason}
           />
         ) : null}
@@ -3599,7 +3697,7 @@ export function ChatApp({
                 : null
             }
             onRename={activeId && !chatPilotCompatibilityEnabled ? (title) => renameSession(activeId, title) : undefined}
-            locked={streaming || voiceExitLocked}
+            locked={chatBusy || voiceExitLocked}
             lockReason={sidebarDisabledReason}
             lockReasonId={headerLockReasonId}
             modelLabel={modelLabel}
@@ -3609,7 +3707,11 @@ export function ChatApp({
             onOpenSidebar={phone ? openSidebarDrawer : undefined}
             sidebarButtonRef={sidebarReturnFocusRef}
             inspectorOpen={inspectorShown}
-            onOpenInspector={toggleInspector}
+            onOpenInspector={() => {
+              setInspectorFocusRequest(0);
+              setFocusSection("model");
+              toggleInspector();
+            }}
             inspectorButtonRef={inspectorOpenerRef}
             showSettings={!chatPilotCompatibilityEnabled}
           />
@@ -3736,6 +3838,14 @@ export function ChatApp({
             ) : null}
             <MessageList
               messages={displayMessages}
+              onChoose={chatBusy || reviewBlocked || voiceSelectionLocked || draft.uncertain || settingsPending
+                ? undefined : (comparisonId, candidate) => void run({ task: "Select", comparisonId, candidate })}
+              onUsage={() => {
+                setMemoryTarget(null);
+                setFocusSection("usage");
+                openInspector();
+                setInspectorFocusRequest((count) => count + 1);
+              }}
               textOnly={chatPilotCompatibilityEnabled}
               conversationId={activeId}
               onError={setError}
@@ -3793,7 +3903,7 @@ export function ChatApp({
             ) : (
             <ToolApprovalPanel
               prompts={visibleToolApprovals}
-              busy={streaming || approvalBusy}
+              busy={chatBusy || approvalBusy}
               onApprove={(prompt) => {
                 const pending = visibleToolApprovals.find((item) => item.id === prompt.id);
                 if (!pending || !activeId || !pending.messageId) {
@@ -3848,9 +3958,44 @@ export function ChatApp({
               }}
             />
             )}
+            <UnifiedComposer
+              key={`composer:${owner.key}`}
+              pilot={chatPilotCompatibilityEnabled}
+              contextAction={libraryEnabled && (
+                <button type="button" className="btn btn-ghost" ref={contextOpenerRef}
+                  disabled={ownerBlocked || sessionLoading || chatBusy || settingsPending || uploading || sessionCreationPending}
+                  title="Choose documents from the library"
+                  onClick={() => {
+                    setMemoryTarget(null);
+                    setFocusSection("documents");
+                    openInspector();
+                    setInspectorFocusRequest((count) => count + 1);
+                  }}>Context: {scopeLabel}</button>
+              )}
+              draft={draft}
+              update={updateDraft}
+              sessionId={activeId}
+              models={models}
+              selectedModel={selectedModel}
+              images={imageOptions}
+              voices={voiceLiveEnabled && inlineVoice.supported ? voiceChoices(voiceProviders, realtimeModelList) : []}
+              voice={voicePrefsResolved}
+              start={startInlineVoice}
+              startBlocked={voiceStartBlockedReason}
+              messages={messages}
+              agent={activeId ? sessions.find((s) => s.id === activeId)?.agentName ?? null : draftDefaults.agentName}
+              systemPrompt={systemPrompt}
+              busy={ownerBlocked || streaming || settingsPending || sessionLoading || uploading || approvalBusy || sessionCreationPending}
+              live={voiceSelectionLocked}
+              reviewBlocked={reviewBlocked}
+              pending={pending}
+              run={run}
+            >
             <Composer
+              draft={composerLive?.target === "live" ? draft.liveText : draft.text}
+              onTextChange={(value) => updateDraft(composerLive?.target === "live" ? { liveText: value } : { text: value })}
               textOnly={chatPilotCompatibilityEnabled}
-              disabled={streaming || settingsPending || sessionLoading || !selectedModel}
+              disabled={chatBusy || settingsPending || sessionLoading || !selectedModel || ownerBlocked}
               streaming={streaming}
               agents={agents}
               documents={documents}
@@ -3890,6 +4035,7 @@ export function ChatApp({
                   : undefined
               }
             />
+            </UnifiedComposer>
               </div>
             </div>
           </div>
@@ -3914,14 +4060,15 @@ export function ChatApp({
                 onAgentsChanged={refreshAgents}
                 onTryAgent={(name) => {
                   if (!isLiveOwner(owner) || owner.key === null || tryAgentOwnerConflict) return;
-                  if (streaming || inlineVoice.active || voiceExitLocked || inlineVoice.saving) return;
+                  if (chatBusy || inlineVoice.active || voiceExitLocked || inlineVoice.saving) return;
                   navigate("chat");
+                  updateDraft({ task: "Text" });
                   setComposerPrefill((current) => ({ id: (current?.id ?? 0) + 1, text: `@${name} ` }));
                 }}
                 tryAgentDisabledReason={
                   inlineVoice.active || voiceExitLocked || inlineVoice.saving
                     ? "Finish your live session and save its transcript before trying an agent in text chat."
-                    : streaming ? "Wait for the current reply to finish before trying an agent."
+                    : chatBusy ? "Wait for the current reply to finish before trying an agent."
                       : tryAgentOwnerConflict
                 }
                 onRun={openWorkflowRun}
@@ -3952,7 +4099,7 @@ export function ChatApp({
                         }
                       : undefined
                   }
-                  editImageScope={activeLibraryScope}
+                  editImageScope={activeLibraryScope === undefined ? [] : activeLibraryScope}
                 />
               ) : (
                 <p className="inspector-empty">The document library isn&apos;t enabled in this deployment.</p>
@@ -4003,13 +4150,17 @@ export function ChatApp({
             models={models}
             agents={agents}
             selectedModel={selectedModel}
-            onModelChange={changeModel}
+            onModelChange={(id) => {
+              updateDraft({ textModel: activeId ? undefined : id });
+              changeModel(id);
+            }}
             params={params}
-            onParamsChange={setParams}
+            onParamsChange={(next) => updateDraft({ params: next })}
             systemPrompt={systemPrompt}
             onSystemPromptChange={(value) => {
               systemPromptMutationGenerationRef.current += 1;
-              setSystemPrompt(value);
+              if (activeId) setSystemPrompt(value);
+              else updateDraft({ instructions: value });
             }}
             onSystemPromptDraftChange={() => {
               systemPromptMutationGenerationRef.current += 1;
@@ -4017,7 +4168,7 @@ export function ChatApp({
             draftDefaults={draftDefaults}
             onDraftDefaultsChange={setDraftDefaults}
             onSettingsPendingChange={onSettingsPendingChange}
-            chatBusy={streaming || uploading}
+            chatBusy={chatBusy || uploading}
             onSessionUpdated={(updated) => {
               if (updated.id !== sessionIdRef.current) return;
               invalidateConsentVerification();
@@ -4048,8 +4199,9 @@ export function ChatApp({
             voiceLocked={voiceSelectionLocked}
             collapsed={!inspectorShown}
             onToggle={toggleInspector}
-            openerRef={inspectorOpenerRef}
+            openerRef={focusSection === "documents" ? contextOpenerRef : inspectorOpenerRef}
             focusRequest={inspectorFocusRequest}
+            focusSection={focusSection}
           />
         ) : null}
       </div>

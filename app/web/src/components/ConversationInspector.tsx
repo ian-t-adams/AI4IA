@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import * as api from "@/lib/api";
 import {
@@ -163,6 +163,7 @@ export function ConversationInspector({
   onToggle,
   openerRef,
   focusRequest = 0,
+  focusSection = "model",
 }: {
   sessionId: string | null;
   refreshKey: number;
@@ -199,8 +200,9 @@ export function ConversationInspector({
   onToggle: () => void;
   /** The control that opens the inspector; focus returns to it on close. */
   openerRef?: RefObject<HTMLElement | null>;
-  /** Incremented to bring the Setup group's Model section into view. */
+  /** Incremented to reveal and focus the requested inspector controls. */
   focusRequest?: number;
+  focusSection?: "model" | "documents" | "usage";
 }) {
   const [group, setGroup] = useState<Group>("setup");
   const [openSections, setOpenSections] =
@@ -390,16 +392,19 @@ export function ConversationInspector({
     }
   }, [markResourceReady]);
 
-  // The header's model chip asks for the model controls: show and focus them.
-  useEffect(() => {
+  // Commit the tab before the drawer's first animation frame tries to focus it.
+  useLayoutEffect(() => {
     if (focusRequest <= 0) return;
-    setGroup("setup");
-    setOpenSections((current) => ({ ...current, setup: "model" }));
-    const frame = requestAnimationFrame(() =>
-      document.getElementById("inspector-section-model")?.focus(),
-    );
+    const target = focusSection === "usage" ? "inspector-tab-usage" : `inspector-section-${focusSection}`;
+    if (focusSection === "usage") setGroup("usage");
+    else {
+      const group = focusSection === "documents" ? "context" : "setup";
+      setGroup(group);
+      setOpenSections((current) => ({ ...current, [group]: focusSection }));
+    }
+    const frame = requestAnimationFrame(() => document.getElementById(target)?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [focusRequest]);
+  }, [focusRequest, focusSection]);
 
   useEffect(() => {
     if (!memoryTarget) return;

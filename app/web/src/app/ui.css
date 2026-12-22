@@ -2061,6 +2061,156 @@
 
 /* ---- Composer ------------------------------------------------------------ */
 
+.unified-composer {
+  min-width: 0;
+  flex: 0 0 auto;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+}
+
+.unified-composer[data-expanded="true"] {
+  max-height: 80%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+}
+
+.chat-thread:has(.unified-composer[data-review="true"]) .message-viewport:has(.message-empty) {
+  visibility: hidden;
+}
+
+.unified-composer[data-review="true"] {
+  border-top: 1px solid var(--border);
+}
+
+.task-panel {
+  width: calc(100% - 2 * var(--space-4));
+  padding-top: var(--space-1);
+}
+
+.task-panel, .run-summary, .comparison-results > p {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.task-panel :is(h3, legend, label), .run-status {
+  color: var(--fg);
+}
+
+.task-actions, .task-fields, .finder-search, .image-prompt .composer-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.task-actions > .btn[aria-pressed] {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--fg-muted);
+  min-height: 44px;
+}
+
+.task-actions > .btn[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+
+.task-actions > .find-button { margin-inline-start: auto; }
+.task-detail { font-size: var(--text-xs); }
+.task-panel fieldset { margin: 0; padding: 0; border: 0; }
+
+.task-panel :is(input, select, label, fieldset), .comparison-grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-fields label { flex: 1 1 8rem; }
+.task-fields label:first-child { flex: 2 1 13rem; }
+.image-prompt .composer-toolbar { justify-content: space-between; }
+.image-prompt .composer-textarea { font-size: 1rem; }
+.image-prompt, .compare-review, .candidate, .comparison-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.model-finder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(100%, 36rem);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--space-4);
+  background: var(--bg-elevated);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+}
+
+.finder-search input { flex: 3 1 14rem; }
+.finder-search select { flex: 1 1 7rem; }
+.finder-list { overflow-y: auto; min-height: 5rem; }
+.finder-list button {
+  display: block;
+  width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding: var(--space-3);
+  background: transparent;
+  color: var(--fg);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.finder-list button:hover { background: var(--bg-hover); }
+.finder-list button:active { background: var(--bg-active); }
+.finder-list button:focus-visible { outline-offset: -3px; }
+.finder-list span { color: var(--fg-muted); font-size: var(--text-sm); }
+.finder-list span:last-child { display: block; }
+
+.comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.comparison-grid > section {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-2);
+}
+
+.comparison-grid > section + section {
+  padding-inline-start: var(--space-2);
+}
+
+.comparison-grid summary { cursor: pointer; overflow-wrap: anywhere; }
+.candidate summary { padding-block: var(--space-3); color: var(--fg); }
+.candidate legend { font-size: 1rem; font-weight: 600; margin-bottom: var(--space-2); }
+.compare-review blockquote { white-space: pre-wrap; color: var(--fg); font-size: 1rem; }
+.compare-review :is(p, h3, blockquote), .comparison-results :is(h3, p), .model-finder h2 { margin: 0; }
+.compare-review .task-actions { justify-content: flex-end; }
+.run-summary { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.run-status { text-transform: capitalize; font-weight: 600; }
+
+@container chat-thread (max-width: 32rem) {
+  .task-actions { gap: var(--space-1); }
+  .task-actions > .btn { padding-inline: var(--space-2); }
+  .task-actions > .find-button { margin-inline-start: 0; }
+}
+
+@container chat-canvas (max-height: 33rem) {
+  .unified-composer {
+    max-height: 65%;
+    overflow-y: auto;
+  }
+  .unified-composer .composer-autocomplete { position: static; max-height: 9rem; }
+}
+
 .composer-shell {
   flex: 0 0 auto;
   min-width: 0;

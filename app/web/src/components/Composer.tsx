@@ -90,7 +90,11 @@ export function Composer({
   live,
   prefill,
   onDraftChange,
+  draft,
+  onTextChange,
 }: {
+  draft?: string;
+  onTextChange?: (text: string) => void;
   textOnly?: boolean;
   disabled: boolean;
   streaming: boolean;
@@ -138,7 +142,9 @@ export function Composer({
     onSend: (text: string) => boolean;
   };
 }) {
-  const [text, setText] = useState("");
+  const [localText, setLocalText] = useState("");
+  const text = draft ?? localText;
+  const setText = onTextChange ?? setLocalText;
   const [caret, setCaret] = useState(0);
   const [highlightState, setHighlightState] = useState({
     key: "",
@@ -162,16 +168,12 @@ export function Composer({
   useEffect(() => {
     if (!prefill || appliedPrefillId.current === prefill.id) return;
     appliedPrefillId.current = prefill.id;
-    setText((current) => {
-      const next = current.startsWith(prefill.text)
-        ? current
-        : `${prefill.text}${current}`;
-      pendingCaret.current = next.length;
-      setCaret(next.length);
-      setSuppressed(false);
-      return next;
-    });
-  }, [prefill]);
+    const next = text.startsWith(prefill.text) ? text : `${prefill.text}${text}`;
+    pendingCaret.current = next.length;
+    setCaret(next.length);
+    setSuppressed(false);
+    setText(next);
+  }, [prefill, setText, text]);
 
   const resizeTextarea = useCallback(() => {
     const element = textareaRef.current;

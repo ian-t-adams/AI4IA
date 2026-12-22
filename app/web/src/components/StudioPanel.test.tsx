@@ -47,7 +47,7 @@ describe("StudioPanel", () => {
 
     const agents = screen.getByRole("tab", { name: "Agents" });
     const workflows = screen.getByRole("tab", { name: "Workflows" });
-    expect(screen.getByRole("tablist", { name: "Studio sections" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Build sections" })).toBeInTheDocument();
     expect(agents).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Agents");
 
@@ -68,7 +68,7 @@ describe("StudioPanel", () => {
       minWidth: "0",
       overflow: "hidden",
     });
-    expect(screen.getByRole("tablist", { name: "Studio sections" })).toHaveStyle({
+    expect(screen.getByRole("tablist", { name: "Build sections" })).toHaveStyle({
       gridTemplateColumns: `repeat(var(--studio-tab-columns, ${customToolsEnabled ? 3 : 2}), minmax(0, 1fr))`,
     });
     expect(screen.getByRole("tablist")).toHaveClass("studio-tabs");

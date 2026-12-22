@@ -171,20 +171,20 @@ export function Sidebar({
 
   const destinations: Destination[] = chatOnly ? [] : [
     { view: "chat", label: "Chat", icon: "chat", lockable: false },
+    { view: "studio", label: "Build", icon: "studio", lockable: true },
+    ...(libraryAvailable
+      ? [{ view: "library" as const, label: "Document library", icon: "library" as const, lockable: true }]
+      : []),
     ...(decisionsAvailable
       ? [{ view: "decisions" as const, label: "Decisions", icon: "sliders" as const, lockable: true }]
       : []),
-    { view: "studio", label: "Studio", icon: "studio", lockable: true },
+    ...(photoAvatarsAvailable
+      ? [{ view: "avatars" as const, label: "Photo avatars", icon: "avatar" as const, lockable: false }]
+      : []),
   ];
   const resources: Destination[] = chatOnly ? [] : [
     ...(activityAvailable
       ? [{ view: "activity" as const, label: "Activity", icon: "chat" as const, lockable: false }]
-      : []),
-    ...(libraryAvailable
-      ? [{ view: "library" as const, label: "Document library", icon: "library" as const, lockable: true }]
-      : []),
-    ...(photoAvatarsAvailable
-      ? [{ view: "avatars" as const, label: "Photo avatars", icon: "avatar" as const, lockable: false }]
       : []),
   ];
 
@@ -208,7 +208,7 @@ export function Sidebar({
     <button
       type="button"
       className="sidebar-link"
-      aria-label={destination.view === "studio" ? "Studio: Agents & workflows" : undefined}
+      aria-label={destination.view === "studio" ? "Build: Agents & workflows" : undefined}
       onClick={() => go(destination)}
       aria-current={view === destination.view ? "page" : undefined}
       aria-disabled={(disabled && destination.lockable) || undefined}
@@ -280,7 +280,7 @@ export function Sidebar({
                   aria-current={view === destination.view ? "page" : undefined}
                   aria-disabled={(disabled && destination.lockable) || undefined}
                   aria-describedby={destination.lockable ? describedBy : undefined}
-                  aria-label={destination.view === "studio" ? "Studio: Agents & workflows" : destination.label}
+                  aria-label={destination.view === "studio" ? "Build: Agents & workflows" : destination.label}
                   title={destination.label}
                 >
                   <Icon name={destination.icon} />
