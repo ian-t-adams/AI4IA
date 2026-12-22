@@ -1718,26 +1718,69 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
                         "deployment_enabled=true", "private_image_producer_enabled=false",
                     ])
 
-    def test_deploy_job_gate_adds_only_the_blob_admission(self) -> None:
+    def test_web_release_has_exclusive_exact_manual_admission(self) -> None:
+        config = {
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
+            "AI4IA_RELEASE_SOURCE_SHA": "a" * 40, "AI4IA_RELEASE_PROVISION": "false",
+            "AI4IA_WEB_RELEASE_ENABLED": "true", "AI4IA_API_NETWORK_PHASE": "private",
+            "AI4IA_PRIVATE_STEP": "foundation", "AI4IA_RELEASE_OPERATION": "web-rollout",
+        }
+        triggers = self.document.get("on", self.document.get(True))
+        inputs = triggers["workflow_dispatch"]["inputs"]
+        job = self.jobs["web-release"]
+        self.assertEqual(job["needs"], "validate-deployment-configuration")
+        self.assertIn("needs.validate-deployment-configuration.outputs.web_release_admitted == 'true'", job["if"])
+        self.assertEqual(job["environment"], "production")
+        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(self.document["concurrency"], {"group": "deploy-production", "cancel-in-progress": False})
+        step = next(s for s in job["steps"] if "python scripts/web_release.py" in s.get("run", ""))
+        self.assertEqual(step["env"]["PAIR_IMAGE_RECEIPT"], "${{ inputs.pair_image_receipt }}")
+        self.assertEqual(job["env"]["AI4IA_WEB_ROLLBACK_REVISION"], "${{ inputs.web_rollback_revision }}")
+        self.assertEqual(job["env"]["AI4IA_RELEASE_OPERATION"], "${{ inputs.operation }}")
+        self.assertEqual(job["env"]["AI4IA_RELEASE_SOURCE_SHA"], "${{ inputs.image_source_sha }}")
+        self.assertEqual(job["steps"][-1]["if"], "always()")
+        self.assertEqual(job["steps"][-1]["with"]["path"], "${{ runner.temp }}/web-release/*.json")
+        for operation in ("web-preview", "web-rollout", "web-rollback", "web-retire"):
+            self.assertIn(operation, inputs["operation"]["options"])
+            for posture in ("true", "false"):
+                result, output = self.run_validation(posture=posture, extra={
+                    **config, "AI4IA_RELEASE_OPERATION": operation,
+                })
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(output.splitlines(), self.DISABLED_SKIP + [
+                    "blob_verify_admitted=false", "web_release_admitted=true",
+                ])
+        for key, value in (("GITHUB_EVENT_NAME", "push"), ("GITHUB_RUN_ATTEMPT", "2"),
+                           ("AI4IA_API_NETWORK_PHASE", "activate"), ("AI4IA_PRIVATE_STEP", "blob"),
+                           ("AI4IA_WEB_RELEASE_ENABLED", ""), ("AI4IA_WEB_RELEASE_ENABLED", "false"),
+                           ("AI4IA_RELEASE_SOURCE_SHA", "b" * 40), ("AI4IA_RELEASE_PROVISION", "true"),
+                           ("GITHUB_REF", "refs/heads/other")):
+            with self.subTest(key=key, value=value):
+                result, output = self.run_validation(posture="true", extra={**config, key: value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "")
+
+    def test_deploy_job_gate_excludes_steady_lanes_and_adds_only_the_blob_admission(self) -> None:
         condition = " ".join(self.jobs["deploy"]["if"].split())
         self.assertEqual(condition, (
-            "!startsWith(inputs.operation, 'apps-') && "
+            "!startsWith(inputs.operation, 'apps-') && !startsWith(inputs.operation, 'web-') && "
             "(needs.validate-deployment-configuration.outputs.deployment_enabled == 'true' || "
             "needs.validate-deployment-configuration.outputs.private_image_producer_enabled == 'true' || "
             "needs.validate-deployment-configuration.outputs.blob_packet_admitted == 'true')"
         ))
         prefix = "needs.validate-deployment-configuration.outputs."
-        for apps in (False, True):
+        for apps, web in ((False, False), (True, False), (False, True)):
             for enabled in ("true", "false", ""):
                 for producer in ("true", "false", ""):
                     for blob in ("true", "false", ""):
                         admitted = PrivatePreviewWorkflowTests.expression(condition, {
                             "!startsWith(inputs.operation, 'apps-')": not apps,
+                            "!startsWith(inputs.operation, 'web-')": not web,
                             prefix + "deployment_enabled": enabled,
                             prefix + "private_image_producer_enabled": producer,
                             prefix + "blob_packet_admitted": blob,
                         })
-                        self.assertEqual(admitted, not apps and "true" in (enabled, producer, blob))
+                        self.assertEqual(admitted, not apps and not web and "true" in (enabled, producer, blob))
 
     def test_blob_admission_reaches_only_the_direct_module_packet(self) -> None:
         from scripts._api_private import deployment_operation
@@ -1865,6 +1908,7 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
         deploy = " ".join(self.jobs["deploy"]["if"].split())
         self.assertFalse(PrivatePreviewWorkflowTests.expression(deploy, {
             "!startsWith(inputs.operation, 'apps-')": True,
+            "!startsWith(inputs.operation, 'web-')": True,
             prefix + "deployment_enabled": "false", prefix + "private_image_producer_enabled": "false",
             prefix + "blob_packet_admitted": "false",
         }))

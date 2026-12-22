@@ -143,6 +143,21 @@ class PermissionReadTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(READ.TRANSPORT.Refused):
                 READ.web_state(json.dumps(malformed).encode())
 
+    def test_web_permissions_are_one_scoped_get_not_state_or_a_write_proof(self):
+        for response, phase in ((BODY, "complete"), ({**BODY, "nextLink": "more"}, "incomplete")):
+            receipt, calls = self.execute([(200, response)], kind="web-permissions")
+            self.assertEqual(receipt["phase"], phase)
+            self.assertFalse(receipt["effective_write_access_proven"])
+            self.assertEqual([call[:2] for call in calls], [("GET", READ.TRANSPORT.Arm.url(
+                READ.TRANSPORT.APPS["web"] + "/providers/Microsoft.Authorization/permissions",
+                api="2022-04-01",
+            ))])
+            self.assertEqual(receipt["scopes"][0]["observed"], phase == "complete")
+            self.assertNotIn("state", receipt["scopes"][0])
+        gh = FakeGh(polls=1)
+        run(gh, "hosted-gateway-permissions-read.yml", SHA, read_kind="web-permissions")
+        self.assertTrue(any("read_kind=web-permissions" in c for c in gh.calls))
+
     def test_wrapper_owns_new_gate_and_other_dispatches_refuse_while_held(self):
         gh = FakeGh(polls=1)
         self.assertTrue(run(gh, "hosted-gateway-permissions-read.yml", SHA)["gate_absent"])

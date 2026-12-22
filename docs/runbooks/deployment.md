@@ -2387,12 +2387,13 @@ from `main`, `AI4IA_API_NETWORK_PHASE=private`, no pending or blocked migration,
 its restrictions are unchanged.
 
 Registry-only producers (`private-image` and `private-pair`) read the serving
-web, proxy and private API revisions without capturing them as recovery
+web and private API revisions without capturing them as recovery
 evidence. Each app can be in Single mode (settled latest-ready revision) or in
 Multiple mode with all traffic pinned to exactly one named revision at weight
 100. That revision must still be active, Healthy, Provisioned and stable when
-read again. Every other admission, including deploy, recovery, provision and
-preview, still requires Single-mode web/proxy/API evidence.
+read again. Other active revisions without traffic rows do not invalidate
+this read. This does not relax recovery's Single-mode requirements or
+`apps-stage`'s separate requirement for a retired lane.
 
 This lane builds only the API artifact in the existing ACR, scans the exact
 registry digest for HIGH/CRITICAL vulnerabilities, and uses the existing
@@ -2408,11 +2409,96 @@ The separate `operation=private-pair` lane has its own default-off
 exact-source, private-phase and no-provision admission, and builds only web and
 API from the same commit. Both exact digests receive a fresh HIGH/CRITICAL scan,
 SPDX inventory and current-run signed SLSA/SPDX verification. The resulting
-receipt and retained evidence are not consumed by a deployment path and prove
-neither runtime compatibility nor readiness. The lane changes no revisions,
-configuration or traffic; it still uses the existing deploy job's Azure/registry
-identity. A separate reviewed web/API staging, readback and rollback procedure
-is still required before either artifact can be promoted.
+receipt can be consumed by the web-only lane below, not by `apps-rollout`.
+It proves neither runtime compatibility nor readiness. The producer changes
+no revisions, configuration or traffic; it uses the existing deploy job's
+Azure/registry identity.
+
+### Signed web release
+
+`scripts/web_release.py` targets only the production web Container App in
+`hosted_gateway_release.py`. Use `deploy.yml` on `main`, a **new manual
+dispatch** for each operation, `image_source_sha` equal to the full current
+main SHA, `provision=false`, `AI4IA_API_NETWORK_PHASE=private`, and the default
+`private_step` (no recovery packet runs). `AI4IA_WEB_RELEASE_ENABLED=true`
+is a separate, default-off repository gate for all four web operations.
+`AI4IA_DEPLOYMENT_ENABLED` can remain `false`. Use the existing production
+OIDC identity, subscription, environment and `AI4IA_WEB_CUSTOM_DOMAIN`;
+no new identity, provider route, infrastructure provisioning or secret read.
+
+**First use and permission inspection.** The web app and revision list/detail
+GETs require `Microsoft.App/containerApps/read` and
+`Microsoft.App/containerApps/revisions/read`. Both template and ingress
+traffic PATCHes use `Microsoft.App/containerApps/write`; only retirement
+POSTs to the revision's `/deactivate` and needs
+`Microsoft.App/containerApps/revisions/deactivate/action`. These are action
+requirements at the web app scope, not instructions to grant a role. Preview
+and rollout also use the existing ACR login and read access to both image
+repositories and their OCI attestations. No listSecrets, exec, delete,
+managed-environment write or gateway operation is requested.
+
+Before enabling the lane, use the existing hosted inspection on `main`:
+`hosted-gateway-permissions-read.yml`, `admit=true`, `reviewed_sha` equal to
+that commit, `read_kind=web-permissions`, temporary
+`AI4IA_GATEWAY_PERMISSIONS_READ_ENABLED=true`. The existing
+`python scripts/dispatch_gated_workflow.py --workflow hosted-gateway-permissions-read.yml --reviewed-sha <sha> --read-kind web-permissions`
+wrapper opens and clears that gate for one dispatch; it changes GitHub state,
+not Azure. The Azure read is one `Microsoft.Authorization/permissions/read`
+at the fixed web resource. Require `phase=complete` and review `actions`
+minus each grant's `notActions`, including wildcard grants, for all four
+actions above. A denial, missing coverage or continuation is not proof of
+access. Conditions, deny assignments, linked-resource checks and policy may
+still block a write. `web-state` is a separate read for pinned traffic, not
+proof of revision health or permission.
+
+1. Confirm one unlabeled named C2 or web revision at 100% in Multiple mode.
+   Require no other active revisions before rollout. For a prior accepted
+   release, retire its rollback only after the owner accepts losing it.
+   Enable `AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED=true`, dispatch
+   `operation=private-pair` with the common SHA and `provision=false`. Retain
+   the successful `production-image-evidence-*` artifact and its exact
+   `private-api-web-images.json`. For a coordinated release, first deliver
+   the backward-compatible API through its own `private-image` and apps lane
+   at the same SHA. Do not convert the pair to an API receipt.
+2. Enable the web gate. Dispatch `operation=web-preview` with the whole
+   receipt JSON as `pair_image_receipt`. Review the plan, serving revision
+   and image. Preview and rollout independently verify the original
+   producer run/attempt, exact main commit, both registry digests, signed
+   SLSA and signed SPDX against both original inventory fingerprints.
+   Only web can be promoted and only within its current ACR repository.
+   No ancestor reuse. A changed main SHA requires a fresh producer and preview.
+3. Dispatch `operation=web-rollout` with the same inputs. One template-only
+   PATCH copies the **serving** template with only the image and deterministic
+   `web-<seven SHA characters>-<release run ID>` suffix changed (so the
+   preview's run suffix differs). Provider read-only ephemeral storage is
+   omitted on send and checked on readback. The old 100% pin keeps the new
+   revision at zero. Require active, Healthy, Provisioned, running replicas,
+   latest-ready, unchanged configuration and template fields, and an anonymous
+   HTTPS 200 at the revision root. Only then send one traffic-only PATCH to
+   100%, verify both revisions and the protected configuration, and require
+   an anonymous 200 on the bound custom domain. Keep `previousRevision`
+   active as the only rollback. A 200 does not prove signed-in behavior.
+4. To swap back, dispatch `operation=web-rollback` with the current main
+   SHA, `provision=false`, **no receipt**, and `web_rollback_revision` set to
+   `previousRevision` from the reviewed rollout. Only that sole alternative,
+   healthy and returning 200, may receive traffic. The swapped-out revision
+   stays active; rolling forward requires a new explicit target. No rebuild
+   or template edit. Confirm public status and operator acceptance again.
+5. After acceptance, `operation=web-retire` (current SHA, `provision=false`,
+   no receipt or rollback input) deactivates only other active revisions
+   matching the historical C2 or new web suffix patterns. Verify each
+   deactivation and the still-healthy serving revision. This ends instant
+   rollback; revert on main and produce a fresh pair for a later rollback.
+   Restore the temporary gates when finished.
+
+The shared production lock, fresh identical raw app and active-revision
+observations, ETag when available, exact resource checks, existing-name
+refusal and exclusive per-write `dispatch-*.json` receipts are not a distributed
+ARM CAS. Retain the 30-day `web-release-*` artifact: only `execution.json`
+records completion. **Do not replay an uncertain dispatch** or promote a
+leftover candidate by treating it as a rollback. Inspect the dispatch records,
+traffic and exact active revisions first; stop for operator disposition.
+Failures never trigger an automatic traffic change or cleanup.
 
 ### Steady apps gateway release lane
 
@@ -2434,9 +2520,10 @@ only the exact production gateway peering (read-only).
 
 1. Build/sign the current main API through `operation=private-image`,
    `provision=false`, exact `image_source_sha`, with its existing
-   `AI4IA_API_IMAGE_PRODUCER_ENABLED` gate. The private preflight requires a
-   single revision at 100%, so run `apps-retire` first if an earlier rollout
-   left the prior revision active. Retain the producer's API-image receipt.
+   `AI4IA_API_IMAGE_PRODUCER_ENABLED` gate. In Multiple mode the producer
+   requires one named 100% traffic row, not a single active revision. A
+   retained rollback can stay active during production; a labeled staged
+   proof cannot. Retain the producer's API-image receipt.
    The deleted legacy `ca-api-<env>` app is admitted as absent only in the
    `private` phase after a completed cutover (no staged candidate, web on the
    private origin); the Cosmos endpoint then comes from the serving private
@@ -2719,11 +2806,12 @@ This is an operator procedure, not an automated control. No freeze is active
 because of this documentation or the producer code. Before declaring a freeze:
 
 1. Record the exact `main` SHA, the current values of
-   `AI4IA_DEPLOYMENT_ENABLED`, `AI4IA_API_IMAGE_PRODUCER_ENABLED`, and
-   `AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED`, and all queued/running `deploy` and
-   `foundry-assets` workflow runs. Set all three variables to literal `false`;
-   either private producer can otherwise start while general deployment is
-   disabled.
+   `AI4IA_DEPLOYMENT_ENABLED`, `AI4IA_API_IMAGE_PRODUCER_ENABLED`,
+   `AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED`, `AI4IA_APPS_GATEWAY_STAGE_ENABLED`
+   and `AI4IA_WEB_RELEASE_ENABLED`, and all queued/running `deploy` and
+   `foundry-assets` workflow runs. Set all five variables to literal `false`;
+   the private producers and steady release jobs are independent of general
+   deployment.
 2. Do not assume changing variables stops a job already admitted. Wait for every
    active release, provision, image push, and downstream workflow to finish and
    retain its run/artifact receipt. Do not cancel an in-flight `azd provision`;

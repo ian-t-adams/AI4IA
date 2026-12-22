@@ -1,0 +1,470 @@
+"""Drive the web release through the real transport, admission and OCI policy, offline."""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from copy import deepcopy
+from functools import partial
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+from scripts.tests._loader import load_script
+from scripts.tests.test_image_provenance import COMMIT, ENVIRONMENT, spdx, verified
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+with patch("sys.path", [str(SCRIPTS), *sys.path]):
+    web = load_script("web_release", SCRIPTS / "web_release.py")
+
+P = web.PROVENANCE
+ARM = web.transport
+CURRENT = web.APP + "--c2-aaaaaaa-01234567"
+NEW = web.APP + "--web-" + COMMIT[:7] + "-456"
+OLDER = web.APP + "--web-aaaaaaa-123"
+DOMAIN = "web.example.test"
+ZONE = ".synthetic.azurecontainerapps.io"
+IMAGES = {service: f"synthetic.azurecr.io/ai4ia/{service}-{web.ENVIRONMENT}@sha256:{digit * 64}"
+          for service, digit in (("web", "a"), ("api", "b"))}
+ORIGINAL = IMAGES["web"].replace("a" * 64, "d" * 64)
+RECEIPT = {
+    "schemaVersion": 1, "operation": "private-api-web-images", "repository": ARM.REPOSITORY,
+    "sourceCommit": COMMIT, "runId": ENVIRONMENT["GITHUB_RUN_ID"], "runAttempt": "1",
+    "images": IMAGES, "sbomCanonicalSha256": {
+        service: hashlib.sha256(P.encode(spdx(image))).hexdigest() for service, image in IMAGES.items()
+    },
+}
+ENV = {
+    **ENVIRONMENT, "GITHUB_RUN_ID": "456", "GITHUB_EVENT_NAME": "workflow_dispatch",
+    "AI4IA_RELEASE_OPERATION": "web-rollout", "AI4IA_RELEASE_SOURCE_SHA": COMMIT,
+    "AI4IA_RELEASE_PROVISION": "false", "AI4IA_WEB_RELEASE_ENABLED": "true",
+    "AI4IA_API_NETWORK_PHASE": "private", "AZURE_CLIENT_ID": ARM.CLIENT,
+    "AZURE_SUBSCRIPTION_ID": ARM.SUBSCRIPTION, "AZURE_TENANT_ID": ARM.TENANT,
+    "AZURE_ENV_NAME": web.ENVIRONMENT, "AI4IA_WEB_CUSTOM_DOMAIN": DOMAIN,
+}
+
+
+class Cloud:
+    def __init__(self):
+        template = {
+            "revisionSuffix": CURRENT.split("--")[1],
+            "containers": [{
+                "name": "web", "image": ORIGINAL,
+                "env": [
+                    {"name": "API_BASE_URL", "value": "https://" + ARM.APPS["api"].split("/")[-1] + ZONE},
+                    {"name": "KEEP", "value": "private-env"},
+                    {"name": "PASSWORD", "secretRef": "private-secret-ref"},
+                ],
+                "resources": {"cpu": 0.5, "memory": "1Gi", "ephemeralStorage": "2Gi"},
+                "probes": [], "volumeMounts": [{"volumeName": "assets", "mountPath": "/assets"}],
+            }],
+            "volumes": [{"name": "assets", "storageType": "EmptyDir"}],
+            "scale": {"minReplicas": 1, "maxReplicas": 3},
+        }
+        self.ingress = {
+            "external": True, "fqdn": web.APP + ZONE,
+            "customDomains": [{"name": DOMAIN, "bindingType": "SniEnabled", "certificateId": "private-cert"}],
+            "traffic": [{"revisionName": CURRENT, "weight": 100}],
+        }
+        self.props = {
+            "latestRevisionName": CURRENT, "latestReadyRevisionName": CURRENT,
+            "provisioningState": "Succeeded",
+            "managedEnvironmentId": web.ENVIRONMENT_ID, "environmentId": web.ENVIRONMENT_ID,
+            "configuration": {"activeRevisionsMode": "Multiple", "ingress": self.ingress, "secrets": None},
+            "template": template,
+        }
+        self.app = {"id": web.APP_ID, "name": web.APP, "type": "Microsoft.App/containerApps",
+                    "identity": {"type": "UserAssigned", "userAssignedIdentities": {
+                        web.IDENTITY_ID: {"clientId": "synthetic", "principalId": "synthetic-principal"},
+                    }}, "properties": self.props}
+        self.rows = {}
+        self.add(CURRENT, template)
+        template["containers"][0]["env"][2]["value"] = ""
+        self.writes, self.probes, self.proofs = [], [], []
+        self.status = {}
+        self.on_write = self.on_probe = self.on_proof = lambda: None
+        self.on_read = lambda: None
+        self.missing = None
+        self.etag = None
+
+    def after_write(self, count, callback):
+        if len(self.writes) == count:
+            callback(self)
+
+    def add(self, name, template, *, active=True):
+        revision = deepcopy(template)
+        revision.pop("revisionSuffix", None)
+        revision["containers"][0]["env"][2].pop("value", None)
+        revision["scale"].update(cooldownPeriod=300, pollingInterval=30)
+        self.rows[name] = {
+            "name": name, "id": web.APP_ID + "/revisions/" + name,
+            "type": "Microsoft.App/containerApps/revisions",
+            "properties": {"active": active, "healthState": "Healthy", "provisioningState": "Provisioned",
+                           "trafficWeight": 100 if name == self.ingress["traffic"][0]["revisionName"] else 0,
+                           "runningState": "Running", "replicas": 1, "fqdn": name + ZONE, "template": revision},
+        }
+
+    def gh(self, command, **kwargs):
+        if command == ["gh", "--version"]:
+            return f"gh version {P.GH_VERSION} (test)\n".encode()
+        assert command[1:3] == ["attestation", "verify"] and "--bundle-from-oci" in command
+        image = command[3].removeprefix("oci://")
+        service = next(k for k, v in IMAGES.items() if v == image)
+        kind = next(k for k, v in P.PREDICATES.items() if v in command)
+        self.proofs.append((service, kind))
+        self.on_proof()
+        proof = verified(image, kind, spdx(image))
+        proof[0]["verificationResult"]["signature"]["certificate"]["buildTrigger"] = "workflow_dispatch"
+        return json.dumps([] if (service, kind) == self.missing else proof).encode()
+
+    def http(self, method, url, **kwargs):
+        uri = urlsplit(url)
+        if uri.hostname != ARM.ARM_HOST:
+            assert method == "GET" and uri.path == "/" and not kwargs.get("headers")
+            assert kwargs["hosts"] == {uri.hostname} and uri.scheme == "https"
+            self.probes.append(uri.hostname)
+            self.on_probe()
+            return self.status.get(uri.hostname, 200), {}, b"private-body"
+        assert uri.query == "api-version=" + web.shared.API and kwargs["hosts"] == {ARM.ARM_HOST}
+        assert uri.path.startswith(web.APP_ID)
+        path = uri.path[len(web.APP_ID):]
+        if method == "GET":
+            self.on_read()
+            if not path:
+                data = self.app
+            elif path == "/revisions":
+                data = {"value": list(self.rows.values())}
+            else:
+                data = self.rows[path.removeprefix("/revisions/")]
+            return 200, {"etag": self.etag}, json.dumps(data).encode()
+        # The exclusive decision must already exist, even if the acknowledgement is lost.
+        self.dispatch_count += 1
+        step = json.loads((self.output / f"dispatch-{self.dispatch_count}.json").read_bytes())["dispatches"][-1]
+        if method == "PATCH":
+            assert not path and kwargs["headers"].get("If-Match") == self.etag
+            body = json.loads(kwargs["body"])
+            assert web.digest(body) == step["payloadSha256"]
+            self.writes.append(body)
+            if "template" in body["properties"]:
+                template = deepcopy(body["properties"]["template"])
+                template["containers"][0]["resources"]["ephemeralStorage"] = "2Gi"
+                name = web.APP + "--" + template["revisionSuffix"]
+                self.add(name, template)
+                template["containers"][0]["env"][2]["value"] = ""
+                template["scale"].pop("cooldownPeriod")
+                template["scale"].pop("pollingInterval")
+                self.props.update(template=template, latestRevisionName=name, latestReadyRevisionName=name)
+            else:
+                self.ingress["traffic"] = body["properties"]["configuration"]["ingress"]["traffic"]
+                for name, row in self.rows.items():
+                    row["properties"]["trafficWeight"] = 100 if name == self.ingress["traffic"][0]["revisionName"] else 0
+        else:
+            name = step["revision"]
+            assert method == "POST" and path == f"/revisions/{name}/deactivate" and kwargs["body"] is None
+            self.writes.append(name)
+            self.rows[name]["properties"]["active"] = False
+        self.on_write()
+        return 202, {}, b""
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.run_count = 0
+
+    def release(self, cloud, operation="web-rollout", receipt=None, *, output=None, **overrides):
+        self.run_count += 1
+        cloud.dispatch_count = 0
+        cloud.output = output or self.root / str(self.run_count)
+        if receipt is None and operation in ("web-preview", "web-rollout"):
+            receipt = RECEIPT
+        azure = web.WebAzure.__new__(web.WebAzure)
+        azure.token = "offline"
+        env = {**ENV, "AI4IA_RELEASE_OPERATION": operation, **overrides}
+        with (patch.object(ARM, "http_request", side_effect=cloud.http),
+              patch.object(P.shutil, "which", return_value="gh"),
+              patch.object(P, "run_bounded", side_effect=cloud.gh),
+              patch("time.sleep", return_value=None),
+              patch.object(web.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as login):
+            result = web.execute(env, azure, receipt, cloud.output)
+            if operation in ("web-preview", "web-rollout"):
+                self.assertEqual(login.call_args.args[0],
+                                 ["az", "acr", "login", "--subscription", ARM.SUBSCRIPTION, "--name", "synthetic"])
+            else:
+                login.assert_not_called()
+        self.assertEqual(result, json.loads((cloud.output / "execution.json").read_bytes()))
+        for path in cloud.output.glob("*.json"):
+            contents = path.read_text()
+            for private in ("private-env", "private-cert", "private-secret-ref", "private-body", DOMAIN):
+                self.assertNotIn(private, contents)
+        return result
+
+    def test_preview_and_rollout_verify_both_exact_subjects_and_copy_the_serving_template(self):
+        cloud = Cloud()
+        before = deepcopy(cloud.rows[CURRENT]["properties"]["template"])
+        preview = self.release(cloud, "web-preview")
+        self.assertEqual((cloud.writes, cloud.probes, preview["dispatches"]), ([], [], []))
+        cloud.etag = '"app-v1"'
+        result = self.release(cloud)
+        self.assertEqual(cloud.proofs, [(s, p) for s in ("web", "api") for p in P.PREDICATES] * 2)
+        self.assertEqual((result["previousRevision"], result["revision"]), (CURRENT, NEW))
+        self.assertEqual(cloud.probes, [NEW + ZONE, DOMAIN])
+        self.assertEqual((result["revisionStatus"], result["publicStatus"]), (200, 200))
+        before["containers"][0]["image"] = IMAGES["web"]
+        before["revisionSuffix"] = NEW.split("--")[1]
+        del before["containers"][0]["resources"]["ephemeralStorage"]
+        self.assertEqual(cloud.writes, [
+            {"properties": {"template": before}},
+            {"properties": {"configuration": {"ingress": {"traffic": [{"revisionName": NEW, "weight": 100}]}}}},
+        ])
+        self.assertTrue(cloud.rows[CURRENT]["properties"]["active"])
+        self.assertEqual([s["kind"] for s in result["dispatches"]], ["template", "traffic"])
+
+    def test_wrong_producer_or_either_missing_signature_or_inventory_blocks_dispatch(self):
+        for update in ({"sourceCommit": "f" * 40}, {"schemaVersion": True}, {"runAttempt": "2"},
+                       {"operation": "private-api-image"}, {"runId": ENV["GITHUB_RUN_ID"]},
+                       {"images": {"web": IMAGES["web"]}}, {"images": {**IMAGES, "web": "mutable:tag"}},
+                       {"images": {k: v.replace("synthetic", "elsewhere") for k, v in IMAGES.items()}}):
+            cloud = Cloud()
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                self.release(cloud, receipt={**RECEIPT, **update})
+            self.assertEqual(cloud.writes, [])
+        for service in ("web", "api"):
+            for kind in P.PREDICATES:
+                cloud = Cloud()
+                cloud.missing = (service, kind)
+                with self.subTest(missing=cloud.missing), self.assertRaisesRegex(P.ProvenanceError, "proof inventory"):
+                    self.release(cloud)
+                self.assertEqual(cloud.writes, [])
+            cloud = Cloud()
+            receipt = deepcopy(RECEIPT)
+            receipt["sbomCanonicalSha256"][service] = "e" * 64
+            with self.assertRaisesRegex(P.ProvenanceError, "reviewed producer inventory"):
+                self.release(cloud, receipt=receipt)
+            self.assertEqual(cloud.writes, [])
+
+    def test_refuses_cross_scope_and_existing_revision_even_if_inactive(self):
+        for key, value in (("AI4IA_WEB_RELEASE_ENABLED", ""), ("GITHUB_RUN_ATTEMPT", "2"),
+                           ("GITHUB_EVENT_NAME", "push"), ("GITHUB_REF", "refs/heads/other"),
+                           ("AZURE_CLIENT_ID", "other"), ("AZURE_SUBSCRIPTION_ID", "other"),
+                           ("AI4IA_API_NETWORK_PHASE", "candidate"), ("AI4IA_RELEASE_PROVISION", "true"),
+                           ("AI4IA_RELEASE_SOURCE_SHA", "f" * 40), ("AI4IA_WEB_CUSTOM_DOMAIN", "other.test")):
+            cloud = Cloud()
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.release(cloud, **{key: value})
+            self.assertEqual(cloud.writes, [])
+        for mutate in (
+            lambda c: c.add(NEW, c.props["template"], active=False),
+            lambda c: c.add(OLDER, c.props["template"]),
+            lambda c: c.app.update(id=ARM.APPS["api"]),
+            lambda c: c.rows[CURRENT].update(id=ARM.APPS["api"] + "/revisions/" + CURRENT),
+            lambda c: c.props["configuration"].update(activeRevisionsMode="Single"),
+            lambda c: c.props.update(provisioningState="InProgress"),
+            lambda c: c.ingress["traffic"][0].update(label="alias"),
+            lambda c: c.ingress["traffic"][0].update(latestRevision=True),
+            lambda c: c.ingress["traffic"][0].update(weight=100.0),
+            lambda c: c.rows[CURRENT]["properties"].update(active=None),
+            lambda c: c.rows[CURRENT]["properties"].update(healthState="Unhealthy"),
+            lambda c: c.props["template"]["containers"][0].update(probes=None),
+        ):
+            cloud = Cloud()
+            mutate(cloud)
+            with self.subTest(mutate=mutate), self.assertRaises(web.Refused):
+                self.release(cloud)
+            self.assertEqual(cloud.writes, [])
+
+    def test_before_and_after_each_write_rejects_drift_without_replay(self):
+        for phase, count in (("proof", 0), ("template", 1), ("probe", 1), ("traffic", 2)):
+            for mutation in (
+                lambda c: c.props["configuration"].update(secrets=[]),
+                lambda c: c.ingress["customDomains"][0].update(certificateId="changed"),
+                lambda c: c.props["template"]["containers"][0]["env"][2].update(secretRef="changed"),
+                lambda c: c.props["template"]["containers"][0].update(probes=None),
+                lambda c: c.props["template"]["scale"].update(minReplicas=True),
+                lambda c: c.props["template"].update(volumes=[]),
+                lambda c: c.props["template"]["containers"][0]["resources"].update(ephemeralStorage="9Gi"),
+            ):
+                cloud = Cloud()
+                if phase == "proof":
+                    cloud.on_proof = partial(mutation, cloud)
+                elif phase == "probe":
+                    cloud.on_probe = partial(mutation, cloud)
+                else:
+                    cloud.on_write = partial(cloud.after_write, count, mutation)
+                with self.subTest(phase=phase, mutation=mutation), self.assertRaises(web.Refused):
+                    self.release(cloud)
+                self.assertEqual(len(cloud.writes), count)
+                self.assertFalse((cloud.output / "execution.json").exists())
+
+    def test_pins_managed_environment_and_only_the_expected_web_identity_even_for_rollback(self):
+        for mutate in (
+            lambda c: c.props.update(environmentId="wrong"),
+            lambda c: c.props.update(managedEnvironmentId="wrong"),
+            lambda c: c.app["identity"].update(type="SystemAssigned, UserAssigned"),
+            lambda c: c.app["identity"].update(userAssignedIdentities={"unknown": {}}),
+            lambda c: c.app["identity"]["userAssignedIdentities"].update(extra={}),
+        ):
+            for operation in ("web-rollout", "web-rollback"):
+                cloud = Cloud()
+                extras = {}
+                if operation == "web-rollback":
+                    cloud.add(OLDER, cloud.props["template"])
+                    extras["AI4IA_WEB_ROLLBACK_REVISION"] = OLDER
+                mutate(cloud)
+                with self.subTest(operation=operation, mutate=mutate), self.assertRaises(web.Refused):
+                    self.release(cloud, operation, **extras)
+                self.assertEqual(cloud.writes, [])
+
+    def test_probe_activity_can_change_replica_count_but_not_lose_readiness(self):
+        def change_activity(c, replicas):
+            c.rows[NEW]["properties"].update(
+                lastActiveTime="later", replicas=replicas, runningState="RunningAtMaxScale",
+            )
+
+        for count in (2, 0):
+            cloud = Cloud()
+            cloud.on_probe = partial(change_activity, cloud, count)
+            if count:
+                self.release(cloud)
+                self.assertEqual(len(cloud.writes), 2)
+            else:
+                with self.assertRaises(web.Refused):
+                    self.release(cloud)
+                self.assertEqual(len(cloud.writes), 1)
+
+    def test_bad_candidate_never_switches_and_failed_public_check_never_auto_reverts(self):
+        for host, count in ((NEW + ZONE, 1), (DOMAIN, 2)):
+            cloud = Cloud()
+            cloud.status[host] = 302
+            with self.assertRaisesRegex(web.Refused, "web-health"):
+                self.release(cloud)
+            self.assertEqual(len(cloud.writes), count)
+            self.assertFalse((cloud.output / "execution.json").exists())
+        for mutate in (lambda c: c.rows[NEW]["properties"].update(fqdn="other.test"),
+                       lambda c: c.rows[NEW]["properties"].update(replicas=0),
+                       lambda c: c.rows[NEW]["properties"].update(trafficWeight=100),
+                       lambda c: c.rows[NEW]["properties"]["template"]["containers"][0].update(image=ORIGINAL),
+                       lambda c: c.rows[NEW]["properties"].update(provisioningState="Failed"),
+                       lambda c: c.props.update(latestReadyRevisionName=CURRENT),
+                       lambda c: c.ingress["traffic"][0].update(revisionName=NEW)):
+            cloud = Cloud()
+            cloud.on_write = partial(mutate, cloud)
+            with self.subTest(mutate=mutate), self.assertRaises(web.Refused):
+                self.release(cloud)
+            self.assertEqual(len(cloud.writes), 1)
+
+    def test_waits_for_settled_app_and_deactivation_without_repeating_writes(self):
+        cloud = Cloud()
+        delays = []
+
+        def on_write():
+            if len(cloud.writes) == 1:
+                cloud.props.update(latestReadyRevisionName=CURRENT)
+            if len(cloud.writes) == 3:
+                cloud.rows[CURRENT]["properties"]["active"] = True
+            else:
+                cloud.props.update(provisioningState="InProgress")
+            delays.extend([False, False, True])
+
+        def on_read():
+            if delays and delays.pop(0):
+                cloud.props.update(provisioningState="Succeeded", latestReadyRevisionName=NEW)
+                if len(cloud.writes) == 3:
+                    cloud.rows[CURRENT]["properties"]["active"] = False
+
+        cloud.on_write, cloud.on_read = on_write, on_read
+        self.release(cloud)
+        self.assertEqual(delays, [])
+        self.assertEqual(self.release(cloud, "web-retire")["retired"], [CURRENT])
+        self.assertEqual(len(cloud.writes), 3)
+        self.assertEqual(delays, [])
+
+    def test_uncertain_write_keeps_exclusive_receipt_and_stops(self):
+        def lose_ack(_):
+            raise TimeoutError()
+
+        for count in (1, 2):
+            cloud = Cloud()
+            cloud.on_write = partial(cloud.after_write, count, lose_ack)
+            with self.assertRaises(TimeoutError):
+                self.release(cloud)
+            self.assertEqual(len(cloud.writes), count)
+            self.assertEqual(len(list(cloud.output.glob("dispatch-*.json"))), count)
+            self.assertFalse((cloud.output / "execution.json").exists())
+            pristine = Cloud()
+            with self.assertRaises(FileExistsError):
+                self.release(pristine, output=cloud.output)
+            self.assertEqual(pristine.writes, [])
+
+    def test_rollback_requires_exact_unique_target_then_retire_can_release_again(self):
+        cloud = Cloud()
+        self.release(cloud)
+        cloud.writes.clear()
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=NEW)
+        cloud.add(OLDER, cloud.props["template"])
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=CURRENT)
+        del cloud.rows[OLDER]
+        cloud.rows[CURRENT]["properties"]["healthState"] = "Unhealthy"
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=CURRENT)
+        cloud.rows[CURRENT]["properties"]["healthState"] = "Healthy"
+        self.assertEqual(cloud.writes, [])
+        self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=CURRENT)
+        self.assertEqual(cloud.writes, [{"properties": {"configuration": {"ingress": {
+            "traffic": [{"revisionName": CURRENT, "weight": 100}],
+        }}}}])
+        self.assertTrue(cloud.rows[NEW]["properties"]["active"])
+        self.assertEqual(cloud.probes[-2:], [CURRENT + ZONE, DOMAIN])
+        self.assertEqual(self.release(cloud, "web-retire")["retired"], [NEW])
+        self.assertEqual(cloud.writes[-1], NEW)
+        self.assertTrue(cloud.rows[CURRENT]["properties"]["active"])
+        self.release(cloud, GITHUB_RUN_ID="789")
+        self.assertEqual(self.release(cloud, "web-retire")["retired"], [CURRENT])
+
+    def test_retire_rechecks_each_target_and_rejects_unrelated_names(self):
+        cloud = Cloud()
+        cloud.add(web.APP + "--manual", cloud.props["template"])
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-retire")
+        self.assertEqual(cloud.writes, [])
+        for drift in (True, False):
+            cloud = Cloud()
+            cloud.add(OLDER, cloud.props["template"])
+            cloud.add(NEW, cloud.props["template"])
+            if drift:
+                cloud.on_write = partial(cloud.ingress["traffic"][0].update, revisionName=OLDER)
+                with self.assertRaises(web.Refused):
+                    self.release(cloud, "web-retire")
+                self.assertEqual(cloud.writes, [NEW])
+            else:
+                self.release(cloud, "web-retire")
+                self.assertEqual(cloud.writes, [NEW, OLDER])
+            self.assertTrue(cloud.rows[CURRENT]["properties"]["active"])
+
+    def test_transport_never_follows_api_scope_or_accepts_other_writes(self):
+        azure = web.WebAzure.__new__(web.WebAzure)
+        azure.token = "offline"
+        link = ARM.Arm.url(web.APP_ID + "/revisions", web.shared.API, skipToken="opaque")
+        with patch.object(ARM, "http_request", return_value=(200, {}, b'{"value":[]}')) as http:
+            azure.get(link)
+            self.assertEqual(http.call_args.args, ("GET", link))
+            http.reset_mock()
+            for path in (link.replace(web.APP_ID, ARM.APPS["api"]), ARM.APPS["api"],
+                         web.shared.NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings",
+                         web.APP_ID + "/listSecrets", web.APP_ID + "/revisions/../../other"):
+                with self.assertRaises(web.Refused):
+                    azure.get(path)
+            with self.assertRaises(web.Refused):
+                azure.patch({"properties": {"configuration": {"secrets": []}}}, None)
+            with self.assertRaises(web.Refused):
+                azure.deactivate(CURRENT, CURRENT)
+            with self.assertRaises(web.Refused):
+                azure.deactivate(web.APP + "--manual", CURRENT)
+            http.assert_not_called()
