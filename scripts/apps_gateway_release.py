@@ -50,6 +50,7 @@ PROOF_LABEL = "proof"
 API = "2024-10-02-preview"
 MAX_REVISION_PAGES = 16
 MAX_REVISION_ROWS = 128  # Total rows received, including identical duplicates, must be below this.
+MAX_WEB_REVISION_ROWS = 256  # Web retains more inactive history than the API.
 # Env rows the retired app-local proxy/realtime/voice/code-interpreter lanes left
 # on the serving template (#750 removed them from infra/modules/api.bicep). The
 # apps lane forces their features off, so a new revision drops them.
@@ -482,6 +483,7 @@ def container_image(revision: dict) -> object:
 
 def inventory(azure, *, app_id: str = APP_ID) -> list:
     path = app_id + "/revisions"
+    row_limit = MAX_WEB_REVISION_ROWS if app_id == transport.APPS["web"] else MAX_REVISION_ROWS
     seen = set()
     revisions = {}
     total = 0
@@ -493,7 +495,7 @@ def inventory(azure, *, app_id: str = APP_ID) -> list:
                         and isinstance(row.get("properties"), dict) for row in existing["value"]),
                 "revision-inventory-incomplete")
         total += len(existing["value"])
-        require(total < MAX_REVISION_ROWS, "revision-inventory-incomplete")
+        require(total < row_limit, "revision-inventory-incomplete")
         for row in existing["value"]:
             previous = revisions.get(row["name"])
             require(previous is None or digest(previous) == digest(row),

@@ -11,7 +11,7 @@ from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from scripts.tests._loader import load_script
 from scripts.tests.test_image_provenance import COMMIT, ENVIRONMENT, spdx, verified
@@ -81,6 +81,8 @@ class Cloud:
                         web.IDENTITY_ID: {"clientId": "synthetic", "principalId": "synthetic-principal"},
                     }}, "properties": self.props}
         self.rows = {}
+        self.page_size = 20
+        self.pages = []
         self.add(CURRENT, template)
         template["containers"][0]["env"][2]["value"] = ""
         self.writes, self.probes, self.proofs = [], [], []
@@ -93,6 +95,10 @@ class Cloud:
     def after_write(self, count, callback):
         if len(self.writes) == count:
             callback(self)
+
+    def history(self, count):
+        for index in range(count):
+            self.add(f"{web.APP}--c2-bbbbbbb-{index:08d}", self.props["template"], active=False)
 
     def add(self, name, template, *, active=True):
         revision = deepcopy(template)
@@ -128,15 +134,26 @@ class Cloud:
             self.probes.append(uri.hostname)
             self.on_probe()
             return self.status.get(uri.hostname, 200), {}, b"private-body"
-        assert uri.query == "api-version=" + web.shared.API and kwargs["hosts"] == {ARM.ARM_HOST}
+        assert kwargs["hosts"] == {ARM.ARM_HOST}
         assert uri.path.startswith(web.APP_ID)
         path = uri.path[len(web.APP_ID):]
+        query = parse_qs(uri.query)
+        assert query.pop("api-version") == [web.shared.API]
+        if query:
+            assert path == "/revisions" and method == "GET"
+            assert set(query) == {"pageSize", "skipToken"} and query["pageSize"] == [str(self.page_size)]
         if method == "GET":
             self.on_read()
             if not path:
                 data = self.app
             elif path == "/revisions":
-                data = {"value": list(self.rows.values())}
+                start = int(query["skipToken"][0].removeprefix("cursor-")) if query else 0
+                end = start + self.page_size
+                data = {"value": list(self.rows.values())[start:end]}
+                self.pages.append((start, len(data["value"])))
+                if end < len(self.rows):
+                    data["nextLink"] = ARM.Arm.url(web.APP_ID + path, web.shared.API,
+                                                   pageSize=str(self.page_size), skipToken=f"cursor-{end}")
             else:
                 data = self.rows[path.removeprefix("/revisions/")]
             return 200, {"etag": self.etag}, json.dumps(data).encode()
@@ -224,6 +241,53 @@ class ReleaseTests(unittest.TestCase):
         ])
         self.assertTrue(cloud.rows[CURRENT]["properties"]["active"])
         self.assertEqual([s["kind"] for s in result["dispatches"]], ["template", "traffic"])
+
+    def test_rollout_and_rollback_read_all_eleven_pages_before_and_after_creation(self):
+        cloud = Cloud()
+        cloud.history(200)
+        full = [(offset, 20) for offset in range(0, 200, 20)]
+        self.release(cloud, "web-preview")
+        self.assertEqual(cloud.pages, (full + [(200, 1)]) * 2)
+        cloud.pages.clear()
+        self.release(cloud)
+        self.assertEqual(cloud.pages, (full + [(200, 1)]) * 2 + (full + [(200, 2)]) * 3)
+        self.assertEqual(len(cloud.rows), 202)
+        self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=CURRENT)
+        self.assertEqual(self.release(cloud, "web-retire")["retired"], [NEW])
+        self.assertEqual(len(cloud.rows), 202)
+
+    def test_late_active_or_existing_candidate_blocks_the_first_write(self):
+        for name, active, refusal in ((OLDER, True, "web-retire-first"),
+                                      (NEW, False, "web-revision-exists-no-replay")):
+            cloud = Cloud()
+            cloud.history(199)
+            cloud.add(name, cloud.props["template"], active=active)
+            with self.subTest(name=name), self.assertRaisesRegex(web.Refused, refusal):
+                self.release(cloud)
+            self.assertEqual(cloud.pages[-1], (200, 1))
+            self.assertEqual(cloud.writes, [])
+
+    def test_web_history_requires_terminal_coverage_and_room_for_candidate_readback(self):
+        cloud = Cloud()
+        cloud.history(253)
+        self.release(cloud)
+        self.assertEqual(len(cloud.rows), 255)
+        self.assertEqual(self.release(cloud, "web-retire")["retired"], [CURRENT])
+        cloud.writes.clear()
+        with self.assertRaisesRegex(web.Refused, "web-revision-inventory-full"):
+            self.release(cloud, GITHUB_RUN_ID="789")
+        cloud.add(OLDER, cloud.props["template"], active=False)
+        with self.assertRaisesRegex(web.Refused, "revision-inventory-incomplete"):
+            self.release(cloud, "web-retire")
+        self.assertEqual(cloud.pages[-1], (240, 16))
+        self.assertEqual(cloud.writes, [])
+        cloud = Cloud()
+        cloud.page_size = 12
+        cloud.history(200)
+        with self.assertRaisesRegex(web.Refused, "revision-inventory-incomplete"):
+            self.release(cloud)
+        self.assertEqual(len(cloud.pages), 16)
+        self.assertEqual(cloud.writes, [])
 
     def test_wrong_producer_or_either_missing_signature_or_inventory_blocks_dispatch(self):
         for update in ({"sourceCommit": "f" * 40}, {"schemaVersion": True}, {"runAttempt": "2"},

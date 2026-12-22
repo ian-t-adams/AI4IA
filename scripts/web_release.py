@@ -304,6 +304,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
     state = before
     if rollout:
         require(not others, "web-retire-first")
+        require(len(before.names) + 1 < shared.MAX_WEB_REVISION_ROWS, "web-revision-inventory-full")
         images = PROVENANCE.private_pair_images(receipt, env)
         image = images["web"]
         require(image.partition("@")[0] == before.image.partition("@")[0], "web-repository-mismatch")

@@ -496,7 +496,9 @@ but use only web. Copy the serving web template with image and suffix only;
 preserve raw configuration and pin traffic through candidate health, then
 check the configured public domain. Rollback names the sole other active
 revision; retire never touches serving. Keep an exclusive receipt before
-each write. See the [web release runbook](docs/runbooks/deployment.md#signed-web-release)
+each write. Require terminal inventory including inactive history within 16
+pages and fewer than 256 received rows for web only (API stays below 128).
+See the [web release runbook](docs/runbooks/deployment.md#signed-web-release)
 and offline `scripts.tests.test_web_release`.
 
 `scripts/evaluations` drives real API, provider-adapter, orchestration, ownership,

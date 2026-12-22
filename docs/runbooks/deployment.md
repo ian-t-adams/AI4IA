@@ -2426,6 +2426,14 @@ is a separate, default-off repository gate for all four web operations.
 OIDC identity, subscription, environment and `AI4IA_WEB_CUSTOM_DOMAIN`;
 no new identity, provider route, infrastructure provisioning or secret read.
 
+Every web inventory follows the fixed app's ARM revision list to a terminal
+page, including inactive history. Allow at most 16 pages and **fewer than
+256 rows** received, counting duplicates. The API remains below 128 rows.
+Preview and rollout also require room for the new revision on readback:
+255 distinct web revisions block a new rollout even though rollback and
+retirement can still inspect them. Deactivation is not deletion. Stop for
+operator review on exhaustion; never truncate the inventory.
+
 **First use and permission inspection.** The web app and revision list/detail
 GETs require `Microsoft.App/containerApps/read` and
 `Microsoft.App/containerApps/revisions/read`. Both template and ingress
