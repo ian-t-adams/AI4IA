@@ -56,6 +56,9 @@ access. Models it does not yet serve are unavailable, not routed elsewhere;
 they are tracked in [`docs/apps-gateway-requirements.json`](docs/apps-gateway-requirements.json).
 The Claude Messages adapter uses the same gateway, with nonstreaming upstream
 requests and an explicit placement. Only Claude Sonnet 5 Global is qualified by default.
+Sonnet 5.5, Opus 5.5 and Haiku 5.5 Global, Claude Opus 5 US Data Zone and four
+optional GPT-6 choices are admin-pending: only verified app admins can see or call
+them until each is promoted with recorded evidence.
 AI4IA hosts no model proxy; startup refuses the flag off without a configured
 legacy gateway, so flag-off is not a rollback.
 

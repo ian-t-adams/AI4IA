@@ -131,10 +131,14 @@ async def test_explicit_false_disables_packaged_transcription_without_fallback()
 
 def test_authorized_gpt_transcribe_delta_changes_no_other_snapshot_models():
     snapshot = gateway_discovery.load_gateway_consumer_catalog()
-    retained = [model for model in snapshot["models"] if model["name"] != "gpt-transcribe"]
+    # The later GPT-6 delta rows are covered by test_apps_gateway's preservation digest.
+    later = {"gpt-6-1-terra", "gpt-6-2-sol-dz", "gpt-6-2-astra-dz", "gpt-6-3-astra"}
+    retained = [
+        model for model in snapshot["models"] if model["name"] != "gpt-transcribe" and model["name"] not in later
+    ]
     assert hashlib.sha256(
         json.dumps(retained, sort_keys=True, separators=(",", ":")).encode(),
-    ).hexdigest() == "f2dd7691a29b98871765907c1cd434b9fb88cf4c40108c5851732c8ac8b58eac"
+    ).hexdigest() == "f06c5acd67697a2b5740f821dc7d603f193ef9d18820b83f66bc66eaa7305f3b"
     successor = next(model for model in snapshot["models"] if model["name"] == "gpt-transcribe")
     assert successor["runtimeQualification"] == "candidate-not-qualified"
     assert successor["ai4ia"]["availability"] == "enabled"

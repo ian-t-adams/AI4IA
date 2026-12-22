@@ -249,6 +249,96 @@
       ]
     },
     {
+      "id": "gpt-6-1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "category": "chat",
+      "format": "OpenAI",
+      "api": "responses",
+      "requiredRealtimeProtocol": null,
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "inputModalities": [
+        "text"
+      ],
+      "imageSizes": null,
+      "imageQualities": null,
+      "reasoningEffort": null,
+      "chatGatewayPlacement": {
+        "sku": "GlobalStandard",
+        "modelVersion": "2026-10-26"
+      },
+      "options": []
+    },
+    {
+      "id": "gpt-6-2-sol-dz",
+      "displayName": "GPT-6.2 Sol (US Data Zone)",
+      "category": "chat",
+      "format": "OpenAI",
+      "api": "responses",
+      "requiredRealtimeProtocol": null,
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "inputModalities": [
+        "text"
+      ],
+      "imageSizes": null,
+      "imageQualities": null,
+      "reasoningEffort": null,
+      "chatGatewayPlacement": {
+        "sku": "DataZoneStandard",
+        "modelVersion": "2026-11-17",
+        "dataZone": "US"
+      },
+      "options": []
+    },
+    {
+      "id": "gpt-6-2-astra-dz",
+      "displayName": "GPT-6.2 Astra (US Data Zone)",
+      "category": "chat",
+      "format": "OpenAI",
+      "api": "responses",
+      "requiredRealtimeProtocol": null,
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "inputModalities": [
+        "text"
+      ],
+      "imageSizes": null,
+      "imageQualities": null,
+      "reasoningEffort": null,
+      "chatGatewayPlacement": {
+        "sku": "DataZoneStandard",
+        "modelVersion": "2026-11-17",
+        "dataZone": "US"
+      },
+      "options": []
+    },
+    {
+      "id": "gpt-6-3-astra",
+      "displayName": "GPT-6.3 Astra",
+      "category": "chat",
+      "format": "OpenAI",
+      "api": "responses",
+      "requiredRealtimeProtocol": null,
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000,
+      "toolCalling": false,
+      "inputModalities": [
+        "text"
+      ],
+      "imageSizes": null,
+      "imageQualities": null,
+      "reasoningEffort": null,
+      "chatGatewayPlacement": {
+        "sku": "GlobalStandard",
+        "modelVersion": "2026-12-11"
+      },
+      "options": []
+    },
+    {
       "id": "gpt-5.6-sol",
       "displayName": "gpt-5.6-sol",
       "category": "chat",
@@ -1844,7 +1934,7 @@
     },
     {
       "id": "claude-opus-5",
-      "displayName": "Claude Opus 5",
+      "displayName": "Claude Opus 5 (US Data Zone)",
       "category": "reasoning",
       "format": "Anthropic",
       "api": "anthropic",

@@ -1414,7 +1414,9 @@ class Settings(BaseSettings):
         manifest = self.validate_shared_gateway()
         if manifest is None:
             raise RuntimeError("Thin gateway configuration is unavailable.")
-        projected = catalog.with_gateway_models(manifest.models, strict=self.shared_gateway_strict)
+        projected = catalog.with_gateway_models(
+            manifest.models, strict=self.shared_gateway_strict, pending=manifest.admin_pending,
+        )
         if manifest.model_operations is not None:
             from .thin_gateway_contract import thin_gateway_operation
 
