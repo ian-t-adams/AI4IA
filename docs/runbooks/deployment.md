@@ -2464,6 +2464,29 @@ only the exact production gateway peering (read-only).
    deactivates every other active gw/gwon/c2/c3 revision of this app, with a
    readback for each; it never touches the serving revision.
 
+**One-revision exception (temporary).** The script names one out-of-band
+revision, `ca-api-private-slurmfactory--gwon-a8b1802-adm2` (created on
+2026-12-18 with `az containerapp update`; it adds a second admin subject to the
+`gwon-a8b1802-50213030753` template). Only that exact name is accepted, and only
+as the single 100% serving revision of `apps-rollout`, `apps-rollback` and
+`apps-retire`, or as the `apps-rollback` candidate. Each use first rereads the
+live revision and refuses unless it is active, Healthy and Provisioned
+(`exception-revision-not-healthy`) and running (`exception-revision-not-running`);
+its `id` is exactly the app's `/revisions/<name>` resource ID and its own
+template `revisionSuffix` is null or absent, as ARM serializes it
+(`exception-revision-identity`); its image is the serving lane's
+`api-slurmfactory` repository at the pinned digest `sha256:4811b366…`
+(`exception-revision-image`); the SHA-256 of its exact `AI4IA_ADMIN_SUBJECTS`
+value matches the pinned hash, so the subjects are not written into source
+(`exception-revision-admins`); and it either equals the desired template or is
+the template that desired was rolled out from with only image and suffix
+changed (`exception-revision-template-drift`). It is never created,
+staged from (`stage-from-exception-revision`), paired with a proof label or
+deactivated: `apps-retire` excludes it while it serves and refuses
+`retire-target-out-of-scope` once it does not. Lookalike names stay refused.
+Deactivate it by hand after a newer rollout is accepted, then remove the
+exception constants and their tests.
+
 **Rollback.** While the prior `gwon-` revision is active, use `apps-rollback`.
 After `apps-retire`, revert the change on main, produce a new private image and
 run `apps-rollout`. A prior digest cannot be reused once API inputs change: the
