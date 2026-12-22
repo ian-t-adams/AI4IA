@@ -488,6 +488,19 @@ Never replay an uncertain write.
 `scripts.tests.test_apps_gateway_release` runs in quality with offline ARM state
 and paired rollout/rollback/retire refusal controls.
 
+The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
+`web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact
+`image_source_sha`, private phase and `provision=false`. Preview/rollout
+reverify both signed `private-pair` subjects and original SPDX fingerprints
+but use only web. Copy the serving web template with image and suffix only;
+preserve raw configuration and pin traffic through candidate health, then
+check the configured public domain. Rollback names the sole other active
+revision; retire never touches serving. Keep an exclusive receipt before
+each write. Require terminal inventory including inactive history within 16
+pages and fewer than 256 received rows for web only (API stays below 128).
+See the [web release runbook](docs/runbooks/deployment.md#signed-web-release)
+and offline `scripts.tests.test_web_release`.
+
 `scripts/evaluations` drives real API, provider-adapter, orchestration, ownership,
 approval and receipt seams with committed synthetic fixtures, not live models.
 Every declared case stays in the report denominator, including worker failures,
@@ -826,10 +839,10 @@ never provisions, deploys or shifts traffic. It still uses the existing deploy
 job's Azure/registry identity; do not describe it as a new registry-only role or
 as a compatible API+web release. The separate `operation=private-pair` producer
 uses `AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED` to build/scan/attest web and API from
-the exact same main source; its receipt is not a deployment or runtime
-compatibility proof, and no paired staging/rollback path is implied. The
+the exact same main source; its receipt can feed the web-only release but
+is not a deployment, API release authorization or runtime compatibility proof. The
 candidate-phase `operation=image` remains separately gated. A complete release
-freeze must disable all three release variables, drain already admitted runs,
+freeze must disable ordinary deployment, both producers and both release lanes, drain already admitted runs,
 and separately hold `foundry-assets` manual dispatch;
 the ordinary deployment flag does not control that workflow's manual path.
 See the release runbook's private image and freeze sections.

@@ -1220,11 +1220,14 @@ The distinct `operation=private-pair` producer has its own default-off
 main, exact source SHA, private-phase, no-pending-migration and `provision=false`
 requirements. It builds, scans for HIGH/CRITICAL findings, and verifies signed
 SLSA/SPDX evidence for exactly the web and API images built from the same main
-commit. Its receipt is evidence only: it is not consumed by a deployment path,
-does not prove runtime compatibility, and does not stage revisions or traffic.
-It uses the existing deploy job's Azure/registry identity and adds no narrower
-Azure role or permission. Both private producer gates must be disabled during a
-release freeze.
+commit. It uses the existing deploy job's Azure/registry identity and adds no
+narrower Azure role or permission. The producer itself never stages revisions or
+traffic. The separate default-off `AI4IA_WEB_RELEASE_ENABLED` repository gate
+admits [signed web releases](runbooks/deployment.md#signed-web-release) from
+manual main with `provision=false` and the exact current `image_source_sha`.
+Only `web-preview` and `web-rollout` consume `pair_image_receipt`; the pair
+is not API release authorization or compatibility proof. Disable both release
+lanes and both producers as well as ordinary deployment for a release freeze.
 
 | Variable | Default | Contract |
 | --- | --- | --- |

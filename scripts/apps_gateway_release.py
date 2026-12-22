@@ -50,6 +50,7 @@ PROOF_LABEL = "proof"
 API = "2024-10-02-preview"
 MAX_REVISION_PAGES = 16
 MAX_REVISION_ROWS = 128  # Total rows received, including identical duplicates, must be below this.
+MAX_WEB_REVISION_ROWS = 256  # Web retains more inactive history than the API.
 # Env rows the retired app-local proxy/realtime/voice/code-interpreter lanes left
 # on the serving template (#750 removed them from infra/modules/api.bicep). The
 # apps lane forces their features off, so a new revision drops them.
@@ -93,7 +94,7 @@ def require(value: bool, reason: str) -> None:
 PAGE_SIZES = frozenset(str(size) for size in range(1, 101))
 
 
-def revision_nextlink(value: object) -> str:
+def revision_nextlink(value: object, *, app_id: str = APP_ID) -> str:
     reason = "revision-inventory-nextlink-out-of-scope"
     require(isinstance(value, str) and bool(value), reason)
     if not isinstance(value, str):
@@ -106,7 +107,7 @@ def revision_nextlink(value: object) -> str:
     except (ValueError, UnicodeError):
         raise Refused(reason) from None
     require(url.scheme == "https" and url.netloc.casefold() == "management.azure.com"
-            and url.path.casefold() == (APP_ID + "/revisions").casefold()
+            and url.path.casefold() == (app_id + "/revisions").casefold()
             and not url.fragment and url.username is None and url.password is None, reason)
     keys = [key for key, _ in query]
     require(len(keys) == len(set(keys))
@@ -200,6 +201,9 @@ def check_app(app: dict) -> None:
 
 
 class Azure:
+    app_id = APP_ID
+    retirable = RETIRABLE
+
     def __init__(self):
         result = subprocess.run(
             ["az", "account", "get-access-token", "--subscription", SUBSCRIPTION,
@@ -215,10 +219,12 @@ class Azure:
         continuation = not path.startswith("/")
         if continuation:
             require(method == "GET" and body is None, "target-out-of-scope")
-            url = revision_nextlink(path)
+            url = revision_nextlink(path, app_id=self.app_id)
         else:
-            require(path in (APP_ID, APP_ID + "/revisions") or path.startswith(APP_ID + "/revisions/")
-                    or method == "GET" and path == NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings",
+            require(path in (self.app_id, self.app_id + "/revisions")
+                    or re.fullmatch(re.escape(self.app_id) + r"/revisions/[a-z0-9-]+(?:/deactivate)?", path)
+                    or self.app_id == APP_ID and method == "GET"
+                    and path == NETWORK.APPS_GATEWAY_VNET + "/virtualNetworkPeerings",
                     "target-out-of-scope")
             url = transport.Arm.url(
                 path, api="2024-05-01" if "virtualNetworkPeerings" in path else API,
@@ -228,14 +234,15 @@ class Azure:
         if method == "PATCH":
             if body is None:
                 raise Refused("patch-out-of-scope")
-            require(path == APP_ID and set(body) == {"properties"}
+            require(path == self.app_id and set(body) == {"properties"}
                     and set(body["properties"]) in ({"template"}, {"configuration"}), "patch-out-of-scope")
             if "configuration" in body["properties"]:
                 require(body["properties"]["configuration"].keys() == {"ingress"}
                         and body["properties"]["configuration"]["ingress"].keys() == {"traffic"},
                         "configuration-out-of-scope")
         if method == "POST":
-            require(path.endswith("/deactivate") and body is None, "post-out-of-scope")
+            require(re.fullmatch(re.escape(self.app_id) + "/revisions/" + self.retirable + "/deactivate", path)
+                    is not None and body is None, "post-out-of-scope")
         headers = {"Authorization": "Bearer " + self.token}
         if etag:
             headers["If-Match"] = etag
@@ -260,13 +267,13 @@ class Azure:
         return self.call("GET", path)
 
     def patch(self, body: dict, etag: str | None):
-        return self.call("PATCH", APP_ID, body, etag)
+        return self.call("PATCH", self.app_id, body, etag)
 
     def deactivate(self, revision: str, serving: str | set[str]):
         serving_names = {serving} if isinstance(serving, str) else serving
-        require(re.fullmatch(RETIRABLE, revision) is not None and revision not in serving_names,
+        require(re.fullmatch(self.retirable, revision) is not None and revision not in serving_names,
                 "deactivate-out-of-scope")
-        return self.call("POST", APP_ID + "/revisions/" + revision + "/deactivate")
+        return self.call("POST", self.app_id + "/revisions/" + revision + "/deactivate")
 
 
 def health(revision: dict) -> dict:
@@ -298,11 +305,12 @@ def wait_traffic(azure, expected: list, failure: str):
         sleep(10)
 
 
-def wait_revision(azure, name: str, template: dict, *, sleep=time.sleep, clock=time.monotonic):
+def wait_revision(azure, name: str, template: dict, *, sleep=time.sleep, clock=time.monotonic,
+                  app_id: str = APP_ID):
     deadline = clock() + 600
     while clock() < deadline:
         try:
-            revision, _ = azure.get(APP_ID + "/revisions/" + name)
+            revision, _ = azure.get(app_id + "/revisions/" + name)
         except Refused as exc:
             if str(exc) != "arm-get-status-404":
                 raise
@@ -473,8 +481,9 @@ def container_image(revision: dict) -> object:
     return containers[0].get("image")
 
 
-def inventory(azure) -> list:
-    path = APP_ID + "/revisions"
+def inventory(azure, *, app_id: str = APP_ID) -> list:
+    path = app_id + "/revisions"
+    row_limit = MAX_WEB_REVISION_ROWS if app_id == transport.APPS["web"] else MAX_REVISION_ROWS
     seen = set()
     revisions = {}
     total = 0
@@ -486,7 +495,7 @@ def inventory(azure) -> list:
                         and isinstance(row.get("properties"), dict) for row in existing["value"]),
                 "revision-inventory-incomplete")
         total += len(existing["value"])
-        require(total < MAX_REVISION_ROWS, "revision-inventory-incomplete")
+        require(total < row_limit, "revision-inventory-incomplete")
         for row in existing["value"]:
             previous = revisions.get(row["name"])
             require(previous is None or digest(previous) == digest(row),
@@ -495,7 +504,7 @@ def inventory(azure) -> list:
         nextlink = existing.get("nextLink")
         if nextlink is None:
             return list(revisions.values())
-        path = revision_nextlink(nextlink)
+        path = revision_nextlink(nextlink, app_id=app_id)
         require(path not in seen, "revision-inventory-nextlink-loop")
         seen.add(path)
     raise Refused("revision-inventory-incomplete")

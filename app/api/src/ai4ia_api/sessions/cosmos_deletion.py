@@ -529,6 +529,7 @@ class CosmosDeletionMixin:
         """Remove at most CLEANUP_ITEMS rows. False means bounded work remains."""
         from azure.cosmos.exceptions import CosmosResourceNotFoundError
         from .chat_continuation import is_chat_head
+        from .composer import ComposerIntent
 
         container = self._documents if documents else self._messages
         token = await self._closed_fence_barrier(container, lease)
@@ -548,6 +549,9 @@ class CosmosDeletionMixin:
             )
         ]
         for raw in rows:
+            if not documents and raw.get("kind") == "composer_intent_v1":
+                ComposerIntent.persisted(raw, lease.record.userId, lease.record.id)
+                continue
             chat_head = not documents and is_chat_head(raw, lease.record.userId, lease.record.id)
             if (
                 raw.get("userId") != lease.record.userId

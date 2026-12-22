@@ -1132,7 +1132,7 @@ class ExceptionRevisionTests(Base):
         self.assertTrue(cloud.revisions[ADM2]["properties"]["active"])
         self.assertEqual(cloud.traffic(), [{"revisionName": ADM2, "weight": 100}])
         with self.assertRaisesRegex(MODULE.Refused, "deactivate-out-of-scope"):
-            MODULE.Azure.deactivate(mock.Mock(), ADM2, STALE[0])
+            MODULE.Azure.__new__(MODULE.Azure).deactivate(ADM2, STALE[0])
 
     def test_rollout_carries_admins_and_durable_workflows_then_rollback_picks_adm2(self):
         cloud = adm2_cloud()

@@ -6,7 +6,18 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
+from pydantic import BaseModel, Field
+
 T = TypeVar("T")
+
+
+class ReceiptTiming(BaseModel):
+    totalMs: int | None = Field(ge=0)
+    firstContentMs: int | None = Field(ge=0)
+    gatewayMs: int | None = Field(ge=0)
+    persistenceMs: int | None = Field(ge=0)
+    gatewayCalls: int | None = Field(ge=0)
+    stream: bool
 
 
 class ChatTiming:
@@ -23,6 +34,7 @@ class ChatTiming:
         self._gateway_seconds = 0.0
         self._gateway_calls = 0
         self._persistence_seconds = 0.0
+        self._persistence_observed = False
         self.stream = stream
         self.tool_loop = False
 
@@ -47,7 +59,29 @@ class ChatTiming:
         try:
             return await operation
         finally:
+            self._persistence_observed = True
             self._persistence_seconds += max(0.0, self._clock() - started_at)
+
+    async def measure_gateway(self, operation: Awaitable[T]) -> T:
+        started_at = self.gateway_started()
+        try:
+            return await operation
+        finally:
+            self.gateway_finished(started_at)
+
+    def snapshot(self) -> ReceiptTiming:
+        """Observed intervals through receipt construction, not the final write or browser paint."""
+        return ReceiptTiming(
+            totalMs=_milliseconds(self._clock() - self._accepted_at),
+            firstContentMs=(
+                _milliseconds(self._first_content_at - self._accepted_at)
+                if self._first_content_at is not None else None
+            ),
+            gatewayMs=_milliseconds(self._gateway_seconds) if self._gateway_calls else None,
+            persistenceMs=_milliseconds(self._persistence_seconds) if self._persistence_observed else None,
+            gatewayCalls=self._gateway_calls or None,
+            stream=self.stream,
+        )
 
     def terminal_attributes(self) -> dict[str, object]:
         terminal_at = self._clock()

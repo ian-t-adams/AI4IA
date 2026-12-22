@@ -125,6 +125,12 @@ class ActivityStep(BaseModel):
     operationId: str | None = Field(default=None, max_length=30)
 
 
+class Comparison(BaseModel):
+    id: str
+    candidate: Literal["A", "B"] | None
+    selected: bool | None = Field(strict=True)
+
+
 class Message(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
@@ -139,6 +145,8 @@ class Message(BaseModel):
     sessionId: str
     userId: str
     role: MessageRole
+    comparison: Comparison | None = Field(default=None, exclude_if=lambda value: value is None)
+    intentId: str | None = Field(default=None, exclude_if=lambda value: value is None)
     content: str = ""
     status: MessageStatus = MessageStatus.complete
     model: str | None = None
@@ -158,9 +166,8 @@ class Message(BaseModel):
     workflowStepReceipts: list[ExecutionReceipt] | None = Field(default=None, max_length=6)
     workflowScheduleLeaseToken: str | None = None
     workflowScheduleLeaseExpiresAt: datetime | None = None
-    # True for the local transcript of a slash command (the echoed command and
-    # its reply). These are shown in the UI but excluded from model context and
-    # from first-turn auto-titling.
+    # Legacy replay exclusion for slash commands and unselected comparisons.
+    # Older API revisions understand this bit but not comparison metadata.
     fromCommand: bool = False
     # How this turn entered the conversation: ``chat`` (typed) or ``voice`` (a
     # Voice Live exchange persisted back into the same session). Voice turns still
@@ -239,6 +246,30 @@ class Message(BaseModel):
     # destroy the only evidence of what the model was actually given.
     executionReceipt: ExecutionReceipt | None = None
     createdAt: datetime = Field(default_factory=_now)
+
+
+def comparison_context(messages: list[Message]) -> list[Message]:
+    """Only an explicit, completed choice admits its prompt and one answer."""
+    choices: dict[str, list[str]] = {}
+    for message in messages:
+        group = message.comparison
+        if (
+            group and group.candidate and group.selected is True
+            and message.role is MessageRole.assistant and message.status is MessageStatus.complete
+            and message.content.strip()
+        ):
+            choices.setdefault(group.id, []).append(message.id)
+    return [
+        message for message in messages
+        if (group := message.comparison) is None
+        or (
+            len(choices.get(group.id, [])) == 1
+            and (
+                (message.role is MessageRole.user and group.candidate is None)
+                or message.id == choices[group.id][0]
+            )
+        )
+    ]
 
 
 class ToolOverrides(BaseModel):

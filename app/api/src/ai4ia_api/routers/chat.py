@@ -38,6 +38,7 @@ from ..gateway.client import (
 )
 from ..logging_setup import emit_custom_event, emit_security_block, get_correlation_id
 from ..sessions.models import (
+    comparison_context,
     Document,
     Message,
     MessageAttachment,
@@ -502,7 +503,7 @@ def _history(messages: list[Message], system_prompt: str | None) -> list[dict]:
         out.append({"role": "system", "content": system_prompt})
     out.extend(
         {"role": m.role.value, "content": m.content}
-        for m in messages
+        for m in comparison_context(messages)
         if _replayable(m)
     )
     return out
@@ -1840,9 +1841,11 @@ async def chat(
         overrides=request_overrides,
     )
     receipt_draft = ReceiptDraft(
+        timing=turn_timing,
         correlation_id=correlation_id,
         runtime=ReceiptRuntime(
             modelId=model_id,
+            requestedModelVersion=deployment.modelVersion,
             deployment=deployment.deploymentName,
             region=deployment.region,
             sku=deployment.sku,
@@ -3186,6 +3189,8 @@ async def chat(
                 raise
             raise _gateway_http_error(exc, surface_all_shared_throttles=True) from exc
         text = _extract_text(result)
+        if text:
+            turn_timing.mark_first_content()
         fallback_safety = safety_assessment(
             result,
             provider=safety_provider,

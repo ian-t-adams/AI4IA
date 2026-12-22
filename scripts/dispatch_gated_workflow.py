@@ -41,7 +41,7 @@ WORKFLOWS = {
     "hosted-web-one-read.yml": "AI4IA_HOSTED_WEB_READ_ENABLED",
     "hosted-gateway-permissions-read.yml": "AI4IA_GATEWAY_PERMISSIONS_READ_ENABLED",
 }
-READ_KINDS = ("shared-permissions", "web-state")
+READ_KINDS = ("shared-permissions", "web-state", "web-permissions")
 
 
 GH_TIMEOUT_SECONDS = 60.0
