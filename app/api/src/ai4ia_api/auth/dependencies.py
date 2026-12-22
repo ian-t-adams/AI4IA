@@ -1,6 +1,8 @@
 """FastAPI dependency that resolves the current user via the wired provider."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -15,6 +17,7 @@ from .base import AuthCredentials, AuthError, AuthenticatedUser
 
 # auto_error=False so dev auth (header-based) works without an Authorization header.
 _bearer = HTTPBearer(auto_error=False)
+logger = logging.getLogger(__name__)
 
 
 async def _admin_pending_admitted(request: Request, user: AuthenticatedUser) -> bool:
@@ -36,7 +39,9 @@ async def _admin_pending_admitted(request: Request, user: AuthenticatedUser) -> 
         if policy is None or not policy.enabled:
             return True
         return bool(await authorized_admin_operations(request, user))
-    except Exception:  # noqa: BLE001 - an undecidable admin check never admits
+    except Exception as exc:  # noqa: BLE001 - an undecidable admin check never admits
+        # Class name only: never the message, identity, headers or settings.
+        logger.warning("admin-pending admission check failed (%s)", type(exc).__name__)
         return False
 
 

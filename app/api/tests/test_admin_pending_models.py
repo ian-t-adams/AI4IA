@@ -203,8 +203,13 @@ async def test_established_choices_and_defaults_are_unchanged_for_members(app_cl
         _, response = await _chat(browser, "member", model_id)
         assert response.status_code == 200, response.text
     assert len(calls) == 2
-    body = (await browser.get("/api/models", headers=_as("member"))).json()
-    assert [e["id"] for e in body["models"] if e["category"] in {"chat", "reasoning"}][0] == "gpt-6-astra"
+    # The web picks its default as the first conversational "chat" entry, so
+    # the listing order must keep gpt-6-astra first for admins as well.
+    for who in ("member", "admin"):
+        body = (await browser.get("/api/models", headers=_as(who))).json()
+        chat = [e["id"] for e in body["models"] if e["conversational"] and e["category"] == "chat"]
+        assert chat[0] == "gpt-6-astra"
+        assert [e["id"] for e in body["models"] if e["category"] in {"chat", "reasoning"}][0] == "gpt-6-astra"
 
 
 @pytest.mark.parametrize("model_id", PENDING)
@@ -286,6 +291,39 @@ async def test_an_undecidable_admin_check_never_admits_or_breaks_the_request():
         settings=SimpleNamespace(), policy=object(),
     )), headers={})
     assert await _admin_pending_admitted(broken, user) is False  # type: ignore[arg-type]
+
+
+
+async def test_a_raising_admin_lookup_fails_closed_with_a_content_free_diagnostic(
+    monkeypatch, caplog,
+):
+    import logging
+    from types import SimpleNamespace
+
+    import ai4ia_api.auth.admin as admin
+    from ai4ia_api.auth.dependencies import _admin_pending_admitted
+
+    secret = "synthetic-sensitive-detail"
+
+    def raising(*_args, **_kwargs):
+        raise RuntimeError(secret)
+
+    monkeypatch.setattr(admin, "evaluate_admin", raising)
+    user = _Identities.users["admin"]
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        settings=SimpleNamespace(), policy=None,
+    )), headers={"X-Admin-Secret": "synthetic-header"})
+    with caplog.at_level(logging.WARNING, logger="ai4ia_api.auth.dependencies"):
+        assert await _admin_pending_admitted(request, user) is False  # type: ignore[arg-type]
+    records = [r for r in caplog.records if r.name == "ai4ia_api.auth.dependencies"]
+    assert [r.getMessage() for r in records] == [
+        "admin-pending admission check failed (RuntimeError)"
+    ]
+    record = records[0]
+    assert record.exc_info is None and record.stack_info is None
+    rendered = record.getMessage() + repr(record.args)
+    for leaked in (secret, "synthetic-header", user.subject, user.internal_user_id):
+        assert leaked not in rendered
 
 
 def _manifest(**changes):
