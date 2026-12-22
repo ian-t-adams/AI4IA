@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
 import importlib.util
 from pathlib import Path
 import sys
@@ -974,6 +975,213 @@ class StageTests(Base):
     def test_rollback_without_staged_row_is_unchanged(self):
         cloud = Cloud(older=True)
         self.assertEqual(self.release(cloud, "rollback")["revision"], OLDER)
+
+
+ADM2 = MODULE.EXCEPTION_REVISION
+STALE = [MODULE.APP + "--gwon-a8b1802-50213030753", MODULE.APP + "--gwon-e9bc0bf-49006785368"]
+SYNTHETIC_FIRST = "00000000-0000-0000-0000-00000000a001"
+SYNTHETIC_SECOND = "00000000-0000-0000-0000-00000000a002"
+SYNTHETIC_ADMINS = SYNTHETIC_FIRST + "," + SYNTHETIC_SECOND
+ADMINS = {"name": "AI4IA_ADMIN_SUBJECTS", "value": SYNTHETIC_ADMINS}
+DURABLE = {"name": "AI4IA_DURABLE_WORKFLOWS_ENABLED", "value": "true"}
+ADM2_IMAGE = "synthetic.azurecr.io/ai4ia/api-slurmfactory@" + MODULE.EXCEPTION_IMAGE_DIGEST
+
+
+def adm2_cloud(*, stale=True):
+    cloud = Cloud()
+    value = template("gwon-a8b1802-adm2")
+    container = value["containers"][0]
+    container["image"] = ADM2_IMAGE
+    container["env"] += [deepcopy(ADMINS), deepcopy(DURABLE)]
+    cloud.app["properties"]["template"] = deepcopy(value)
+    cloud.app["properties"]["configuration"]["ingress"]["traffic"] = [{"revisionName": ADM2, "weight": 100}]
+    # Native ARM shape: the revision's own template suffix key is present with null.
+    value["revisionSuffix"] = None
+    revision = Cloud.revision(ADM2, value)
+    revision["id"] = MODULE.EXCEPTION_REVISION_ID
+    revision["properties"]["runningState"] = "Running"
+    cloud.revisions = {ADM2: revision}
+    if stale:
+        for name in STALE:
+            cloud.revisions[name] = Cloud.revision(name, template(name[len(MODULE.APP) + 2:], "e"))
+    return cloud
+
+
+class ExceptionRevisionTests(Base):
+    def setUp(self):
+        # Production pins a hash of the real ordered value; tests pin a synthetic one.
+        patcher = mock.patch.object(MODULE, "EXCEPTION_ADMIN_SUBJECTS_SHA256",
+                                    hashlib.sha256(SYNTHETIC_ADMINS.encode("utf-8")).hexdigest())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def adm2_env(self, cloud):
+        return cloud.revisions[ADM2]["properties"]["template"]["containers"][0]["env"]
+
+    def adm2_template(self, cloud):
+        return cloud.revisions[ADM2]["properties"]["template"]
+
+    def test_exact_name_and_pins(self):
+        self.assertEqual(ADM2, "ca-api-private-slurmfactory--gwon-a8b1802-adm2")
+        self.assertEqual(MODULE.EXCEPTION_REVISION_ID, MODULE.APP_ID + "/revisions/" + ADM2)
+        self.assertIsNone(MODULE.re.fullmatch(MODULE.ON_NAME, ADM2))
+        self.assertIsNone(MODULE.re.fullmatch(MODULE.RETIRABLE, ADM2))
+        self.assertRegex(MODULE.EXCEPTION_ADMIN_SUBJECTS_SHA256, r"^[a-f0-9]{64}$")
+        self.assertRegex(MODULE.EXCEPTION_IMAGE_DIGEST, r"^sha256:[a-f0-9]{64}$")
+
+    def test_native_null_or_absent_revision_suffix_is_accepted_and_any_value_refuses(self):
+        for shape in ("null", "absent"):
+            with self.subTest(shape=shape):
+                cloud = adm2_cloud()
+                if shape == "absent":
+                    del self.adm2_template(cloud)["revisionSuffix"]
+                self.assertEqual(self.release(cloud, "retire", dry_run=True)["revision"], ADM2)
+        for value in ("gwon-a8b1802-adm2", "gwon-a8b1802-adm3", "", "gwon-a8b1802-50213030753"):
+            for action in ("rollout", "retire", "rollback"):
+                with self.subTest(value=value, action=action):
+                    cloud = adm2_cloud()
+                    self.adm2_template(cloud)["revisionSuffix"] = value
+                    with self.assertRaisesRegex(MODULE.Refused, "exception-revision-identity"):
+                        self.release(cloud, action)
+                    self.assertEqual(cloud.writes, [])
+
+    def test_revision_resource_id_must_match_exactly(self):
+        for value in (None, MODULE.EXCEPTION_REVISION_ID.upper(), MODULE.EXCEPTION_REVISION_ID + "x",
+                      MODULE.EXCEPTION_REVISION_ID.replace("rg-ai4ia-slurmfactory", "rg-other"),
+                      MODULE.APP_ID + "/revisions/" + MODULE.APP + "--gwon-a8b1802-adm3"):
+            with self.subTest(value=value):
+                cloud = adm2_cloud()
+                cloud.revisions[ADM2]["id"] = value
+                with self.assertRaisesRegex(MODULE.Refused, "exception-revision-identity"):
+                    self.release(cloud, "retire")
+                self.assertEqual(cloud.writes, [])
+
+    def test_pinned_serving_exception_is_accepted_and_each_pin_refuses(self):
+        def admins(value):
+            return lambda cloud: self.adm2_env(cloud).__setitem__(-2, {**ADMINS, "value": value})
+
+        def image(value):
+            return lambda cloud: self.adm2_template(cloud)["containers"][0].__setitem__("image", value)
+
+        cases = {
+            "digest": ("exception-revision-image", image(IMAGE)),
+            "foreign-repository": ("exception-revision-image",
+                                   image("synthetic.azurecr.io/other/api@" + MODULE.EXCEPTION_IMAGE_DIGEST)),
+            "tag-suffix": ("exception-revision-image", image(ADM2_IMAGE.replace("@", ":latest@"))),
+            "missing-first": ("exception-revision-admins", admins(SYNTHETIC_SECOND)),
+            "missing-second": ("exception-revision-admins", admins(SYNTHETIC_FIRST)),
+            "extra": ("exception-revision-admins",
+                      admins(SYNTHETIC_ADMINS + ",00000000-0000-0000-0000-00000000a003")),
+            "reordered": ("exception-revision-admins", admins(SYNTHETIC_SECOND + "," + SYNTHETIC_FIRST)),
+            "whitespace": ("exception-revision-admins", admins(SYNTHETIC_ADMINS + " ")),
+            "absent": ("exception-revision-admins", lambda cloud: self.adm2_env(cloud).pop(-2)),
+            "revision-drift": ("exception-revision-template-drift", lambda cloud: self.adm2_template(cloud)
+                               ["scale"].__setitem__("maxReplicas", 5)),
+            "desired-drift": ("exception-revision-template-drift", lambda cloud: cloud.app["properties"]
+                              ["template"]["containers"][0].__setitem__("probes", [])),
+            "unhealthy": ("exception-revision-not-healthy", lambda cloud: cloud.revisions[ADM2]
+                          ["properties"].__setitem__("healthState", "Unhealthy")),
+            "unprovisioned": ("exception-revision-not-healthy", lambda cloud: cloud.revisions[ADM2]
+                              ["properties"].__setitem__("provisioningState", "Provisioning")),
+            "inactive": ("exception-revision-not-healthy", lambda cloud: cloud.revisions[ADM2]
+                         ["properties"].__setitem__("active", False)),
+            "stopped": ("exception-revision-not-running", lambda cloud: cloud.revisions[ADM2]
+                        ["properties"].__setitem__("runningState", "Stopped")),
+            "running-unknown": ("exception-revision-not-running", lambda cloud: cloud.revisions[ADM2]
+                                ["properties"].pop("runningState")),
+        }
+        for action in ("rollout", "retire", "rollback"):
+            for case, (reason, mutate) in cases.items():
+                with self.subTest(action=action, case=case):
+                    cloud = adm2_cloud()
+                    mutate(cloud)
+                    with self.assertRaisesRegex(MODULE.Refused, reason):
+                        self.release(cloud, action)
+                    self.assertEqual(cloud.writes, [])
+        self.assertEqual(self.release(adm2_cloud(), "rollout", dry_run=True)["previousRevision"], ADM2)
+        self.assertEqual(self.release(adm2_cloud(), "retire", dry_run=True)["retired"], STALE)
+        with self.assertRaisesRegex(MODULE.Refused, "rollback-target-ambiguous"):
+            self.release(adm2_cloud(), "rollback")
+
+    def test_lookalike_names_and_staged_shapes_still_refuse(self):
+        for name in (MODULE.APP + "--gwon-a8b1802-adm3", "ca-api-private-other--gwon-a8b1802-adm2",
+                     ADM2.upper(), ADM2 + "x", MODULE.APP + "--gw-a8b1802-adm2"):
+            for action in ("rollout", "retire", "rollback"):
+                with self.subTest(name=name, action=action):
+                    cloud = adm2_cloud()
+                    cloud.app["properties"]["configuration"]["ingress"]["traffic"] = [
+                        {"revisionName": name, "weight": 100}]
+                    with self.assertRaisesRegex(MODULE.Refused, "serving-traffic-not-exact"):
+                        self.release(cloud, action)
+                    self.assertEqual(cloud.writes, [])
+        cloud = adm2_cloud()
+        cloud.app["properties"]["configuration"]["ingress"]["traffic"].append(
+            {"revisionName": STALE[0], "weight": 0, "label": MODULE.PROOF_LABEL})
+        with self.assertRaisesRegex(MODULE.Refused, "serving-traffic-not-exact"):
+            self.release(cloud, "retire")
+        cloud = adm2_cloud(stale=False)
+        with self.assertRaisesRegex(MODULE.Refused, "stage-from-exception-revision"):
+            self.release(cloud, "stage", AI4IA_APPS_PROOF_OWNER_OID="0" * 8 + "-0000-0000-0000-" + "0" * 12)
+        self.assertEqual(cloud.writes, [])
+
+    def test_retire_deactivates_exactly_the_two_stale_revisions(self):
+        cloud = adm2_cloud()
+        result = self.release(cloud, "retire")
+        self.assertEqual((result["revision"], result["retired"]), (ADM2, STALE))
+        self.assertEqual(cloud.writes, [{"deactivate": name} for name in STALE])
+        self.assertTrue(cloud.revisions[ADM2]["properties"]["active"])
+        self.assertEqual(cloud.traffic(), [{"revisionName": ADM2, "weight": 100}])
+        with self.assertRaisesRegex(MODULE.Refused, "deactivate-out-of-scope"):
+            MODULE.Azure.deactivate(mock.Mock(), ADM2, STALE[0])
+
+    def test_rollout_carries_admins_and_durable_workflows_then_rollback_picks_adm2(self):
+        cloud = adm2_cloud()
+        self.release(cloud, "retire")
+        cloud.writes.clear()
+        result = self.release(cloud)
+        self.assertEqual((result["previousRevision"], result["revision"]), (ADM2, NEW))
+        env = cloud.revisions[NEW]["properties"]["template"]["containers"][0]["env"]
+        self.assertIn(ADMINS, env)
+        self.assertIn(DURABLE, env)
+        self.assertEqual(cloud.traffic(), [{"revisionName": NEW, "weight": 100}])
+        self.assertTrue(cloud.revisions[ADM2]["properties"]["active"])
+        cloud.writes.clear()
+        back = self.release(cloud, "rollback")
+        self.assertEqual((back["previousRevision"], back["revision"]), (NEW, ADM2))
+        self.assertEqual(cloud.writes, [{"properties": {"configuration": {"ingress": {
+            "traffic": [{"revisionName": ADM2, "weight": 100}]}}}}])
+        # The exception is never a retire target once it stops serving.
+        self.release(cloud, "rollback")
+        with self.assertRaisesRegex(MODULE.Refused, "retire-target-out-of-scope"):
+            self.release(cloud, "retire")
+        self.assertTrue(cloud.revisions[ADM2]["properties"]["active"])
+
+    def test_rollback_to_adm2_refuses_when_its_pins_or_derivation_break(self):
+        cases = {
+            "exception-revision-image": lambda cloud: cloud.revisions[ADM2]["properties"]["template"]
+            ["containers"][0].__setitem__("image", IMAGE),
+            "exception-revision-admins": lambda cloud: self.adm2_env(cloud).pop(-2),
+            "exception-revision-template-drift": lambda cloud: cloud.app["properties"]["template"]
+            ["scale"].__setitem__("maxReplicas", 5),
+            "rollback-target-unavailable": lambda cloud: cloud.revisions[ADM2]["properties"]
+            .__setitem__("healthState", "Unhealthy"),
+        }
+        for reason, mutate in cases.items():
+            with self.subTest(reason=reason):
+                cloud = adm2_cloud(stale=False)
+                self.release(cloud)
+                cloud.writes.clear()
+                mutate(cloud)
+                with self.assertRaisesRegex(MODULE.Refused, reason):
+                    self.release(cloud, "rollback")
+                self.assertEqual(cloud.writes, [])
+        lookalike = MODULE.APP + "--gwon-a8b1802-adm3"
+        cloud = adm2_cloud(stale=False)
+        self.release(cloud)
+        cloud.revisions[lookalike] = cloud.revisions.pop(ADM2)
+        cloud.revisions[lookalike]["name"] = lookalike
+        with self.assertRaisesRegex(MODULE.Refused, "rollback-target-unavailable"):
+            self.release(cloud, "rollback")
 
 
 class LegacyEnvTests(unittest.TestCase):
