@@ -280,10 +280,11 @@ async def _validate_policy_fields(
         ) from exc
     added = normalized_overrides.added
     removed = normalized_overrides.removed
+    # An empty addition set needs no tool discovery.
     unavailable = (
         set(added)
         - await _conversation_addable_tools(request, user.internal_user_id)
-        if validate_tools
+        if validate_tools and added
         else set()
     )
     if unavailable:
