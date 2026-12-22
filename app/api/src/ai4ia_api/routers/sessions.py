@@ -24,6 +24,7 @@ from ..images.service import (
     DEFAULT_SIZE,
 )
 from ..sessions.models import (
+    comparison_context,
     ImageGenerationPreferences,
     MAX_LIBRARY_DOCUMENTS_PER_SESSION,
     Message,
@@ -607,8 +608,11 @@ async def list_messages(
     session_id: str,
     request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
+    includeComparisons: bool = False,
 ) -> list[Message]:
-    return await _repo(request).list_messages(user.internal_user_id, session_id)
+    rows = await _repo(request).list_messages(user.internal_user_id, session_id)
+    # Legacy clients seed voice from every transcript row, ignoring replay flags.
+    return rows if includeComparisons else comparison_context(rows)
 
 
 class VoiceTurnInput(BaseModel):

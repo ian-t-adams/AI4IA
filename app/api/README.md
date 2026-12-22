@@ -117,6 +117,57 @@ they enable. The [architecture](../../docs/architecture.md) explains the
 boundaries; the authoritative flag list is
 [`../../docs/runbooks/feature-enablement.md`](../../docs/runbooks/feature-enablement.md).
 
+## Session composer actions
+
+`GET /api/images/options` advertises `directGeneration` separately from image
+editing. `POST /api/images/session-generations` takes `sessionId`, `intentId`
+(UUID), `prompt`, an exact eligible `model`, and optional `size` and `quality`.
+It generates one image without a chat call or saved image-tool preferences.
+The returned `messages` are the prompt and the assistant's attachment and
+receipt. Both messages carry `intentId`; only the attachment proves success.
+Later text chat replays text, not image bytes.
+
+`GET /api/chat/compare/options` lists fixed conversational choices and
+per-million-token USD rates when one rate applies. Use the same caller's
+`GET /api/models` for eligible placements. `POST /api/chat/compare` requires
+`sessionId`, `intentId` (UUID), `content`, `checkpointMessageId` (last
+replayable message ID or null), `reviewedSystemPrompt` (string or null), and
+exactly two distinct `candidates`. Each supplies `model`, optional `region`,
+`dataZone` and `params`, and a required `reviewed` object with `deploymentName`,
+`modelVersion`, `residency`, `priceVersion`, `priceInputPer1M` and
+`priceOutputPer1M`. Include null for unknown version or price fields.
+Explicit output limits, including 1024, are not expanded. Re-review after
+`409 conversation_changed`. Neither candidate receives the other's answer.
+Both use the full replayable text and saved instructions or refuse; no standing
+agent, tools, automatic memory, attachments, retrieval or summary generation.
+Isolated chat pilots retain their route denials, including discovery.
+
+The reply contains `comparisonId` (the intent UUID) and `messages` in prompt,
+A, B order. Inspect each status independently. Only
+`POST /api/chat/compare/{comparisonId}/select` with `sessionId` and `candidate`
+(`A` or `B`) includes the prompt and that complete answer in future context.
+Only the latest exchange is selectable; choosing it again is idempotent,
+switching returns `409 already_selected`. Fetch the full transcript with
+`GET /api/sessions/{sessionId}/messages?includeComparisons=true`; legacy clients
+receive only the context-safe subset. Unselected rows also set `fromCommand`
+for older API history readers.
+
+Both actions claim one owner/session intent before dispatch. Reconcile lost
+responses by reading the transcript, **never** by automatically resubmitting.
+An exact duplicate returns stored rows or `409 intent_in_progress` /
+`intent_outcome_unknown`; changed input returns `409 intent_mismatch`. Clearing
+messages does not release claims. After composer writes, keep intent-aware
+cleanup in service even if rolling back the web client. No migration is needed.
+
+`executionReceipt.runtime.requestedModelVersion` is the catalog version, not
+proof of the served version. Optional `timing` measures server intervals through
+receipt construction, not browser paint or final message persistence. Intervals
+can overlap. Missing timing, usage or pricing is unknown. Each candidate has its
+own correlation, usage operation and receipt. One app submission is not proof
+of one backend attempt: the gateway may retry independently. Where present,
+`traceSummary.spans[].gateway.xGwAttempts` reports gateway attempts; estimates
+cover reported usage, not the cost of all attempts.
+
 ## Current gaps
 
 - Memory has no global user-facing consent/toggle.

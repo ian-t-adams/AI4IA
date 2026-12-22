@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from ..sessions.models import Message, MessageRole
+from ..sessions.models import Message, MessageRole, comparison_context
 from ..gateway.client import shared_gateway_options_for
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -201,7 +201,7 @@ class SummarizationService:
     def _non_command(prior: list[Message]) -> list[Message]:
         # Slash-command echoes/replies are UI-only and already excluded from
         # model context, so they never feed the summary either.
-        return [m for m in prior if not m.fromCommand]
+        return [m for m in comparison_context(prior) if not m.fromCommand]
 
     def _live_messages(
         self, non_command: list[Message], through_id: str | None

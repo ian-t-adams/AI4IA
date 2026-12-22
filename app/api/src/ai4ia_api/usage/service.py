@@ -101,6 +101,7 @@ class UsageService:
         image_quality: str | None = None,
         resource_ref: str | None = None,
         audio_seconds: float | None = None,
+        token_prices: PricingBook | None = None,
     ) -> UsageRecord:
         from ..hard_quota.dispatch import current_admission_evidence
 
@@ -187,7 +188,7 @@ class UsageService:
                 rec.costKnown = True
                 rec.estCostMicroUsd = operation_est.micro_usd
         elif billable and reported_audio_seconds is None:
-            est = self._pricing.estimate(
+            est = (token_prices or self._pricing).estimate(
                 model_id,
                 prompt_tokens=usage.prompt,
                 completion_tokens=usage.completion,
@@ -312,6 +313,7 @@ class UsageService:
         correlation_id: str | None = None,
         billable_units: int | None = None,
         billing_unit: str | None = None,
+        token_prices: PricingBook | None = None,
     ) -> bool:
         """Meter one provider operation at most once under a deterministic row id.
 
@@ -330,7 +332,7 @@ class UsageService:
                 user_id=user_id, session_id=session_id, model_id=model_id, target=target,
                 usage=usage, status=status, provider_completed=provider_completed, agent=None,
                 correlation_id=correlation_id, billable_units=billable_units,
-                billing_unit=billing_unit,
+                billing_unit=billing_unit, token_prices=token_prices,
             ).model_copy(update={"id": record_id})
         except Exception:  # noqa: BLE001 - metering must never break the request
             logger.warning("usage record build failed", exc_info=True)

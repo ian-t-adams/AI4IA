@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from ..catalog import DeploymentOption, ModelCatalog
+from ..catalog import DeploymentOption, ModelCatalog, ModelEntry
 from ..config import Settings
 from ..gateway.client import ModelGatewayClient, ModelGatewayError
 from ..thin_gateway_contract import AppsFluxImageError, parse_apps_flux_image
@@ -97,15 +97,12 @@ def image_token_usage(raw: object) -> TokenUsage:
     inp = raw.get("input_tokens")
     out = raw.get("output_tokens")
     tot = raw.get("total_tokens")
-    if inp is None and out is None and tot is None:
+    if (
+        type(inp) is not int or type(out) is not int or inp < 0 or out < 0
+        or (tot is not None and (type(tot) is not int or tot < 0))
+    ):
         return TokenUsage(known=False, complete=False, calls=1)
-    try:
-        p = int(inp or 0)
-        c = int(out or 0)
-        t = int(tot if tot is not None else p + c)
-    except (TypeError, ValueError, OverflowError):
-        return TokenUsage(known=False, complete=False, calls=1)
-    return TokenUsage(prompt=p, completion=c, total=t, known=True, complete=True, calls=1)
+    return TokenUsage.parse({"prompt_tokens": inp, "completion_tokens": out, "total_tokens": tot})
 
 
 def _trim(detail: str | None, limit: int = 300) -> str:
@@ -134,6 +131,24 @@ class ImageGenerationService:
     @property
     def enabled(self) -> bool:
         return self._settings.image_generation_enabled
+
+    @staticmethod
+    def controls(entry: ModelEntry, size: str | None, quality: str | None) -> tuple[str, str]:
+        allowed_sizes = set(entry.imageSizes or ALLOWED_SIZES)
+        resolved_size = size or DEFAULT_SIZE
+        if resolved_size not in allowed_sizes:
+            raise ImageGenerationError(
+                422, f"Unsupported size for {entry.id}. Allowed: {', '.join(sorted(allowed_sizes))}.",
+            )
+        allowed_qualities = set(entry.imageQualities or ALLOWED_QUALITIES)
+        resolved_quality = quality or DEFAULT_QUALITY
+        if resolved_quality not in allowed_qualities:
+            raise ImageGenerationError(
+                422,
+                f"Unsupported quality for {entry.id}. Allowed: "
+                f"{', '.join(sorted(allowed_qualities))}.",
+            )
+        return resolved_size, resolved_quality
 
     async def generate(
         self,
@@ -177,23 +192,7 @@ class ImageGenerationService:
         if entry.category != "image":
             raise ImageGenerationError(400, f"Model '{model_id}' is not an image model.")
 
-        allowed_sizes = set(entry.imageSizes or ALLOWED_SIZES)
-        resolved_size = size or DEFAULT_SIZE
-        if resolved_size not in allowed_sizes:
-            raise ImageGenerationError(
-                422,
-                f"Unsupported size for {model_id}. Allowed: "
-                f"{', '.join(sorted(allowed_sizes))}.",
-            )
-
-        allowed_qualities = set(entry.imageQualities or ALLOWED_QUALITIES)
-        resolved_quality = quality or DEFAULT_QUALITY
-        if resolved_quality not in allowed_qualities:
-            raise ImageGenerationError(
-                422,
-                f"Unsupported quality for {model_id}. Allowed: "
-                f"{', '.join(sorted(allowed_qualities))}.",
-            )
+        resolved_size, resolved_quality = self.controls(entry, size, quality)
 
         deployment = self._catalog.resolve_deployment(
             model_id, region=region, data_zone=data_zone
@@ -240,8 +239,10 @@ class ImageGenerationService:
                 ) from exc
             raise ImageGenerationError(502, "Image generation failed.") from exc
 
+        # An HTTP response alone (e.g. an unreadable gateway body) does not
+        # establish a billable image. Only a parsed provider result gets here.
         data = result.get("data") or []
-        completion = ProviderCompletion(
+        completed = ProviderCompletion(
             model_id=model_id,
             deployment=deployment,
             usage=image_token_usage(result.get("usage")),
@@ -251,10 +252,14 @@ class ImageGenerationService:
             billable_units=count,
             billing_unit="image",
         )
+        if not isinstance(data, list):
+            raise ImageGenerationError(
+                502, "Image generation returned invalid data.", provider_completion=completed,
+            )
         images = [
             d["b64_json"]
             for d in data
-            if isinstance(d, dict) and d.get("b64_json")
+            if isinstance(d, dict) and isinstance(d.get("b64_json"), str) and d["b64_json"]
         ]
         if entry.api == "bfl":
             try:
@@ -266,13 +271,13 @@ class ImageGenerationService:
                     correlation_id,
                 )
                 raise ImageGenerationError(
-                    502, str(exc), provider_completion=completion,
+                    502, str(exc), provider_completion=completed,
                 ) from None
         if not images:
             raise ImageGenerationError(
                 502,
                 "Image generation returned no image.",
-                provider_completion=completion,
+                provider_completion=completed,
             )
 
         total_b64 = sum(len(b) for b in images)
@@ -280,7 +285,7 @@ class ImageGenerationService:
             raise ImageGenerationError(
                 502,
                 "Generated image was unexpectedly large.",
-                provider_completion=completion,
+                provider_completion=completed,
             )
 
         return ImageGenerationResult(
@@ -290,5 +295,5 @@ class ImageGenerationService:
             size=resolved_size,
             quality=resolved_quality,
             images_b64=images,
-            usage=completion.usage,
+            usage=completed.usage,
         )
