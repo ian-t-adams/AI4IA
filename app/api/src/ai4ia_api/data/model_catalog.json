@@ -1934,7 +1934,7 @@
     },
     {
       "id": "claude-opus-5",
-      "displayName": "Claude Opus 5",
+      "displayName": "Claude Opus 5 (US Data Zone)",
       "category": "reasoning",
       "format": "Anthropic",
       "api": "anthropic",

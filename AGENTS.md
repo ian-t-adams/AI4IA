@@ -136,7 +136,15 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Candidate-not-qualified until the one-attempt app-origin proof.
    The packaged `claudeMessages` capability is a separate exact model/placement
    allowlist. Only qualified placements are callable by default (Sonnet 5
-   Global); the API's unqualified-placement opt-in remains off. Route only
+   Global); the API's unqualified-placement opt-in remains off. A placement
+   value of `"admin-pending"` (Sonnet 5.5, Opus 5.5 and Haiku 5.5 Global; Opus 5
+   US Data Zone), like the manifest's exact-name `adminPending` GPT-6 list, is
+   pending proof: visible and callable only for a verified app admin (the
+   `/api/admin` check), enforced in the catalog's eligible options, discovery
+   and gateway dispatch, and refused to anyone else exactly like an unknown
+   model. Never flip it to qualified from source alone; promotion is a per-name
+   data change in a later release with recorded evidence. Each is bound to
+   exactly its placement with no fallback. Route only
    `POST /messages` on the apps base using the same managed identity, one
    explicit placement header and nonstreaming Anthropic JSON. Keep the 1 MiB
    framing/JSON bounds and 1,024-token default cap; do not retry an uncertain

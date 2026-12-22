@@ -7,11 +7,12 @@
   "contentUnderstandingPath": "/contentunderstanding",
   "claudeMessages": {
     "claude-sonnet-5": {"global": true, "us-data-zone": false},
-    "claude-sonnet-5-5": {"global": false, "us-data-zone": false},
-    "claude-opus-5-5": {"global": false, "us-data-zone": false},
-    "claude-haiku-5-5": {"global": false, "us-data-zone": false},
-    "claude-opus-5": {"us-data-zone": false}
+    "claude-sonnet-5-5": {"global": "admin-pending", "us-data-zone": false},
+    "claude-opus-5-5": {"global": "admin-pending", "us-data-zone": false},
+    "claude-haiku-5-5": {"global": "admin-pending", "us-data-zone": false},
+    "claude-opus-5": {"us-data-zone": "admin-pending"}
   },
+  "adminPending": ["gpt-6-1-terra", "gpt-6-2-sol-dz", "gpt-6-2-astra-dz", "gpt-6-3-astra"],
   "models": {
     "gpt-6-astra": "gpt-6-astra",
     "gpt-6.1-sol": "gpt-6-1-sol",

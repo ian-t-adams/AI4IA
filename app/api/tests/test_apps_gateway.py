@@ -18,6 +18,7 @@ from ai4ia_api.thin_gateway_contract import load_thin_gateway_manifest
 from ai4ia_api.config import Settings
 from ai4ia_api import gateway_discovery
 from ai4ia_api.gateway_discovery import RELEASE_HOLDS, load_gateway_consumer_catalog
+from ai4ia_api.admin_pending import admin_pending_scope
 from tests.test_thin_gateway_consumer import AUDIENCE, BASE, _settings, _token, _manifest
 
 
@@ -36,6 +37,14 @@ _CLAUDE_PLACEMENTS = {
     "claude-haiku-5-5": {"global", "us-data-zone"},
     "claude-opus-5": {"us-data-zone"},
 }
+# Packaged placements: Sonnet 5 Global is qualified; four more are pending proof
+# (admin-only). Exactly one placement per model, never a fallback pair.
+_CLAUDE_QUALIFIED = {("claude-sonnet-5", "global")}
+_CLAUDE_PENDING = {
+    ("claude-sonnet-5-5", "global"), ("claude-opus-5-5", "global"),
+    ("claude-haiku-5-5", "global"), ("claude-opus-5", "us-data-zone"),
+}
+_CLAUDE_PROJECTED = _CLAUDE_QUALIFIED | _CLAUDE_PENDING
 _CLAUDE_REPLY = {
     "type": "message",
     "model": _CLAUDE_MODEL,
@@ -1007,8 +1016,14 @@ def test_packaged_allowlist_matches_catalog_protocol_and_real_caller():
         allow_transcription=True,
     )
     projected = settings.gateway_consumer_catalog(load_catalog())
-    assert len(projected.models) == len(manifest.models) + 1
-    assert all(projected.available(entry) for entry in projected.models)
+    assert len(projected.models) == len(manifest.models) + len(_CLAUDE_PROJECTED)
+    pending = {entry.id for entry in projected.models if any(o.adminPending for o in entry.options)}
+    assert pending == set(manifest.admin_pending) | {model for model, _ in _CLAUDE_PENDING}
+    assert {entry.id for entry in projected.models if projected.available(entry)} == (
+        {entry.id for entry in projected.models} - pending
+    )
+    with admin_pending_scope(True):
+        assert all(projected.available(entry) for entry in projected.models)
 
 
 @pytest.mark.parametrize("unqualified", [False, True])
@@ -1020,12 +1035,19 @@ def test_packaged_claude_catalog_is_exactly_the_qualified_or_opted_in_set(unqual
     assert {(binding.model, binding.placement) for binding in manifest.claude_messages} == expected
 
     projected, discovery = _discovery(settings)
-    actual = {
-        (entry.id, option.deploymentName.split("--", 1)[1])
-        for entry in projected.conversational_models() if entry.api == "anthropic"
-        for option in entry.options
-    }
-    assert actual == (expected if unqualified else {(_CLAUDE_MODEL, "global")})
+
+    def offered():
+        return {
+            (entry.id, option.deploymentName.split("--", 1)[1])
+            for entry in projected.conversational_models() if entry.api == "anthropic"
+            for option in projected.eligible_options(entry)
+        }
+
+    with admin_pending_scope(True):
+        actual = offered()
+    assert actual == (expected if unqualified else _CLAUDE_PROJECTED)
+    # Without admin admission the pending placements are never offered.
+    assert offered() == actual - _CLAUDE_PENDING
     assert {model for model in _CLAUDE_PLACEMENTS if discovery[model].callable} == {
         model for model, _ in actual
     }
@@ -1099,7 +1121,9 @@ def test_open_requirements_distinguish_callable_candidates_from_unissued_operati
     for model in ids:
         assert full.get(model) is not None, model
         assert (model in manifest.models) is (model in candidates), model
-        assert (catalog.get(model) is not None) is (model == _CLAUDE_MODEL or model in candidates), model
+        assert (catalog.get(model) is not None) is (
+            model in {name for name, _ in _CLAUDE_PROJECTED} or model in candidates
+        ), model
 
 
 def test_code_interpreter_is_a_separate_unserved_requirement(tmp_path):
@@ -1170,8 +1194,8 @@ def test_every_snapshot_model_and_catalog_model_is_annotated():
     assert {entry.id for entry in full.models} <= set(discovery)
     represented = {item.id for item in discovery.values() if item.state != "not-issued"}
     assert len(represented) == len(snapshot["models"]) + len(_CLAUDE_PLACEMENTS)
-    assert {model for model in _CLAUDE_PLACEMENTS if discovery[model].state == "release-held"} == (
-        _CLAUDE_PLACEMENTS.keys() - {_CLAUDE_MODEL}
+    assert {model for model in _CLAUDE_PLACEMENTS if discovery[model].state == "callable"} == (
+        _CLAUDE_PLACEMENTS.keys()
     )
     for item in discovery.values():
         assert item.callable is (item.state == "callable")
@@ -1192,12 +1216,12 @@ def test_callable_is_exactly_the_projected_allowlist():
     projected, discovery = _discovery()
     callable_ids = {item.id for item in discovery.values() if item.callable}
     assert callable_ids == {entry.id for entry in projected.models}
-    assert len(callable_ids) == 41
+    assert len(callable_ids) == 45
     counts = {}
     for item in discovery.values():
         counts[item.state] = counts.get(item.state, 0) + 1
     assert counts == {
-        "callable": 41, "release-held": 5, "not-granted": 4, "operation-not-enabled": 58,
+        "callable": 45, "release-held": 1, "not-granted": 4, "operation-not-enabled": 58,
         "not-integrated": 6, "unsupported-operation": 1,
     }
 
@@ -1331,8 +1355,18 @@ def test_models_endpoint_exposes_annotated_discovery(monkeypatch):
     listed = {entry["id"] for entry in body["models"]}
     discovery = {item["id"]: item for item in body["gatewayDiscovery"]}
     assert len(discovery) == len(load_gateway_consumer_catalog()["models"]) + len(_CLAUDE_PLACEMENTS)
-    assert {entry["id"] for entry in body["models"] if entry["api"] == "anthropic"} == {_CLAUDE_MODEL}
+    assert {entry["id"] for entry in body["models"] if entry["api"] == "anthropic"} == {
+        model for model, _ in _CLAUDE_QUALIFIED
+    }
     assert {key for key, item in discovery.items() if item["callable"]} == listed
+    # A non-admin sees every admin-pending choice as a release hold, never callable.
+    pending = {key for key, item in discovery.items() if "admin-pending" in item["releaseHolds"]}
+    assert pending == {
+        "gpt-6-1-terra", "gpt-6-2-sol-dz", "gpt-6-2-astra-dz", "gpt-6-3-astra",
+        *(model for model, _ in _CLAUDE_PENDING),
+    }
+    assert all(discovery[key]["state"] == "release-held" for key in pending)
+    assert not pending & listed
     assert discovery["whisper"]["state"] == "callable" and "whisper" in listed
 
 

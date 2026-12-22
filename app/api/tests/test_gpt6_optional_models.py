@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from ai4ia_api.admin_pending import admin_pending_scope
 from ai4ia_api.catalog import load_catalog
 from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.gateway_discovery import load_gateway_consumer_catalog
@@ -37,6 +38,7 @@ def _without_optional(tmp_path):
     for key in OPTIONAL:
         del manifest["models"][key]
         del manifest["modelOperations"][key]
+    del manifest["adminPending"]
     path = tmp_path / "apps.json"
     path.write_text(json.dumps(manifest), encoding="utf-8")
     return _packaged_settings(apps_gateway_config_path=str(path))
@@ -44,6 +46,11 @@ def _without_optional(tmp_path):
 
 @pytest.mark.parametrize("model_id,residency", OPTIONAL.items())
 async def test_optional_model_dispatches_its_exact_issued_name_statelessly(model_id, residency):
+    with admin_pending_scope(True):
+        await _dispatch_statelessly(model_id, residency)
+
+
+async def _dispatch_statelessly(model_id, residency):
     projected = _projected()
     entry = projected.get(model_id)
     assert entry is not None and entry.conversational and entry.api == "responses"
@@ -113,6 +120,7 @@ def test_snapshot_rows_record_their_owner_delta_and_stay_unqualified():
     assert source["gpt-6-3-astra"]["providerCapabilities"]["inferenceDeprecationDate"] is None
 
 
+@admin_pending_scope(True)
 def test_data_zone_and_global_targets_are_distinct_single_targets():
     projected = _projected()
     for model_id in ("gpt-6-2-sol-dz", "gpt-6-2-astra-dz"):

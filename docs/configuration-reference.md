@@ -451,7 +451,9 @@ Global fallback. They are not aliases of the bare `gpt-6-2-sol` and
 `gpt-6-2-astra` names, which remain not granted and uncallable. Each choice
 uses only stateless Responses (`store: false`) and is text-only, with no tool
 calling. Usage is cost-unknown because the price book has no rate for these
-models. All four are `candidate-not-qualified` pending app-origin acceptance.
+models. All four are `candidate-not-qualified` pending app-origin acceptance,
+and the manifest's exact-name `adminPending` list makes them admin-pending
+(see below).
 
 `AI4IA_PROOF_OWNER_OID` is not an azd or repository variable. Only
 `apps-stage` injects it into the single staged proof revision's template from
@@ -535,7 +537,24 @@ their off-state defaults in that process so they cannot refuse startup.
 
 **Claude Messages (apps lane only).** The `claudeMessages` manifest block
 binds canonical models to `global` or `us-data-zone`; qualifying a pair is
-separate from its grant. Only Claude Sonnet 5 Global is qualified by default.
+separate from its grant. A placement is `true` (qualified), `false` (not
+admitted) or `"admin-pending"`. Only Claude Sonnet 5 `global` is qualified.
+Claude Sonnet 5.5, Opus 5.5 and Haiku 5.5 `global`, and Claude Opus 5 (shown as
+"Claude Opus 5 (US Data Zone)") at its only placement, `us-data-zone`, are
+admin-pending. Each choice is bound to exactly that placement; there is no
+Global/Data Zone fallback.
+
+**Admin-pending choices.** Those four Claude placements and the four GPT-6
+names in the top-level `adminPending` list are pending proof; admin-only until
+promoted with recorded evidence. They are not qualified. Only a verified app
+admin (the same check that backs `/api/admin`, from `AI4IA_ADMIN_SUBJECTS` and
+the related admin settings) sees them in the model listing, labelled
+"Preview (admin, pending proof)", and can dispatch them. For everyone else the
+listing omits them, discovery reports them as release-held (`admin-pending`),
+and any request naming one, including a saved session model, gets the same
+refusal as an unknown model. Unattended and background work is never admitted.
+Promotion is a later, separate release that changes one name's entry from
+`"admin-pending"` to `true` (Claude) or removes it from `adminPending` (GPT-6).
 `AI4IA_APPS_GATEWAY_CLAUDE_MESSAGES_ENABLED=false` disables Messages.
 `AI4IA_APPS_GATEWAY_CLAUDE_UNQUALIFIED_PLACEMENTS_ENABLED` defaults to `false`;
 keep it off until all remaining pairs are qualified. These are API runtime

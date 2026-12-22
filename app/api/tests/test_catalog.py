@@ -644,7 +644,7 @@ def test_claude_is_wired_for_chat_and_agents_through_messages():
     catalog = load_catalog()
     entry = catalog.get("claude-opus-5")
     assert entry is not None
-    assert entry.displayName == "Claude Opus 5"
+    assert entry.displayName == "Claude Opus 5 (US Data Zone)"
     assert entry.api == "anthropic"
     assert entry.conversational is True
     assert entry.contextWindow == 1_000_000

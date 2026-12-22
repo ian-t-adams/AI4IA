@@ -62,6 +62,16 @@ class DeploymentOption(BaseModel):
     sku: str
     deploymentName: str
     modelVersion: str | None = None
+    # Gateway choice awaiting live proof: admin-only until promoted. Omitted
+    # from serialization when false so existing payloads and digests are unchanged.
+    adminPending: StrictBool = False
+
+    @model_serializer(mode="wrap")
+    def _sparse_pending(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if not self.adminPending:
+            data.pop("adminPending", None)
+        return data
 
     @computed_field
     @property
@@ -378,7 +388,10 @@ class ModelCatalog(BaseModel):
     # model. Informational only: ``models`` remains the sole callable set.
     gatewayDiscovery: list[GatewayDiscoveryEntry] | None = None
 
-    def with_gateway_models(self, models: dict[str, str], *, strict: bool = False) -> ModelCatalog:
+    def with_gateway_models(
+        self, models: dict[str, str], *, strict: bool = False,
+        pending: frozenset[str] = frozenset(),
+    ) -> ModelCatalog:
         """Replace selected physical options with logical, non-geographic targets."""
         # Transitional: app capabilities, authorization and quota seams still
         # consume catalog metadata; these options carry no Azure SKU/location.
@@ -396,6 +409,8 @@ class ModelCatalog(BaseModel):
                         or entry.category == "image" and entry.api in {"chat", "mai", "bfl"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
+        if not pending <= models.keys():
+            raise RuntimeError("Admin-pending gateway models must be issued and mapped.")
         for entry in self.models:
             if strict and entry.id not in models:
                 continue
@@ -440,7 +455,7 @@ class ModelCatalog(BaseModel):
                     )
                 entry = entry.model_copy(update={
                     "imageEditing": False, "imageEditingDefault": False,
-                    "options": [option],
+                    "options": [option.model_copy(update={"adminPending": entry.id in pending})],
                 })
             entries.append(entry)
         return self.model_copy(update={"models": entries})
@@ -463,15 +478,20 @@ class ModelCatalog(BaseModel):
 
         A runtime-disabled model has none, whatever the policy: that single
         answer is what keeps ``available``, ``resolve_deployment``, the model
-        listing and every capability predicate in agreement.
+        listing and every capability predicate in agreement. An admin-pending
+        gateway option is eligible only in a request admitted for a verified
+        admin, independent of ``policy_filter``.
         """
+        from .admin_pending import admin_pending_admitted
         from .policy.context import model_allowed
 
         if not entry.runtimeEnabled:
             return []
+        admitted = admin_pending_admitted()
         return [
             o for o in entry.options
-            if o.satisfies(self.residencyPolicy)
+            if (admitted or not o.adminPending)
+            and o.satisfies(self.residencyPolicy)
             and (not policy_filter or model_allowed(entry.category, o))
         ]
 

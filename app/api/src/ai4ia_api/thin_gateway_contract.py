@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .catalog import DeploymentOption, ModelCatalog, ModelEntry
 
+from .admin_pending import ADMIN_PENDING
 from .shared_gateway_contract import (
     _AUDIENCE,
     _MAX_MANIFEST_BYTES,
@@ -126,6 +127,8 @@ class ClaudeMessagesBinding:
     model: str
     placement: str
     qualified: bool
+    # Issued but awaiting live proof: callable only by verified admins.
+    pending: bool = False
 
     @property
     def option_name(self) -> str:
@@ -150,6 +153,16 @@ class ThinGatewayManifest:
     claude_messages: tuple[ClaudeMessagesBinding, ...] = ()
     foundry_toolbox_mcp_path: str | None = None
     content_understanding_path: str | None = None
+    # Catalog ids of mapped chat/Responses models awaiting live proof.
+    admin_pending: frozenset[str] = frozenset()
+
+    @property
+    def admin_pending_deployments(self) -> frozenset[str]:
+        """Issued names and Claude placements that only verified admins may reach."""
+        return frozenset(
+            {self.models[key] for key in self.admin_pending}
+            | {binding.option_name for binding in self.claude_messages if binding.pending}
+        )
 
     def claude_models(
         self, catalog: ModelCatalog, *, allow_unqualified: bool, max_tokens: int,
@@ -170,12 +183,13 @@ class ThinGatewayManifest:
                 raise SharedGatewayManifestError(
                     "Apps Claude Messages grant does not match an enabled catalog model and placement."
                 )
-            if not (binding.qualified or allow_unqualified):
+            if not (binding.qualified or binding.pending or allow_unqualified):
                 continue
             # The bridge issues a processing placement, not a region/deployment name.
             option = DeploymentOption(
                 deploymentName=binding.option_name, region="gateway", sku="gateway",
                 dataZone="US" if binding.placement == "us-data-zone" else None,
+                adminPending=binding.pending,
             )
             previous = entries.get(entry.id)
             cap = min(max_tokens, entry.maxOutputTokens or max_tokens)
@@ -225,10 +239,31 @@ def _claude_messages(value: object, reserved_names: set[str]) -> tuple[ClaudeMes
         ):
             raise SharedGatewayManifestError("Apps Claude Messages model or placement is invalid.")
         for placement, qualified in placements.items():
-            if type(qualified) is not bool:
-                raise SharedGatewayManifestError("Apps Claude Messages qualification must be Boolean.")
-            bindings.append(ClaudeMessagesBinding(model, placement, qualified))
+            if type(qualified) is not bool and qualified != ADMIN_PENDING:
+                raise SharedGatewayManifestError(
+                    "Apps Claude Messages qualification must be Boolean or admin-pending."
+                )
+            bindings.append(ClaudeMessagesBinding(
+                model, placement, qualified is True, pending=qualified == ADMIN_PENDING,
+            ))
     return tuple(bindings)
+
+
+def _admin_pending(
+    value: object, models: dict[str, str], operations: dict[str, frozenset[str]] | None,
+) -> frozenset[str]:
+    """Exact mapped chat/Responses catalog ids still awaiting live proof."""
+    if (
+        not isinstance(value, list) or not 1 <= len(value) <= 128
+        or any(not isinstance(key, str) or key not in models for key in value)
+        or len(set(value)) != len(value)
+        or operations is None
+        or any(not operations[key] <= {"/chat/completions", "/responses"} for key in value)
+    ):
+        raise SharedGatewayManifestError(
+            "Apps admin-pending list must name unique, mapped chat or Responses models."
+        )
+    return frozenset(value)
 
 
 def load_thin_gateway_manifest(
@@ -244,7 +279,8 @@ def load_thin_gateway_manifest(
         raise SharedGatewayManifestError("Thin gateway configuration is invalid JSON.") from exc
     required = {"baseUrl", "audience", "scope", "callerClientId", "models"}
     value = _object(
-        value, required | ({"modelOperations", "claudeMessages", "foundryToolboxMcpPath", "contentUnderstandingPath"}
+        value, required | ({"modelOperations", "claudeMessages", "foundryToolboxMcpPath", "contentUnderstandingPath",
+                            "adminPending"}
                            & value.keys()
                            if isinstance(value, dict) else set()),
         "thin gateway",
@@ -332,7 +368,11 @@ def load_thin_gateway_manifest(
     cu_path = value.get("contentUnderstandingPath")
     if "contentUnderstandingPath" in value and cu_path != CONTENT_UNDERSTANDING_PATH:
         raise SharedGatewayManifestError("Apps gateway requires the exact Content Understanding path.")
+    admin_pending = (
+        _admin_pending(value["adminPending"], models, parsed_operations)
+        if "adminPending" in value else frozenset()
+    )
     return ThinGatewayManifest(
         base, caller, value["scope"], dict(models), parsed_operations, claude_messages, toolbox_path,
-        cu_path,
+        cu_path, admin_pending,
     )

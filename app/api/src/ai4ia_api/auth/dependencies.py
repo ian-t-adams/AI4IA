@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ..logging_setup import emit_security_block
 from ..gateway.priority import resolve_priority, set_request_priority
 from ..hard_quota.dispatch import clear_admission_owner, set_admission_owner
+from ..admin_pending import set_admin_pending_admission
 from ..policy.context import bind_authenticated, clear_policy_context
 from ..policy.routes import authorize_http_operation
 from ..proof_host import is_proof_request, owner_admitted
@@ -14,6 +15,29 @@ from .base import AuthCredentials, AuthError, AuthenticatedUser
 
 # auto_error=False so dev auth (header-based) works without an Authorization header.
 _bearer = HTTPBearer(auto_error=False)
+
+
+async def _admin_pending_admitted(request: Request, user: AuthenticatedUser) -> bool:
+    """Whether this request may see and call admin-pending gateway choices.
+
+    Exactly the admin API's decision: ``evaluate_admin`` (trustworthy identity
+    plus any configured second factor) and, under group policy, at least one
+    authorized admin operation. Any failure leaves the request unadmitted.
+    """
+    from .admin import authorized_admin_operations, evaluate_admin
+
+    try:
+        settings = getattr(request.app.state, "settings", None)
+        if settings is None or not evaluate_admin(
+            user, settings, request.headers.get("X-Admin-Secret"),
+        ):
+            return False
+        policy = getattr(request.app.state, "policy", None)
+        if policy is None or not policy.enabled:
+            return True
+        return bool(await authorized_admin_operations(request, user))
+    except Exception:  # noqa: BLE001 - an undecidable admin check never admits
+        return False
 
 
 async def get_current_user(
@@ -51,6 +75,7 @@ async def get_current_user(
     if policy is not None:
         bind_authenticated(policy, user)
         await authorize_http_operation(request)
+    set_admin_pending_admission(await _admin_pending_admitted(request, user))
     # Best-effort: capture the token's display name/email into the admin-only
     # user directory so the hashed userId can be resolved to a name later. Guarded
     # (the service may be absent in tests), deduped + non-blocking inside capture(),
