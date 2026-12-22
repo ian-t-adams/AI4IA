@@ -329,6 +329,7 @@ export interface ReceiptToolCall {
 
 export interface ReceiptRuntime {
   modelId?: string | null;
+  requestedModelVersion?: string | null;
   deployment?: string | null;
   region?: string | null;
   sku?: string | null;
@@ -450,6 +451,14 @@ export interface ReceiptModelRequest {
 }
 
 export interface ExecutionReceipt {
+  timing?: {
+    totalMs: number | null;
+    firstContentMs: number | null;
+    gatewayMs: number | null;
+    persistenceMs: number | null;
+    gatewayCalls: number | null;
+    stream: boolean;
+  } | null;
   version: number;
   correlationId?: string | null;
   runtime: ReceiptRuntime;
@@ -595,6 +604,13 @@ export interface ToolApprovalDecision {
 }
 
 export interface Message {
+  intentId?: string | null;
+  comparison?: {
+    id: string;
+    candidate: "A" | "B" | null;
+    selected: boolean | null;
+  } | null;
+  fromCommand?: boolean;
   continuationStatus?: string | null;
   workflowRunId?: string | null;
   workflowRunStatus?: string | null;

@@ -52,7 +52,7 @@ from .availability import (
     default_image_edit_model_id,
 )
 from .editing import ImageEditResult, ImageEditService, edit_qualities, edit_sizes
-from .service import ALLOWED_QUALITIES, ALLOWED_SIZES, ImageGenerationError
+from .service import ALLOWED_QUALITIES, ALLOWED_SIZES, ImageGenerationError, ImageGenerationResult
 from .source import ImageSourceError
 from .sources import EditSource, EditSourceRef, load_edit_source
 
@@ -111,8 +111,8 @@ async def record_provider_failure(
 
 async def store_edit_result(
     *,
-    result: ImageEditResult,
-    source: EditSource,
+    result: ImageEditResult | ImageGenerationResult,
+    source: EditSource | None,
     prompt: str,
     masked: bool,
     artifact_store: ImageArtifactStore,
@@ -121,13 +121,20 @@ async def store_edit_result(
     session_id: str,
     correlation_id: str | None,
 ) -> MessageAttachment:
-    """Persist the edited image as a new artifact, meter it, return its attachment."""
+    """Store and meter one direct image, including source provenance for edits."""
     meter_status: UsageStatus = "error"
+    label = "Edited" if source else "Generated"
     try:
+        if isinstance(result, ImageGenerationResult) and len(result.images_b64) != 1:
+            raise ImageGenerationError(502, "Expected exactly one generated image.")
         try:
-            raw = base64.b64decode(result.image_b64)
-        except Exception as exc:  # noqa: BLE001 - provider bytes are untrusted
-            raise ImageGenerationError(502, "Edited image could not be decoded.") from exc
+            raw = (
+                base64.b64decode(result.images_b64[0], validate=True)
+                if isinstance(result, ImageGenerationResult)
+                else base64.b64decode(result.image_b64)
+            )
+        except (TypeError, ValueError) as exc:
+            raise ImageGenerationError(502, f"{label} image could not be decoded.") from exc
         artifact_id = uuid4().hex
         try:
             await artifact_store.put(user_id, artifact_id, raw)
@@ -135,11 +142,8 @@ async def store_edit_result(
             meter_status = "cancelled"
             raise
         except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "image edit store error user=%s model=%s", user_id, result.model_id,
-                exc_info=True,
-            )
-            raise ImageGenerationError(502, "Edited image could not be stored.") from exc
+            logger.warning("Image store error model=%s", result.model_id)
+            raise ImageGenerationError(502, f"{label} image could not be stored.") from exc
         estimate = load_pricing().estimate_image(
             result.model_id, size=result.size, quality=result.quality, count=1,
         )
@@ -164,10 +168,10 @@ async def store_edit_result(
             pricingBasis=estimate.pricing_basis,
             priceVersion=estimate.version,
             status="complete",
-            filename=source.filename,
-            sourceKind=source.ref.kind,
-            sourceId=source.ref.id,
-            masked=masked,
+            filename=source.filename if source else None,
+            sourceKind=source.ref.kind if source else None,
+            sourceId=source.ref.id if source else None,
+            masked=masked if source else None,
         )
     finally:
         await metering.record_completion(

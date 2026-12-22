@@ -23,6 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
+from ..agents.receipt import ReceiptDraft
+from ..chat_timing import ChatTiming
 from ..entitlements.service import EntitlementService
 from ..images.artifacts import IMAGE_CONTENT_TYPE, BlobNotFoundError, ImageArtifactStore
 from ..images.availability import (
@@ -54,10 +56,14 @@ from ..images.source import (
 )
 from ..images.sources import EditSourceRef, load_edit_source
 from ..logging_setup import get_correlation_id
+from ..receipts import ReceiptRuntime
+from ..sessions.composer import ComposerIntent
 from ..sessions.models import Message, MessageRole, MessageStatus
+from ..sessions.repository import SessionRepository
 from ..usage.models import UsageTarget
 from ..usage.pricing import load_pricing
 from ..usage.service import UsageService
+from ._composer import ComposerRequest, check_entitlement, composer_allowed, previous, submit_once
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +134,7 @@ class ImageModelOption(BaseModel):
 
 class ImageOptionsResponse(BaseModel):
     enabled: bool
+    directGeneration: bool = False
     maxSelectedModels: int = 3
     currency: str
     priceVersion: str | None = None
@@ -176,6 +183,24 @@ class ImageEditResponse(BaseModel):
     messages: list[Message]
 
 
+class SessionImageRequest(ComposerRequest):
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    model: str = Field(min_length=1, max_length=128)
+    size: str | None = Field(default=None, min_length=1, max_length=32)
+    quality: str | None = Field(default=None, min_length=1, max_length=32)
+
+
+def _direct_generation(request: Request) -> bool:
+    state = request.app.state
+    return (
+        state.settings.image_generation_enabled
+        and not state.settings.chat_pilot_isolation_enabled
+        and getattr(state, "image_artifacts", None) is not None
+        and composer_allowed()
+        and any(m.category == "image" and state.catalog.available(m) for m in state.catalog.models)
+    )
+
+
 @router.get("/options", response_model=ImageOptionsResponse)
 async def image_options(
     request: Request,
@@ -183,6 +208,8 @@ async def image_options(
 ) -> ImageOptionsResponse:
     catalog = request.app.state.catalog
     pricing = load_pricing()
+    if request.app.state.settings.chat_pilot_isolation_enabled:
+        return ImageOptionsResponse(enabled=False, currency=pricing.currency, models=[])
     models: list[ImageModelOption] = []
     for entry in catalog.models:
         if (
@@ -232,12 +259,84 @@ async def image_options(
     editing_enabled = state_image_edit_availability(request.app.state) == "available"
     return ImageOptionsResponse(
         enabled=request.app.state.settings.image_generation_enabled,
+        directGeneration=_direct_generation(request),
         currency=pricing.currency,
         priceVersion=pricing.version,
         models=models,
         editingEnabled=editing_enabled,
         defaultEditModel=default_image_edit_model_id(catalog) if editing_enabled else None,
     )
+
+
+@router.post("/session-generations", response_model=ImageEditResponse)
+async def generate_session_image(
+    body: SessionImageRequest, request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> ImageEditResponse:
+    state = request.app.state
+    repo: SessionRepository = state.session_repo
+    uid = user.internal_user_id
+    session = await repo.get_session(uid, body.sessionId)
+    if not _direct_generation(request):
+        raise HTTPException(503, "Direct image generation is unavailable.")
+    prompt = Message(
+        sessionId=session.id, userId=uid, role=MessageRole.user, content=body.prompt,
+        intentId=str(body.intentId),
+    )
+    intent = ComposerIntent.create(body.intentId, prompt, body)
+    if saved := await previous(repo, intent):
+        return ImageEditResponse(messages=saved)
+    entry = state.catalog.get(body.model)
+    if not body.prompt.strip() or not entry or entry.category != "image" or not state.catalog.available(entry):
+        raise HTTPException(422, "A nonblank prompt and eligible image model are required.")
+    service = ImageGenerationService(settings=state.settings, catalog=state.catalog, gateway=state.gateway)
+    try:
+        service.controls(entry, body.size, body.quality)
+    except ImageGenerationError as exc:
+        raise _http_error(exc) from exc
+    await check_entitlement(state.entitlements, uid)
+    prior = await repo.list_messages(uid, session.id)
+    correlation_id = get_correlation_id()
+    timing = ChatTiming(stream=False)
+
+    async def generate() -> list[Message]:
+        try:
+            result = await timing.measure_gateway(service.generate(
+                prompt=body.prompt, model=entry.id, size=body.size, quality=body.quality,
+                n=1, correlation_id=correlation_id,
+            ))
+            timing.mark_first_content()
+            attachment = await timing.measure_persistence(store_edit_result(
+                result=result, source=None, prompt=body.prompt, masked=False,
+                artifact_store=state.image_artifacts, metering=state.usage,
+                user_id=uid, session_id=session.id, correlation_id=correlation_id,
+            ))
+        except ImageGenerationError as exc:
+            await record_provider_failure(
+                exc, metering=state.usage, user_id=uid, session_id=session.id,
+                correlation_id=correlation_id,
+            )
+            raise _http_error(exc) from exc
+        deployment = result.deployment
+        receipt = ReceiptDraft(
+            correlation_id=correlation_id, timing=timing,
+            runtime=ReceiptRuntime(
+                modelId=result.model_id, api="images/generations",
+                requestedModelVersion=deployment.modelVersion,
+                deployment=deployment.deploymentName, sku=deployment.sku,
+                region=deployment.region, dataZone=deployment.dataZone, residency=deployment.residency,
+            ),
+            prompt_messages=[{"role": "user", "content": body.prompt.strip()}],
+            notes=["user_initiated_image_generation"],
+        ).build(iterations=1, usage=result.usage)
+        return [Message(
+            sessionId=session.id, userId=uid, role=MessageRole.assistant, model=result.model_id,
+            intentId=str(body.intentId),
+            content=f"Generated an image with {entry.displayName}.",
+            attachments=[attachment], executionReceipt=receipt,
+        )]
+
+    return ImageEditResponse(messages=await submit_once(repo, session, intent, prompt, prior, generate))
 
 
 @router.post("/generations", response_model=ImageResponse)

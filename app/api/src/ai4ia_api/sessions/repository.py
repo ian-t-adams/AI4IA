@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from ..workflows.automation_models import WorkflowCheckpoint
 
 from ..agents.consent import ToolConsentState
+from .composer import Candidate, ComposerIntent
 from .deletion_models import (
     DeletionLease,
     DeletionPage,
@@ -32,6 +33,20 @@ class SessionConflictError(Exception):
 
 @runtime_checkable
 class SessionRepository(Protocol):
+    async def read_composer_intent(self, intent: ComposerIntent) -> ComposerIntent | None: ...
+
+    async def claim_composer_intent(
+        self, intent: ComposerIntent, prompt: Message, expected: list[Message],
+    ) -> bool: ...
+
+    async def finish_composer_intent(
+        self, intent: ComposerIntent, prompt: Message, results: list[Message],
+    ) -> None: ...
+
+    async def select_comparison(
+        self, user_id: str, session_id: str, comparison_id: str, candidate: Candidate,
+    ) -> list[Message]: ...
+
     async def read_chat_assistant(
         self, user_id: str, session_id: str, message_id: str,
     ) -> Message | None: ...

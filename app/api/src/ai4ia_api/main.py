@@ -25,6 +25,7 @@ from .agents.tool_exec import attachable_tool_names, build_tools
 from .catalog import load_catalog
 from .config import Environment, Settings, get_settings
 from .chat_pilot import IsolatedChatPilot
+from .sessions.composer import ComposerConflict
 from .proof_host import RevisionHostGuard
 from .official_mcp_catalog import load_official_mcp_catalog
 from .errors import error_response, register_error_handlers
@@ -77,6 +78,7 @@ from .routers import admin_usage as admin_usage_router
 from .routers import catalog as catalog_router
 from .routers import canary as canary_router
 from .routers import chat as chat_router
+from .routers import compare as compare_router
 from .routers import client_events as client_events_router
 from .routers import docprocessing as docprocessing_router
 from .routers import documents as documents_router
@@ -564,6 +566,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         telemetry=FASTAPI_NATIVE_TELEMETRY,
     )
     register_error_handlers(app)
+
+    @app.exception_handler(ComposerConflict)
+    async def _composer_conflict(_request: Request, exc: ComposerConflict):
+        return error_response(status_code=409, code=exc.code, detail=exc.code)
+
     if settings.private_recovery_candidate:
         from .private_recovery import PrivateRecoveryCandidate
 
@@ -722,6 +729,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sessions_router.router)
     app.include_router(tools_router.router)
     app.include_router(chat_router.router)
+    app.include_router(compare_router.router)
     app.include_router(client_events_router.router)
     app.include_router(documents_router.router)
     app.include_router(decisions_router.router)
