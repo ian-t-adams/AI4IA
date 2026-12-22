@@ -94,7 +94,7 @@ export function ImageEditDialog({
   label: string;
   options: ImageOptionsResponse;
   onClose: () => void;
-  onEdited: (sessionId: string, messages: Message[]) => void;
+  onEdited: (sessionId: string, messages: Message[], start: number) => void;
 }) {
   const models = useMemo(() => editingModels(options), [options]);
   const initialModel =
@@ -204,7 +204,7 @@ export function ImageEditDialog({
   const trimmed = prompt.trim();
   const canSubmit = Boolean(model) && trimmed.length > 0 && !pending;
 
-  const submit = async () => {
+  const submit = async (start: number) => {
     if (!model || !trimmed || pending) return;
     setPending(true);
     setError(null);
@@ -219,7 +219,7 @@ export function ImageEditDialog({
         ...(quality ? { quality } : {}),
         ...(useRegion ? { region: toFractions(region) } : {}),
       });
-      onEdited(sessionId, response.messages);
+      onEdited(sessionId, response.messages, start);
       onClose();
     } catch (reason) {
       setError(api.apiErrorDetail(reason));
@@ -244,7 +244,7 @@ export function ImageEditDialog({
         aria-busy={pending}
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          void submit(event.timeStamp);
         }}
       >
         <figure className="image-edit-preview">

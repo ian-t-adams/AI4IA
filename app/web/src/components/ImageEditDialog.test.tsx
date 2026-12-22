@@ -139,8 +139,10 @@ describe("ImageEditDialog", () => {
     const { onClose, onEdited } = renderDialog();
     await settled();
     await user.type(screen.getByRole("textbox", { name: "Describe the change" }), " add a moon ");
+    const onSubmit = vi.fn();
+    screen.getByRole("dialog").addEventListener("submit", onSubmit);
     await user.click(screen.getByRole("button", { name: "Edit image" }));
-    await waitFor(() => expect(onEdited).toHaveBeenCalledWith("s1", EDITED));
+    await waitFor(() => expect(onEdited).toHaveBeenCalledWith("s1", EDITED, onSubmit.mock.calls[0][0].timeStamp));
     expect(mocks.editImage).toHaveBeenCalledTimes(1);
     expect(mocks.editImage).toHaveBeenCalledWith({
       sessionId: "s1",

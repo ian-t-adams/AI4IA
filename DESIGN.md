@@ -141,7 +141,9 @@ controls) and meaningful activity state; an idle conversation shows no status.
 ### Composer
 
 The task row keeps Text, available Image and Voice, Find a model and Compare next
-to the prompt. Task choices and drafts belong to the conversation, including
+to the prompt. With Library enabled, Text's Context button shows the selection
+(all accessible, none, a count or unknown) and opens Documents without adding
+anything. Task choices and drafts belong to the conversation, including
 before its first send. Choosing or reviewing never starts work. Image sends only
 its prompt and generation settings, not the text draft. Compare freezes one
 text checkpoint; Run 2 submits it to two fixed models. Only an explicit Continue

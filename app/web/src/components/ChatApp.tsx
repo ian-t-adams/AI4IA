@@ -348,6 +348,10 @@ export function ChatApp({
   const [activeOwnerKey, setActiveOwnerKey] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [clocks, setClocks] = useState(new Map<string, RunClock>());
+  const recordResultClocks = useCallback((created: Message[], start: number) => {
+    const results = created.filter((m) => m.role === "assistant").map((m) => [m.id, runClock(start)] as const);
+    setClocks((previous) => new Map([...previous, ...results]));
+  }, []);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   // Library docs attached via the paperclip this view (only used when
   // libraryEnabled). Transient: cleared on new chat / session switch, but the
@@ -2426,10 +2430,7 @@ export function ChatApp({
     },
     accept: (id, created, start) => {
       if (sessionIdRef.current !== id || removedSessionIdsRef.current.has(id)) return;
-      if (start !== undefined) {
-        const results = created.filter((m) => m.role === "assistant").map((m) => [m.id, runClock(start)] as const);
-        setClocks((previous) => new Map([...previous, ...results]));
-      }
+      if (start !== undefined) recordResultClocks(created, start);
       setMessages((previous) => reconcileMessages(previous, created));
       setInspectorVersion((value) => value + 1);
       void refreshSessions(() => isLiveOwner(owner));
@@ -2737,8 +2738,10 @@ export function ChatApp({
   // reconcile against a fresh read. A response for a conversation the user has
   // since left is dropped from view (it is still in that conversation).
   const handleImageEdited = useCallback(
-    (sessionId: string, created: Message[]) => {
-      if (sessionIdRef.current !== sessionId) return;
+    (sessionId: string, created: Message[], start: number) => {
+      const current = () => isLiveOwner(owner) && sessionIdRef.current === sessionId;
+      if (!current()) return;
+      recordResultClocks(created, start);
       setMessages((previous) => {
         const createdIds = new Set(created.map((message) => message.id));
         return [
@@ -2749,20 +2752,24 @@ export function ChatApp({
       setInspectorVersion((value) => value + 1);
       void Promise.allSettled([
         api.listMessages(sessionId).then((fresh) => {
-          if (sessionIdRef.current === sessionId) {
+          if (current()) {
             setMessages((previous) => reconcileMessages(previous, fresh));
           }
         }),
-        refreshSessions(),
+        refreshSessions(current),
       ]);
     },
-    [refreshSessions],
+    [isLiveOwner, owner, recordResultClocks, refreshSessions],
   );
 
   const imageEditingAvailable =
     imageOptions?.editingEnabled === true && activeId !== null && !chatBusy;
-  const activeLibraryScope =
-    sessions.find((candidate) => candidate.id === activeId)?.libraryDocumentIds ?? null;
+  const activeLibraryScope = ownerBlocked || sessionLoading ? undefined
+    : activeId ? sessions.find((candidate) => candidate.id === activeId)?.libraryDocumentIds
+    : draftDefaults.libraryDocumentIds;
+  const scopeLabel = activeLibraryScope === undefined ? "Unknown"
+    : activeLibraryScope === null ? "All accessible"
+    : activeLibraryScope.length ? `${activeLibraryScope.length} selected` : "No library documents";
 
   // Resolve a clicked chat citation to a ready audio/video library document and
   // open the player at the cited moment.
@@ -3415,9 +3422,10 @@ export function ChatApp({
 
   // --- Shell: pages, drawers and the conversation stage -------------------
   const inspectorOpenerRef = useRef<HTMLElement | null>(null);
+  const contextOpenerRef = useRef<HTMLButtonElement | null>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const [inspectorFocusRequest, setInspectorFocusRequest] = useState(0);
-  const [focusSection, setFocusSection] = useState<"model" | "usage">("model");
+  const [focusSection, setFocusSection] = useState<"model" | "documents" | "usage">("model");
   // Set when the user brings the inspector back during a live avatar session
   // (see the stage below); every session starts without it.
   const [inspectorKeptForLive, setInspectorKeptForLive] = useState(false);
@@ -3699,7 +3707,11 @@ export function ChatApp({
             onOpenSidebar={phone ? openSidebarDrawer : undefined}
             sidebarButtonRef={sidebarReturnFocusRef}
             inspectorOpen={inspectorShown}
-            onOpenInspector={toggleInspector}
+            onOpenInspector={() => {
+              setInspectorFocusRequest(0);
+              setFocusSection("model");
+              toggleInspector();
+            }}
             inspectorButtonRef={inspectorOpenerRef}
             showSettings={!chatPilotCompatibilityEnabled}
           />
@@ -3949,6 +3961,17 @@ export function ChatApp({
             <UnifiedComposer
               key={`composer:${owner.key}`}
               pilot={chatPilotCompatibilityEnabled}
+              contextAction={libraryEnabled && (
+                <button type="button" className="btn btn-ghost" ref={contextOpenerRef}
+                  disabled={ownerBlocked || sessionLoading || chatBusy || settingsPending || uploading || sessionCreationPending}
+                  title="Choose documents from the library"
+                  onClick={() => {
+                    setMemoryTarget(null);
+                    setFocusSection("documents");
+                    openInspector();
+                    setInspectorFocusRequest((count) => count + 1);
+                  }}>Context: {scopeLabel}</button>
+              )}
               draft={draft}
               update={updateDraft}
               sessionId={activeId}
@@ -4076,7 +4099,7 @@ export function ChatApp({
                         }
                       : undefined
                   }
-                  editImageScope={activeLibraryScope}
+                  editImageScope={activeLibraryScope === undefined ? [] : activeLibraryScope}
                 />
               ) : (
                 <p className="inspector-empty">The document library isn&apos;t enabled in this deployment.</p>
@@ -4176,7 +4199,7 @@ export function ChatApp({
             voiceLocked={voiceSelectionLocked}
             collapsed={!inspectorShown}
             onToggle={toggleInspector}
-            openerRef={inspectorOpenerRef}
+            openerRef={focusSection === "documents" ? contextOpenerRef : inspectorOpenerRef}
             focusRequest={inspectorFocusRequest}
             focusSection={focusSection}
           />

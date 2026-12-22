@@ -47,9 +47,9 @@ export function RunSummary({ message }: { message: DisplayMessage }) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (document.hidden || !node?.getClientRects().length) return;
-        const loaded = article?.querySelector("img")?.naturalWidth;
+        const loaded = article?.querySelector<HTMLImageElement>(".generated-image-open img")?.naturalWidth;
         if (image && !content && !loaded) return;
-        setMeasured(clock(content || Boolean(loaded), complete));
+        setMeasured(clock(content || Boolean(loaded), complete && (!image || Boolean(loaded))));
       });
     };
     measure();

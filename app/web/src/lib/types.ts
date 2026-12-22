@@ -328,8 +328,8 @@ export interface ReceiptToolCall {
 }
 
 export interface ReceiptRuntime {
-  requestedModelVersion?: string | null;
   modelId?: string | null;
+  requestedModelVersion?: string | null;
   deployment?: string | null;
   region?: string | null;
   sku?: string | null;
@@ -451,10 +451,6 @@ export interface ReceiptModelRequest {
 }
 
 export interface ExecutionReceipt {
-  traceSummary?: {
-    spans: { gateway?: { xGwAttempts?: number | null; xGwRegion?: string | null } | null }[];
-    spansTruncated?: boolean;
-  } | null;
   timing?: {
     totalMs: number | null;
     firstContentMs: number | null;
@@ -466,6 +462,10 @@ export interface ExecutionReceipt {
   version: number;
   correlationId?: string | null;
   runtime: ReceiptRuntime;
+  traceSummary?: {
+    spans: { gateway?: { xGwAttempts?: number | null; xGwRegion?: string | null } | null }[];
+    spansTruncated?: boolean;
+  } | null;
   prompt: ReceiptPromptMessage[];
   promptMessageCount: number;
   promptBytes: number;
@@ -608,9 +608,13 @@ export interface ToolApprovalDecision {
 }
 
 export interface Message {
-  comparison?: { id: string; candidate: "A" | "B" | null; selected: boolean | null } | null;
-  fromCommand?: boolean;
   intentId?: string | null;
+  comparison?: {
+    id: string;
+    candidate: "A" | "B" | null;
+    selected: boolean | null;
+  } | null;
+  fromCommand?: boolean;
   continuationStatus?: string | null;
   workflowRunId?: string | null;
   workflowRunStatus?: string | null;

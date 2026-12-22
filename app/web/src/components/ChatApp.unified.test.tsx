@@ -6,7 +6,7 @@ import type { Message } from "@/lib/types";
 import { ApiError } from "@/lib/api";
 import { ChatApp } from "./ChatApp";
 import { MemoryPreferenceProvider } from "./MemoryPreferenceProvider";
-import { CHAT_MODEL_CATALOG, resetChatAppMocks } from "./chatTestFixtures";
+import { CHAT_MODEL_CATALOG, emptyLibrarySummary, makeChatSession, resetChatAppMocks } from "./chatTestFixtures";
 
 const mocks = await vi.hoisted(async () => {
   const { createChatAppMocks } = await import("./chatTestFixtures");
@@ -14,6 +14,7 @@ const mocks = await vi.hoisted(async () => {
     ...createChatAppMocks(), getImageOptions: vi.fn(), getCompareOptions: vi.fn(),
     generateSessionImage: vi.fn(), compareModels: vi.fn(), selectComparison: vi.fn(),
     fetchImageArtifact: vi.fn(), voice: vi.fn(), start: vi.fn(),
+    libraryEnabled: false, associateLibraryDocument: vi.fn(),
   };
 });
 vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), ...mocks }));
@@ -21,7 +22,7 @@ vi.mock("@/lib/inspector", () => mocks);
 vi.mock("./VoiceLiveProvider", () => ({
   useVoiceLiveConfig: () => ({ enabled: false, toolsAvailable: false }),
 }));
-vi.mock("./LibraryProvider", () => ({ useLibraryConfig: () => ({ enabled: false }) }));
+vi.mock("./LibraryProvider", () => ({ useLibraryConfig: () => ({ enabled: mocks.libraryEnabled }) }));
 vi.mock("./CustomToolsProvider", () => ({ useCustomToolsConfig: () => ({ enabled: false }) }));
 vi.mock("./AdminLink", () => ({ AdminLink: () => null }));
 vi.mock("./UserMenu", () => ({ UserMenu: () => null }));
@@ -75,6 +76,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   resetChatAppMocks(mocks);
+  mocks.libraryEnabled = false;
   mocks.listModels.mockResolvedValue({ ...CHAT_MODEL_CATALOG, models });
   mocks.getImageOptions.mockResolvedValue(images);
   mocks.getCompareOptions.mockResolvedValue(options);
@@ -82,7 +84,57 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   localStorage.clear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it("opens document selection from Text by keyboard without creating or associating a session", async () => {
+  mocks.libraryEnabled = true;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 1099px)", addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  mocks.getLibrarySummary.mockResolvedValue({
+    ...emptyLibrarySummary(), total: 1,
+    recent: [{ id: "guide", filename: "Garden.pdf", modality: "document", status: "ready", size: 50 }],
+  });
+  const user = userEvent.setup();
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  const opener = await screen.findByRole("button", { name: "Context: No library documents" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(button("Documents")).toHaveFocus());
+  expect(button("Add Garden.pdf")).toBeVisible();
+  await user.click(button("Add Garden.pdf"));
+  await user.keyboard("{Escape}");
+  expect(button("Context: 1 selected")).toHaveFocus();
+  expect(mocks.associateLibraryDocument).not.toHaveBeenCalled();
+  expect(mocks.createSession).not.toHaveBeenCalled();
+  expect(mocks.updateSession).not.toHaveBeenCalled();
+  expect(mocks.streamChat).not.toHaveBeenCalled();
+  await user.click(button("Compare"));
+  expect(screen.queryByRole("button", { name: /^Context:/ })).toBeNull();
+  await user.click(button("Back to Text"));
+  await user.click(button("Image"));
+  expect(screen.queryByRole("button", { name: /^Context:/ })).toBeNull();
+  await user.click(button("Text"));
+  expect(button("Context: 1 selected")).toBeVisible();
+});
+
+it("uses the session selection rather than counting transient chips or treating missing evidence as all", async () => {
+  mocks.libraryEnabled = true;
+  const user = userEvent.setup();
+  const sessions = [null, [], ["a", "b"], undefined].map((libraryDocumentIds, index) =>
+    ({ ...makeChatSession(String(index)), libraryDocumentIds }));
+  mocks.listSessions.mockResolvedValue(sessions);
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  const labels = ["All accessible", "No library documents", "2 selected", "Unknown"];
+  for (const [i, label] of labels.entries()) {
+    await user.click(await screen.findByRole("button", { name: `Session ${i}` }));
+    await waitFor(() => expect(button(`Context: ${label}`)).toBeEnabled());
+  }
+  expect(mocks.associateLibraryDocument).not.toHaveBeenCalled();
+});
 
 it("finds runnable models, switches tasks without side effects and retains exact drafts through activation", async () => {
   const user = userEvent.setup();
@@ -195,6 +247,7 @@ it("reviews the selected endpoint, isolates results until selection and updates 
 });
 
 it.each([true, false])("keeps the old server and pilot paths usable (pilot=%s)", async (pilot) => {
+  mocks.libraryEnabled = pilot;
   mocks.getImageOptions.mockResolvedValue({ ...images, directGeneration: undefined });
   mocks.getCompareOptions.mockRejectedValue(new Error("Not found"));
   render(<ChatApp chatPilotCompatibilityEnabled={pilot} />, { wrapper: MemoryPreferenceProvider });
@@ -202,6 +255,7 @@ it.each([true, false])("keeps the old server and pilot paths usable (pilot=%s)",
   await waitFor(() => expect(text()).toBeEnabled());
   expect(screen.queryByRole("button", { name: "Image" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Video" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Context:/ })).toBeNull();
   if (pilot) {
     expect(mocks.getCompareOptions).not.toHaveBeenCalled();
     expect(screen.queryByText("Compare")).toBeNull();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { MessageList, type DisplayMessage } from "./MessageList";
@@ -81,6 +81,27 @@ describe("MessageList retired video history", () => {
 });
 
 describe("MessageList", () => {
+  it("records visible text before completing a live run with an image", async () => {
+    vi.mocked(fetchImageArtifact).mockResolvedValueOnce(new Blob(["png"], { type: "image/png" }));
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+    URL.revokeObjectURL = vi.fn();
+    const clock = vi.fn((visible: boolean, complete: boolean) => ({
+      first: visible ? 12 : undefined, end: complete ? 35 : undefined,
+    }));
+    render(<MessageList messages={[msg({
+      id: "edit", role: "assistant", status: "complete", content: "Saved.", clock,
+      attachments: [{ id: "revision", kind: "image", mimeType: "image/png", prompt: "Garden", model: "paint", size: "square" }],
+    })]} />);
+    const timing = screen.getByText(/Browser · First visible/);
+    Object.defineProperty(timing.parentElement, "getClientRects", { value: () => [new DOMRect()] });
+    const image = await screen.findByRole("img", { name: "Garden" });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(timing).toHaveTextContent("First visible: 12 ms · End-to-end: Unknown"));
+    Object.defineProperty(image, "naturalWidth", { value: 64 });
+    fireEvent.load(image);
+    await waitFor(() => expect(timing).toHaveTextContent("First visible: 12 ms · End-to-end: 35 ms"));
+  });
+
   it.each([true, false])(
     "keeps real history text and gates speech, artifacts and citation actions (textOnly=%s)",
     async (textOnly) => {

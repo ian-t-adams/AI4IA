@@ -64,10 +64,11 @@ function ImagePrompt({ models, image, update, busy, run }: {
 }
 
 export function UnifiedComposer({
-  children, pilot, draft, update, sessionId, models, selectedModel, images, voices, voice,
+  children, contextAction, pilot, draft, update, sessionId, models, selectedModel, images, voices, voice,
   start, startBlocked, messages, agent, systemPrompt, busy, pending, run, live, reviewBlocked,
 }: {
   children: ReactNode;
+  contextAction?: ReactNode;
   pilot: boolean;
   draft: ComposerDraft;
   update: (patch: Partial<ComposerDraft>) => void;
@@ -150,6 +151,7 @@ export function UnifiedComposer({
           (name === "Image" && !imageModels.length) || (name === "Voice" && !voices.length) ? null :
             <button type="button" className="btn btn-ghost" aria-pressed={task === name} key={name}
               disabled={locked} onClick={() => { setReview(false); update({ task: name }); }}>{name}</button>)}
+        {task === "Text" && !showReview && !live && contextAction}
         <button className="btn btn-ghost find-button" type="button" disabled={locked || showReview}
           onClick={() => setFinder(true)}>Find a model</button>
         <button className="btn" type="button" ref={compareButton} aria-expanded={showReview}
