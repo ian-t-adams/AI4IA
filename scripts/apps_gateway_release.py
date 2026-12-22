@@ -139,8 +139,23 @@ ROLLOUT = load_script("post-deploy-verify.py")
 NETWORK = load_script("check-api-private-network.py")
 
 
+def secret_env_projection(template: dict) -> dict:
+    result = deepcopy(template)
+    for collection in ("containers", "initContainers"):
+        containers = result.get(collection)
+        for container in containers if isinstance(containers, list) else ():
+            rows = container.get("env") if isinstance(container, dict) else None
+            for row in rows if isinstance(rows, list) else ():
+                # ARM's native projection of a secretRef env row: the app carries value "", the revision omits it.
+                if (isinstance(row, dict) and isinstance(row.get("secretRef"), str) and row["secretRef"]
+                        and "value" in row and type(row["value"]) is str and row["value"] == ""):
+                    del row["value"]
+    return result
+
+
 def same_template(left: dict, right: dict) -> bool:
-    return ROLLOUT._comparable_template(left) == ROLLOUT._comparable_template(right)
+    return (ROLLOUT._comparable_template(secret_env_projection(left))
+            == ROLLOUT._comparable_template(secret_env_projection(right)))
 
 
 def env_rows(template: dict) -> dict:

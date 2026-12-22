@@ -1184,6 +1184,70 @@ class ExceptionRevisionTests(Base):
             self.release(cloud, "rollback")
 
 
+class SecretEnvProjectionTests(Base):
+    SECRET = {"name": "AI4IA_SYNTHETIC_SECRET", "secretRef": "synthetic-secret"}
+
+    def setUp(self):
+        patcher = mock.patch.object(MODULE, "EXCEPTION_ADMIN_SUBJECTS_SHA256",
+                                    hashlib.sha256(SYNTHETIC_ADMINS.encode("utf-8")).hexdigest())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def pair(self, desired_row, revision_row):
+        desired, revision = template("gwon-aaaaaaa-1"), template("gwon-aaaaaaa-1")
+        for value, row in ((desired, desired_row), (revision, revision_row)):
+            if row is not None:
+                value["containers"][0]["env"].append(deepcopy(row))
+        return desired, revision
+
+    def test_empty_value_beside_secret_ref_matches_the_revision_projection_both_ways(self):
+        desired, revision = self.pair({**self.SECRET, "value": ""}, self.SECRET)
+        self.assertTrue(MODULE.same_template(desired, revision))
+        self.assertTrue(MODULE.same_template(revision, desired))
+        self.assertIn("value", desired["containers"][0]["env"][-1])
+
+    def test_other_secret_env_differences_still_drift(self):
+        for desired_row, revision_row in (
+            ({**self.SECRET, "value": "x"}, self.SECRET),
+            ({**self.SECRET, "value": ""}, {**self.SECRET, "secretRef": "synthetic-other"}),
+            ({"name": self.SECRET["name"], "value": ""}, None),
+            ({**self.SECRET, "value": None}, self.SECRET),
+            ({**self.SECRET, "value": "", "secretRef": ""}, {"name": self.SECRET["name"], "secretRef": ""}),
+        ):
+            with self.subTest(desired=desired_row, revision=revision_row):
+                desired, revision = self.pair(desired_row, revision_row)
+                self.assertFalse(MODULE.same_template(desired, revision))
+                self.assertFalse(MODULE.same_template(revision, desired))
+
+    def test_exception_pin_accepts_the_native_shape_and_still_refuses_drift(self):
+        for drift in (False, True):
+            with self.subTest(drift=drift):
+                cloud = adm2_cloud()
+                cloud.app["properties"]["template"]["containers"][0]["env"].append({**self.SECRET, "value": ""})
+                cloud.revisions[ADM2]["properties"]["template"]["containers"][0]["env"].append(dict(self.SECRET))
+                if drift:
+                    cloud.app["properties"]["template"]["scale"]["maxReplicas"] = 5
+                    with self.assertRaisesRegex(MODULE.Refused, "exception-revision-template-drift"):
+                        self.release(cloud, "retire")
+                    self.assertEqual(cloud.writes, [])
+                else:
+                    self.assertEqual(self.release(cloud, "retire")["retired"], STALE)
+
+    def test_rollout_desired_template_check_accepts_the_native_shape(self):
+        cloud = Cloud()
+        cloud.app["properties"]["template"]["containers"][0]["env"].append({**self.SECRET, "value": ""})
+        cloud.revisions[SERVING]["properties"]["template"]["containers"][0]["env"].append(dict(self.SECRET))
+        result = self.release(cloud)
+        self.assertEqual(result["revision"], NEW)
+        self.assertIn(self.SECRET, cloud.revisions[NEW]["properties"]["template"]["containers"][0]["env"])
+        cloud = Cloud()
+        cloud.app["properties"]["template"]["containers"][0]["env"].append({**self.SECRET, "value": "x"})
+        cloud.revisions[SERVING]["properties"]["template"]["containers"][0]["env"].append(dict(self.SECRET))
+        with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+            self.release(cloud)
+        self.assertEqual(cloud.writes, [])
+
+
 class LegacyEnvTests(unittest.TestCase):
     def test_legacy_env_names_left_api_bicep(self):
         bicep = (ROOT / "infra" / "modules" / "api.bicep").read_text(encoding="utf-8")
