@@ -204,17 +204,19 @@ def test_provider_completed_failure_metered_once_and_unknown_never_replayed(clie
 def test_image_provider_invalid_response_and_partial_usage_keep_unknown_token_counts(client):
     session = _session(client)
     gateway = client.app.state.gateway
+    body = _image(session["id"])
     gateway.error = ModelGatewayError(502, "provider detail", provider_responded=True)
-    response = client.post(IMAGE, json=_image(session["id"]))
+    response = client.post(IMAGE, json=body)
     assert response.status_code == 502 and "provider detail" not in response.text
     gateway.error = None
+    assert client.post(IMAGE, json=body).json()["code"] == "intent_outcome_unknown"
+    assert len(gateway.calls) == 1
     gateway.usage = {"total_tokens": 100}
     answer = client.post(IMAGE, json=_image(session["id"])).json()["messages"][1]
     assert answer["executionReceipt"]["usage"]["promptTokens"] is None
-    failed, success = _ledger(client, session)
-    assert failed.status == "error" and success.status == "complete"
-    for row in (failed, success):
-        assert row.providerCompleted and row.billableUnits == 1 and not row.usageKnown
+    success, = _ledger(client, session)
+    assert success.status == "complete" and success.providerCompleted
+    assert success.billableUnits == 1 and not success.usageKnown
 
 
 def test_pilot_guards_even_if_the_middleware_is_not_installed(client):

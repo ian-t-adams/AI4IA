@@ -202,13 +202,6 @@ class ImageGenerationService:
                 400, f"Unknown or unavailable model: {model_id}"
             )
 
-        def completion(usage: object) -> ProviderCompletion:
-            return ProviderCompletion(
-                model_id=model_id, deployment=deployment, usage=image_token_usage(usage),
-                provider=image_provider_id(entry.format), image_size=resolved_size,
-                image_quality=resolved_quality, billable_units=count, billing_unit="image",
-            )
-
         try:
             result = await self._gateway.generate_image(
                 deployment=deployment.deploymentName,
@@ -230,11 +223,6 @@ class ImageGenerationService:
                 model_id,
                 correlation_id,
             )
-            if exc.provider_responded:
-                raise ImageGenerationError(
-                    502, "Image generation returned an invalid response.",
-                    provider_completion=completion(None),
-                ) from exc
             if exc.status_code == 400:
                 raise ImageGenerationError(
                     400, _trim(exc.detail) or "Image request was rejected."
@@ -251,8 +239,19 @@ class ImageGenerationService:
                 ) from exc
             raise ImageGenerationError(502, "Image generation failed.") from exc
 
+        # An HTTP response alone (e.g. an unreadable gateway body) does not
+        # establish a billable image. Only a parsed provider result gets here.
         data = result.get("data") or []
-        completed = completion(result.get("usage"))
+        completed = ProviderCompletion(
+            model_id=model_id,
+            deployment=deployment,
+            usage=image_token_usage(result.get("usage")),
+            provider=image_provider_id(entry.format),
+            image_size=resolved_size,
+            image_quality=resolved_quality,
+            billable_units=count,
+            billing_unit="image",
+        )
         if not isinstance(data, list):
             raise ImageGenerationError(
                 502, "Image generation returned invalid data.", provider_completion=completed,
