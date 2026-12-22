@@ -37,7 +37,9 @@ governance, and quiet confidence rather than decoration.
 1. **One effective source of truth.** Show the server-owned model, instructions,
    agent, tools, and context that will actually run.
 2. **Conversation first.** Preserve maximum useful space for the transcript and
-   composer; reveal configuration progressively in a contextual inspector.
+   composer; switch task or find a model without starting a run. Review comparisons
+   in place and inspect the evidence beside each result. Build reusable agents,
+   workflows and tools in Build; manage sources in Library.
 3. **Governance is part of the workflow.** Explain inheritance, risk, approval,
    scope, ownership, freshness, and unknown states at the point of use.
 4. **Capabilities stay connected.** Documents, media, tools, memory, usage, and

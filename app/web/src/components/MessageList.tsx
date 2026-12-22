@@ -27,7 +27,12 @@ import { msToTimecode } from "@/lib/citations";
 import { DOCS_INDEX_URL, STATUS_URL, USER_GUIDE_URL } from "@/lib/docs";
 import { DialogFrame } from "./DialogFrame";
 import { Icon, type IconName } from "./Icon";
-import { ActivityTraceLink } from "./ActivityPage";
+import { RunSteps, RunSummary, type RunClock } from "./RunSummary";
+import { ComparisonResults, groupedMessages, type ChooseResult } from "./ComparisonResults";
+
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
 
 export interface EmptyAction {
   label: string;
@@ -36,6 +41,11 @@ export interface EmptyAction {
 }
 
 interface DisplayMessage {
+  fromCommand?: boolean;
+  status?: Message["status"];
+  model?: Message["model"];
+  comparison?: Message["comparison"];
+  clock?: RunClock;
   id: string;
   role: Message["role"];
   content: string;
@@ -599,7 +609,9 @@ function Bubble({
   onCitation,
   onInspectMemory,
   onEditImage,
+  onUsage,
 }: {
+  onUsage?: () => void;
   msg: DisplayMessage;
   textOnly: boolean;
   speechState: SpeechState;
@@ -629,13 +641,24 @@ function Bubble({
           </span>
         )}
         {msg.agent && <span className="message-tag">@{msg.agent}</span>}
-        {!isUser && !msg.pending && msg.executionReceipt?.status === "complete" &&
+        {textOnly && !isUser && !msg.pending && msg.executionReceipt?.status === "complete" &&
           (msg.executionReceipt.runtime.modelId || msg.executionReceipt.runtime.modelCalls?.length) ? (
             <span className="message-response-model">
               Answered by: {responseModelLabel(finalResponseModel(msg.executionReceipt))}
             </span>
           ) : null}
       </div>
+      {!textOnly && !isUser && <>
+        <RunSummary message={msg} />
+        {!msg.pending && <div ref={receiptRef}>
+          {msg.executionReceipt
+            ? <ExecutionReceiptPanel receipt={msg.executionReceipt} steps={<RunSteps message={msg} onUsage={onUsage} />} />
+            : <details className="activity activity-trace"><summary>Steps</summary>
+                <RunSteps message={msg} onUsage={onUsage} />
+              </details>}
+          {msg.workflowStepReceipts?.length ? <WorkflowStepReceiptPanels receipts={msg.workflowStepReceipts} /> : null}
+        </div>}
+      </>}
       <div className="message-body">
         {isUser ? (
           msg.content
@@ -683,17 +706,14 @@ function Bubble({
             }}
           />
         ) : null}
-        <div ref={receiptRef}>
+        {textOnly && <div ref={receiptRef}>
           {!msg.pending && msg.workflowStepReceipts?.length ? (
             <WorkflowStepReceiptPanels receipts={msg.workflowStepReceipts} />
           ) : null}
           {!msg.pending && msg.executionReceipt ? (
-            <>
-              <ExecutionReceiptPanel receipt={msg.executionReceipt} />
-              <ActivityTraceLink messageId={msg.id} />
-            </>
+            <ExecutionReceiptPanel receipt={msg.executionReceipt} />
           ) : null}
-        </div>
+        </div>}
       </div>
       {images.length > 0 ? (
         <ol
@@ -772,7 +792,11 @@ export function MessageList({
   onInspectMemory,
   onEditImage,
   emptyActions,
+  onChoose,
+  onUsage,
 }: {
+  onChoose?: ChooseResult;
+  onUsage?: () => void;
   messages: DisplayMessage[];
   textOnly?: boolean;
   conversationId?: string | null;
@@ -803,7 +827,7 @@ export function MessageList({
       return;
     }
     if (isNearBottomRef.current) {
-      endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      endRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "end" });
       setShowJumpToLatest(false);
     } else {
       setShowJumpToLatest(true);
@@ -823,9 +847,17 @@ export function MessageList({
   const jumpToLatest = () => {
     isNearBottomRef.current = true;
     setShowJumpToLatest(false);
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    endRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "end" });
   };
 
+  const bubble = (m: DisplayMessage) => <Bubble key={m.id} msg={m} textOnly={textOnly}
+    speechState={playback.activeId === m.id ? "playing" : playback.busyId === m.id ? "busy" : "idle"}
+    onToggleSpeak={playback.toggle}
+    onCitation={textOnly ? undefined : onCitation}
+    onInspectMemory={textOnly ? undefined : onInspectMemory}
+    onEditImage={textOnly ? undefined : onEditImage}
+    onUsage={onUsage} />;
+  const rows = textOnly ? messages : groupedMessages(messages);
   return (
     <div className="message-viewport">
       <div
@@ -884,24 +916,10 @@ export function MessageList({
               </div>
             </div>
           ) : (
-            messages.map((m) => (
-              <Bubble
-                key={m.id}
-                msg={m}
-                textOnly={textOnly}
-                speechState={
-                  playback.activeId === m.id
-                    ? "playing"
-                    : playback.busyId === m.id
-                      ? "busy"
-                      : "idle"
-                }
-                onToggleSpeak={playback.toggle}
-                onCitation={textOnly ? undefined : onCitation}
-                onInspectMemory={textOnly ? undefined : onInspectMemory}
-                onEditImage={textOnly ? undefined : onEditImage}
-              />
-            ))
+            rows.map((row, index) => Array.isArray(row)
+              ? <ComparisonResults key={row[0].comparison?.id} group={row} render={bubble}
+                  choose={index === rows.length - 1 ? onChoose : undefined} />
+              : bubble(row))
           )}
           <div ref={endRef} />
         </div>

@@ -9,7 +9,7 @@ export type WorkspaceView = "chat" | "library" | "avatars" | "studio" | "decisio
 const VIEW_SLUGS: Record<Exclude<WorkspaceView, "chat">, string> = {
   library: "library",
   avatars: "avatars",
-  studio: "studio",
+  studio: "build",
   decisions: "decisions",
   settings: "settings",
   activity: "activity",
@@ -17,6 +17,7 @@ const VIEW_SLUGS: Record<Exclude<WorkspaceView, "chat">, string> = {
 
 export function viewFromHash(hash: string): WorkspaceView {
   const slug = hash.replace(/^#\/?/, "").split(/[/?#]/, 1)[0]?.toLowerCase() ?? "";
+  if (slug === "studio") return "studio";
   for (const [view, value] of Object.entries(VIEW_SLUGS)) {
     if (value === slug) return view as WorkspaceView;
   }
@@ -31,7 +32,7 @@ export const VIEW_TITLES: Record<WorkspaceView, string> = {
   chat: "Conversation",
   library: "Document library",
   avatars: "Photo avatars",
-  studio: "Agents & workflows",
+  studio: "Build",
   decisions: "Decisions",
   settings: "Settings",
   activity: "Activity",

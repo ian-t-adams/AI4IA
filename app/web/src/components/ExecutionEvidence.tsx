@@ -211,7 +211,9 @@ function ModelCallPanel({ call }: { call: ModelCallEvidence }) {
   );
 }
 
-export function ExecutionReceiptPanel({ receipt, embedded = false }: { receipt: ExecutionReceipt; embedded?: boolean }) {
+export function ExecutionReceiptPanel({ receipt, embedded = false, steps }: {
+  receipt: ExecutionReceipt; embedded?: boolean; steps?: ReactNode;
+}) {
   const runtime = receipt.runtime ?? {};
   const offered = receipt.toolsOffered ?? [];
   const calls = receipt.toolCalls ?? [];
@@ -315,6 +317,7 @@ export function ExecutionReceiptPanel({ receipt, embedded = false }: { receipt: 
     <>
       {retrievalWarning ? <p role="status" className="safety-note">{retrievalWarning}</p> : null}
       <ReceiptFrame embedded={embedded} summary={<>
+        {steps && <strong>Steps · </strong>}
         {`Execution receipt · ${receipt.promptMessageCount} prompt message${
           receipt.promptMessageCount === 1 ? "" : "s"
         }, ${receipt.toolsOfferedCount} tool${receipt.toolsOfferedCount === 1 ? "" : "s"} offered, ${
@@ -323,6 +326,7 @@ export function ExecutionReceiptPanel({ receipt, embedded = false }: { receipt: 
         {receipt.partial ? " · partial" : ""}
       </>}>
       <div className="activity-rows">
+        {steps}
         <p className="safety-note">
           What this turn supplied, offered, requested and completed. Secrets are removed
           and large payloads are shortened by the server before they are stored;

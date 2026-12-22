@@ -1273,9 +1273,25 @@ describe("MessageList execution receipt", () => {
       runtime: { modelId: "router-fixture", modelCallCount: 2,
         modelCalls: [responseCall(1, "large-member", "v1"), responseCall(2, "small-member", "v2")] },
     });
+
     const label = screen.getByText("Answered by: small-member (v2)");
     expect(label).toBeVisible();
     expect(label.closest("details")).toBeNull();
+  });
+
+  it("separates catalog, endpoint and served identity and preserves unknown timing and cost", () => {
+    renderReceipt({
+      runtime: { modelId: "fixed", requestedModelVersion: "v1", region: "endpoint",
+        residency: "global", modelCallCount: 1, modelCalls: [responseCall(1, "fixed", "v2")] },
+      timing: { totalMs: 81, firstContentMs: null, gatewayMs: null, persistenceMs: null, stream: false, gatewayCalls: 1 },
+      traceSummary: { spans: [{ gateway: { xGwAttempts: 2 } }] },
+      usage: { known: true, complete: true, calls: 1, promptTokens: 8, completionTokens: 0 },
+    });
+    const summary = screen.getByText("Answered by: fixed (v2)").closest(".run-summary");
+    expect(summary).toHaveTextContent("Requested: fixed (v1)");
+    expect(summary).toHaveTextContent("Processing scope: global · Gateway region: Unknown");
+    expect(summary).toHaveTextContent("Server · First content: Unknown · Total: 81 ms");
+    expect(summary).toHaveTextContent("Usage: 8 in, 0 out · Estimate: Unknown · Gateway attempts per span: 2");
   });
 
   it.each(["not_reported", "unrecognized", "conflicting"] as const)(

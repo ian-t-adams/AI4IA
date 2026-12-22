@@ -163,6 +163,7 @@ export function ConversationInspector({
   onToggle,
   openerRef,
   focusRequest = 0,
+  focusSection = "model",
 }: {
   sessionId: string | null;
   refreshKey: number;
@@ -201,6 +202,7 @@ export function ConversationInspector({
   openerRef?: RefObject<HTMLElement | null>;
   /** Incremented to bring the Setup group's Model section into view. */
   focusRequest?: number;
+  focusSection?: "model" | "usage";
 }) {
   const [group, setGroup] = useState<Group>("setup");
   const [openSections, setOpenSections] =
@@ -393,13 +395,13 @@ export function ConversationInspector({
   // The header's model chip asks for the model controls: show and focus them.
   useEffect(() => {
     if (focusRequest <= 0) return;
-    setGroup("setup");
-    setOpenSections((current) => ({ ...current, setup: "model" }));
+    setGroup(focusSection === "usage" ? "usage" : "setup");
+    if (focusSection === "model") setOpenSections((current) => ({ ...current, setup: "model" }));
     const frame = requestAnimationFrame(() =>
-      document.getElementById("inspector-section-model")?.focus(),
+      document.getElementById(focusSection === "usage" ? "inspector-tab-usage" : "inspector-section-model")?.focus(),
     );
     return () => cancelAnimationFrame(frame);
-  }, [focusRequest]);
+  }, [focusRequest, focusSection]);
 
   useEffect(() => {
     if (!memoryTarget) return;

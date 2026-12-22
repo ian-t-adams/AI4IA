@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import type { ChatParams, ModelEntry } from "@/lib/types";
 import { HelpTooltip } from "./HelpTooltip";
 
@@ -39,7 +40,7 @@ function Slider({
   disabled: boolean;
   help: React.ReactNode;
 }) {
-  const id = `param-${label.replace(/\s+/g, "-").toLowerCase()}`;
+  const id = useId();
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -69,16 +70,20 @@ export function ParamControls({
   onChange,
   model,
   disabled = false,
+  exactLimit = false,
 }: {
   params: ChatParams;
   onChange: (p: ChatParams) => void;
   model?: ModelEntry | null;
   disabled?: boolean;
+  exactLimit?: boolean;
 }) {
   // The active model's published max-output ceiling drives the input bound and
   // is the single source of truth for clamping. The backend caps too (lower
   // only), so this is a UX nicety, not the enforcement point.
   const cap = model?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT;
+  const effortId = useId();
+  const tokensId = useId();
   const shown = Math.min(params.max_tokens ?? 1024, cap);
   // Server-computed traits. Default to the permissive shape so a model that
   // predates these fields (or a stubbed catalog in tests) keeps its controls.
@@ -99,7 +104,7 @@ export function ParamControls({
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <label
-              htmlFor="param-reasoning-effort"
+              htmlFor={effortId}
               style={{ fontSize: "0.8em", color: "var(--fg-muted)" }}
             >
               Reasoning effort
@@ -117,7 +122,7 @@ export function ParamControls({
             </HelpTooltip>
           </div>
           <select
-            id="param-reasoning-effort"
+            id={effortId}
             value={effortValue}
             disabled={disabled}
             onChange={(e) => {
@@ -187,7 +192,7 @@ export function ParamControls({
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <label className="param-value-label" htmlFor="param-max-tokens" style={{ fontSize: "0.8em", color: "var(--fg-muted)" }}>
+          <label className="param-value-label" htmlFor={tokensId} style={{ fontSize: "0.8em", color: "var(--fg-muted)" }}>
             Max tokens{" "}
             {model?.maxOutputTokens != null && (
               <span style={{ opacity: 0.7 }}>
@@ -200,7 +205,7 @@ export function ParamControls({
             characters each). Raise it for long-form answers like essays or code files;
             lower it to keep replies short. Longer replies cost more and take longer to
             generate.{" "}
-            {model?.maxOutputTokens != null ? (
+            {exactLimit ? "Comparison sends the displayed limit as an explicit cap." : model?.maxOutputTokens != null ? (
               <>
                 This value is capped by the selected model&apos;s published maximum
                 output (currently {model.maxOutputTokens.toLocaleString()}). Leaving it
@@ -226,7 +231,7 @@ export function ParamControls({
           </HelpTooltip>
         </div>
         <input
-          id="param-max-tokens"
+          id={tokensId}
           type="number"
           min={1}
           max={cap}

@@ -12,6 +12,9 @@ import type {
   ImageEditResponse,
   ImageGenerationPreferences,
   ImageOptionsResponse,
+  CompareOptions,
+  ComparisonRequest,
+  GenerationRequest,
   InitializationPage,
   Message,
   ModelCatalog,
@@ -123,6 +126,33 @@ export async function getVoiceLiveConfig(): Promise<VoiceLiveProviderCatalogResp
 export async function getImageOptions(): Promise<ImageOptionsResponse> {
   return jsonOrThrow(
     await apiFetch("/api/images/options", { cache: "no-store" }),
+  );
+}
+
+export async function getCompareOptions(): Promise<CompareOptions> {
+  return jsonOrThrow(await apiFetch("/api/chat/compare/options", { cache: "no-store" }));
+}
+
+async function postTurn<T>(path: string, body: object): Promise<T> {
+  return jsonOrThrow(await apiFetch(path, {
+    method: "POST",
+    redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }));
+}
+
+export function generateSessionImage(body: GenerationRequest & { sessionId: string; intentId: string }) {
+  return postTurn<{ messages: Message[] }>("/api/images/session-generations", body);
+}
+
+export function compareModels(body: ComparisonRequest & { sessionId: string; intentId: string }) {
+  return postTurn<{ comparisonId: string; messages: Message[] }>("/api/chat/compare", body);
+}
+
+export function selectComparison(sessionId: string, comparisonId: string, candidate: "A" | "B") {
+  return postTurn<{ messages: Message[] }>(
+    `/api/chat/compare/${encodeURIComponent(comparisonId)}/select`, { sessionId, candidate },
   );
 }
 
@@ -793,7 +823,7 @@ export async function reconcileSessionDeletion(id: string): Promise<DeletionStat
 
 export async function listMessages(sessionId: string, signal?: AbortSignal): Promise<Message[]> {
   return jsonOrThrow(
-    await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages?includeComparisons=true`, {
       cache: "no-store",
       ...(signal ? { signal } : {}),
     }),

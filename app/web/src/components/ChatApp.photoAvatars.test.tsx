@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   deleteMemory: vi.fn(),
   appendVoiceTurns: vi.fn(),
   // ChatApp reads image options on mount to gate image editing; editing stays off here.
+  getCompareOptions: vi.fn(async () => ({ enabled: false })),
   getImageOptions: vi.fn(async () => ({
     maxSelectedModels: 3, currency: "USD", priceVersion: null, models: [],
   })),
@@ -244,6 +245,22 @@ afterEach(() => {
 });
 
 describe("photo avatars in the workspace", () => {
+  it("previews a live voice model without persisting preferences or starting the microphone", async () => {
+    enableVoice();
+    render(<ChatApp />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Voice" }));
+    await user.click(screen.getByRole("button", { name: "Find a model" }));
+    await user.selectOptions(screen.getByLabelText("Filter by task"), "Voice");
+    const dialog = within(screen.getByRole("dialog", { name: "Find a model" }));
+    await user.click(dialog.getAllByRole("button", { name: /live conversation/ })[0]);
+    expect(mocks.startVoice).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(VOICE_PREFERENCES_STORAGE_NAME)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Start talking" }));
+    expect(mocks.startVoice).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["the server reports it disabled", DISABLED],
     ["the config read fails", new TypeError("Failed to fetch")],

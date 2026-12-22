@@ -117,7 +117,7 @@ describe("trying an agent from Studio", () => {
     expect(tryIt).toBeDisabled();
     expect(screen.getByText(/Finish your live session and save its transcript/)).toBeVisible();
     await user.click(tryIt);
-    expect(window.location.hash).toBe("#/studio");
+    expect(window.location.hash).toBe("#/build");
     expect(mocks.streamChat).not.toHaveBeenCalled();
   });
 });

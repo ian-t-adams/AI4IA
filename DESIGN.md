@@ -84,7 +84,7 @@ depend on color alone.
   glyphs or separating them from their labels. Voice settings use full-width
   fields; primary interruption stays visible and managed processing details
   expand on demand without changing preferences.
-- Studio navigation uses one wrapping-label track per available tab, stacked
+- Build navigation uses one wrapping-label track per available tab, stacked
   when enlarged text cannot fit. The page scrolls the editor at every width,
   rather than nesting a short scrolling form. Builders start with a friendly
   name and the task's essential inputs; optional tools and technical settings
@@ -131,18 +131,29 @@ effective viewport. A `title` attribute is never the only explanation.
 ### Navigation
 
 The left rail owns New chat, true destinations and conversations, grouped by
-recency and searchable once the list is long. Settings, docs, status, admin,
+recency and searchable once the list is long. Build (`#/build`, with `#/studio`
+retained), Library and available Decisions and Avatars stay in the same shell.
+Activity, settings, docs, status, admin,
 account, and sign-out live in one utility/account area at its foot. The top bar
 contains only conversation identity, the model chip (which opens the model
 controls) and meaningful activity state; an idle conversation shows no status.
 
 ### Composer
 
-The composer provides one Attach action for server-advertised media, one live-voice
+The task row keeps Text, available Image and Voice, Find a model and Compare next
+to the prompt. Task choices and drafts belong to the conversation, including
+before its first send. Choosing or reviewing never starts work. Image sends only
+its prompt and generation settings, not the text draft. Compare freezes one
+text checkpoint; Run 2 submits it to two fixed models. Only an explicit Continue
+choice admits the prompt and one complete answer to future context. Keep A/B
+order when stacking, with jumps to both answers. Run summaries distinguish
+browser visibility from server timings and link Steps to receipts, trace and Usage.
+
+Text provides one Attach action for server-advertised media, one live-voice
 microphone, the text field, and Send/Stop. While a live session is connected, a
 visible **Send to** switch chooses where typed lines go: the live session (the
 default, answered out loud) or text chat. Upload and processing state appears
-inline. Image generation is a chat/tool capability rather than primary navigation.
+inline. Without direct generation the existing image-tool shortcut remains.
 Upload routing follows the server-advertised ingest path. A document appears as
 selected context only after association succeeds, and in-flight uploads remain
 bound to the conversation that started them.

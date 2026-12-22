@@ -44,6 +44,7 @@ function SpanView({ span, start, duration }: { span: TraceSpan; start: number | 
       ["Duration", durationLabel(span.durationMs)], ["Status", knownValue(span.status)],
       ["Operation", knownValue(span.operation)], ["Model", knownValue(span.model)],
       ["HTTP status", knownValue(span.httpStatus)], ["Gateway error", knownValue(span.gwError)],
+      ["Gateway attempts", knownValue(span.gateway?.xGwAttempts)],
       ["Input tokens", knownValue(span.usage?.inputTokens)], ["Output tokens", knownValue(span.usage?.outputTokens)],
       ["Cached tokens", knownValue(span.usage?.cachedTokens)], ["Reasoning tokens", knownValue(span.usage?.reasoningTokens)],
       ["Cache write tokens", knownValue(span.usage?.cacheWriteTokens)],
