@@ -51,6 +51,7 @@ from ..model_traits import (
     is_reasoning_deployment,
     supports_sampling,
 )
+from ..admin_pending import admin_pending_admitted
 from ..safety import MessageSafety, parse_safety
 from ..usage.native import capture_usage
 from .anthropic import (
@@ -781,6 +782,9 @@ class ModelGatewayClient:
         self._thin_legacy_deployments: frozenset[str] = frozenset()
         self._thin_unselected_deployments: frozenset[str] = frozenset()
         self._claude_bindings: dict[str, ClaudeMessagesBinding] = {}
+        self._admin_pending_deployments: frozenset[str] = (
+            self._thin_manifest.admin_pending_deployments if self._thin_manifest is not None else frozenset()
+        )
         if self._thin_manifest is not None:
             from ..catalog import load_catalog
 
@@ -799,7 +803,8 @@ class ModelGatewayClient:
             if settings.apps_gateway_claude_messages_enabled:
                 self._claude_bindings = {
                     item.option_name: item for item in self._thin_manifest.claude_messages
-                    if item.qualified or settings.apps_gateway_claude_unqualified_placements_enabled
+                    if item.qualified or item.pending
+                    or settings.apps_gateway_claude_unqualified_placements_enabled
                 }
         self._shared_deployments = settings.shared_gateway_deployment_set
         self._shared_scopes = settings.shared_gateway_scope_set
@@ -926,7 +931,9 @@ class ModelGatewayClient:
         if self._thin_manifest is None:
             raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
         if deployment in self._thin_manifest.models.values() or deployment in self._claude_bindings:
-            return True
+            # Admin-pending for a non-admin falls through to the unissued-name refusal.
+            if deployment not in self._admin_pending_deployments or admin_pending_admitted():
+                return True
         if self._strict:
             raise ModelGatewayError(
                 400, "Model not issued by shared gateway; strict mode forbids legacy routing.",

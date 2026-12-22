@@ -33,6 +33,17 @@ ON_SUFFIX = r"gwon-[a-f0-9]{7}-[1-9][0-9]{0,13}"
 ON_NAME = re.escape(APP) + "--" + ON_SUFFIX
 # Historical lane revisions of this app only; never the serving revision.
 RETIRABLE = re.escape(APP) + r"--(?:gw|gwon|c2|c3)-[a-f0-9]{7}-[1-9][0-9]{0,13}"
+# The single out-of-band revision created on 2026-12-18 by `az containerapp update`
+# (a second admin subject on the gwon-a8b1802-50213030753 template). It is accepted
+# only by exact name and resource ID, as the serving revision of rollout/rollback/
+# retire and as the rollback candidate, and only while the live revision matches
+# every pin below. It is never created, staged from or deactivated. Remove once it
+# is inactive.
+EXCEPTION_REVISION = APP + "--gwon-a8b1802-adm2"
+EXCEPTION_REVISION_ID = f"{APP_ID}/revisions/{EXCEPTION_REVISION}"
+EXCEPTION_IMAGE_DIGEST = "sha256:4811b366938b78d4bde03dab004126c84c43b81978369f10e049258af1df7031"
+# SHA-256 (UTF-8) of the exact ordered AI4IA_ADMIN_SUBJECTS value; identities stay out of source.
+EXCEPTION_ADMIN_SUBJECTS_SHA256 = "929aea8a3c64942a95db7aaebfed12fe6044a8ffbb388c4b029da71c3621967e"
 ACTIONS = ("rollout", "rollback", "retire", "stage", "promote", "discard")
 # A staged proof revision holds weight 0 under this single traffic label only.
 PROOF_LABEL = "proof"
@@ -128,8 +139,23 @@ ROLLOUT = load_script("post-deploy-verify.py")
 NETWORK = load_script("check-api-private-network.py")
 
 
+def secret_env_projection(template: dict) -> dict:
+    result = deepcopy(template)
+    for collection in ("containers", "initContainers"):
+        containers = result.get(collection)
+        for container in containers if isinstance(containers, list) else ():
+            rows = container.get("env") if isinstance(container, dict) else None
+            for row in rows if isinstance(rows, list) else ():
+                # ARM's native projection of a secretRef env row: the app carries value "", the revision omits it.
+                if (isinstance(row, dict) and isinstance(row.get("secretRef"), str) and row["secretRef"]
+                        and "value" in row and type(row["value"]) is str and row["value"] == ""):
+                    del row["value"]
+    return result
+
+
 def same_template(left: dict, right: dict) -> bool:
-    return ROLLOUT._comparable_template(left) == ROLLOUT._comparable_template(right)
+    return (ROLLOUT._comparable_template(secret_env_projection(left))
+            == ROLLOUT._comparable_template(secret_env_projection(right)))
 
 
 def env_rows(template: dict) -> dict:
@@ -357,7 +383,11 @@ def traffic_state(app: dict) -> tuple[str, str | None]:
             and type(first["weight"]) is int and first["weight"] == 100,
             "serving-traffic-not-exact")
     name = first["revisionName"]
-    require(isinstance(name, str) and re.fullmatch(ON_NAME, name) is not None, "serving-traffic-not-exact")
+    require(isinstance(name, str) and (
+        re.fullmatch(ON_NAME, name) is not None
+        # The exception serves only alone; it is never paired with a staged proof.
+        or name == EXCEPTION_REVISION and len(traffic) == 1
+    ), "serving-traffic-not-exact")
     if len(traffic) == 1:
         return name, None
     staged = traffic[1]
@@ -376,6 +406,50 @@ def serving_name(app: dict) -> str:
     # Rollout and retire never run over a pending proof: promote or discard it first.
     require(staged is None, "staged-proof-pending")
     return name
+
+
+def check_exception(revision: dict, matches) -> None:
+    """Pin the live out-of-band revision before it is used as serving or rollback target."""
+    props = serving(revision, EXCEPTION_REVISION, "exception-revision-not-healthy")
+    running = props.get("runningState")
+    require(isinstance(running, str) and running.casefold() in ROLLOUT.RUNNING_STATES,
+            "exception-revision-not-running")
+    template = props.get("template")
+    # ARM serializes the revision's own suffix as null (or omits it); any value refuses.
+    require(revision.get("id") == EXCEPTION_REVISION_ID and isinstance(template, dict)
+            and template.get("revisionSuffix") is None, "exception-revision-identity")
+    if not isinstance(template, dict):
+        raise Refused("exception-revision-identity")
+    image = container_image(revision)
+    require(isinstance(image, str) and image.endswith("@" + EXCEPTION_IMAGE_DIGEST) and re.fullmatch(
+        r"[a-z0-9-]+\.azurecr\.io/ai4ia/api-slurmfactory@sha256:[a-f0-9]{64}", image) is not None,
+        "exception-revision-image")
+    admins = env_rows(template).get("AI4IA_ADMIN_SUBJECTS")
+    require(isinstance(admins, dict) and set(admins) == {"name", "value"}
+            and isinstance(admins["value"], str)
+            and hashlib.sha256(admins["value"].encode("utf-8")).hexdigest() == EXCEPTION_ADMIN_SUBJECTS_SHA256,
+            "exception-revision-admins")
+    require(matches(template), "exception-revision-template-drift")
+
+
+def matches_desired(template: dict, desired: dict) -> bool:
+    """The pinned template is the desired one, or desired is its rollout (image/suffix only)."""
+    if same_template(template, desired):
+        return True
+    image = container_image({"properties": {"template": desired}})
+    suffix = desired.get("revisionSuffix")
+    if not isinstance(image, str) or not isinstance(suffix, str) or re.fullmatch(ON_SUFFIX, suffix) is None:
+        return False
+    try:
+        return same_template(rollout_template(template, image, suffix), desired)
+    except Refused:
+        return False
+
+
+def pin_exception(azure, app: dict, name: str) -> None:
+    if name == EXCEPTION_REVISION:
+        revision, _ = azure.get(APP_ID + "/revisions/" + name)
+        check_exception(revision, lambda template: matches_desired(template, app["properties"]["template"]))
 
 
 def staged_traffic(serving_revision: str, staged: str) -> list:
@@ -524,6 +598,9 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
             stage: bool = False) -> dict:
     app, etag = azure.get(APP_ID)
     previous = serving_name(app)
+    # A proof staged beside the exception could be neither promoted nor discarded.
+    require(not (stage and previous == EXCEPTION_REVISION), "stage-from-exception-revision")
+    pin_exception(azure, app, previous)
     current, _ = azure.get(APP_ID + "/revisions/" + previous)
     props = serving(current, previous, "serving-revision-not-healthy")
     rows = inventory(azure)
@@ -793,8 +870,10 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     # A staged proof is never a rollback target or a rollback source: discard
     # (or promote) it first, so rollback only ever swaps two steady revisions.
     current = serving_name(app)
+    pin_exception(azure, app, current)
     others = [row for row in inventory(azure) if row["name"] != current
-              and re.fullmatch(ON_NAME, row["name"]) is not None and row["properties"].get("active") is True]
+              and (re.fullmatch(ON_NAME, row["name"]) is not None or row["name"] == EXCEPTION_REVISION)
+              and row["properties"].get("active") is True]
     ready = [row for row in others if row["properties"].get("healthState") == "Healthy"
              and row["properties"].get("provisioningState") == "Provisioned"]
     require(len(ready) <= 1, "rollback-target-ambiguous")
@@ -802,6 +881,7 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     name = ready[0]["name"]
     fresh, _ = azure.get(APP_ID + "/revisions/" + name)
     serving(fresh, name, "rollback-target-unavailable")
+    pin_exception(azure, app, name)
     before = [{"revisionName": current, "weight": 100}]
     target = [{"revisionName": name, "weight": 100}]
     plan = {"properties": {"configuration": {"ingress": {"traffic": target}}}}
@@ -833,6 +913,7 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
 def retire(azure, output: Path, *, dry_run: bool) -> dict:
     app, etag = azure.get(APP_ID)
     current = serving_name(app)
+    pin_exception(azure, app, current)
     revision, _ = azure.get(APP_ID + "/revisions/" + current)
     serving(revision, current, "serving-revision-not-healthy")
     targets = sorted(row["name"] for row in inventory(azure)
@@ -860,6 +941,7 @@ def retire(azure, output: Path, *, dry_run: bool) -> dict:
             and digest(protected_state(after)) == digest(protected_state(app)), "retire-protected-state-changed")
     still, _ = azure.get(APP_ID + "/revisions/" + current)
     serving(still, current, "serving-revision-not-retained")
+    pin_exception(azure, after, current)
     output.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")
     return result
 

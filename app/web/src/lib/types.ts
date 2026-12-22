@@ -19,6 +19,9 @@ export interface DeploymentOption {
   // region is reachable from the EU but may be processed anywhere, so its
   // residency is "global". Use this, not dataZone, to state a guarantee.
   residency: string;
+  // Present (true) only for an admin's view of a choice pending live proof;
+  // the server never lists such an option to anyone else.
+  adminPending?: boolean;
 }
 
 export interface ModelEntry {

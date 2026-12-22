@@ -181,7 +181,7 @@
       "marker": "azure.patch(plan, fresh_etag)",
       "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 571
+      "line": 648
     },
     {
       "name": "AI4IA retired API revision deactivation",
@@ -189,7 +189,7 @@
       "marker": "azure.deactivate(name, current)",
       "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration.",
       "status": "app-owned",
-      "line": 854
+      "line": 935
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -1263,7 +1263,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "d40ad831dafbe37908eb11fdb458886e93ab3442e50b3aedb39130b8f4ad7509"
+      "sha256": "82e67c44f2185d80a0c6a6342a69d2c8000975b00e593619b0b563d3d79d748d"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",
@@ -1351,7 +1351,7 @@
     },
     {
       "file": "scripts/gen-model-catalog.py",
-      "sha256": "a0434e90096dd1a9d958b295cb7d2ac1725a4742e289a324caf335d6d2e6de4d"
+      "sha256": "09d0bfee5f9906d7b32b16b6226345d953dfbb4ba04d44d71bac92c64acb5f9b"
     },
     {
       "file": "scripts/gen-voice-migration-docs.py",
@@ -1463,7 +1463,7 @@
     },
     {
       "file": "scripts/validate-catalog.py",
-      "sha256": "6c60b18946f0e40c6da46252e603d01b0ac921a4d9c70e894be1b8b7b06fe4c5"
+      "sha256": "029e35b4d2e0c9d87a1ccff8499fe9bc8e57d7733d798b6aad7a77ea70bf4ff4"
     },
     {
       "file": "scripts/validate-feature-prereqs.py",

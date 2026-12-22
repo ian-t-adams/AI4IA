@@ -106,8 +106,21 @@ def main() -> int:
             or not isinstance(placement["version"], str) or not placement["version"].strip()
         ):
             errors.append(f"{name}: invalid gateway-only transcription placement")
-        if placement is None and not model["deployments"]:
+        if placement is None and not model["deployments"] and "chatGatewayPlacement" not in model:
             errors.append(f"{name}: no deployments or gateway transcription placement")
+        chat_placement = model.get("chatGatewayPlacement")
+        if chat_placement is not None and (
+            not isinstance(chat_placement, dict)
+            or set(chat_placement) - {"sku", "dataZone", "version"}
+            or chat_placement.get("sku") not in {"GlobalStandard", "DataZoneStandard"}
+            or (chat_placement["sku"] == "DataZoneStandard") is ("dataZone" not in chat_placement)
+            or chat_placement.get("dataZone", "US") not in {"US", "EU"}
+            or not isinstance(chat_placement.get("version"), str) or not chat_placement["version"].strip()
+            or model["category"] not in {"chat", "chat-fast", "reasoning", "reasoning-oss", "router", "research"}
+            or api not in {"chat", "responses"} or model["deployments"] or placement is not None
+            or "deploymentTarget" in model or "routing" in model
+        ):
+            errors.append(f"{name}: invalid gateway-only chat placement")
         conditional_sampling = model.get("samplingRequiresNoReasoning", False)
         if type(conditional_sampling) is not bool or (
             conditional_sampling and (

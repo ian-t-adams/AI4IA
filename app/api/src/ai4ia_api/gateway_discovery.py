@@ -43,10 +43,19 @@ RUNTIME_UNQUALIFIED: dict[str, str] = {
     "flux-2-pro": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
     "flux-2-flex": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
     "embed-v-4-0": "candidate-not-qualified; app-origin embedding acceptance remains unproven.",
+    "gpt-6-1-terra": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
+    "gpt-6-2-sol-dz": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
+    "gpt-6-2-astra-dz": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
+    "gpt-6-3-astra": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
 }
 
 # Routing promises, not fixed models: never a picker default.
 NOT_PICKER_DEFAULT = frozenset({"model-router"})
+
+# Issued choices the packaged apps contract marks pending live proof: callable
+# only by verified admins, and a release hold for everyone else.
+ADMIN_PENDING_HOLD = "admin-pending"
+ADMIN_PENDING_NOTE = "pending proof; admin-only until promoted with recorded evidence."
 
 DiscoveryState = Literal[
     "callable", "release-held", "not-granted", "operation-not-enabled",
@@ -91,6 +100,8 @@ class GatewayDiscoveryEntry(BaseModel):
     runtimeQualified: bool | None = None
     runtimeNote: str | None = None
     pickerDefault: bool = True
+    # Issued but admin-only until promoted with recorded live proof.
+    adminPending: bool = False
     # Only for discovery-only entries whose provider metadata matched the
     # snapshot version; existing catalog profiles keep their own metadata.
     providerCapabilities: dict[str, Any] | None = None
@@ -120,12 +131,14 @@ def build_discovery(
     issued_to_id = {name: model_id for model_id, name in manifest.models.items()}
     by_lower = {entry.id.lower(): entry for entry in catalog.models}
     bridge_models = {binding.model for binding in manifest.claude_messages}
+    pending_ids = admin_pending_ids(projected)
     discovered: list[GatewayDiscoveryEntry] = []
     for entry in catalog.models:
         if entry.api != "anthropic" or entry.id not in bridge_models:
             continue
         admitted = projected.get(entry.id) is not None
         state: DiscoveryState = "callable" if admitted else "release-held"
+        pending = entry.id in pending_ids
         discovered.append(GatewayDiscoveryEntry(
             id=entry.id, displayName=entry.displayName, category=entry.category,
             state=state, callable=admitted, reason=_REASONS[state],
@@ -134,6 +147,9 @@ def build_discovery(
                 operation=CLAUDE_MESSAGES_PATH.lstrip("/"), granted=True,
                 enabled=True, appSupported=True, callable=admitted,
             )],
+            runtimeQualified=False if pending else None,
+            runtimeNote=ADMIN_PENDING_NOTE if pending else None,
+            adminPending=pending,
         ))
     seen = {item.id for item in discovered}
     for model in snapshot["models"]:
@@ -188,6 +204,8 @@ def build_discovery(
         runtime_note = RUNTIME_UNQUALIFIED.get(name)
         if entry is not None and entry.transcriptionGatewayPlacement is not None and is_callable:
             runtime_note = "candidate-not-qualified; app-origin transcription acceptance remains unproven."
+        if display_id in pending_ids:
+            runtime_note = f"{runtime_note} {ADMIN_PENDING_NOTE}" if runtime_note else ADMIN_PENDING_NOTE
         discovered.append(GatewayDiscoveryEntry(
             id=display_id,
             displayName=entry.displayName if entry is not None else model["displayModel"],
@@ -202,6 +220,7 @@ def build_discovery(
             runtimeQualified=False if runtime_note else None,
             runtimeNote=runtime_note,
             pickerDefault=name not in NOT_PICKER_DEFAULT,
+            adminPending=display_id in pending_ids,
             providerCapabilities=(
                 model["providerCapabilities"]
                 if entry is None and model["capabilitiesVersionMatched"] else None
@@ -217,3 +236,35 @@ def build_discovery(
             gatewayAvailability="not-issued", modelNameGranted=False,
         ))
     return discovered
+
+def admin_pending_ids(catalog: ModelCatalog) -> frozenset[str]:
+    """Catalog ids with any admin-pending option, whoever is asking."""
+    return frozenset(
+        entry.id for entry in catalog.models if any(option.adminPending for option in entry.options)
+    )
+
+
+def discovery_for_caller(
+    catalog: ModelCatalog, listed: set[str],
+) -> list[GatewayDiscoveryEntry] | None:
+    """This caller's view: never a callable model the caller cannot reach.
+
+    An admin-pending model this caller was not admitted to is a release hold,
+    not callable; any other callable model this caller's policy/residency
+    removed is omitted.
+    """
+    discovery = catalog.gatewayDiscovery
+    if discovery is None:
+        return None
+    pending = admin_pending_ids(catalog)
+    view = []
+    for item in discovery:
+        if not item.callable or item.id in listed:
+            view.append(item)
+        elif item.id in pending:
+            view.append(item.model_copy(update={
+                "state": "release-held", "callable": False, "reason": _REASONS["release-held"],
+                "releaseHolds": [*item.releaseHolds, ADMIN_PENDING_HOLD],
+                "operations": [op.model_copy(update={"callable": False}) for op in item.operations],
+            }))
+    return view
