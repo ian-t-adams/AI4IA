@@ -414,7 +414,7 @@ existing `id-api-slurmfactory` UAMI (client
 All app model clients share strict dispatch: chat, Responses, agents/tool
 loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
-Realtime, Voice Live, photo avatars and Code Interpreter are **not served
+Azure OpenAI realtime, the legacy Speech gateway and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, legacy Claude,
 audio chat/TTS, Cohere embeddings and MAI
 Thinking. FLUX.2 is served for generation only through the manifest-issued
@@ -425,6 +425,8 @@ inference) and Content Understanding (a non-model control plane). Search, Blob,
 Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
+Speech Voice Live for owned avatars and photo avatar management may use the
+separately enabled apps transport; neither permits direct provider calls.
 
 Whisper transcription is currently selected by the packaged apps manifest and its
 owner-authorized snapshot operation delta. Gateway LIVE confirmation was received
@@ -950,7 +952,19 @@ executes this command against a live service.
 
 ### Speech Voice Live (second voice provider)
 
-**Not served (refused under apps-lane strict mode).** The Speech Voice Live APIM API, base URL and key are removed from source.
+**Source only, default off.** Strict mode admits Speech Voice Live only with
+`AI4IA_SPEECH_TRANSPORT=apps_gateway`; Azure OpenAI realtime stays refused. The
+relay retains browser authentication, Origin validation, policy and metering.
+Apps Voice Live requires an active owner-scoped avatar grant. It uses the
+existing apps bearer in the server WebSocket handshake, never a browser
+credential or gateway key. The handshake goes to the separately configured
+`AI4IA_SPEECH_APPS_REALTIME_ORIGIN` (`wss://` gateway origin), never the apps
+REST host. It uses the startup-configured `AI4IA_SPEECH_APPS_MODEL`
+(recommended: `gpt-realtime`); startup refuses either one unset or invalid. It does not offer
+client-reference echo cancellation. Refusals do not trigger another transport.
+See the [API settings](../configuration-reference.md#speech-voice-live-second-voice-provider).
+This source change does not configure the application or its existing web Voice
+Live controls, grant identity access, qualify the provider path, or authorize rollout.
 
 ARM Incremental mode does not delete a previously provisioned Speech Voice Live
 APIM API or its API-scoped subscription. Removing them is a separate change:
@@ -1142,7 +1156,15 @@ See [Memory architecture](../memory.md).
 
 ### Custom photo avatars
 
-**Not served (refused under apps-lane strict mode).** Photo avatar REST and live avatars depend on the removed photo-avatar and Speech Voice Live APIM APIs. Existing records and previews are retained, not deleted.
+**Source only, default off.** Apps photo avatar management uses only the
+existing gateway lane and its app-bound home project. Runtime never creates or
+replaces that project; missing or unreadable project state makes avatars
+unavailable. Limited Access and the `CustomAvatar` capability probe still gate
+creation. Lists remain owner-scoped in Cosmos; previews retain their independent
+host and content checks and never carry the apps bearer. Live avatars require
+both features and the existing owner grant. Existing records and previews are
+retained, not deleted. Disable the feature switches to turn off apps Speech; do
+not switch to a legacy gateway as a rollback.
 
 **Degradation and rollback.** Existing avatars stay visible and deletable with
 `usable: false`. ARM Incremental mode does not delete what an earlier provision
