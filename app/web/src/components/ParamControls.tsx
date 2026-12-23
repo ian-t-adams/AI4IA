@@ -1,13 +1,9 @@
 "use client";
 
 import { useId } from "react";
+import { outputLimit } from "@/lib/composer";
 import type { ChatParams, ModelEntry } from "@/lib/types";
 import { HelpTooltip } from "./HelpTooltip";
-
-// Fallback max-output ceiling when the active model declares no metadata
-// (e.g. model-router). Mirrors the previous hardcoded input bound so behavior
-// is unchanged for models without a published max-output.
-const DEFAULT_MAX_OUTPUT = 32000;
 
 // Two of the values the provider accepts read badly as bare title-case in a
 // dropdown that already has a "Model default" entry: "None" looks like the same
@@ -70,21 +66,18 @@ export function ParamControls({
   onChange,
   model,
   disabled = false,
-  exactLimit = false,
+  reviewedMin,
 }: {
   params: ChatParams;
   onChange: (p: ChatParams) => void;
   model?: ModelEntry | null;
   disabled?: boolean;
-  exactLimit?: boolean;
+  reviewedMin?: number;
 }) {
-  // The active model's published max-output ceiling drives the input bound and
-  // is the single source of truth for clamping. The backend caps too (lower
-  // only), so this is a UX nicety, not the enforcement point.
-  const cap = model?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT;
+  const exactLimit = reviewedMin !== undefined;
+  const { min, max: cap, value: shown, valid } = outputLimit(model, params, reviewedMin);
   const effortId = useId();
   const tokensId = useId();
-  const shown = Math.min(params.max_tokens ?? 1024, cap);
   // Server-computed traits. Default to the permissive shape so a model that
   // predates these fields (or a stubbed catalog in tests) keeps its controls.
   const showSampling = model?.supportsSampling ?? true;
@@ -205,7 +198,10 @@ export function ParamControls({
             characters each). Raise it for long-form answers like essays or code files;
             lower it to keep replies short. Longer replies cost more and take longer to
             generate.{" "}
-            {exactLimit ? "Comparison sends the displayed limit as an explicit cap." : model?.maxOutputTokens != null ? (
+            {exactLimit ? (
+              <>Compare sends this limit unchanged, including 1024. Reasoning tokens count
+                toward the limit, so a small budget can run out before you see an answer.</>
+            ) : model?.maxOutputTokens != null ? (
               <>
                 This value is capped by the selected model&apos;s published maximum
                 output (currently {model.maxOutputTokens.toLocaleString()}). Leaving it
@@ -225,22 +221,21 @@ export function ParamControls({
                 ceiling &mdash; raise it if replies are getting cut short.
               </>
             )}{" "}
-            A few flagship models also enforce a much higher minimum (at least 16,384)
-            regardless of a lower value here, since part of that budget goes to hidden
-            reasoning before the visible reply is written.
+            {!exactLimit && <>For some models, ordinary chat raises the limit to at least
+              16,384 tokens to leave room for reasoning before the visible reply.</>}
           </HelpTooltip>
         </div>
         <input
           id={tokensId}
           type="number"
-          min={1}
+          min={min}
           max={cap}
-          value={shown}
+          aria-invalid={exactLimit && !valid || undefined}
+          value={exactLimit && shown === 0 ? "" : shown}
           disabled={disabled}
           onChange={(e) => {
             const raw = Number(e.target.value);
-            const clamped = Math.max(1, Math.min(raw || 1, cap));
-            onChange({ ...params, max_tokens: clamped });
+            onChange({ ...params, max_tokens: exactLimit ? raw : Math.max(1, Math.min(raw || 1, cap)) });
           }}
           style={{ padding: "6px 8px" }}
         />

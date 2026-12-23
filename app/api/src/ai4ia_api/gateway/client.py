@@ -258,13 +258,13 @@ def _cap_chat_pilot_output_tokens(
 # single chat-completions shape.
 _RESPONSES_PATH = "/responses"
 RESPONSES_OUTPUT_ITEMS_KEY = "_responses_output_items"
+RESPONSES_MIN_OUTPUT_TOKENS = 16
 
 # Reasoning models spend hidden "reasoning tokens" out of the same output budget
 # as the visible answer, so a small ``max_output_tokens`` yields an EMPTY message
-# with status ``incomplete``. The cap only *bounds* (never bills) unused tokens,
-# so we floor it generously for Responses turns to keep short prompts from
-# truncating to nothing; a caller asking for MORE is always honored.
-_RESPONSES_MIN_OUTPUT_TOKENS = 16384
+# with status ``incomplete``. This ordinary-chat floor is an application default,
+# not the provider minimum or permission to increase a reviewed limit.
+_RESPONSES_DEFAULT_FLOOR = 16_384
 
 
 def _messages_to_responses_input(
@@ -369,12 +369,12 @@ def _flatten_responses_tools(tools: Any) -> Any:
 
 def _normalize_params_for_responses(
     params: dict[str, Any] | None, *, sampling_allowed: bool = False,
+    preserve_output_limit: bool = False,
 ) -> dict[str, Any]:
     """Map chat-completions params onto a Responses request body.
 
     - ``max_output_tokens``/``max_completion_tokens``/``max_tokens`` ->
-      ``max_output_tokens`` (floored so reasoning models can't truncate to an
-      empty message; a larger caller value wins).
+      ``max_output_tokens`` (ordinary turns get a floor to allow for reasoning).
     - ``reasoning_effort`` -> ``reasoning: {effort}``.
     - drops the sampling params reasoning models reject and the chat-only
       ``stream``/``stream_options`` keys (``stream`` is set by the builder).
@@ -391,17 +391,18 @@ def _normalize_params_for_responses(
         value = out.pop(key, None)
         if max_out is None:
             max_out = value
-    try:
-        floored = max(int(max_out), _RESPONSES_MIN_OUTPUT_TOKENS)
-    except (TypeError, ValueError):
-        floored = _RESPONSES_MIN_OUTPUT_TOKENS
-    out["max_output_tokens"] = (
-        max_out if fresh_session_required() and type(max_out) is int and max_out > 0 else floored
-    )
-    if no_replay_selected() and type(max_out) is int and max_out > 0:
-        # A reduction-only request must not silently widen its admitted maximum.
-        # This does not select or grant the distinct fresh-session actor path.
+    if preserve_output_limit and (type(max_out) is not int or max_out < RESPONSES_MIN_OUTPUT_TOKENS):
+        raise ValueError("Missing or unsupported reviewed Responses output limit.")
+    if (
+        type(max_out) is int and max_out > 0
+        and (preserve_output_limit or fresh_session_required() or no_replay_selected())
+    ):
         out["max_output_tokens"] = max_out
+    else:
+        try:
+            out["max_output_tokens"] = max(int(max_out), _RESPONSES_DEFAULT_FLOOR)
+        except (TypeError, ValueError):
+            out["max_output_tokens"] = _RESPONSES_DEFAULT_FLOOR
 
     effort = out.pop("reasoning_effort", None)
     if effort:
@@ -1822,6 +1823,7 @@ class ModelGatewayClient:
         params: dict[str, Any] | None = None,
         stream: bool = False,
         correlation_id: str | None = None,
+        preserve_output_limit: bool = False,
     ) -> GatewayRequest:
         """Build a Responses API request (``POST {base}/responses``).
 
@@ -1844,6 +1846,7 @@ class ModelGatewayClient:
             **_normalize_params_for_responses(
                 _without_server_owned(params),
                 sampling_allowed=profile is not None and profile.allows_sampling(params),
+                preserve_output_limit=preserve_output_limit,
             ),
             "model": deployment,
             "input": input_items,
@@ -2571,6 +2574,7 @@ class ModelGatewayClient:
         api: str = "chat",
         shared_gateway_eligible: bool = False,
         shared_gateway_sku: str | None = None,
+        preserve_output_limit: bool = False,
     ) -> dict[str, Any]:
         resolved_api = _resolved_api(api, deployment)
         apps_claude = resolved_api == ANTHROPIC_API and self._apps_gateway
@@ -2586,6 +2590,7 @@ class ModelGatewayClient:
                 params=params,
                 stream=False,
                 correlation_id=correlation_id,
+                preserve_output_limit=preserve_output_limit,
             )
         elif resolved_api == ANTHROPIC_API:
             req = self.build_anthropic_request(

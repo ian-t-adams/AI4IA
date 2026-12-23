@@ -912,7 +912,7 @@ export interface ComparePrice {
 export interface CompareOptions {
   enabled: boolean;
   maxCandidates: 2;
-  models: (ComparePrice & { id: string; displayName: string })[];
+  models: (ComparePrice & { id: string; displayName: string; minOutputTokens: number })[];
 }
 
 export interface CompareCandidate {

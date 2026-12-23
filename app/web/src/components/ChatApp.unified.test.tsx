@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Message } from "@/lib/types";
 import { ApiError } from "@/lib/api";
+import { reconcileMessages } from "@/lib/sessionMutation";
 import { ChatApp } from "./ChatApp";
 import { MemoryPreferenceProvider } from "./MemoryPreferenceProvider";
 import { CHAT_MODEL_CATALOG, emptyLibrarySummary, makeChatSession, resetChatAppMocks } from "./chatTestFixtures";
@@ -48,7 +49,8 @@ const models = ["Larch", "Spruce", "Router", "Disabled"].map((displayName, index
 const images = { enabled: true, directGeneration: true, models: [{ id: "paint", displayName: "Paint",
   provider: "Example", sizes: ["square", "wide"], qualities: ["standard"], residencies: ["global"], prices: [] }] };
 const options = { enabled: true, maxCandidates: 2, models: models.map(({ id, displayName }) => ({
-  id, displayName, priceVersion: "v1", priceInputPer1M: 1, priceOutputPer1M: null,
+  id, displayName, minOutputTokens: id === "larch" ? 16 : 1,
+  priceVersion: "v1", priceInputPer1M: 1, priceOutputPer1M: null,
 })) };
 const button = (name: string) => screen.getByRole("button", { name });
 const text = () => screen.getByRole("combobox", { name: "Message" });
@@ -200,6 +202,83 @@ it.each([true, false])("reconciles a lost response once using the exact image in
     expect(button("Generate")).toBeEnabled();
   }
   expect(mocks.generateSessionImage).toHaveBeenCalledTimes(1);
+});
+
+it("retains tied rows during partial updates and compares the full API timestamp across offsets", () => {
+  const question = { ...row("2", "user", "Question"), createdAt: "2026-01-01T10:00:00.1231Z" };
+  const answer = { ...row("1", "assistant", "Answer"), createdAt: "2026-01-01T04:00:00.123100-06:00" };
+  const pair = [question, answer];
+  expect(reconcileMessages([question], [answer])).toEqual(pair);
+  expect(reconcileMessages(pair, [{ ...answer, status: "streaming" }])).toEqual(pair);
+  expect(reconcileMessages(pair, [question])).toEqual(pair);
+  expect(reconcileMessages([answer, question], pair)).toEqual(pair);
+  const last = { ...answer, id: "3", createdAt: "2026-01-01T10:00:00.12310Z" };
+  expect(reconcileMessages([question, last], [answer, last])).toEqual([...pair, last]);
+  expect(reconcileMessages([...pair, last], [answer, answer], new Set(["3"]))).toEqual(pair);
+  const earlier = { ...question, createdAt: "2026-01-01T15:30:00.123099+05:30" };
+  expect(reconcileMessages([answer], [earlier])).toEqual([earlier, answer]);
+  const first = { ...question, createdAt: "2026-01-01T10:00:00.123Z" };
+  expect(reconcileMessages([], [answer, first])).toEqual([first, answer]);
+});
+
+it.each(["10:00:00.123100Z", "10:00:00.123990Z", "04:00:00.1231-06:00"])(
+  "keeps API order for voice and submits the reviewed comparison once (reply at %s)", async (replyTime) => {
+    const user = userEvent.setup();
+    mocks.listMessages.mockResolvedValue([
+      { ...row("5", "user", "Earlier question"), createdAt: "2026-01-01T10:00:00.123100Z" },
+      { ...row("4", "assistant", "Earlier answer"), createdAt: `2026-01-01T${replyTime}` },
+    ]);
+    mocks.compareModels.mockImplementation(async ({ intentId }) => ({ comparisonId: intentId, messages: comparison(intentId) }));
+    render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+    await user.click(await screen.findByRole("button", { name: "Session A" }));
+    await user.type(text(), "Test prompt");
+    await user.click(button("Compare"));
+    expect(history()).toEqual([
+      { role: "user", text: "Earlier question" },
+      { role: "assistant", text: "Earlier answer" },
+    ]);
+    expect(screen.getByText(/Checkpoint: 4/)).toBeVisible();
+    await user.dblClick(button("Run 2"));
+    expect(mocks.compareModels).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ checkpointMessageId: "4" }));
+    expect(mocks.streamChat).not.toHaveBeenCalled();
+  },
+);
+
+it("blocks both submissions while either reviewed limit is invalid and sends only the corrected pair", async () => {
+  const user = userEvent.setup();
+  mocks.compareModels.mockImplementation(async ({ intentId }) => ({ comparisonId: intentId, messages: comparison(intentId) }));
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: "Session A" }));
+  await user.type(text(), "Test prompt");
+  await user.click(button("Compare"));
+  for (const summary of screen.getAllByText(/^Settings ·/)) await user.click(summary);
+  const [a, b] = screen.getAllByRole("spinbutton");
+  expect(a).toHaveAttribute("min", "16");
+  for (const value of ["", "15", "16.5", "4097"]) {
+    fireEvent.change(a, { target: { value } });
+    expect(a).toBeInvalid();
+    expect(screen.getByText(/Candidate A: set Max tokens/)).toBeVisible();
+    expect(button("Run 2")).toBeDisabled();
+  }
+  fireEvent.change(a, { target: { value: "256" } });
+  fireEvent.change(b, { target: { value: "801" } });
+  expect(screen.getByText(/Candidate B: set Max tokens/)).toBeVisible();
+  await user.click(button("Run 2"));
+  expect(mocks.compareModels).not.toHaveBeenCalled();
+  fireEvent.change(b, { target: { value: "8" } });
+  await user.click(button("Run 2"));
+  expect(mocks.compareModels).toHaveBeenCalledTimes(1);
+  expect(mocks.compareModels.mock.calls[0][0]).toMatchObject({
+    candidates: [{ params: { max_tokens: 256 } }, { params: { max_tokens: 8 } }],
+  });
+});
+
+it("does not offer comparisons on an older server without reviewed limits", async () => {
+  mocks.getCompareOptions.mockResolvedValue({ ...options, models: options.models.map(({ id }) => ({ id })) });
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await screen.findByText(/Compare needs two available/);
+  expect(button("Compare")).toBeDisabled();
+  expect(mocks.compareModels).not.toHaveBeenCalled();
 });
 
 it("reviews the selected endpoint, isolates results until selection and updates voice and checkpoint together", async () => {

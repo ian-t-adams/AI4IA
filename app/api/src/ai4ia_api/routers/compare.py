@@ -9,7 +9,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..agents.prompt_budget import message_budget_bytes
 from ..agents.receipt import ReceiptDraft
@@ -17,7 +17,7 @@ from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
 from ..catalog import DeploymentOption, ModelCatalog, ModelEntry
 from ..chat_timing import ChatTiming
-from ..gateway.client import ModelGatewayClient, ModelGatewayError
+from ..gateway.client import RESPONSES_MIN_OUTPUT_TOKENS, ModelGatewayClient, ModelGatewayError
 from ..gateway_tracing import request_trace
 from ..hard_quota.dispatch import admission_scope
 from ..hard_quota.models import QuotaError
@@ -56,6 +56,7 @@ class Prices(BaseModel):
 class CompareModel(Prices):
     id: str
     displayName: str
+    minOutputTokens: int
 
 
 class CompareOptions(BaseModel):
@@ -70,12 +71,21 @@ class ReviewedCandidate(Prices):
     residency: str
 
 
+class CompareParams(ChatParams):
+    @field_validator("max_tokens", mode="before")
+    @classmethod
+    def reviewed_limit(cls, value: object) -> int:
+        if type(value) is not int:
+            raise ValueError("Set an integer output limit or omit it.")
+        return value
+
+
 class CandidateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str = Field(min_length=1, max_length=128)
     region: str | None = Field(default=None, min_length=1, max_length=64)
     dataZone: str | None = Field(default=None, min_length=1, max_length=64)
-    params: ChatParams = Field(default_factory=ChatParams)
+    params: CompareParams = Field(default_factory=CompareParams)
     reviewed: ReviewedCandidate
 
 
@@ -124,6 +134,10 @@ def _prices(entry: ModelEntry, catalog: ModelCatalog, book: PricingBook) -> Pric
     )
 
 
+def _min_output_tokens(entry: ModelEntry) -> int:
+    return RESPONSES_MIN_OUTPUT_TOKENS if entry.api == "responses" else 1
+
+
 @router.get("/options")
 async def compare_options(
     request: Request, _user: AuthenticatedUser = Depends(get_current_user),
@@ -131,7 +145,7 @@ async def compare_options(
     state = request.app.state
     models = [
         CompareModel(
-            id=entry.id, displayName=entry.displayName,
+            id=entry.id, displayName=entry.displayName, minOutputTokens=_min_output_tokens(entry),
             **_prices(entry, state.catalog, state.usage.pricing).model_dump(),
         )
         for entry in _models(request).values()
@@ -170,16 +184,21 @@ def _plan(request: Request, candidate: CandidateRequest, prompt_bytes: int) -> P
     ):
         raise ComposerConflict()
     supplied = candidate.params.model_dump(exclude_none=True)
+    limit = candidate.params.max_tokens
+    if limit is not None and (
+        limit < _min_output_tokens(entry)
+        or (entry.maxOutputTokens is not None and limit > entry.maxOutputTokens)
+    ):
+        raise HTTPException(422, "The comparison output limit is outside the model's supported range.")
     if (
         ("reasoning_effort" in supplied and supplied["reasoning_effort"] not in entry.reasoningEffortOptions)
         or ({"temperature", "top_p"} & supplied.keys() and not entry.allows_sampling(supplied))
-        or (entry.maxOutputTokens and supplied.get("max_tokens", 0) > entry.maxOutputTokens)
     ):
         raise HTTPException(422, "Unsupported comparison model settings.")
     params = _effective_params(supplied, entry)
-    if "max_tokens" in supplied:
+    if limit is not None:
         # Chat's legacy default sentinel must not silently expand a reviewed limit.
-        params["max_tokens"] = supplied["max_tokens"]
+        params["max_tokens"] = limit
     if prompt_bytes > _prompt_byte_budget(entry, params):
         raise HTTPException(422, "The full comparison would exceed a model's context window.")
     return Plan(entry.model_copy(deep=True), deployment.model_copy(deep=True), params, prices)
@@ -229,6 +248,8 @@ async def _candidate(
                 target, eligible=entry.api in {"chat", "responses"},
                 consumer_mode=state.settings.shared_gateway_consumer_mode,
             )
+        if entry.api == "responses" and candidate.params.max_tokens is not None:
+            options["preserve_output_limit"] = True
         completed = False
         usage = TokenUsage.parse(None)
         safety = None
