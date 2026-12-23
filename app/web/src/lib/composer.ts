@@ -46,7 +46,9 @@ export function comparableModels(models: ModelEntry[], options: CompareOptions |
   if (options?.enabled !== true || options.maxCandidates !== 2) return [];
   return textModels(models).flatMap((model) => {
     const price = options.models.find((item) => item.id === model.id);
-    return price && model.category !== "router" ? [{ model, price }] : [];
+    // Earlier comparison servers didn't advertise or honor reviewed limits.
+    return price && Number.isSafeInteger(price.minOutputTokens) && price.minOutputTokens > 0 &&
+      model.category !== "router" ? [{ model, price }] : [];
   });
 }
 
@@ -54,6 +56,14 @@ export type CandidateChoice = ReturnType<typeof comparableModels>[number] & {
   deployment: number;
   params: ChatParams;
 };
+
+export function outputLimit(model: ModelEntry | null | undefined, params: ChatParams, reviewedMin?: number) {
+  const max = model?.maxOutputTokens ?? 32000;
+  const min = reviewedMin ?? 1;
+  const requested = params.max_tokens ?? Math.min(1024, max);
+  const value = reviewedMin === undefined ? Math.min(requested, max) : requested;
+  return { min, max, value, valid: Number.isSafeInteger(value) && value >= min && value <= max };
+}
 
 export function reviewedCandidate({ model, price, deployment, params }: CandidateChoice): CompareCandidate {
   const { region, dataZone, deploymentName, residency, modelVersion } = model.options[deployment];
@@ -65,7 +75,7 @@ export function reviewedCandidate({ model, price, deployment, params }: Candidat
     ...(region ? { region } : {}),
     ...(dataZone ? { dataZone } : {}),
     params: {
-      max_tokens: Math.min(params.max_tokens ?? 1024, model.maxOutputTokens ?? 32000),
+      max_tokens: outputLimit(model, params, price.minOutputTokens).value,
       ...(effort ? { reasoning_effort: effort } : {}),
       ...(sampling ? { temperature: params.temperature ?? 0.7, top_p: params.top_p ?? 1 } : {}),
     },

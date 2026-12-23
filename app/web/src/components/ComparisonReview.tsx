@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { comparableModels, reviewedCandidate, type CandidateChoice } from "@/lib/composer";
+import { comparableModels, outputLimit, reviewedCandidate, type CandidateChoice } from "@/lib/composer";
 import type { ChatParams, CompareOptions, ComparisonRequest, ModelEntry } from "@/lib/types";
 import { ParamControls } from "./ParamControls";
 
 type Choices = ReturnType<typeof comparableModels>;
+
+function limitError(letter: "A" | "B", { model, price, params }: CandidateChoice) {
+  const { min, max, valid } = outputLimit(model, params, price.minOutputTokens);
+  return valid ? null : `Candidate ${letter}: set Max tokens to a whole number from ${min} to ${max.toLocaleString()}.`;
+}
 
 function Candidate({
   letter, choices, choice, other, change,
@@ -46,7 +51,8 @@ function Candidate({
     <details>
       <summary>Settings · {effective.max_tokens} max tokens · effort {effective.reasoning_effort ?? model.defaultReasoningEffort ?? "default"}
         {" "}· {effective.temperature == null ? "default sampling" : `temperature ${effective.temperature}, top P ${effective.top_p}`}</summary>
-      <ParamControls exactLimit model={model} params={params} onChange={(next) => change({ ...choice, params: next })} />
+      <ParamControls reviewedMin={price.minOutputTokens} model={model} params={params}
+        onChange={(next) => change({ ...choice, params: next })} />
     </details>
   </fieldset>;
 }
@@ -90,7 +96,7 @@ export function ComparisonReview({ snapshot, busy, run, close }: {
     : agent ? "Compare is unavailable with a standing agent. Choose a chat without one."
     : !content ? "Enter a prompt in Text before comparing."
     : /^[\/@]/.test(content) ? "Compare accepts plain text only, not commands or agent mentions."
-    : null;
+    : limitError("A", a) ?? limitError("B", b);
   return <section aria-label="Compare models" className="compare-review"
     onKeyDown={(event) => { if (event.key === "Escape" && !busy) close(); }}>
     <h3 tabIndex={-1} ref={heading}>Review comparison</h3>

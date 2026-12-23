@@ -245,6 +245,15 @@ describe("ParamControls", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent(/16,384/);
   });
 
+  it("explains the reviewed reasoning-inclusive cap without the ordinary chat floor", async () => {
+    render(<ParamControls params={{}} onChange={vi.fn()} model={MODEL} reviewedMin={16} />);
+    await userEvent.click(screen.getByRole("button", { name: "Help: Max tokens" }));
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveTextContent(/unchanged, including 1024/i);
+    expect(tooltip).toHaveTextContent(/reasoning tokens count toward the limit/i);
+    expect(tooltip).not.toHaveTextContent(/16,384|no preference|expands to/i);
+  });
+
   it("does not claim the 1024 default expands to a ceiling when the model publishes no max-output size", async () => {
     const user = userEvent.setup();
     const modelWithoutCeiling: ModelEntry = { ...MODEL, maxOutputTokens: null };

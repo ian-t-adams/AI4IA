@@ -127,17 +127,32 @@ The returned `messages` are the prompt and the assistant's attachment and
 receipt. Both messages carry `intentId`; only the attachment proves success.
 Later text chat replays text, not image bytes.
 
-`GET /api/chat/compare/options` lists fixed conversational choices and
-per-million-token USD rates when one rate applies. Use the same caller's
-`GET /api/models` for eligible placements. `POST /api/chat/compare` requires
+`GET /api/chat/compare/options` lists fixed conversational choices, each
+choice's `minOutputTokens` and per-million-token USD rates when one rate
+applies. Use the same caller's `GET /api/models` for eligible placements and
+`maxOutputTokens`. Do not offer Compare against older servers that omit the
+minimum: they can expand a reviewed limit. `POST /api/chat/compare` requires
 `sessionId`, `intentId` (UUID), `content`, `checkpointMessageId` (last
 replayable message ID or null), `reviewedSystemPrompt` (string or null), and
 exactly two distinct `candidates`. Each supplies `model`, optional `region`,
 `dataZone` and `params`, and a required `reviewed` object with `deploymentName`,
 `modelVersion`, `residency`, `priceVersion`, `priceInputPer1M` and
 `priceOutputPer1M`. Include null for unknown version or price fields.
-Explicit output limits, including 1024, are not expanded. Re-review after
-`409 conversation_changed`. Neither candidate receives the other's answer.
+Each explicit `params.max_tokens` is a whole-number cap on that candidate's
+provider request, including reasoning tokens. Even 1024 is literal. The
+[Azure Responses minimum](https://github.com/Azure-Samples/azure-openai-to-responses/blob/main/skills/azure-openai-to-responses/references/troubleshooting.md)
+is 16, not the 16,384 floor used by ordinary Responses chat. The other
+adapters accept positive integers starting at 1. A small cap can yield an
+incomplete answer. If either limit is invalid, exceeds the model ceiling or
+leaves too little room for the full prompt, the API returns 422 before claiming
+the intent or submitting either request. Omit the field for application defaults.
+Inspect `executionReceipt.runtime.modelCalls[].parameters` for the actual
+`outputTokenField` and `maxOutputTokens`.
+
+When deriving the checkpoint, retain timestamp precision through microseconds
+and preserve transcript order for equal instants. Message IDs are not sequence
+numbers. Re-review after `409 conversation_changed`. Neither candidate receives
+the other's answer.
 Both use the full replayable text and saved instructions or refuse; no standing
 agent, tools, automatic memory, attachments, retrieval or summary generation.
 Isolated chat pilots retain their route denials, including discovery.
@@ -156,8 +171,13 @@ Both actions claim one owner/session intent before dispatch. Reconcile lost
 responses by reading the transcript, **never** by automatically resubmitting.
 An exact duplicate returns stored rows or `409 intent_in_progress` /
 `intent_outcome_unknown`; changed input returns `409 intent_mismatch`. Clearing
-messages does not release claims. After composer writes, keep intent-aware
-cleanup in service even if rolling back the web client. No migration is needed.
+messages does not release claims. After composer writes, roll back the web
+client only unless the fallback API also filters unselected comparisons for
+legacy clients and validates `composer_intent_v1` during cleanup. An older API
+can leave v1 deletion at `integrity_mismatch`. After confirming the cause and
+restoring a compatible API, the owner must explicitly
+[reconcile that conversation](../../docs/runbooks/conversation-deletion.md);
+refreshing status alone does not resume cleanup. Never bypass integrity checks.
 
 `executionReceipt.runtime.requestedModelVersion` is the catalog version, not
 proof of the served version. Optional `timing` measures server intervals through

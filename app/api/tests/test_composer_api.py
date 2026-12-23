@@ -408,6 +408,9 @@ def test_actual_adapter_distinct_receipts_ledger_and_gateway_attempts(phase_trac
         app.state.gateway = _gateway(http)
         session = _session(client)
         body = _compare(client, session["id"])
+        limits = (8, 1024)
+        for candidate, limit in zip(body["candidates"], limits, strict=True):
+            candidate["params"] = {"max_tokens": limit}
         response = client.post(COMPARE, json=body)
         client.portal.call(http.aclose)
         assert response.status_code == 200, response.text
@@ -423,6 +426,8 @@ def test_actual_adapter_distinct_receipts_ledger_and_gateway_attempts(phase_trac
             call, = receipt["runtime"]["modelCalls"]
             row = ledger[receipt["correlationId"]]
             assert call["httpAttempts"] == 1 and receipt["timing"]["gatewayCalls"] == 1
+            assert call["parameters"]["outputTokenField"] == "max_completion_tokens"
+            assert call["parameters"]["maxOutputTokens"] == sent[i]["max_completion_tokens"] == limits[i]
             assert call["responseModel"]["modelId"] == row.model
             assert receipt["usage"]["totalTokens"] == row.totalTokens == 11 + i
             assert row.costKnown and row.priceVersion != "changed"
@@ -501,10 +506,77 @@ def test_clear_during_completion_cannot_restore_messages_or_release_claim(client
     assert len(client.app.state.gateway.text) == len(_ledger(client, session)) == 2
 
 
+async def _apps_comparison(browser, headers, apis):
+    options = (await browser.get(f"{COMPARE}/options", headers=headers)).json()["models"]
+    models = (await browser.get("/api/models", headers=headers)).json()["models"]
+    available = [m for m in models if m["id"] in PENDING]
+    candidates = []
+    for api in apis:
+        model = next(m for m in available if m["api"] == api)
+        available.remove(model)
+        candidates.append(_candidate(model["id"], models, options))
+    session = (await browser.post("/api/sessions", headers=headers, json={})).json()
+    return {
+        "sessionId": session["id"], "intentId": str(uuid4()), "content": "reviewed",
+        "checkpointMessageId": None, "reviewedSystemPrompt": None,
+        "candidates": candidates,
+    }
+
+
+@pytest.mark.parametrize("limits", [(256, 1024), (16, 32768)])
+async def test_compare_preserves_each_reviewed_responses_limit_on_wire_and_receipt(app_client, limits):
+    browser, calls = app_client
+    headers = _as("admin")
+    body = await _apps_comparison(browser, headers, ("responses", "responses"))
+    for candidate, limit in zip(body["candidates"], limits, strict=True):
+        candidate["params"] = {"max_tokens": limit}
+    response = await browser.post(COMPARE, json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    assert (await browser.post(COMPARE, json=body, headers=headers)).json() == response.json()
+    assert len(calls) == 2 and all(r.url.path.endswith("/responses") for r in calls)
+    sent = {wire["model"]: wire for wire in (json.loads(r.content) for r in calls)}
+    for candidate, limit, row in zip(body["candidates"], limits, response.json()["messages"][1:], strict=True):
+        name = candidate["model"]
+        assert sent[name]["store"] is False
+        assert row["status"] == "complete"
+        call, = row["executionReceipt"]["runtime"]["modelCalls"]
+        assert call["modelId"] == name and call["httpAttempts"] == 1
+        assert call["parameters"]["outputTokenField"] == "max_output_tokens"
+        assert call["parameters"]["maxOutputTokens"] == sent[name]["max_output_tokens"] == limit
+
+
+async def test_compare_rejects_an_unsupported_limit_before_either_dispatch(app_client):
+    browser, calls = app_client
+    headers = _as("admin")
+    body = await _apps_comparison(browser, headers, ("anthropic", "responses"))
+    a, b = body["candidates"]
+    for first, second in ((0, 256), (1025, 256), (True, 256), (8, 15), (8, 128001),
+                          (8, "256"), (8, 25.5), (8, None)):
+        a["params"], b["params"] = {"max_tokens": first}, {"max_tokens": second}
+        response = await browser.post(COMPARE, headers=headers, json=body)
+        assert response.status_code == 422, (first, second)
+        assert not calls
+    # Neither the intent nor a candidate may have been consumed on rejection.
+    a["params"], b["params"] = {"max_tokens": 8}, {"max_tokens": 256}
+    response = await browser.post(COMPARE, headers=headers, json=body)
+    assert response.status_code == 200 and len(calls) == 2
+    sent = {wire["model"]: wire for wire in (json.loads(r.content) for r in calls)}
+    for row, candidate, field in zip(
+        response.json()["messages"][1:], (a, b), ("max_tokens", "max_output_tokens"), strict=True,
+    ):
+        call, = row["executionReceipt"]["runtime"]["modelCalls"]
+        wire = sent[candidate["model"]]
+        assert call["parameters"]["outputTokenField"] == field
+        assert call["parameters"]["maxOutputTokens"] == wire[field] == candidate["params"]["max_tokens"]
+
+
 async def test_apps_post_uses_only_verified_admin_placements_and_never_replays(app_client):
     browser, calls = app_client
     options = (await browser.get(f"{COMPARE}/options", headers=_as("admin"))).json()["models"]
     assert set(PENDING) <= {m["id"] for m in options}
+    minima = {m["id"]: m["minOutputTokens"] for m in options}
+    for mid, (_, placement) in PENDING.items():
+        assert minima[mid] == (16 if placement is None else 1)
     member = (await browser.get(f"{COMPARE}/options", headers=_as("member"))).json()["models"]
     assert not set(PENDING) & {m["id"] for m in member}
     models = (await browser.get("/api/models", headers=_as("admin"))).json()["models"]
