@@ -1440,20 +1440,25 @@ class Settings(BaseSettings):
     def gateway_consumer_catalog(self, catalog: ModelCatalog) -> ModelCatalog:
         if self.shared_gateway_consumer_mode != "thin":
             return catalog
+        from .thin_gateway_contract import thin_gateway_operation
+
         manifest = self.validate_shared_gateway()
         if manifest is None:
             raise RuntimeError("Thin gateway configuration is unavailable.")
         projected = catalog.with_gateway_models(
             manifest.models, strict=self.shared_gateway_strict, pending=manifest.admin_pending,
         )
-        if manifest.model_operations is not None:
-            from .thin_gateway_contract import thin_gateway_operation
-
-            for entry in projected.models:
-                if entry.id in manifest.models:
-                    path = thin_gateway_operation(entry)
-                    if path not in manifest.model_operations[entry.id]:
-                        raise RuntimeError("Apps gateway does not enable the catalog model's operation.")
+        for entry in projected.models:
+            if entry.id not in manifest.models:
+                continue
+            if entry.category == "decision" and not (
+                self.apps_gateway_enabled and self.shared_gateway_strict and entry.id in manifest.admin_pending
+            ):
+                raise RuntimeError("Decision requires an admin-pending binding on the strict apps gateway.")
+            if manifest.model_operations is not None and (
+                thin_gateway_operation(entry) not in manifest.model_operations[entry.id]
+            ):
+                raise RuntimeError("Apps gateway does not enable the catalog model's operation.")
         if self.apps_gateway_enabled:
             if not self.apps_gateway_transcription_enabled:
                 projected = projected.model_copy(update={
@@ -1493,12 +1498,15 @@ class Settings(BaseSettings):
             if not item.callable and item.id in manifest.models
             and manifest.models[item.id] in listed
         }
-        # A transcription manifest entry is not sufficient without the owner
-        # snapshot's matching name and operation grant.
-        callable_ids = {item.id for item in preliminary if item.callable}
+        # A transcription or Decision manifest entry is not sufficient without
+        # the owner snapshot's matching name and operation grant.
+        callable_ids = {
+            item.id for item in preliminary
+            if item.callable and (item.category != "decision" or item.gatewayAvailability == "enabled")
+        }
         refused.update(
             entry.id for entry in projected.models
-            if entry.category == "transcription" and entry.id not in callable_ids
+            if entry.category in {"transcription", "decision"} and entry.id not in callable_ids
         )
         if refused:
             projected = projected.model_copy(update={

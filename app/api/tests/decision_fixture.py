@@ -35,3 +35,18 @@ def write_decision_catalog(directory: Path) -> Path:
     path = directory / "decision-catalog.json"
     path.write_text(catalog.model_dump_json(), encoding="utf-8")
     return path
+
+
+def write_apps_decision_catalog(directory: Path) -> Path:
+    """Synthetic Decision-1.1 v1 GlobalStandard option, not a live grant."""
+    entry = decision_catalog().models[0].model_copy(update={
+        "id": "Microsoft-Decision-1.1", "displayName": "Synthetic Decision 1.1",
+    })
+    entry.options[0] = entry.options[0].model_copy(update={
+        "deploymentName": "decision-1-1", "sku": "GlobalStandard", "dataZone": None,
+    })
+    catalog = load_catalog().model_copy(deep=True)
+    catalog.models = [model for model in catalog.models if model.category != "decision"] + [entry]
+    path = directory / "apps-decision-catalog.json"
+    path.write_text(catalog.model_dump_json(), encoding="utf-8")
+    return path

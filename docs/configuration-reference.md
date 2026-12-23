@@ -827,6 +827,20 @@ to its canonical name and explicitly allow
 `/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
 Missing model/operation bindings or snapshot enablement refuse startup or dispatch.
 
+The Decision preview is offline only. The packaged apps manifest issues no
+Decision model. A synthetic opt-in requires a Microsoft Decision profile in
+`adminPending`, exclusively mapped to `/deployments/{deployment}/systemone` on
+the strict apps lane. Discovery must grant the same name and enable the full
+`deployments/{deployment}/systemone` operation. Neither name discovery nor bare
+`systemone` suffices. Only verified admins allowed by active group policy can
+list or run it. Removing `adminPending` is not a promotion path for Decision.
+The Microsoft-Decision-1.1 v1 fixture uses `GlobalStandard` (global processing).
+A US-only app cannot list or run this choice, even for an approved admin.
+With global processing allowed, the mock sends one native nonstreaming POST to
+`<baseUrl>/deployments/decision-1-1/systemone` with `model: "decision-1-1"`
+and `Accept-Encoding: identity`, without retry or fallback. The mock does not
+establish live availability.
+
 The packaged manifest also maps `gpt-4o-mini-tts` with only `/audio/speech`
 (gateway workstream C). `POST /api/voice/speech` sends `POST <baseUrl>/audio/speech`
 with the apps-lane managed identity and a body of exactly `model`, `input`
@@ -1002,7 +1016,9 @@ or Azure bill cap. Hard-quota and finite-workflow refusals remain in force.
 
 Unmapped models are unavailable, not routed elsewhere. Realtime, Speech Voice
 Live/avatar, Code Interpreter, `gpt-audio`, provider-native audio/OCR/Decision,
-legacy Claude and Foundry management/agent APIs are not generic thin operations.
+legacy Claude and Foundry management/agent APIs are not generic thin operations;
+OCR, speech, transcription and Decision are admitted only through their explicit
+per-model apps-lane operations described above.
 The apps-lane Messages bridge is separate. Embeddings retain the existing
 3072-dimensional storage contract; no reduced dimension or embedding-space
 compatibility is inferred. See the [enablement and rollback procedure](runbooks/feature-enablement.md#thin-gateway-consumer).

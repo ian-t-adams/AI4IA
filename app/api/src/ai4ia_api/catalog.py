@@ -406,6 +406,8 @@ class ModelCatalog(BaseModel):
                         or entry.category == "transcription" and entry.format == "OpenAI"
                         and entry.api == "chat"
                         or entry.category == "tts" and entry.api == "chat"
+                        or entry.category == "decision" and entry.api == "decision"
+                        and entry.format == "Microsoft"
                         or entry.category == "image" and entry.api in {"chat", "mai", "bfl"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
@@ -483,10 +485,16 @@ class ModelCatalog(BaseModel):
         admin, independent of ``policy_filter``.
         """
         from .admin_pending import admin_pending_admitted
-        from .policy.context import model_allowed
+        from .policy.context import current_binding, model_allowed
 
         if not entry.runtimeEnabled:
             return []
+        if entry.category == "decision" and any(o.adminPending for o in entry.options):
+            # The preview needs an authenticated policy even for admin-only lookups.
+            binding = current_binding()
+            if binding is None or binding.user is None or not binding.service.enabled:
+                return []
+            policy_filter = True
         admitted = admin_pending_admitted()
         return [
             o for o in entry.options

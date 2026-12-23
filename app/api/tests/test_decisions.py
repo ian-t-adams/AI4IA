@@ -5,18 +5,29 @@ import asyncio
 import copy
 import json
 import socket
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from ai4ia_api import gateway_discovery
+from ai4ia_api.admin_pending import admin_pending_scope
+from ai4ia_api.catalog import load_catalog
 from ai4ia_api.decisions import DecisionExecution, DecisionRequest
-from ai4ia_api.gateway.client import ModelGatewayClient
+from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.main import create_app
+from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
+from ai4ia_api.thin_gateway_contract import SharedGatewayManifestError, load_thin_gateway_manifest
 from ai4ia_api.usage.models import cost_bearing_attempt
+from tests.test_group_policy import GROUP, user as policy_user
 from tests.test_shared_gateway_staging import _manifest, _settings as shared_gateway_settings
+from tests.test_thin_gateway_consumer import (
+    BASE as THIN_BASE, CALLER as THIN_CALLER, MODELS as THIN_MODELS, _manifest as thin_manifest,
+    _settings as thin_settings, _token as thin_token,
+)
 from tests.conftest import FakeUsage, make_settings
-from tests.decision_fixture import decision_catalog, write_decision_catalog
+from tests.decision_fixture import decision_catalog, write_apps_decision_catalog, write_decision_catalog
 
 MODEL = "Microsoft-Decision-1"
 DEPLOYMENT = "decision-1-slurmfactory-eastus2-dz"
@@ -386,8 +397,6 @@ async def test_cancellation_closes_native_transport_without_replay():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("framing", ["length", "chunked", "truncated", "oversize"])
 async def test_native_three_type_response_over_real_loopback_http(framing):
-    from ai4ia_api.gateway.client import ModelGatewayError
-
     sends = []
     finished = asyncio.Event()
     native = json.dumps(NATIVE).encode()
@@ -485,7 +494,6 @@ async def test_hard_admission_refuses_unknown_bounds_with_allowed_control(limits
 
 @pytest.mark.asyncio
 async def test_group_model_policy_is_rechecked_and_does_not_grant_chat(monkeypatch, tmp_path):
-    from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
     from tests.test_group_policy import service, user
     from tests import test_group_policy
 
@@ -509,7 +517,6 @@ async def test_group_model_policy_is_rechecked_and_does_not_grant_chat(monkeypat
                 if allowed:
                     await operation
                 else:
-                    from ai4ia_api.gateway.client import ModelGatewayError
                     with pytest.raises(ModelGatewayError):
                         await operation
                     assert not native.calls
@@ -522,3 +529,208 @@ async def test_group_model_policy_is_rechecked_and_does_not_grant_chat(monkeypat
             assert len(native.calls) == 1
         finally:
             clear_policy_context()
+
+
+# ---- Apps lane: unissued synthetic opt-in only (the packaged manifest issues no Decision) ----
+
+APPS_MODEL = "Microsoft-Decision-1.1"
+APPS_NAME = "decision-1-1"
+APPS_OPERATION = "/deployments/{deployment}/systemone"
+APPS_OPERATIONS = {
+    "gpt-5.4": ["/chat/completions"], "gpt-6-astra": ["/responses"],
+    "text-embedding-3-large": ["/embeddings"], APPS_MODEL: [APPS_OPERATION],
+}
+
+
+def _apps_snapshot(state: str) -> dict:
+    snapshot = copy.deepcopy(gateway_discovery.load_gateway_consumer_catalog())
+    row = next(model for model in snapshot["models"] if model["name"] == APPS_NAME)
+    operation = APPS_OPERATION.lstrip("/")
+    if state == "unlisted":
+        snapshot["models"].remove(row)
+    elif state == "operation-not-enabled":
+        row["ai4ia"].update(enabledOperations=[], configuredButUnavailableOperations=[operation],
+                            availability=state)
+    else:
+        row["ai4ia"].update(
+            modelNameGranted=state != "not-granted",
+            enabledOperations=["systemone" if state == "bare" else operation],
+            configuredButUnavailableOperations=[],
+            availability="not-issued" if state == "not-issued" else "enabled",
+        )
+    return snapshot
+
+
+def _apps_settings(tmp_path, operations, *, policy_enabled=True, pending=True, residency="global"):
+    path = tmp_path / "apps-decision.json"
+    path.write_text(json.dumps(thin_manifest(
+        models={**THIN_MODELS, APPS_MODEL: APPS_NAME}, modelOperations=operations,
+        **({"adminPending": [APPS_MODEL]} if pending else {}),
+    )), encoding="utf-8")
+    return thin_settings(
+        apps_gateway_enabled=True, apps_gateway_config_path=str(path),
+        model_catalog_path=str(write_apps_decision_catalog(tmp_path)),
+        data_residency=residency, group_policy_enabled=policy_enabled,
+        group_policy_json=json.dumps({"domains": {"zones": {
+            "default": {"allow": []},
+            "mappings": [{"claim": "groups", "value": GROUP, "allow": ["global", "us"]}],
+        }}}),
+    )
+
+
+class _DecisionUsers:
+    def __init__(self, tenant):
+        self.tenant = tenant
+
+    async def authenticate(self, credentials):
+        return self.principal(credentials.headers["x-synthetic-user"])
+
+    def principal(self, who):
+        roles, groups = {
+            "admin": (["admin"], [GROUP]),
+            "member": ([], [GROUP]),
+            "restricted-admin": (["admin"], []),
+        }[who]
+        return policy_user(roles=roles, groups=groups).model_copy(update={
+            "tenant_id": self.tenant, "subject": who, "internal_user_id": who,
+        })
+
+
+@asynccontextmanager
+async def _apps_lane(tmp_path, monkeypatch, state, policy_enabled, residency="global"):
+    snapshot = _apps_snapshot(state)
+    monkeypatch.setattr(gateway_discovery, "load_gateway_consumer_catalog", lambda: snapshot)
+    settings = _apps_settings(tmp_path, APPS_OPERATIONS, policy_enabled=policy_enabled, residency=residency)
+    app = create_app(settings)
+    native = NativeTransport()
+    native.body["model"] = "microsoft-decision-1.1"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.MockTransport(native.handle)) as http,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as browser,
+    ):
+        app.state.auth_provider = _DecisionUsers(settings.entra_tenant_id)
+        app.state.gateway._http = http
+        app.state.gateway._shared_token_provider = thin_token
+        app.state.usage = FakeUsage()
+        try:
+            yield browser, native, app
+        finally:
+            clear_policy_context()
+
+
+@pytest.mark.parametrize("state, who, policy_enabled, residency", [
+    ("enabled", "admin", True, "global"),
+    ("enabled", "admin", True, "us"),
+    ("enabled", "member", True, "global"),
+    ("enabled", "restricted-admin", True, "global"),
+    ("enabled", "admin", False, "global"),
+    ("operation-not-enabled", "admin", True, "global"),
+    # Contradictory snapshots: neither a denied name nor a stale operation suffices.
+    ("not-granted", "admin", True, "global"),
+    ("not-issued", "admin", True, "global"),
+    ("unlisted", "admin", True, "global"),
+    ("bare", "admin", True, "global"),
+])
+@pytest.mark.asyncio
+async def test_apps_lane_decision_requires_admin_policy_and_full_snapshot_grant(
+    tmp_path, monkeypatch, state, who, policy_enabled, residency,
+):
+    async with _apps_lane(tmp_path, monkeypatch, state, policy_enabled, residency) as (browser, native, app):
+        meter = app.state.usage
+        browser.headers["x-synthetic-user"] = who
+        catalog = (await browser.get("/api/models")).json()
+        options = (await browser.get("/api/decisions/options")).json()
+        run = await browser.post("/api/decisions/run", json={**BODY, "model": APPS_MODEL})
+    listed = [entry for entry in catalog["models"] if entry["id"] == APPS_MODEL]
+    discovery = [entry for entry in catalog["gatewayDiscovery"] if entry["id"] == APPS_MODEL]
+    if state != "enabled" or who != "admin" or not policy_enabled or residency == "us":
+        assert not listed and not any(item["callable"] for item in discovery)
+        assert options == {"models": []}
+        assert run.status_code == 400
+        assert not native.calls and not meter.calls
+        return
+    option, = listed[0]["options"]
+    assert option["adminPending"] and option["deploymentName"] == APPS_NAME
+    assert option["residency"] == "global" and option["dataZone"] is None
+    assert discovery[0]["callable"] and discovery[0]["modelVersion"] == "1"
+    assert options == {"models": [
+        {"id": APPS_MODEL, "displayName": "Synthetic Decision 1.1", "residencies": ["global"]},
+    ]}
+    assert run.status_code == 200, run.text
+    assert run.json()["answers"] == NATIVE["answers"] and run.json()["residency"] == "global"
+    sent, = native.calls
+    assert sent.method == "POST" and str(sent.url) == f"{THIN_BASE}/deployments/{APPS_NAME}/systemone"
+    assert sent.headers["authorization"] == "Bearer synthetic-bearer"
+    assert sent.headers["accept-encoding"] == "identity"
+    wire = json.loads(sent.content)
+    assert wire == {
+        "model": APPS_NAME,
+        "state": json.loads(BODY["input"]),
+        "questions": {q["name"]: {k: v for k, v in q.items() if k != "name"} for q in BODY["questions"]},
+    }
+    row, = meter.calls
+    assert row["provider_completed"] and row["target"].provider == "microsoft_decision"
+    assert row["target"].deployment == APPS_NAME and row["target"].dataZone is None
+
+
+@pytest.mark.asyncio
+async def test_apps_lane_decision_rechecks_policy_before_token_even_with_admin_admission(tmp_path, monkeypatch):
+    async with _apps_lane(tmp_path, monkeypatch, "enabled", True) as (_, native, app):
+        scopes = []
+
+        async def token(scope):
+            scopes.append(scope)
+            return await thin_token(scope)
+
+        app.state.gateway._shared_token_provider = token
+        catalog = app.state.catalog
+        entry = catalog.get(APPS_MODEL)
+        request = DecisionRequest.model_validate({**BODY, "model": APPS_MODEL})
+
+        async def dispatch():
+            return await app.state.gateway.decide(
+                deployment=APPS_NAME, request=request, execution=DecisionExecution(),
+            )
+
+        clear_policy_context()
+        with admin_pending_scope(True):
+            for who in (None, "restricted-admin"):
+                if who:
+                    bind_authenticated(app.state.policy, app.state.auth_provider.principal(who))
+                assert not catalog.eligible_options(entry, policy_filter=False)
+                with pytest.raises(ModelGatewayError, match="Decision model is unavailable"):
+                    await dispatch()
+                assert not scopes and not native.calls
+            bind_authenticated(app.state.policy, app.state.auth_provider.principal("admin"))
+            assert catalog.eligible_options(entry, policy_filter=False)
+            await dispatch()
+            assert len(scopes) == len(native.calls) == 1
+
+
+def test_apps_lane_decision_operation_is_exclusive_and_bound_to_the_decision_row(tmp_path):
+    shared = thin_manifest(
+        models={**THIN_MODELS, APPS_MODEL: APPS_NAME},
+        modelOperations={**APPS_OPERATIONS, APPS_MODEL: [APPS_OPERATION, "/responses"]},
+    )
+    with pytest.raises(SharedGatewayManifestError, match="Decision requires an exclusive"):
+        load_thin_gateway_manifest(json.dumps(shared), api_identity_client_id=THIN_CALLER)
+    settings = _apps_settings(tmp_path, {**APPS_OPERATIONS, APPS_MODEL: ["/responses"]})
+    with pytest.raises(RuntimeError, match="does not enable the catalog model's operation"):
+        settings.gateway_consumer_catalog(load_catalog(settings.model_catalog_path))
+    settings = _apps_settings(tmp_path, {**APPS_OPERATIONS, "gpt-5.4": [APPS_OPERATION]})
+    with pytest.raises(RuntimeError, match="does not enable the catalog model's operation"):
+        settings.gateway_consumer_catalog(load_catalog(settings.model_catalog_path))
+
+
+def test_apps_lane_decision_cannot_be_issued_to_ordinary_users(tmp_path):
+    settings = _apps_settings(tmp_path, APPS_OPERATIONS, pending=False)
+    with pytest.raises(RuntimeError, match="admin-pending"):
+        settings.gateway_consumer_catalog(load_catalog(settings.model_catalog_path))
+
+
+def test_apps_lane_decision_cannot_skip_snapshot_via_generic_thin_settings(tmp_path):
+    settings = _apps_settings(tmp_path, APPS_OPERATIONS)
+    settings.apps_gateway_enabled = False
+    with pytest.raises(RuntimeError, match="strict apps gateway"):
+        settings.gateway_consumer_catalog(load_catalog(settings.model_catalog_path))

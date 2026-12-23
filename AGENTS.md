@@ -100,6 +100,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    voice and optional response_format within the closed voice/format allowlists;
    every other field is refused before egress. `tts-hd` is retired and a saved
    tts-hd choice is served by gpt-4o-mini-tts.
+   The offline Decision preview requires a strict apps `adminPending` binding,
+   an exclusive `/deployments/{deployment}/systemone` operation, a matching
+   snapshot grant, a verified admin and active authenticated group policy.
+   Use only the issued name in path and body. The packaged manifest issues none.
    Activation still requires the resolved owner manifest, synthetic hub proof,
    reviewed canary plan and operator approval. Review capture and general user
    attribution remain unavailable; never reuse memory/tool consent, invent

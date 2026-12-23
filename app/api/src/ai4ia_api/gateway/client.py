@@ -71,8 +71,8 @@ from .attempts import (
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
 from ..thin_gateway_contract import (
-    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsFluxImageError, AppsSpeechRequestError,
-    ClaudeMessagesBinding, ThinGatewayManifest, apps_flux_image_body, apps_speech_body,
+    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, DECISION_OPERATION_PATH, AppsFluxImageError,
+    AppsSpeechRequestError, ClaudeMessagesBinding, ThinGatewayManifest, apps_flux_image_body, apps_speech_body,
     thin_gateway_operation,
     TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS, TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
     TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES, TRANSCRIPTION_MAX_USAGE_SECONDS,
@@ -1207,6 +1207,7 @@ class ModelGatewayClient:
                 scope == "images" and path in {"/images/generations", "/mai/images/generations"}
                 or scope == "document_ocr" and path == "/deployments/{deployment}/document/ocr"
                 or scope == "speech" and path == APPS_SPEECH_PATH
+                or scope == "decision" and path == DECISION_OPERATION_PATH
             ):
                 self._require_thin_path(deployment, path)
                 if scope == "document_ocr" and (
@@ -1355,7 +1356,13 @@ class ModelGatewayClient:
         from ..catalog import load_catalog
         from ..hard_quota.dispatch import current_dispatch_catalog
 
-        catalog = current_dispatch_catalog() or load_catalog(self._catalog_path)
+        # The apps lane resolves only its issued name; the legacy path keeps its catalog.
+        if self._thin_selected(deployment):
+            if self._thin_catalog is None:
+                raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
+            catalog = self._thin_catalog
+        else:
+            catalog = current_dispatch_catalog() or load_catalog(self._catalog_path)
         entry = catalog.for_deployment(deployment)
         if (
             entry is None or entry.api != "decision" or entry.category != "decision"

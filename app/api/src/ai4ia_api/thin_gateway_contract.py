@@ -30,6 +30,8 @@ TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
 TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS = 240.0
 TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES = 1_048_576
 TRANSCRIPTION_MAX_USAGE_SECONDS = 86_400
+# Native nonstreaming Decision on the apps base, issued only per model.
+DECISION_OPERATION_PATH = "/deployments/{deployment}/systemone"
 
 # Apps-lane speech contract (gateway workstream C): POST {baseUrl}/audio/speech
 # with exactly model, input, voice and an optional response_format. Any other
@@ -153,7 +155,7 @@ class ThinGatewayManifest:
     claude_messages: tuple[ClaudeMessagesBinding, ...] = ()
     foundry_toolbox_mcp_path: str | None = None
     content_understanding_path: str | None = None
-    # Catalog ids of mapped chat/Responses models awaiting live proof.
+    # Catalog ids of mapped chat/Responses and Decision models awaiting live proof.
     admin_pending: frozenset[str] = frozenset()
 
     @property
@@ -212,6 +214,8 @@ def thin_gateway_operation(entry: ModelEntry) -> str | None:
         return "/embeddings"
     if entry.category == "tts" and entry.api == "chat":
         return APPS_SPEECH_PATH
+    if entry.category == "decision" and entry.api == "decision" and entry.format == "Microsoft":
+        return DECISION_OPERATION_PATH
     if entry.category == "image":
         return {
             "chat": "/images/generations", "bfl": "/images/generations",
@@ -252,16 +256,20 @@ def _claude_messages(value: object, reserved_names: set[str]) -> tuple[ClaudeMes
 def _admin_pending(
     value: object, models: dict[str, str], operations: dict[str, frozenset[str]] | None,
 ) -> frozenset[str]:
-    """Exact mapped chat/Responses catalog ids still awaiting live proof."""
+    """Only mapped chat/Responses or exclusively bound Decision models can be pending."""
     if (
         not isinstance(value, list) or not 1 <= len(value) <= 128
         or any(not isinstance(key, str) or key not in models for key in value)
         or len(set(value)) != len(value)
         or operations is None
-        or any(not operations[key] <= {"/chat/completions", "/responses"} for key in value)
+        or any(
+            not operations[key] <= {"/chat/completions", "/responses"}
+            and operations[key] != {DECISION_OPERATION_PATH}
+            for key in value
+        )
     ):
         raise SharedGatewayManifestError(
-            "Apps admin-pending list must name unique, mapped chat or Responses models."
+            "Apps admin-pending list must name unique, mapped chat, Responses or Decision models."
         )
     return frozenset(value)
 
@@ -334,7 +342,7 @@ def load_thin_gateway_manifest(
         allowed = {
             "/chat/completions", "/responses", "/embeddings",
             "/images/generations", "/mai/images/generations",
-            "/deployments/{deployment}/document/ocr", APPS_SPEECH_PATH,
+            "/deployments/{deployment}/document/ocr", APPS_SPEECH_PATH, DECISION_OPERATION_PATH,
         } | ({TRANSCRIPTION_OPERATION_PATH} if allow_transcription else set())
         if (
             not isinstance(operations, dict) or set(operations) != set(models)
@@ -353,6 +361,13 @@ def load_thin_gateway_manifest(
         ):
             raise SharedGatewayManifestError(
                 "Thin gateway transcription requires an exclusive operation binding."
+            )
+        if any(
+            DECISION_OPERATION_PATH in paths and len(paths) != 1
+            for paths in parsed_operations.values()
+        ):
+            raise SharedGatewayManifestError(
+                "Thin gateway Decision requires an exclusive operation binding."
             )
     elif allow_transcription:
         raise SharedGatewayManifestError(
