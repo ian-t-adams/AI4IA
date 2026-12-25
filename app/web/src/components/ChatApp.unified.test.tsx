@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Message } from "@/lib/types";
 import { ApiError } from "@/lib/api";
+import { apiFetch } from "@/lib/auth";
 import { reconcileMessages } from "@/lib/sessionMutation";
 import { ChatApp } from "./ChatApp";
 import { MemoryPreferenceProvider } from "./MemoryPreferenceProvider";
@@ -19,6 +20,7 @@ const mocks = await vi.hoisted(async () => {
   };
 });
 vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), ...mocks }));
+vi.mock("@/lib/auth", async (original) => ({ ...await original<typeof import("@/lib/auth")>(), apiFetch: vi.fn() }));
 vi.mock("@/lib/inspector", () => mocks);
 vi.mock("./VoiceLiveProvider", () => ({
   useVoiceLiveConfig: () => ({ enabled: false, toolsAvailable: false }),
@@ -82,6 +84,7 @@ beforeEach(() => {
   mocks.listModels.mockResolvedValue({ ...CHAT_MODEL_CATALOG, models });
   mocks.getImageOptions.mockResolvedValue(images);
   mocks.getCompareOptions.mockResolvedValue(options);
+  vi.mocked(apiFetch).mockResolvedValue(new Response(null, { status: 404 }));
   mocks.fetchImageArtifact.mockReturnValue(new Promise(() => {}));
   window.history.replaceState(null, "", "/");
   localStorage.clear();
@@ -325,6 +328,97 @@ it("reviews the selected endpoint, isolates results until selection and updates 
   expect(mocks.streamChat).not.toHaveBeenCalled();
 });
 
+const videoProfiles = [
+  "MiniMax H3 Max", "MiniMax H3 Max Turbo", "LTX 2.5 Fast", "LTX 2.5 Pro", "Kling v3 Pro (US Data Zone)",
+].map((fullName, index) => ({
+  id: `fixture-${index}`, fullName, family: `family-${index}`, status: "not_issued", submissionAllowed: false,
+  dataBoundary: index === 4 ? "US Data Zone" : "Global Standard",
+  settings: { durationSeconds: 6, aspectRatio: "16:9", resolution: "720p", audio: false },
+  estimate: index === 3
+    ? { known: true, usd: 0.4321, validFrom: "2026-01-01T00:00:00Z", validUntil: "2099-01-01T00:00:00Z" }
+    : { known: false, usd: null, validFrom: null, validUntil: null },
+}));
+const videoCapability = {
+  mode: "off", submitAvailable: false, callerMaySubmit: false, readAvailable: false, reason: "off",
+  consentVersion: "test-1", providerNotice: "Fal processes this prompt outside Microsoft under its own terms.",
+  maxPromptLength: 1000, minPollSeconds: 5, maxWaitSeconds: 600, profiles: videoProfiles,
+};
+
+it("lets people inspect all five pending video models in Create and Find without submitting or using chat", async () => {
+  const user = userEvent.setup();
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    path === "/api/video-jobs/capability" ? Response.json(videoCapability) : new Response(null, { status: 404 }));
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: /^Create video/ }));
+  expect(screen.getByLabelText("Video model")).toBeVisible();
+  expect(screen.getByText(/Requested estimate: Unknown/)).toBeVisible();
+  for (const profile of videoProfiles) {
+    expect(screen.getByRole("option", { name: `${profile.fullName} · Pending` })).toHaveValue(profile.id);
+  }
+  await user.click(button("Find a model"));
+  await user.selectOptions(screen.getByLabelText("Filter by task"), "Video");
+  const finder = within(screen.getByRole("dialog", { name: "Find a model" }));
+  expect(finder.getAllByRole("button", { name: /Pending/ })).toHaveLength(5);
+  await user.click(finder.getByRole("button", { name: /LTX 2.5 Pro/ }));
+  expect(screen.getByLabelText("Video model")).toHaveValue("fixture-3");
+  expect(screen.getByText(/Requested estimate: \$0.4321/)).toBeVisible();
+  expect(button("Generate video")).toBeDisabled();
+  expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).startsWith("/api/video-jobs"))
+    .map(([path]) => path)).toEqual(["/api/video-jobs/capability"]);
+  expect(mocks.streamChat).not.toHaveBeenCalled();
+  expect(mocks.createSession).not.toHaveBeenCalled();
+});
+
+it("requires fresh text-only video consent, sends once, and never replays an uncertain submission", async () => {
+  const user = userEvent.setup();
+  const posts: unknown[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === "/api/video-jobs/capability") return Response.json({
+      ...videoCapability, mode: "paid", submitAvailable: true, callerMaySubmit: true, readAvailable: true,
+      reason: "available", profiles: videoProfiles.map((p) => ({
+        ...p, status: "available", submissionAllowed: true, dataBoundary: "Global Standard",
+        estimate: { known: true, usd: 0.1234, validFrom: "2026-01-01T00:00:00Z", validUntil: "2099-01-01T00:00:00Z" },
+      })),
+    });
+    if (init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)));
+      throw new Error("Synthetic lost response");
+    }
+    return Response.json({ jobs: [] });
+  });
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await screen.findByRole("button", { name: "Video" });
+  await user.type(text(), "Private chat draft");
+  await user.click(button("Video"));
+  await user.selectOptions(screen.getByLabelText("Video model"), "fixture-1");
+  const prompt = screen.getByLabelText("Video prompt");
+  expect(prompt).toHaveValue("");
+  expect(screen.getByText(/outside Microsoft under its own terms/)).toBeVisible();
+  expect(screen.getByText(/Requested estimate: \$0.1234/)).toBeVisible();
+  await user.type(prompt, "https://example.invalid");
+  expect(button("Generate video")).toBeDisabled();
+  await user.clear(prompt);
+  await user.type(prompt, "A kite");
+  const consent = () => screen.getByRole("checkbox", { name: /non-sensitive/i });
+  expect(button("Generate video")).toBeDisabled();
+  await user.click(consent());
+  await user.type(prompt, " flying");
+  expect(consent()).not.toBeChecked();
+  await user.click(consent());
+  await user.selectOptions(screen.getByLabelText("Video model"), "fixture-3");
+  expect(consent()).not.toBeChecked();
+  await user.click(consent());
+  await user.dblClick(button("Generate video"));
+  await screen.findByText(/outcome unknown/i);
+  expect(posts).toEqual([{ model: "fixture-3", prompt: "A kite flying",
+    consent: { version: "test-1", nonSensitiveText: true, externalProcessing: true } }]);
+  expect(button("Generate video")).toBeDisabled();
+  await user.click(button("Text"));
+  expect(text()).toHaveValue("Private chat draft");
+  expect(mocks.streamChat).not.toHaveBeenCalled();
+  expect(mocks.generateSessionImage).not.toHaveBeenCalled();
+});
+
 it.each([true, false])("keeps the old server and pilot paths usable (pilot=%s)", async (pilot) => {
   mocks.libraryEnabled = pilot;
   mocks.getImageOptions.mockResolvedValue({ ...images, directGeneration: undefined });
@@ -336,6 +430,7 @@ it.each([true, false])("keeps the old server and pilot paths usable (pilot=%s)",
   expect(screen.queryByRole("button", { name: "Video" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Context:/ })).toBeNull();
   if (pilot) {
+    expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).startsWith("/api/video-jobs"))).toBe(false);
     expect(mocks.getCompareOptions).not.toHaveBeenCalled();
     expect(screen.queryByText("Compare")).toBeNull();
   } else {

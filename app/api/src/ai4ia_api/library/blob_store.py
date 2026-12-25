@@ -105,6 +105,13 @@ class InMemoryBlobStore:
         self._data[path] = bytes(data)
         return path
 
+    async def create(self, path: str, data: bytes, content_type: str | None = None) -> bool:
+        """Create-only write: False (unchanged) when ``path`` already exists."""
+        if path in self._data:
+            return False
+        self._data[path] = bytes(data)
+        return True
+
     async def get(self, path: str) -> bytes:
         try:
             return self._data[path]
@@ -181,6 +188,23 @@ class AzureBlobStore:
         kwargs = {"retry_total": 0} if single_attempt else {}
         await blob.upload_blob(data, overwrite=True, content_settings=settings, **kwargs)
         return path
+
+    async def create(self, path: str, data: bytes, content_type: str | None = None) -> bool:
+        """Create-only, single-attempt write (If-None-Match: *); False when it exists.
+
+        Any other failure propagates: the caller must treat it as possibly written.
+        """
+        from azure.core.exceptions import ResourceExistsError
+        from azure.storage.blob import ContentSettings
+
+        settings = ContentSettings(content_type=content_type) if content_type else None
+        try:
+            await self._blob_client(path).upload_blob(
+                data, overwrite=False, content_settings=settings, retry_total=0,
+            )
+        except ResourceExistsError:
+            return False
+        return True
 
     async def get(self, path: str) -> bytes:
         from azure.core.exceptions import ResourceNotFoundError

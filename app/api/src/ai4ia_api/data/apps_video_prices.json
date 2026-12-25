@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "fal-kling-v3-pro-dz",
+      "price": {
+        "usd": 0.3696,
+        "validFrom": "2026-12-25T01:53:13Z",
+        "validUntil": "2027-01-24T01:53:13Z",
+        "priceId": "eca8eceb9ddecb5da62aead0cac10b98d3311662abd7d49859756350bff33c1a"
+      }
+    },
+    {
+      "id": "fal-ltx-2-5-fast",
+      "price": {
+        "usd": 0.54,
+        "validFrom": "2026-12-25T01:53:13Z",
+        "validUntil": "2027-01-24T01:53:13Z",
+        "priceId": "eca8eceb9ddecb5da62aead0cac10b98d3311662abd7d49859756350bff33c1a"
+      }
+    },
+    {
+      "id": "fal-ltx-2-5-pro",
+      "price": {
+        "usd": 0.72,
+        "validFrom": "2026-12-25T01:53:13Z",
+        "validUntil": "2027-01-24T01:53:13Z",
+        "priceId": "eca8eceb9ddecb5da62aead0cac10b98d3311662abd7d49859756350bff33c1a"
+      }
+    },
+    {
+      "id": "fal-minimax-h3-max",
+      "price": {
+        "usd": 0.25,
+        "validFrom": "2026-12-25T01:53:13Z",
+        "validUntil": "2027-01-24T01:53:13Z",
+        "priceId": "eca8eceb9ddecb5da62aead0cac10b98d3311662abd7d49859756350bff33c1a"
+      }
+    },
+    {
+      "id": "fal-minimax-h3-max-turbo",
+      "price": {
+        "usd": 0.125,
+        "validFrom": "2026-12-25T01:53:13Z",
+        "validUntil": "2027-01-24T01:53:13Z",
+        "priceId": "eca8eceb9ddecb5da62aead0cac10b98d3311662abd7d49859756350bff33c1a"
+      }
+    }
+  ]
+}

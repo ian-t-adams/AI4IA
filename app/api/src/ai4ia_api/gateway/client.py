@@ -881,6 +881,17 @@ class ModelGatewayClient:
             return get_bearer_token_provider(self._shared_credential, manifest.scope)
         return lambda: self._shared_token(manifest)
 
+    def apps_video_jobs_binding(self) -> tuple[str, Callable[[], Awaitable[str]]]:
+        """Issued apps base and the lane's existing workload token; nothing user-scoped."""
+        manifest = self._thin_manifest
+        if not self._apps_gateway or not self._strict or manifest is None:
+            raise RuntimeError("Apps gateway video jobs authentication is unavailable.")
+        if self._shared_credential is not None:
+            from azure.identity.aio import get_bearer_token_provider
+
+            return manifest.base_url, get_bearer_token_provider(self._shared_credential, manifest.scope)
+        return manifest.base_url, lambda: self._shared_token(manifest)
+
     def shared_gateway_options(
         self, deployment: str, api: str, *, scope: str, streaming: bool = False,
     ) -> dict[str, Any]:

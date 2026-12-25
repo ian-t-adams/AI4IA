@@ -96,6 +96,7 @@ from .routers import realtime as realtime_router
 from .routers import sessions as sessions_router
 from .routers import tools as tools_router
 from .routers import usage as usage_router
+from .routers import video_jobs as video_jobs_router
 from .routers import voice as voice_router
 from .sessions.factory import build_session_repository
 from .sessions.repository import SessionNotFoundError
@@ -150,6 +151,22 @@ FASTAPI_NATIVE_TELEMETRY: TelemetryConfig = {
     "operation_spans": False,
     "auto_configure": False,
 }
+
+
+def _build_video_jobs(settings: Settings, gateway: ModelGatewayClient):
+    """Text-to-video pilot. Off (or chat-only isolation) builds no transport or Blob store."""
+    from .library.blob_store import InMemoryBlobStore
+    from .video_jobs.service import VideoJobsService
+    from .video_jobs.store import VideoJobStore
+
+    if settings.apps_video_jobs_mode == "off" or settings.chat_pilot_isolation_enabled:
+        return VideoJobsService.build(settings, None, VideoJobStore(InMemoryBlobStore()))
+    from .video_jobs.transport import HttpVideoJobsTransport
+
+    base, token = gateway.apps_video_jobs_binding()
+    return VideoJobsService.build(
+        settings, HttpVideoJobsTransport(base, token), VideoJobStore(build_image_blob_store(settings)),
+    )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -406,6 +423,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # image_blob_account_url is set; an in-memory store locally/in tests.
         # Independent of the document library (image generation ships live).
         app.state.image_artifacts = ImageArtifactStore(build_image_blob_store(settings))
+        app.state.video_jobs = _build_video_jobs(settings, gateway)
         # Custom photo avatars (default OFF). None while the flag is off, so every
         # route except /config answers 404 and no provider client, store or Blob
         # container is constructed.
@@ -534,6 +552,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ("document_library", "close", "document library"),
                 ("gateway", "close", "model gateway"),
                 ("image_artifacts", "close", "image artifact store"),
+                ("video_jobs", "close", "video job store"),
                 ("photo_avatars", "close", "photo avatar service"),
                 ("document_artifacts", "close", "document artifact store"),
                 ("inline_attachment_store", "close", "inline attachment store"),
@@ -734,6 +753,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(documents_router.router)
     app.include_router(decisions_router.router)
     app.include_router(images_router.router)
+    app.include_router(video_jobs_router.router)
     app.include_router(inspector_router.router)
     app.include_router(photo_avatars_router.router)
     app.include_router(docprocessing_router.router)

@@ -167,6 +167,12 @@ const PATHS = {
       <path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5" />
     </>
   ),
+  video: (
+    <>
+      <rect x="3" y="5.5" width="12" height="13" rx="2" />
+      <path d="m15 10 6-3v10l-6-3" />
+    </>
+  ),
   wave: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
 } satisfies Record<string, ReactNode>;
 

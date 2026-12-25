@@ -101,6 +101,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
     return Response.json({ detail: "Invalid API path" }, { status: 400 });
   }
   const method = req.method.toUpperCase();
+  const video = path[0] === "video-jobs";
   if (CHAT_PILOT_UI_ENABLED && !pilotRouteAllowed(method, path)) {
     return Response.json(
       {
@@ -145,7 +146,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   };
   if (
     (method === "POST" && encodedPath === "decisions/run") ||
-    (method === "GET" && encodedPath === "decisions/options")
+    (method === "GET" && (video || encodedPath === "decisions/options"))
   ) {
     init.signal = req.signal;
   }
@@ -157,8 +158,10 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   let upstream: Response;
   try {
     upstream = await fetch(target, init);
-    if (CHAT_PILOT_UI_ENABLED && upstream.status >= 300 && upstream.status < 400) {
+    if ((CHAT_PILOT_UI_ENABLED || video) && upstream.status >= 300 && upstream.status < 400) {
       await upstream.body?.cancel();
+      if (video) return Response.json({ detail: "Video redirect refused." },
+        { status: 502, headers: { "Cache-Control": "no-store" } });
       return Response.json(
         {
           detail: "API upstream redirect refused in isolated chat-pilot mode.",
@@ -185,9 +188,11 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   const respHeaders = new Headers();
   upstream.headers.forEach((value, key) => {
     const lk = key.toLowerCase();
+    if (video && !["content-type", "content-disposition", "retry-after"].includes(lk)) return;
     if (HOP_BY_HOP.has(lk) || respDynamicHop.includes(lk)) return;
     respHeaders.set(key, value);
   });
+  if (video) respHeaders.set("Cache-Control", "no-store");
 
   return new Response(upstream.body, {
     status: upstream.status,

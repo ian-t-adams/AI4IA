@@ -544,10 +544,33 @@ in the conversation; the source is never changed. You can also type
 `edit_image` tool to an agent. Region edits are unavailable for rotated phone
 photos; edit the whole image instead.
 
-The repository source removes video generation and playback of previously
-generated clips. The behavior below applies to that application version; live
-capability depends on the deployed version, not publication of this guide.
-In that version, old conversations still show where a clip was, marked
+### Create a video
+
+On versions with the video pilot, choose **Create video** in a new chat or
+**Video** in the composer. **Find a model** > **Video** also shows all five
+options: MiniMax H3 Max, MiniMax H3 Max Turbo, LTX 2.5 Fast, LTX 2.5 Pro
+and Kling v3 Pro (US Data Zone). The first four use Global Standard.
+Selecting a model shows its fixed settings, processing scope and requested-duration
+estimate. A price does not enable generation and is not an invoice or spending limit.
+Missing or expired pricing appears as **Unknown**. Pending and held models
+are visible but cannot be run. In read-only mode you can check recent jobs.
+
+Generation is off by default. If you have pilot access and an available model,
+enter a new, non-sensitive, single-line prompt (up to 1,000 UTF-16 units).
+Do not include links, files, references or personal or confidential information.
+No conversation, memory, documents or tools are sent. Fal processes your prompt
+outside Microsoft under [its own terms](https://fal.ai/legal). Microsoft customer
+agreements, the DPA and Microsoft certifications do not cover this processing.
+Confirm consent for this request and choose **Generate video**. This may incur
+charges. Editing the prompt or changing the model clears consent.
+
+**Stop waiting** stops status checks, not generation or billing. Waiting ends
+after ten minutes. If the outcome is unknown, check recent jobs before creating
+another request. AI4IA does not resubmit automatically. A completed job does
+not guarantee playback: only independently verified clips can be loaded and
+downloaded privately, for a limited time. No provider link is returned.
+
+Old conversations still show where an earlier clip was, marked
 "Video unavailable", but it can no longer be played; no saved clips or
 conversations are deleted. Video uploads, analysis and live avatars are unchanged.
 

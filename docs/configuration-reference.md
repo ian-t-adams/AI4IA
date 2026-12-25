@@ -477,6 +477,43 @@ fallback. Apps-lane transcription has a 240-second minimum read timeout.
 Both bindings remain `candidate-not-qualified` pending separate app-origin
 acceptance. See the [transcription contract and provenance](runbooks/gateway-ownership.md#apps-lane-transcription-contract).
 
+The API-only, default-off apps-lane text-to-video pilot is separate from the
+retired video generation surface and from the provider-free gateway proof CLI.
+**Disabled; nothing is issued.** None of its settings is an azd/CI variable.
+`AI4IA_APPS_VIDEO_JOBS_MODE` is `off` (default), `read_only` or `paid`. Any
+non-off mode requires the strict apps lane and durable private Blob storage, and
+refuses startup under hard quota or chat-pilot isolation. In every mode an
+authenticated caller (isolation excepted) can read `GET /api/video-jobs/capability`,
+which lists all five confirmed fal profiles (MiniMax H3 Max, MiniMax H3 Max
+Turbo, LTX 2.5 Fast and LTX 2.5 Pro in Global Standard; Kling v3 Pro in the US
+Data Zone) as not issued, held or available. Submission additionally requires
+`paid` mode, the profile in the packaged `apps_video_models.json` grant (empty,
+so nothing is eligible), a confirmed data boundary (a profile without one stays
+held), the caller's validated Entra tenant/object pair in
+`AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS` (`<tenantGuid>/<objectGuid>`, comma
+separated; unset admits nobody), and that profile ID in
+`AI4IA_APPS_VIDEO_JOBS_PAID_MODELS` (comma-separated profile IDs; unset is a zero
+allowance). Each listed ID is claimed once, durably and create-only, across
+every identity before egress, and the release is capped at three submissions in
+total even if all five are listed; an unknown outcome still consumes the claim.
+This counts submissions only and holds no money. Every submission needs explicit
+per-request consent to the external-provider notice. The service sends exactly
+one POST with a server-minted UUIDv7 key and never retries or resubmits; an
+uncertain outcome is shown as unknown. Estimates come only from the separately
+packaged, SHA-256-pinned `apps_video_prices.json` gateway price data, shown in
+every mode (even before issuance) while inside their window and otherwise
+unknown, never zero; they are requested-job estimates, not actual charges.
+Price data grants nothing and does not affect the provider-free proof CLI, which
+requires only the grant to be empty. Media is not
+qualified: no setting fetches content, a succeeded job is shown as content held,
+and the clip routes refuse. While `AI4IA_GROUP_POLICY_ENABLED` is on, video is
+held (`policy_held`) because group policy has no reviewed grant for the video
+surface; policy is not loosened. A caller limited by entitlements sees the
+profiles but none as available. Owner reads of an expired job return 410, and
+expired jobs leave the list. Poll/stop serialization is in-process only and Blob
+records have no compare-and-swap, so multi-replica polling is not qualified:
+any non-off mode requires a single serving API replica.
+
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to unset: on the apps lane it follows issuance of an OCR operation in
 the resolved manifest. The packaged manifest issues OCR, so no new environment

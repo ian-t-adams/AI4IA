@@ -8,6 +8,7 @@ import type { VoicePreferences } from "@/lib/voicePreferences";
 import { ComparisonReview } from "./ComparisonReview";
 import { ModelFinder, type ModelChoice } from "./ModelFinder";
 import type { ComposerDraft } from "./useComposerDraft";
+import { VideoPrompt, type useVideoCatalog } from "./VideoPrompt";
 
 export type ComposerAction =
   | { task: "Image"; request: GenerationRequest }
@@ -64,7 +65,7 @@ function ImagePrompt({ models, image, update, busy, run }: {
 }
 
 export function UnifiedComposer({
-  children, contextAction, pilot, draft, update, sessionId, models, selectedModel, images, voices, voice,
+  children, contextAction, pilot, draft, update, sessionId, models, selectedModel, images, video, voices, voice,
   start, startBlocked, messages, agent, systemPrompt, busy, pending, run, live, reviewBlocked,
 }: {
   children: ReactNode;
@@ -76,6 +77,7 @@ export function UnifiedComposer({
   models: ModelEntry[];
   selectedModel: string | null;
   images: ImageOptionsResponse | null;
+  video: ReturnType<typeof useVideoCatalog>;
   voices: ModelChoice[];
   voice: VoicePreferences;
   start: () => void;
@@ -112,6 +114,7 @@ export function UnifiedComposer({
   if (pilot) return children;
   const imageModels = directModels(images);
   const task = live || (draft.task === "Image" && !imageModels.length) ||
+    (draft.task === "Video" && !video.catalog) ||
     (draft.task === "Voice" && !voices.length) ? "Text" : draft.task;
   const selected = models.find((item) => item.id === selectedModel);
   const locked = busy || pending !== null || live;
@@ -125,6 +128,7 @@ export function UnifiedComposer({
     setFinder(false);
     if (locked) return;
     if (item.task === "Text") update({ task: item.task, textModel: item.id });
+    if (item.task === "Video") update({ task: item.task, videoModel: item.id });
     if (item.task === "Image") update({ task: item.task, image: item.id === draft.image.model
       ? draft.image : { model: item.id, prompt: draft.image.prompt } });
     if (item.task === "Voice") update({ task: item.task, voice: {
@@ -147,8 +151,9 @@ export function UnifiedComposer({
   return <div className="unified-composer" data-review={showReview} data-expanded={showReview || task !== "Text"}>
     <div className="composer-inner task-panel">
       <div className="task-actions" role="group" aria-label="Composer tasks">
-        {(["Text", "Image", "Voice"] as const).map((name) =>
-          (name === "Image" && !imageModels.length) || (name === "Voice" && !voices.length) ? null :
+        {(["Text", "Image", "Video", "Voice"] as const).map((name) =>
+          (name === "Image" && !imageModels.length) || (name === "Video" && !video.catalog) ||
+          (name === "Voice" && !voices.length) ? null :
             <button type="button" className="btn btn-ghost" aria-pressed={task === name} key={name}
               disabled={locked} onClick={() => { setReview(false); update({ task: name }); }}>{name}</button>)}
         {task === "Text" && !showReview && !live && contextAction}
@@ -160,7 +165,9 @@ export function UnifiedComposer({
           onClick={() => setReview(!review)}>Compare</button>
       </div>
       {compareReason && task === "Text" && !live && <span id="compare-reason">{compareReason}</span>}
-      {finder && !locked && <ModelFinder models={models} images={imageModels} voices={voices}
+      {video.failed && <span role="status">Video options could not be loaded. <button type="button"
+        className="btn btn-ghost" onClick={video.refresh}>Reload video options</button></span>}
+      {finder && !locked && <ModelFinder models={models} images={imageModels} video={video.catalog} voices={voices}
         close={() => setFinder(false)} choose={choose} />}
       {pending ? <div role="status">{pending === "Compare" ? "A: waiting · B: waiting"
         : pending === "Image" ? "Generating one image…" : "Saving your choice…"}</div> : null}
@@ -190,6 +197,10 @@ export function UnifiedComposer({
         busy={locked || Boolean(draft.uncertain || reviewBlocked)}
         update={(image) => update({ image })} run={run} />}
       {task === "Image" && reviewBlocked && <span role="status">{reviewBlocked}</span>}
+      {task === "Video" && video.catalog && <VideoPrompt key={sessionId ?? ""}
+        catalog={video.catalog} selected={draft.videoModel} choose={(videoModel) => update({ videoModel })}
+        refresh={video.refresh} busy={locked || Boolean(draft.uncertain || reviewBlocked)} />}
+      {task === "Video" && reviewBlocked && <span role="status">{reviewBlocked}</span>}
       {task === "Voice" && <div className="task-actions">
         <span>Live voice · {voice.provider === "speech_voice_live" ? voice.speechModel : voice.model ?? "Provider default"}
           {" "}· Estimate: Unknown. {startBlocked}</span>
