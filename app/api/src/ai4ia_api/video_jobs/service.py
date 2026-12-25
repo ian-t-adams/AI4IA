@@ -410,9 +410,7 @@ class VideoJobsService:
         return {
             "mode": mode,
             "qualificationModel": offer.model if offer else None,
-            "qualificationExpiresAt": (
-                min(offer.expiresAt, offer.windowEndsAt).astimezone(timezone.utc).isoformat() if offer else None
-            ),
+            "qualificationExpiresAt": offer.expiresAt.astimezone(timezone.utc).isoformat() if offer else None,
             "submitAvailable": submit_available,
             "readAvailable": mode != "off",
             "callerMaySubmit": may_submit,

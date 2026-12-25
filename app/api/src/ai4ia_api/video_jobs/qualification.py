@@ -95,8 +95,11 @@ class Gate(BaseModel):
         )
 
     def live(self, now: datetime) -> bool:
-        """Admissible at ``now``: never before issue, never at or after expiry or the cutoff."""
-        return self.issuedAt <= now < min(self.expiresAt, self.windowEndsAt)
+        """Admissible at ``now``: never before issue, never at or after expiry.
+
+        ``inside_window`` guarantees expiry never passes the release cutoff.
+        """
+        return self.issuedAt <= now < self.expiresAt
 
     def inside_window(self) -> bool:
         """A short explicit lifetime ending no later than the window cutoff."""

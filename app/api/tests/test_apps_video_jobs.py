@@ -903,6 +903,45 @@ def test_independent_workers_fence_polls_and_lost_responses(event):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("rewritten", [False, True])
+def test_send_guard_is_fenced_by_the_admission_records_etag(rewritten):
+    """Another worker's write, even one leaving the record current, ends this admission unsent."""
+    from ai4ia_api.video_jobs.service import SubmitConsent, VideoJobError, VideoJobsService
+    from ai4ia_api.video_jobs.transport import GatewayJob
+
+    sent: list[dict] = []
+    blob = InMemoryBlobStore()
+
+    class Transport:
+        async def submit(self, body, *, idempotency_key, before_send):
+            if rewritten:
+                other = VideoJobStore(blob)
+                (handle,) = await other.handles("owner-a")
+                current, etag = await other.read("owner-a", handle)
+                assert await other.write(current, etag=etag)
+            await before_send()
+            sent.append(body)
+            return GatewayJob(id=GATEWAY_ID, status="queued", model=body["model"], retry_after=5)
+
+    async def scenario():
+        settings = _apps_settings(apps_video_jobs_mode="paid", apps_video_jobs_paid_models="fal-minimax-h3-max",
+                                  apps_video_jobs_pilot_principals=PRINCIPALS)
+        service = VideoJobsService.build(settings, Transport(), VideoJobStore(blob))
+        service.issued, service.clock = parse_issued_profiles(ISSUED_ALL), Clock()
+        user = AuthenticatedUser(internal_user_id="owner-a", subject="owner-a", issuer="synthetic-issuer",
+                                 provider="entra", tid=TENANT, oid=OIDS["owner-a"])
+        submit = service.submit(user, model_id="fal-minimax-h3-max", prompt=PROMPT,
+                                consent=SubmitConsent(CONSENT_VERSION, True, True))
+        if rewritten:
+            with pytest.raises(VideoJobError) as error:
+                await submit
+            assert error.value.status == 409 and not sent
+        else:
+            assert (await submit).status == "queued" and len(sent) == 1
+
+    asyncio.run(scenario())
+
+
 def test_azure_claim_requires_exact_etag_and_no_replay():
     from azure.core import MatchConditions
     from azure.core.exceptions import ResourceModifiedError

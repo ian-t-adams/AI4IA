@@ -1,6 +1,7 @@
 """Offline qualification controls: real app, synthetic auth, in-memory Blob and mocked HTTP."""
 import asyncio
 import base64
+import hashlib
 import json
 from dataclasses import replace
 from datetime import timedelta
@@ -209,6 +210,12 @@ def test_one_admin_owner_attempt_per_model_with_private_playback_after_handoff(m
         env.user = pilot()
         store = original.store._blob
         store._data[f"{env.user.internal_user_id}/video-jobs{path}.mp4"] = FRAME[:-1]
+        assert env.get(path + "/content").status_code == 409
+        # Digest-consistent but structurally invalid bytes are still never served.
+        malformed, record_path = FRAME.replace(b"vide", b"abcd"), f"{env.user.internal_user_id}/video-jobs{path}.json"
+        store._data[f"{env.user.internal_user_id}/video-jobs{path}.mp4"] = malformed
+        stored = json.loads(store._data[record_path])
+        store._data[record_path] = json.dumps({**stored, "clipDigest": hashlib.sha256(malformed).hexdigest()}).encode()
         assert env.get(path + "/content").status_code == 409
         env.clock.advance(contract.JOB_LIFETIME_SECONDS)
         assert env.get(path + "/content").status_code == 410
@@ -465,7 +472,7 @@ def test_turbo_first_one_at_a_time_then_each_of_five_once():
 
 
 HISTORY = ["accepted", "consumed", "revoked", "malformed", "foreign_release", "missing_first", "failed_job",
-           "missing_job", "extra_claim", "forward_gate", "revoked_after_close"]
+           "missing_job", "extra_claim", "foreign_claim", "forward_gate", "revoked_after_close"]
 
 
 @pytest.mark.parametrize("history", HISTORY)
@@ -494,6 +501,10 @@ def test_each_next_model_needs_accepted_delivered_history(history):
             del store._data[record_path]
         elif history == "extra_claim":
             assert asyncio.run(env.service.store.claim_paid_slot("total-5", env.clock()))
+        elif history == "foreign_claim":
+            # Same count, different model: the ledger must name exactly the gated models.
+            del store._data[f"{PAID_LEDGER_PREFIX}model-{MODEL}.json"]
+            assert asyncio.run(env.service.store.claim_paid_slot(f"model-{OTHERS[1]}", env.clock()))
         elif history == "forward_gate":
             open_gate(env, OTHERS[1])
         open_gate(env, target)
