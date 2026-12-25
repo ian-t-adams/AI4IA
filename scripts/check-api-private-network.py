@@ -221,17 +221,26 @@ def valid_apps_gateway_peering(peering: object, vnet: str) -> bool:
     )
 
 
+def media_blob_requested(env) -> bool:
+    return env.get("AI4IA_PRIVATE_STEP") == "media-blob" or env.get("GITHUB_JOB") == "media-blob"
+
+
 def blob_app_read_only(env) -> bool:
-    """The admitted Document Blob packet reads apps but never writes any app, revision or traffic.
+    """The admitted Blob packets read apps but never write any app, revision or traffic.
 
     The post-apply blob-verify lane is a what-if-only preview with provision=false.
     """
     step, operation, provision = (env.get("AI4IA_PRIVATE_STEP"), env.get("AI4IA_RELEASE_OPERATION"),
                                   env.get("AI4IA_RELEASE_PROVISION"))
-    return (((step == "blob" and operation in ("preview", "deploy") and provision == "true")
-             or (step == "blob-verify" and operation == "preview" and provision == "false"))
-            and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-            and (env.get("AI4IA_API_NETWORK_PHASE") or "legacy") == "private")
+    if env.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or env.get("AI4IA_API_NETWORK_PHASE") != "private":
+        return False
+    packet = operation in ("preview", "deploy") and provision == "true"
+    if media_blob_requested(env):
+        return (packet and step == env.get("GITHUB_JOB") == "media-blob" and env.get("GITHUB_RUN_ATTEMPT") == "1"
+                and env.get("GITHUB_REF") == "refs/heads/main"
+                and env.get("AI4IA_DEPLOYMENT_ENABLED") == "false" and env.get("AI4IA_DEPLOY_VERIFY_CANARY") == "false")
+    return ((step == "blob" and packet)
+            or (step == "blob-verify" and operation == "preview" and provision == "false"))
 
 
 def serving_revision(app: dict, *, registry_only: bool, app_read_only: bool = False) -> str:
@@ -290,6 +299,8 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
     # The Blob packet's apply writes only endpoint/DNS resources, so it may read
     # the apps-lane pinned-Multiple posture; it never captures recovery images.
     app_read_only = blob_app_read_only(env)
+    media = media_blob_requested(env)
+    require(not media or app_read_only, "Media Blob requires its own private main release job.")
     pinned = registry_only or app_read_only
     environment = env["AZURE_ENV_NAME"]
     target = api_name(environment, selected)
@@ -330,6 +341,8 @@ def admission(env, read=cli, ready=prove_ready, *, preview=False):
         else:
             require(all(not space.overlaps(ipaddress.ip_network(prefix)) for prefix in network["prefixes"]),
                     "Private API address plan overlaps an observed subscription VNet.")
+    if media:
+        require(peered, "Media Blob requires the existing approved gateway peering.")
     legacy_query = ["containerapp", "show", *scope, "-n", api_name(environment, "legacy"), "--query", APP_QUERY]
     legacy = read(legacy_query, absent=True)
     # After a completed private cutover the legacy app may be deleted. Its
@@ -506,12 +519,17 @@ def main() -> int:
     args = parser.parse_args()
     try:
         require(not (args.azd_env and args.release_mode), "Release selection cannot replace a strict azd hook.")
+        media = media_blob_requested(os.environ)
+        require(not media or args.release_mode, "Media Blob cannot run azd hooks.")
         values = admission(os.environ, preview=args.release_mode)
         if args.release_mode:
             pending = values.get("AI4IA_PRIVATE_MIGRATION_PENDING")
             require(pending in ("true", "false"), "Private migration completion is unknown.")
             blockers = json.loads(values["AI4IA_PRIVATE_EXECUTION_BLOCKERS"])
             operation = deployment_operation(os.environ, pending=pending == "true", blocked=bool(blockers))
+            if media:
+                require(pending == "false" and blockers == [] and operation == os.environ["AI4IA_RELEASE_OPERATION"],
+                        "Media Blob requires its own unblocked private release operation.")
             target = os.environ.get("GITHUB_OUTPUT")
             if not target:
                 raise AdmissionError("Release selection requires workflow outputs.")

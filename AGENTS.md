@@ -893,6 +893,13 @@ never foundation replay or root reconciliation. It binds the serving API's
 private, Entra-only account and reuses the endpoint subnet without VNet writes.
 Document Blob public access stays Disabled in phase `private`; other phases
 retain their previous setting. See the runbook's document Blob repair subsection.
+Generated media has a separate `private_step=media-blob` job in `deploy.yml`.
+Only a manual first attempt on exact current main, phase `private`, ordinary
+deployment and model canaries explicitly off, may preview or apply exactly two
+Creates: the media Blob private endpoint and its `default` DNS zone group.
+Reuse the document endpoint's tags, zone/link and endpoint subnet; never write
+the account, ACLs, role assignments or app. `provision=true` selects this direct
+module only, not azd. See the [approval and read-only acceptance limits](docs/runbooks/deployment.md#media-blob-private-path-standalone).
 Pending migration pushes are terminal previews on trusted main, not resource
 deployment. Every later mutation/canary/rollback step needs the separate
 execution gate. Foundation and candidate use direct RG modules,

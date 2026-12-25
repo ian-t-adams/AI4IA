@@ -1,7 +1,7 @@
 // Standalone private Blob endpoint for the generated-media storage account
-// (images, videos and photo avatar previews). It is NOT referenced by main.bicep
-// or any workflow: an authorized operator deploys it by itself, as an incremental
-// resource-group deployment, only after a reviewed what-if shows exactly two
+// (images, videos and photo avatar previews). Only the guarded media-blob
+// packet may deploy it, never main.bicep. Use an incremental resource-group
+// deployment only after the reviewed Provider what-if proves exactly two
 // Create rows. See docs/runbooks/deployment.md#media-blob-private-path-standalone.
 //
 // It reuses what the document Blob repair already provisioned (the private-link

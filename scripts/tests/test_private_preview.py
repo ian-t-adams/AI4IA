@@ -504,6 +504,431 @@ class PreviewTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "direct Blob packet reached"):
                     PREVIEW.main()
 
+    def media_fixture(self):
+        bound, document, _ = self.blob_fixture()
+        zone, link, endpoint, group = document["changes"]
+        scope = f"/subscriptions/{bound['subscription']}/resourceGroups/{bound['resourceGroup']}"
+        prefix = scope + "/providers/"
+        storage = prefix + "Microsoft.Storage/storageAccounts/"
+        doc, media = "st" + "a" * 13, "sti" + "a" * 13
+        vnet = link["after"]["properties"]["virtualNetwork"]["id"]
+        tags = {"Owner": "private-tag-value"}
+        principal = "22222222-2222-4222-8222-222222222222"
+        client = "33333333-3333-4333-8333-333333333333"
+        identity = {"principalId": principal, "clientId": client}
+        app_name, snapshot, _ = self.pinned_snapshot_cloud()
+        app, serving = snapshot["app"], snapshot["detail"]
+        app["tags"] = {"appTag": "not-endpoint-tags"}
+        app["identity"] = {"type": "UserAssigned", "userAssignedIdentities": {
+            prefix + "Microsoft.ManagedIdentity/userAssignedIdentities/id-api-test": identity,
+        }}
+        app["properties"]["managedEnvironmentId"] = prefix + "Microsoft.App/managedEnvironments/cae-ai4ia-test-api-private"
+        fqdn = app_name + ".synthetic.azurecontainerapps.io"
+        app["properties"]["configuration"]["ingress"]["fqdn"] = fqdn
+        settings = {key: {"name": key, "value": value} for key, value in {
+            "AI4IA_IMAGE_BLOB_ACCOUNT_URL": f"https://{media}.blob.core.windows.net/",
+            "AI4IA_IMAGE_BLOB_CONTAINER": "images", "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL": f"https://{doc}.blob.core.windows.net/",
+            "AI4IA_ENV": "prod", "AI4IA_AUTH_PROVIDER": "entra", "AI4IA_ENTRA_TENANT_ID": "tenant",
+            "AI4IA_COSMOS_ENDPOINT": "https://cosmos-test.documents.azure.com:443/", "AZURE_CLIENT_ID": client,
+        }.items()}
+        container = serving["template"]["containers"][0]
+        container["env"] = list(settings.values())
+        env = {**ENV, "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": bound["source"], "GITHUB_JOB": "media-blob",
+               "GITHUB_WORKFLOW_REF": "example/AI4IA/.github/workflows/deploy.yml@refs/heads/main",
+               "GITHUB_SERVER_URL": "https://github.com", "GITHUB_WORKFLOW_SHA": bound["source"],
+               "GITHUB_REPOSITORY": "example/AI4IA", "GITHUB_EVENT_NAME": "workflow_dispatch",
+               "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "AZURE_LOCATION": "eastus2",
+               "AZURE_CLIENT_ID": "deployment-client", "AZURE_TENANT_ID": "tenant", "AZURE_API_APP_NAME": app_name,
+               "AI4IA_PRIVATE_STEP": "media-blob", "AI4IA_RELEASE_PROVISION": "true", "AI4IA_RELEASE_OPERATION": "preview",
+               "AI4IA_DEPLOYMENT_ENABLED": "false", "AI4IA_RELEASE_SOURCE_SHA": bound["source"],
+               "AI4IA_PRIVATE_MIGRATION_PENDING": "false", "AI4IA_PRIVATE_EXECUTION_BLOCKERS": "[]",
+               "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_PRIVATE_API_ORIGIN": "https://" + fqdn,
+               "AI4IA_PRIVATE_COSMOS_ENDPOINT": settings["AI4IA_COSMOS_ENDPOINT"]["value"],
+               "AI4IA_API_PRIVATE_INITIAL_IMAGE": container["image"]}
+        target = SimpleNamespace(REPOSITORY=env["GITHUB_REPOSITORY"], CLIENT=env["AZURE_CLIENT_ID"],
+                                 TENANT=env["AZURE_TENANT_ID"], SUBSCRIPTION=bound["subscription"], RG=scope)
+        data = {
+            "app": app, "revision": {"properties": serving}, "settings": settings, "identity": identity,
+            "locations": {"value": [bound["locationIdentity"]]},
+            "storage": {"id": storage + media, "location": "East US 2", "provisioningState": "Succeeded",
+                        "publicNetworkAccess": "Disabled", "allowSharedKeyAccess": False, "allowBlobPublicAccess": False,
+                        "enableHttpsTrafficOnly": True, "privateEndpointConnections": [], "networkRuleSet": {"defaultAction": "Deny"}},
+            "roles": [{"id": storage + media + "/providers/Microsoft.Authorization/roleAssignments/44444444-4444-4444-8444-444444444444",
+                       "scope": storage + media, "principalId": principal, "condition": None,
+                       "roleDefinitionId": f"/subscriptions/{bound['subscription']}/providers/Microsoft.Authorization/"
+                                           "roleDefinitions/ba92f5b4-2d11-453d-a403-e96b0029c9fe"}],
+            "peer": {"id": endpoint["resourceId"], "location": "eastus2", "tags": tags, "provisioningState": "Succeeded",
+                     "subnet": {"id": vnet + "/subnets/cosmos"}, "manualPrivateLinkServiceConnections": [],
+                     "privateLinkServiceConnections": [{"name": "document-blob", "privateLinkServiceId": storage + doc,
+                         "groupIds": ["blob"], "privateLinkServiceConnectionState": {"status": "Approved"}}]},
+            "network": {"id": vnet, "provisioningState": "Succeeded", "dhcpOptions": {"dnsServers": []},
+                        "subnets": [{"name": "cosmos", "id": vnet + "/subnets/cosmos", "provisioningState": "Succeeded",
+                                     "addressPrefix": ENV["AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX"], "delegations": [],
+                                     "privateEndpointNetworkPolicies": "Disabled", "ipConfigurations": [{"id": "nic/ip"}]}]},
+            "links": [{"id": link["resourceId"], "virtualNetwork": {"id": vnet}, "virtualNetworkLinkState": "Completed",
+                       "registrationEnabled": False, "provisioningState": "Succeeded"}],
+            "records": [{"name": doc, "ttl": 10, "aRecords": [{"ipv4Address": "10.241.0.69"}]}],
+        }
+        ignored = [{"resourceId": row["resourceId"], "changeType": "Ignore", "delta": None} for row in (zone, link, endpoint)]
+        for row in (endpoint, group):
+            row["resourceId"] = row["resourceId"].replace("-private-blob", "-private-media-blob")
+            row["after"].update(id=row["resourceId"], resourceGroup=bound["resourceGroup"])
+        endpoint["after"]["tags"] = deepcopy(tags)
+        props = endpoint["after"]["properties"]
+        props["subnet"]["resourceGroup"] = bound["resourceGroup"]
+        props["privateLinkServiceConnections"][0]["name"] = "media-blob"
+        props["privateLinkServiceConnections"][0]["properties"]["privateLinkServiceId"] = storage + media
+        group["after"]["properties"]["privateDnsZoneConfigs"][0]["name"] = "media-blob"
+        return env, target, data, {"status": "Succeeded", "changes": [endpoint, group, *ignored]}
+
+    def media_read(self, data, args):
+        key = {
+            "containerapp show": "app", "containerapp revision show": "revision", "rest --method get": "locations",
+            "storage account show": "storage", "role assignment list": "roles", "network private-endpoint show": "peer",
+            "network vnet show": "network", "network private-dns link vnet list": "links",
+            "network private-dns record-set a list": "records",
+        }[" ".join(args[:args.index("--subscription")])]
+        self.assertEqual(args[args.index("--subscription") + 1], ENV["AZURE_SUBSCRIPTION_ID"])
+        if key == "revision":
+            self.assertEqual(args[args.index("--revision") + 1], "ca-api-private-test--ready")
+        if key == "roles":
+            self.assertEqual(args[args.index("--scope") + 1], data["storage"]["id"])
+            self.assertEqual(args[args.index("--assignee-object-id") + 1], data["identity"]["principalId"])
+            self.assertEqual(args[args.index("--fill-principal-name") + 1], "false")
+        if key == "storage":
+            self.assertEqual(args[args.index("-n") + 1], "sti" + "a" * 13)
+        return jmespath.search(args[args.index("--query") + 1], deepcopy(data[key]))
+
+    def test_media_blob_only_allows_the_two_exact_creates(self):
+        _, _, data, raw = self.media_fixture()
+        bound, _, _ = fixture()
+        bound.update(packet="media-blob", phase="private")
+        params = {"tags": {"value": data["peer"]["tags"]}, "mediaStorageAccountId": {"value": data["storage"]["id"]}}
+        result = PREVIEW.scope_preview(raw, bound, params)
+        self.assertEqual([(row["resource"], row["changeType"]) for row in result["changes"]],
+                         [("privateDnsZoneGroup", "Create"), ("privateEndpoint", "Create")])
+        self.assertEqual(result["ignoredOutsidePacket"], 3)
+        self.assertEqual(PREVIEW.scope_preview({**raw, "changes": raw["changes"][::-1]}, bound, params), result)
+        for index in range(2):
+            for kind in ("Modify", "Delete", "NoChange", "Deploy", "Ignore", "Unsupported", "unknown"):
+                changed = deepcopy(raw)
+                changed["changes"][index]["changeType"] = kind
+                with self.subTest(index=index, kind=kind), self.assertRaises(PREVIEW.PreviewError):
+                    PREVIEW.scope_preview(changed, bound, params)
+        for index in (2, 3, 4):
+            changed = deepcopy(raw)
+            changed["changes"][index]["changeType"] = "Create"
+            with self.subTest(extra=index), self.assertRaises(PREVIEW.PreviewError):
+                PREVIEW.scope_preview(changed, bound, params)
+        faults = [
+            lambda r: r.update(status="Failed"), lambda r: r.update(error={}), lambda r: r.update(diagnostics=[{}]),
+            lambda r: r.update(nextLink="unknown"), lambda r: r["changes"].pop(1), lambda r: r["changes"].append(None),
+            lambda r: r["changes"].append(r["changes"][0]), lambda r: r["changes"][0].update(before={}),
+            lambda r: r["changes"][0].update(delta=[{}]), lambda r: r["changes"][0].update(unsupportedReason="unknown"),
+            lambda r: r["changes"][2].update(resourceId="other/scope"), lambda r: r["changes"][2].update(after={}),
+            lambda r: r["changes"][2].update(diagnostics=[{}]), lambda r: r["changes"][0]["after"].update(location="westus"),
+            lambda r: r["changes"][0]["after"].update(tags={"SecurityControl": "Ignore"}),
+            lambda r: r["changes"][0]["after"].update(tags=data["app"]["tags"]),
+            lambda r: r["changes"][0]["after"].update(identity={}), lambda r: r["changes"][1]["after"].update(name="foreign"),
+            lambda r: r["changes"][0]["after"]["properties"]["subnet"].update(resourceGroup="other"),
+            lambda r: r["changes"][0]["after"]["properties"]["subnet"].update(id="wrong"),
+            lambda r: r["changes"][0]["after"]["properties"].update(manualPrivateLinkServiceConnections=[]),
+            lambda r: r["changes"][0]["after"]["properties"]["privateLinkServiceConnections"].append({}),
+            lambda r: r["changes"][0]["after"]["properties"]["privateLinkServiceConnections"][0].update(name="document-blob"),
+            lambda r: r["changes"][0]["after"]["properties"]["privateLinkServiceConnections"][0]["properties"].update(groupIds=["file"]),
+            lambda r: r["changes"][0]["after"]["properties"]["privateLinkServiceConnections"][0]["properties"].update(privateLinkServiceId="other"),
+            lambda r: r["changes"][1]["after"]["properties"]["privateDnsZoneConfigs"].append({}),
+            lambda r: r["changes"][1]["after"]["properties"]["privateDnsZoneConfigs"][0]["properties"].update(privateDnsZoneId="other"),
+        ]
+        for index, mutate in enumerate(faults):
+            changed = deepcopy(raw)
+            mutate(changed)
+            with self.subTest(fault=index), self.assertRaises(PREVIEW.PreviewError):
+                PREVIEW.scope_preview(changed, bound, params)
+
+    def test_media_blob_context_binds_the_serving_workload_and_existing_private_route(self):
+        env, _, data, raw = self.media_fixture()
+        template = json.loads(_compile(ROOT / "infra/modules/media-blob-private-endpoint.bicep").stdout)
+
+        def compile_context(snapshot):
+            with patch.object(PREVIEW, "compile_module", return_value=template) as compile_module:
+                result = PREVIEW.compiled_context(env, lambda args: self.media_read(snapshot, args))
+                compile_module.assert_called_once_with("media-blob-private-endpoint.bicep")
+                return result
+
+        _, params, bound, _, expected = compile_context(data)
+        self.assertEqual(set(params), {"workload", "environmentName", "location", "tags"})
+        self.assertEqual(params["tags"]["value"], data["peer"]["tags"])
+        self.assertEqual(expected["mediaStorageAccountId"]["value"], data["storage"]["id"])
+        self.assertFalse(PREVIEW.scope_preview(raw, bound, expected)["blockingReasons"])
+        for index, mutate in enumerate((
+            lambda d: d["settings"]["AI4IA_IMAGE_BLOB_CONTAINER"].update(value="documents"),
+            lambda d: d["settings"]["AI4IA_DOCUMENT_BLOB_ACCOUNT_URL"].update(value="https://other.blob.core.windows.net"),
+            lambda d: d["settings"]["AZURE_CLIENT_ID"].update(value="wrong"),
+            lambda d: d["settings"]["AI4IA_ENV"].update(value="dev"),
+            lambda d: d["settings"]["AI4IA_ENTRA_TENANT_ID"].update(value="wrong"),
+            lambda d: d["app"]["identity"].update(type="SystemAssigned"),
+            lambda d: d["app"]["properties"].update(managedEnvironmentId="other"),
+            lambda d: d["storage"].update(allowBlobPublicAccess=True), lambda d: d["storage"].update(allowSharedKeyAccess=True),
+            lambda d: d["storage"].update(publicNetworkAccess="Enabled"), lambda d: d["storage"].update(enableHttpsTrafficOnly=False),
+            lambda d: d["storage"].update(location="westus"), lambda d: d["storage"].update(privateEndpointConnections=[{}]),
+            lambda d: d["storage"].update(id="wrong"), lambda d: d["roles"].clear(),
+            lambda d: d["roles"].append(d["roles"][0]), lambda d: d["roles"][0].update(id=d["roles"][0]["id"] + "/other"),
+            lambda d: d["roles"][0].update(condition="conditional"), lambda d: d["roles"][0].update(scope="other"),
+            lambda d: d["roles"][0].update(roleDefinitionId="other"), lambda d: d["roles"][0].update(principalId="other"),
+            lambda d: d["peer"]["tags"].update(securityControl="Ignore"), lambda d: d["peer"]["tags"].update(Exemption="true"),
+            lambda d: d["peer"]["privateLinkServiceConnections"][0]["privateLinkServiceConnectionState"].update(status="Pending"),
+            lambda d: d["peer"]["privateLinkServiceConnections"][0].update(privateLinkServiceId=d["storage"]["id"]),
+            lambda d: d["peer"]["privateLinkServiceConnections"].append(None),
+            lambda d: d["peer"].update(manualPrivateLinkServiceConnections=[{}]),
+            lambda d: d["network"]["dhcpOptions"].update(dnsServers=["10.241.0.71"]),
+            lambda d: d["network"]["subnets"][0].update(delegations=[{}]),
+            lambda d: d["network"]["subnets"][0].update(addressPrefix="10.241.0.96/27"),
+            lambda d: d["network"]["subnets"][0]["ipConfigurations"].append({}),
+            lambda d: d["network"]["subnets"][0].update(ipConfigurations=[{"id": str(i)} for i in range(27)]),
+            lambda d: d["links"].append(d["links"][0]), lambda d: d["links"][0].update(registrationEnabled=True),
+            lambda d: d["links"][0].update(id="foreign"), lambda d: d["links"][0]["virtualNetwork"].update(id="other"),
+            lambda d: d["links"][0].update(virtualNetworkLinkState="Pending"),
+            lambda d: d["links"].append(None), lambda d: d["records"].append(None),
+            lambda d: d["records"].append(d["records"][0]), lambda d: d["records"][0].update(ttl=0),
+            lambda d: d["records"][0]["aRecords"].append({}),
+            lambda d: d["records"][0]["aRecords"][0].update(ipv4Address="10.241.0.65"),
+            lambda d: d["records"][0]["aRecords"][0].update(ipv4Address="10.241.0.95"),
+            lambda d: d["records"][0]["aRecords"][0].update(ipv4Address="192.0.2.1"),
+        )):
+            changed = deepcopy(data)
+            mutate(changed)
+            with self.subTest(fault=index), self.assertRaises(ValueError):
+                compile_context(changed)
+        for fault in ("extra resource", "extra parameter"):
+            changed = deepcopy(template)
+            if fault == "extra resource":
+                changed["resources"].append({"type": "Microsoft.Storage/storageAccounts"})
+            else:
+                changed["parameters"]["storage"] = {"type": "string"}
+            with self.subTest(fault=fault), patch.object(PREVIEW, "compile_module", return_value=changed), \
+                    self.assertRaisesRegex(PREVIEW.PreviewError, "must compile"):
+                PREVIEW.compiled_context(env, lambda args: self.media_read(data, args))
+
+    def test_media_blob_pins_both_dispatch_and_job_before_login(self):
+        env, target, _, _ = self.media_fixture()
+        with patch.object(PREVIEW, "load_sibling", return_value=target), patch.object(PREVIEW.time, "time", return_value=1792860000):
+            PREVIEW.check_media_dispatch(env)
+            deploy = {**env, "AI4IA_RELEASE_OPERATION": "deploy", "AI4IA_PRIVATE_PREVIEW_BINDING": "1792860000:" + "b" * 64}
+            PREVIEW.check_media_dispatch(deploy)
+            for key, value in (("GITHUB_JOB", "deploy"), ("GITHUB_EVENT_NAME", "push"), ("GITHUB_RUN_ATTEMPT", "2"),
+                               ("GITHUB_REF", "refs/heads/topic"), ("GITHUB_WORKFLOW_REF", "example/other"),
+                               ("GITHUB_WORKFLOW_SHA", "f" * 40), ("AI4IA_RELEASE_SOURCE_SHA", "f" * 40),
+                               ("AZURE_LOCATION", "westus"), ("AZURE_CLIENT_ID", "other"), ("AZURE_TENANT_ID", "other"),
+                               ("AZURE_SUBSCRIPTION_ID", "other"), ("AZURE_ENV_NAME", "elsewhere"), ("AI4IA_WORKLOAD", "other"),
+                               ("AI4IA_API_PRIVATE_SUBNET_PREFIX", "10.241.0.64/26"), ("AI4IA_DEPLOYMENT_ENABLED", "true"),
+                               ("AI4IA_DEPLOY_VERIFY_CANARY", "true"), ("AI4IA_PRIVATE_STEP", "cutover"),
+                               ("AI4IA_RELEASE_OPERATION", "preview"), ("AI4IA_PRIVATE_PREVIEW_BINDING", ""),
+                               ("AI4IA_PRIVATE_PREVIEW_BINDING", "1792858199:" + "a" * 64),
+                               ("AI4IA_PRIVATE_PREVIEW_BINDING", "1792860001:" + "a" * 64)):
+                with self.subTest(field=key), self.assertRaises(ValueError):
+                    PREVIEW.check_media_dispatch({**deploy, key: value})
+
+    def test_media_blob_cli_never_falls_through_to_another_writer(self):
+        env, target, _, _ = self.media_fixture()
+        with tempfile.TemporaryDirectory() as directory, patch.object(PREVIEW, "load_sibling", return_value=target), \
+                patch.object(PREVIEW, "activation_patch_command", side_effect=AssertionError("app write")), \
+                patch.object(PREVIEW, "compiled_context", side_effect=AssertionError("packet compiled")), \
+                patch.object(PREVIEW, "run", side_effect=AssertionError("external command")), \
+                patch.object(sys, "stderr", io.StringIO()):
+            env.update(AI4IA_RELEASE_KIND="preview", GITHUB_OUTPUT=str(Path(directory) / "output"))
+            for command, change in (
+                ("prepare", {"GITHUB_JOB": "deploy"}), ("prepare", {"AI4IA_PRIVATE_STEP": "cutover"}),
+                ("prepare", {"AI4IA_RELEASE_KIND": "deploy"}), ("apply", {}), ("verify-binding", {}),
+            ):
+                with self.subTest(command=command, change=change), patch.dict(os.environ, {**env, **change}, clear=True), \
+                        patch.object(sys, "argv", ["preview", command]):
+                    self.assertEqual(PREVIEW.main(), 1)
+            self.assertEqual(Path(env["GITHUB_OUTPUT"]).read_text().splitlines(), ["authorized=false"] * 3)
+
+    def test_media_blob_reviews_freezes_and_dispatches_once_or_stops(self):
+        template = json.loads(_compile(ROOT / "infra/modules/media-blob-private-endpoint.bicep").stdout)
+        cases = {
+            "preview-refused": ("duplicate-json", "provider-diagnostic"),
+            "deploy-refused": ("wrong-binding", "changed-what-if", "changed-storage"),
+            "apply-refused": ("template", "parameters", "wrapper", "proof", "wrong-run", "changed-app", "changed-dns",
+                              "readmission", "main", "claimed", "unknown-claim", "conflicting-claim", "mixed-claim",
+                              "noisy-claim", "expired-during-claim", "changed-during-claim", "prior-receipt"),
+            "dispatched": ("success", "timeout", "provider-error", "wrong-deployment", "wrong-mode", "pending",
+                           "interrupted-receipt"),
+        }
+        for outcome, scenarios in cases.items():
+            for scenario in scenarios:
+                with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                    self.media_release_case(directory, template, scenario, outcome)
+
+    def media_release_case(self, directory, template, failure, outcome):
+        env, target, data, raw = self.media_fixture()
+        admitted = dict(env)
+        root = Path(directory)
+        evidence = root / "ai4ia-private-preview"
+        report, receipt = evidence / "report.json", evidence / "execution.json"
+        outputs, exports = root / "output", root / "env"
+        env.update(RUNNER_TEMP=directory, GITHUB_OUTPUT=str(outputs), GITHUB_ENV=str(exports), AI4IA_RELEASE_KIND="preview")
+        provider_text = "private-provider-message"
+        log = io.StringIO()
+        previews, writes = [], []
+        now = 1792860000
+
+        def claim(args, **kwargs):
+            self.assertEqual(args[:4], ["az", "deployment", "group", "show"])
+            self.assertEqual(args[args.index("-n") + 1], "ai4ia-private-media-blob-" + binding.split(":")[1][:16])
+            stderr = b"ERROR: (DeploymentNotFound) absent"
+            if failure == "success":
+                stderr += b"\nCode: DeploymentNotFound\nMessage: absent\n"
+            elif failure == "unknown-claim":
+                stderr = provider_text.encode()
+            elif failure == "conflicting-claim":
+                stderr += b"\nERROR: (AuthorizationFailed) unknown"
+            elif failure == "mixed-claim":
+                stderr += b"\nCode: AuthorizationFailed\nMessage: unknown"
+            elif failure == "expired-during-claim":
+                clock.return_value = now + 1801
+            elif failure == "changed-during-claim":
+                (packet / "parameters.json").write_text("{}")
+            return SimpleNamespace(returncode=0 if failure == "claimed" else 1,
+                                   stdout=b"Running" if failure == "noisy-claim" else b"", stderr=stderr)
+
+        def command(args, *, limit, timeout, diagnostic):
+            if args[0] == "gh":
+                self.assertEqual(args, ["gh", "api", "repos/example/AI4IA/git/ref/heads/main"])
+                moved = failure == "main" and sys.argv[1] == "apply"
+                return json.dumps({"object": {"sha": "b" * 40 if moved else env["GITHUB_SHA"]}}).encode()
+            if args[0] == "bicep":
+                self.assertEqual(Path(args[2]).name, "media-blob-private-endpoint.bicep")
+                return json.dumps(template).encode()
+            self.assertEqual(args[0], "az")
+            if args[1:3] != ["deployment", "group"]:
+                return json.dumps(self.media_read(data, args[1:])).encode()
+            self.assertEqual(args[args.index("-g") + 1], "rg-ai4ia-test")
+            self.assertEqual(args[args.index("--subscription") + 1], target.SUBSCRIPTION)
+            self.assertEqual(args[args.index("--mode") + 1], "Incremental")
+            self.assertEqual(args[args.index("--no-prompt") + 1], "true")
+            paths = Path(args[args.index("--template-file") + 1]), Path(args[args.index("--parameters") + 1].removeprefix("@"))
+            self.assertEqual(json.loads(paths[0].read_bytes()), template)
+            params = json.loads(paths[1].read_bytes())["parameters"]
+            self.assertEqual(set(params), {"workload", "environmentName", "location", "tags"})
+            self.assertEqual(params["tags"]["value"], data["peer"]["tags"])
+            frozen = [(p, p.read_bytes()) for p in paths]
+            if args[3] == "what-if":
+                self.assertEqual(args[args.index("--result-format") + 1], "FullResourcePayloads")
+                self.assertEqual(args[args.index("--validation-level") + 1], "Provider")
+                self.assertIn("--no-pretty-print", args)
+                previews.append(frozen)
+                if failure == "duplicate-json":
+                    return b'{"status":"Failed",' + json.dumps(raw).encode()[1:]
+                if failure == "provider-diagnostic":
+                    raw["diagnostics"] = [{"message": provider_text}]
+                if failure == "changed-what-if" and len(previews) == 2:
+                    raw["changes"].pop()
+                return json.dumps(raw).encode()
+            self.assertEqual(args[3], "create")
+            writes.append(args)
+            self.assertEqual(len(previews), 2)
+            self.assertEqual(frozen, previews[1])
+            self.assertEqual(json.loads(receipt.read_bytes())["resourceDeployment"], "outcome_unknown")
+            self.assertIn("receipt=true", outputs.read_text())
+            if failure in ("timeout", "provider-error"):
+                kind = "timeout" if failure == "timeout" else "command_failed"
+                detail = diagnostic(kind, ("ERROR: (DeploymentFailed) " + provider_text).encode())
+                raise PREVIEW.PROVENANCE.ProvenanceError("withheld", diagnostic=detail)
+            name = args[args.index("-n") + 1]
+            self.assertEqual(name, "ai4ia-private-media-blob-" + binding.split(":")[1][:16])
+            result = {"id": target.RG + "/providers/Microsoft.Resources/deployments/" + name,
+                      "properties": {"mode": "Complete" if failure == "wrong-mode" else "Incremental",
+                                     "provisioningState": "Running" if failure == "pending" else "Succeeded"}}
+            if failure == "wrong-deployment":
+                result["id"] += "-other"
+            return json.dumps(jmespath.search(args[args.index("--query") + 1], result)).encode()
+
+        def invoke(stage, *, succeeds=True):
+            with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", ["preview", stage]):
+                self.assertEqual(PREVIEW.main(), 0 if succeeds else 1, log.getvalue())
+            retained = log.getvalue() + "".join(path.read_text() for path in evidence.glob("*.json"))
+            if outputs.exists():
+                retained += outputs.read_text()
+            for value in (provider_text, "private-tag-value", target.SUBSCRIPTION, "sti" + "a" * 13, "rg-ai4ia-test",
+                          data["identity"]["principalId"], "azurecontainerapps.io", "10.241.0.69"):
+                self.assertNotIn(value, retained)
+
+        with patch.object(PREVIEW, "load_sibling", return_value=target), \
+                patch.object(PREVIEW.time, "time", return_value=now) as clock, \
+                patch.object(PREVIEW.PROVENANCE, "run_bounded", side_effect=command), \
+                patch.object(PREVIEW.subprocess, "run", side_effect=claim), \
+                patch.object(PREVIEW.ADMISSION, "admission", return_value=admitted) as admission, \
+                patch.object(PREVIEW, "activation_patch_command", side_effect=AssertionError("app write")), \
+                redirect_stdout(log), patch.object(sys, "stderr", log):
+            invoke("check-media")
+            invoke("prepare", succeeds=outcome != "preview-refused")
+            self.assertFalse(writes or exports.exists())
+            self.assertEqual(list(root.glob("ai4ia-private-packet-*")), [])
+            self.assertNotIn("authorized=true", outputs.read_text())
+            reviewed = json.loads(report.read_bytes())
+            self.assertFalse(reviewed["executionAuthorized"])
+            binding = reviewed["binding"]
+            if outcome == "preview-refused":
+                self.assertIsNone(binding)
+                self.assertEqual(reviewed["status"], "rejected")
+                return
+            self.assertRegex(binding, r"^1792860000:[a-f0-9]{64}$")
+            env.update(GITHUB_RUN_ID="124", AI4IA_RELEASE_KIND="deploy", AI4IA_RELEASE_OPERATION="deploy",
+                       AI4IA_PRIVATE_PREVIEW_BINDING=binding if failure != "wrong-binding" else "1792860000:" + "0" * 64)
+            if failure == "changed-storage":
+                data["storage"]["networkRuleSet"]["bypass"] = "changed"
+            invoke("check-media")
+            invoke("prepare", succeeds=outcome != "deploy-refused")
+            self.assertIsNone(json.loads(report.read_bytes())["binding"])
+            self.assertFalse(writes or receipt.exists() or (evidence / "proof.json").exists())
+            if outcome == "deploy-refused":
+                self.assertFalse(exports.exists())
+                self.assertNotIn("authorized=true", outputs.read_text())
+                self.assertEqual(list(root.glob("ai4ia-private-packet-*")), [])
+                return
+            self.assertEqual(outputs.read_text().splitlines()[-1], "authorized=true")
+            env.update(dict(line.split("=", 1) for line in exports.read_text().splitlines()))
+            packet = Path(env["AI4IA_PRIVATE_PACKET_DIR"])
+            self.assertEqual(Path(env["AI4IA_PRIVATE_PREVIEW_PROOF"]), packet / "proof.json")
+            if failure in ("template", "parameters", "proof"):
+                (packet / (failure + ".json")).write_text("{}")
+            elif failure == "wrapper":
+                params = packet / "parameters.json"
+                params.write_text(json.dumps({**json.loads(params.read_bytes()), "other": {}}))
+            elif failure == "changed-app":
+                data["app"]["etag"] = "changed"
+            elif failure == "changed-dns":
+                data["records"][0]["ttl"] += 1
+            elif failure == "readmission":
+                admitted["AI4IA_API_PRIVATE_INITIAL_IMAGE"] = "another image"
+            elif failure == "wrong-run":
+                env["GITHUB_RUN_ID"] = "125"
+            elif failure == "prior-receipt":
+                receipt.write_bytes(b'{"resourceDeployment":"outcome_unknown"}')
+            if failure == "interrupted-receipt":
+                with patch.object(Path, "replace", side_effect=OSError(provider_text)):
+                    invoke("apply", succeeds=False)
+            else:
+                invoke("apply", succeeds=failure == "success")
+            self.assertEqual(len(writes), int(outcome == "dispatched"))
+            self.assertEqual(receipt.exists(), bool(writes) or failure == "prior-receipt")
+            if failure == "prior-receipt":
+                self.assertEqual(receipt.read_bytes(), b'{"resourceDeployment":"outcome_unknown"}')
+            if writes:
+                admission.assert_called_once()
+                self.assertNotIn("preview", admission.call_args.kwargs)
+                execution = json.loads(receipt.read_bytes())
+                self.assertEqual(execution["resourceDeployment"], "Succeeded" if failure == "success" else "outcome_unknown")
+                self.assertEqual((execution["runtimeAcceptance"], execution["modelCalls"]), ("not_yet_observed", 0))
+                self.assertFalse((packet / "parameters.json").exists())
+            env["GITHUB_RUN_ID"] = "124"
+            invoke("cleanup")
+            self.assertFalse(packet.exists())
+            self.assertEqual(set(evidence.iterdir()), {report, receipt} if receipt.exists() else {report})
+
     def test_bounded_command_reports_safe_arm_class_code_target_and_message(self):
         error = {"error": {
             "code": "InvalidTemplate", "target": "apiApp",

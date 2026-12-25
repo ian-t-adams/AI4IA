@@ -1,8 +1,8 @@
-"""Offline controls for the standalone, unwired media Blob private endpoint module.
+"""Offline controls for the standalone media Blob private endpoint module.
 
 The module must stay an isolated two-resource Create: it reuses the document Blob
 repair's zone/link/subnet and the generated-media account as `existing` references
-and can never be reached from the root, API environment module or a workflow.
+and can only be selected by the media-blob packet, never by the root or another writer.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from scripts._private_recovery_packets import MODULES
 from scripts.tests.test_bicep_compilation import _compile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,10 +95,10 @@ class MediaBlobPrivateEndpointTests(unittest.TestCase):
             self.assertNotIn(parameter["type"], ("secureString", "secureObject"))
         self.assertNotIn("SecurityControl", MODULE.read_text(encoding="utf-8"))
 
-    def test_nothing_references_the_module(self) -> None:
-        # Control: the document packet IS reachable, so an absence here is not a vacuous scan.
+    def test_only_the_media_packet_can_select_the_module(self) -> None:
         self.assertTrue(self.referenced_by("blob-private-network.bicep"))
-        self.assertEqual(self.referenced_by("media-blob-private-endpoint"), [])
+        self.assertEqual(self.referenced_by("media-blob-private-endpoint"), ["scripts/_private_recovery_packets.py"])
+        self.assertEqual([key for key, value in MODULES.items() if value == MODULE.name], ["media-blob"])
 
     @staticmethod
     def referenced_by(needle: str) -> list[str]:

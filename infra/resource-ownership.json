@@ -176,6 +176,14 @@
   ],
   "appOperationalWriters": [
     {
+      "name": "AI4IA private media Blob workflow",
+      "file": ".github/workflows/deploy.yml",
+      "marker": "  media-blob:",
+      "operation": "Manual main only: preview or apply the bound two-create media Blob private endpoint and default DNS zone group. No storage definitions, shared DNS zone/link, VNet, app, role or gateway writes.",
+      "status": "app-owned",
+      "line": 2040
+    },
+    {
       "name": "AI4IA steady web revision and traffic",
       "file": "scripts/web_release.py",
       "marker": "azure.patch(body, state.etag)",
@@ -197,7 +205,7 @@
       "marker": "python scripts/web_release.py",
       "operation": "Invoke the independently gated manual-main web preview, rollout, rollback or retirement. No API or gateway writes.",
       "status": "app-owned",
-      "line": 282
+      "line": 285
     },
     {
       "name": "AI4IA steady apps-lane API revision and traffic",
@@ -221,7 +229,7 @@
       "marker": "python scripts/apps_gateway_release.py",
       "operation": "Invoke the independently gated app-only steady gwon rollout/stage/promote/discard/rollback/retire lane, preserving its exact target and one-use dispatch checks.",
       "status": "app-owned",
-      "line": 223
+      "line": 226
     },
     {
       "name": "AI4IA skill reconciliation",
@@ -1211,7 +1219,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "537e0e90bf05b59c8abf631788cbebc64e90c8fa35b46ee04cc622fccca095e0"
+      "sha256": "d530534393c017a6dfd15ea290831858eb797f3521e50e2d4c9e143689197045"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1231,7 +1239,7 @@
     },
     {
       "file": ".github/workflows/infra-validate.yml",
-      "sha256": "ef4edfb30853c5d6be0c60d3bc6ee8cfbdbbb257c31ef7e60969a91f5b5b1312"
+      "sha256": "f27431f5ba32c07dadec663229f33b01b6970b894a3b64150c29489aad61d29c"
     },
     {
       "file": ".github/workflows/model-retirements.yml",
@@ -1339,7 +1347,7 @@
     },
     {
       "file": "scripts/_private_recovery_packets.py",
-      "sha256": "ce62975db27b9bbc3616be33adccc81744647ed22b4add2513d452172ecdb9be"
+      "sha256": "c7196c56bb478ee515c32c7d88081d37d293d56f63ff3a0456379597556dbe6b"
     },
     {
       "file": "scripts/_production_capacity.py",
@@ -1363,7 +1371,7 @@
     },
     {
       "file": "scripts/check-api-private-network.py",
-      "sha256": "b4bf39eb40d128fb71f9df4ded972c8a26fa6f9a8404830c81c0dcea5002f047"
+      "sha256": "8b95a9a98b5a8cd01b3c88530d42191065897cb0634785508347ceedf78bdbc0"
     },
     {
       "file": "scripts/check-base-image-drift.py",
@@ -1491,7 +1499,7 @@
     },
     {
       "file": "scripts/preview-api-private.py",
-      "sha256": "0d78a4aa20861c15e7aa458921f4db071c8251839f883ddcd67ac8876e726e08"
+      "sha256": "efaa5d9315e1de27afa7c9473ef9e9165be17377965eeb7f72d0f325e9d05484"
     },
     {
       "file": "scripts/provision-entra-apps.ps1",
@@ -1596,7 +1604,7 @@
       "operation": "Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member.",
       "followUp": "Keep app-only membership; never re-add a gateway-owned app.",
       "status": "pending gateway adoption",
-      "line": 1237
+      "line": 1286
     },
     {
       "name": "Root reconciliation",
@@ -1605,7 +1613,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep references gateway resources as existing and postprovision is read-only toward gateway resources (Content Understanding defaults are GET-only).",
       "followUp": "Retire after the gateway release review; blocked while AI4IA_DEPLOYMENT_ENABLED=false keeps releases disabled.",
       "status": "pending gateway adoption",
-      "line": 1277
+      "line": 1326
     },
     {
       "name": "Serving revision restoration",

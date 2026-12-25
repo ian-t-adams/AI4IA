@@ -22,7 +22,9 @@ name: deploy
 # is false, the only admitted deploy-job runs are the separately gated private
 # image producers and a main-branch workflow_dispatch of the direct-module
 # Document Blob packet (operation=preview|deploy, private_step=blob,
-# provision=true); see docs/runbooks/deployment.md. Independently of the
+# provision=true). The separate media-blob job accepts only its own exact-main
+# two-create packet while ordinary deployment and model canaries are disabled.
+# See docs/runbooks/deployment.md. Independently of the
 # posture, a main-branch workflow_dispatch with operation=preview,
 # private_step=blob-verify, provision=false runs only the blob-verify job: a
 # read-only ARM what-if that proves the applied Blob packet is unchanged. Otherwise
@@ -90,14 +92,14 @@ on:
       private_step:
         description: "One reviewed direct-module recovery packet (no automatic phase advancement)"
         type: choice
-        options: [foundation, candidate, activate, cutover, blob, blob-verify]
+        options: [foundation, candidate, activate, cutover, blob, blob-verify, media-blob]
         default: foundation
       api_image_receipt:
         description: "Exact registry-only API producer receipt, including original SPDX fingerprint"
         type: string
         default: ""
       image_source_sha:
-        description: "Exact main commit for a private image producer or any web release operation"
+        description: "Exact main commit for a private image producer, web release or media-blob packet"
         type: string
         default: ""
       pair_image_receipt:
@@ -109,7 +111,7 @@ on:
         type: string
         default: ""
       provision:
-        description: "Run azd provision (reconcile infrastructure) before deploy"
+        description: "Ordinary release: reconcile with azd. Scoped preview/deploy: only the selected private packet"
         type: boolean
         default: true
       proof_owner_oid:
@@ -143,6 +145,7 @@ jobs:
     name: apps gateway API rollout
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.private_step != 'media-blob' &&
       (inputs.operation == 'apps-preview' || inputs.operation == 'apps-rollout' ||
       inputs.operation == 'apps-rollback' || inputs.operation == 'apps-retire' ||
       inputs.operation == 'apps-stage' || inputs.operation == 'apps-promote' ||
@@ -298,9 +301,16 @@ jobs:
       private_image_producer_enabled: ${{ steps.validate.outputs.private_image_producer_enabled }}
       blob_packet_admitted: ${{ steps.validate.outputs.blob_packet_admitted }}
       blob_verify_admitted: ${{ steps.validate.outputs.blob_verify_admitted }}
+      media_blob_admitted: ${{ steps.validate.outputs.media_blob_admitted }}
       web_release_admitted: ${{ steps.validate.outputs.web_release_admitted }}
     env:
       AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
+      AI4IA_DEPLOY_VERIFY_CANARY: ${{ vars.AI4IA_DEPLOY_VERIFY_CANARY }}
+      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+      MEDIA_EXTRA_INPUTS: >-
+        ${{ toJSON(inputs.api_image_receipt != '' || inputs.pair_image_receipt != '' ||
+        inputs.web_rollback_revision != '' || inputs.proof_owner_oid != '' ||
+        inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '') }}
       AI4IA_API_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_IMAGE_PRODUCER_ENABLED }}
       AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED }}
       AI4IA_WEB_RELEASE_ENABLED: ${{ vars.AI4IA_WEB_RELEASE_ENABLED }}
@@ -338,6 +348,39 @@ jobs:
           if [ "${GITHUB_REF:-}" != "refs/heads/main" ]; then
             echo "::error::Deployments are restricted to refs/heads/main. Dispatch the reviewed workflow with --ref main."
             exit 1
+          fi
+
+          if [ "${AI4IA_PRIVATE_STEP:-}" = media-blob ]; then
+            if [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ] \
+              || [ "${GITHUB_RUN_ATTEMPT:-}" != 1 ] \
+              || [ "${AI4IA_DEPLOYMENT_ENABLED:-}" != false ] \
+              || [ "${AI4IA_DEPLOY_VERIFY_CANARY:-}" != false ] \
+              || [ "${AI4IA_API_NETWORK_PHASE:-}" != private ] \
+              || [ "${AI4IA_RELEASE_PROVISION:-}" != true ] \
+              || [ "${MEDIA_EXTRA_INPUTS:-}" != false ] \
+              || ! [[ "${AI4IA_RELEASE_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+              || [ "$AI4IA_RELEASE_SOURCE_SHA" != "${GITHUB_SHA:-}" ] \
+              || ! { [[ "$AI4IA_RELEASE_OPERATION" == preview && -z "${AI4IA_PRIVATE_PREVIEW_BINDING:-}" ]] \
+                   || [[ "$AI4IA_RELEASE_OPERATION" == deploy && "${AI4IA_PRIVATE_PREVIEW_BINDING:-}" =~ ^[0-9]{10}:[0-9a-f]{64}$ ]]; }; then
+              echo "::error::Media Blob requires its own first-attempt private main preview or bound deploy, with ordinary deployment and canaries off."
+              exit 1
+            fi
+            for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_ENV_NAME AZURE_LOCATION \
+              AI4IA_API_PRIVATE_VNET_PREFIX AI4IA_API_PRIVATE_SUBNET_PREFIX AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX; do
+              if [ -z "${!name:-}" ]; then
+                echo "::error::Missing media Blob configuration: $name."
+                exit 1
+              fi
+            done
+            {
+              echo "deployment_enabled=false"
+              echo "private_image_producer_enabled=false"
+              echo "blob_packet_admitted=false"
+              echo "blob_verify_admitted=false"
+              echo "web_release_admitted=false"
+              echo "media_blob_admitted=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           case "${AI4IA_RELEASE_OPERATION:-}" in
@@ -1010,7 +1053,8 @@ jobs:
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Select observed private release operation
+      - &private-release-mode
+        name: Select observed private release operation
         id: release_mode
         run: python scripts/check-api-private-network.py --release-mode
 
@@ -1077,7 +1121,8 @@ jobs:
         if: ${{ steps.release_mode.outputs.operation != 'ordinary' }}
         run: python scripts/check-resource-providers.py
 
-      - name: Preview the full private phase without changing resources
+      - &private-preview
+        name: Preview the full private phase without changing resources
         id: private_preview
         if: ${{ steps.release_mode.outputs.operation == 'preview' || steps.release_mode.outputs.operation == 'deploy' }}
         env:
@@ -1085,7 +1130,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/preview-api-private.py prepare
 
-      - name: Retain sanitized private preview
+      - &private-preview-report
+        name: Retain sanitized private preview
         if: ${{ always() && steps.private_preview.outcome != 'skipped' && steps.private_preview.outcome != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1094,7 +1140,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Apply the exact reviewed private packet
+      - &private-apply
+        name: Apply the exact reviewed private packet
         id: private_apply
         if: ${{ steps.release_mode.outputs.operation == 'deploy' && steps.private_preview.outputs.authorized == 'true' }}
         env:
@@ -1102,11 +1149,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/preview-api-private.py apply
 
-      - name: Remove ephemeral private parameters
+      - &private-cleanup
+        name: Remove ephemeral private parameters
         if: ${{ always() && env.AI4IA_PRIVATE_PACKET_DIR != '' }}
         run: python scripts/preview-api-private.py cleanup
 
-      - name: Retain scoped execution receipt
+      - &private-receipt
+        name: Retain scoped execution receipt
         if: ${{ always() && steps.private_apply.outputs.receipt == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1987,3 +2036,75 @@ jobs:
           echo "::error::Post-deploy verification failed. Restoring the revisions captured before this deploy."
           python scripts/post-deploy-verify.py rollback \
             --state "${RUNNER_TEMP}/ai4ia-deploy-state.json"
+
+  media-blob:
+    name: private media Blob endpoint and DNS group
+    needs: validate-deployment-configuration
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' && inputs.private_step == 'media-blob' &&
+      (inputs.operation == 'preview' || inputs.operation == 'deploy') &&
+      needs.validate-deployment-configuration.outputs.media_blob_admitted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AI4IA_WORKLOAD: ${{ vars.AI4IA_WORKLOAD }}
+      AI4IA_API_NETWORK_PHASE: ${{ vars.AI4IA_API_NETWORK_PHASE }}
+      AI4IA_API_PRIVATE_VNET_PREFIX: ${{ vars.AI4IA_API_PRIVATE_VNET_PREFIX }}
+      AI4IA_API_PRIVATE_SUBNET_PREFIX: ${{ vars.AI4IA_API_PRIVATE_SUBNET_PREFIX }}
+      AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX: ${{ vars.AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX }}
+      AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
+      AI4IA_DEPLOY_VERIFY_CANARY: ${{ vars.AI4IA_DEPLOY_VERIFY_CANARY }}
+      AI4IA_RELEASE_OPERATION: ${{ inputs.operation }}
+      AI4IA_RELEASE_PROVISION: ${{ toJSON(inputs.provision) }}
+      AI4IA_RELEASE_SOURCE_SHA: ${{ inputs.image_source_sha }}
+      AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
+      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - *release-cli
+      - name: Confine the media Blob packet before Azure login
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/preview-api-private.py check-media
+      - name: Install the pinned private packet compiler
+        env:
+          BICEP_VERSION: 0.45.15
+          BICEP_SHA256: ff5b194b042c220df4a50d6768ed1d6c39a32894bfdc4ff83d62b115d966a7ce
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/media-blob-tools"
+          mkdir "$tools"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-time 120 \
+            -o "$tools/bicep" "https://github.com/Azure/bicep/releases/download/v${BICEP_VERSION}/bicep-linux-x64"
+          printf '%s  %s\n' "$BICEP_SHA256" "$tools/bicep" | sha256sum --check --strict
+          chmod +x "$tools/bicep"
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Log in to Azure CLI (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - *private-release-mode
+      - *private-preview
+      - *private-preview-report
+      - *private-apply
+      - *private-cleanup
+      - *private-receipt

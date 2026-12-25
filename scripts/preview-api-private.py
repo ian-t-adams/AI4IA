@@ -8,6 +8,7 @@ from copy import deepcopy
 import hashlib
 import hmac
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import tempfile
 import time
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 
 from _api_private import api_name, from_environment
 from _private_recovery_packets import (
@@ -449,6 +451,10 @@ def created_fields(resource: dict) -> list[str]:
 
 def rejected_report(raw: Any, bound: dict) -> dict:
     """Keep only diagnostic metadata; provider prose and resource values stay private."""
+    if bound.get("packet") == "media-blob":
+        return {"context": report_context(bound), "status": "rejected",
+                "category": "preview_evidence_rejected", "binding": None, "executionAuthorized": False}
+
     def resource_id(value: Any) -> str | None:
         if not isinstance(value, str) or re.fullmatch(r"/[A-Za-z0-9_./()-]{1,511}", value) is None:
             return None
@@ -522,51 +528,66 @@ def rejected_report(raw: Any, bound: dict) -> dict:
 
 
 BLOB_ROLES = ("privateDnsZone", "virtualNetworkLink", "privateEndpoint", "privateDnsZoneGroup")
+BLOB_PACKETS = ("blob", "media-blob")
+
+
+def report_context(bound: dict) -> dict:
+    if bound.get("packet") != "media-blob":
+        return bound
+    return {key: bound[key] for key in (
+        "source", "packet", "phase", "location", "template", "parameters", "currentConfiguration",
+        "mediaStorage", "mediaDependencies",
+    )} | {"contextDigest": digest(bound)}
 
 
 def blob_expected(binding: dict, params: dict) -> dict[str, tuple[str, str | None, dict]]:
-    """The four frozen Blob packet resources: casefolded id -> (role, Region, writable body)."""
+    """Casefolded id -> (role, Region, writable body); only documents own a zone and link."""
     prefix = f"/subscriptions/{binding['subscription']}/resourceGroups/{binding['resourceGroup']}/providers/"
     suffix = f"{binding['workload']}-{binding['environment']}-api-private"
     vnet = prefix + f"Microsoft.Network/virtualNetworks/vnet-{suffix}"
     zone = prefix + "Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
-    endpoint = prefix + f"Microsoft.Network/privateEndpoints/pe-{suffix}-blob"
-    expected = {
-        zone: ("privateDnsZone", "global", {}),
-        zone + f"/virtualNetworkLinks/{suffix}": ("virtualNetworkLink", "global", {
-            "registrationEnabled": False, "virtualNetwork": {"id": vnet},
-        }),
+    media = binding.get("packet") == "media-blob"
+    connection = "media-blob" if media else "document-blob"
+    account = params["mediaStorageAccountId" if media else "documentStorageAccountId"]["value"]
+    endpoint = prefix + f"Microsoft.Network/privateEndpoints/pe-{suffix}-{'media-blob' if media else 'blob'}"
+    expected: dict[str, tuple[str, str | None, dict]] = {
         endpoint: ("privateEndpoint", binding["location"], {
             "subnet": {"id": vnet + "/subnets/cosmos"},
-            "privateLinkServiceConnections": [{"name": "document-blob", "properties": {
-                "privateLinkServiceId": params["documentStorageAccountId"]["value"],
-                "groupIds": ["blob"],
+            "privateLinkServiceConnections": [{"name": connection, "properties": {
+                "privateLinkServiceId": account, "groupIds": ["blob"],
             }}],
         }),
         endpoint + "/privateDnsZoneGroups/default": ("privateDnsZoneGroup", None, {
-            "privateDnsZoneConfigs": [{"name": "document-blob", "properties": {"privateDnsZoneId": zone}}],
+            "privateDnsZoneConfigs": [{"name": connection, "properties": {"privateDnsZoneId": zone}}],
         }),
     }
+    if not media:
+        expected[zone] = ("privateDnsZone", "global", {})
+        expected[zone + f"/virtualNetworkLinks/{suffix}"] = ("virtualNetworkLink", "global", {
+            "registrationEnabled": False, "virtualNetwork": {"id": vnet},
+        })
     return {key.casefold(): value for key, value in expected.items()}
 
 
 def blob_check_after(rid: str, after: Any, binding: dict, expected: dict, *, empty_zone: bool) -> None:
     """Compare a what-if desired-state snapshot with the frozen packet body (rid is casefolded)."""
-    require(isinstance(after, dict) and after.get("id", "").casefold() == rid,
+    require(isinstance(after, dict) and isinstance(after.get("id"), str) and after["id"].casefold() == rid,
             "Blob resource snapshot is incomplete.")
     segments = rid.split("/providers/")[1].split("/")
-    require(after.get("type", "").casefold() == "/".join([segments[0], *segments[1::2]]),
+    require(isinstance(after.get("type"), str) and after["type"].casefold() == "/".join([segments[0], *segments[1::2]]),
             "Blob resource type changed.")
     role, location, properties = expected[rid]
     if location is not None:
         require(after.get("location") == location, "Blob resource Region changed.")
-    require("SecurityControl" not in after.get("tags", {}), "Blob packet cannot add a policy exemption.")
+    require(isinstance(after.get("tags", {}), dict) and "SecurityControl" not in after.get("tags", {}),
+            "Blob packet cannot add a policy exemption.")
     # Compare the declared writable body; response-only metadata must not mask
     # extra connections, subnet attachments or DNS configurations.
     observed = {} if empty_zone and role == "privateDnsZone" and "properties" not in after else deepcopy(after.get("properties"))
     if not isinstance(observed, dict):
         raise PreviewError("Blob resource properties are missing.")
-    observed.pop("provisioningState", None)
+    if binding.get("packet") != "media-blob":
+        observed.pop("provisioningState", None)
     # ARM what-if (FullResourcePayloads) echoes the owning resource group beside
     # the id of exactly these two references; accept only this packet's group.
     reference = {"virtualNetworkLink": "virtualNetwork", "privateEndpoint": "subnet"}.get(role)
@@ -580,37 +601,71 @@ def blob_check_after(rid: str, after: Any, binding: dict, expected: dict, *, emp
 
 
 def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
-    """The repair may only add its four resources, never reconcile the foundation."""
-    require(raw.get("status") == "Succeeded" and not raw.get("error")
+    """No foundation replay; media is create-only, not a document idempotency check."""
+    require(isinstance(raw, dict) and raw.get("status") == "Succeeded" and not raw.get("error")
             and raw.get("diagnostics") in (None, []), "ARM Blob preview is incomplete.")
     expected = blob_expected(binding, params)
+    media = binding.get("packet") == "media-blob"
+    scope = f"/subscriptions/{binding['subscription']}/resourceGroups/{binding['resourceGroup']}/providers/".casefold()
+    if media:
+        require(raw.get("error") is None and raw.get("unsupportedReason") is None
+                and raw.get("nextLink") is None, "Incomplete media Blob what-if.")
     changes = raw.get("changes")
     if not isinstance(changes, list) or not 0 < len(changes) <= 2048:
         raise PreviewError("ARM Blob coverage is missing.")
     seen, report = set(), []
     for row in changes:
+        require(isinstance(row, dict), "Incomplete Blob preview row.")
         rid, kind = row.get("resourceId"), row.get("changeType")
         require(isinstance(rid, str) and rid.casefold() not in seen, "Duplicate or missing Blob resource identity.")
         rid = rid.casefold()
         seen.add(rid)
         require(not row.get("unsupportedReason"), "Unsupported Blob preview coverage.")
+        if media:
+            parts = rid[len(scope):].split("/")
+            require(rid.startswith(scope) and len(parts) >= 3 and len(parts) % 2 == 1
+                    and all(part.strip() and part not in (".", "..") for part in parts)
+                    and not re.search(r"[\x00-\x1f\\?#]", rid)
+                    and row.get("diagnostics") in (None, []) and row.get("error") is None
+                    and row.get("delta") in (None, []) and row.get("unsupportedReason") is None,
+                    "Media Blob preview has unknown scope, diagnostics or changes.")
         if kind == "Ignore":
-            require(rid not in expected, "ARM omitted a required Blob resource.")
+            require(rid not in expected and (not media or row.get("after") is None),
+                    "ARM omitted a required Blob resource or ignored a desired state.")
             continue
-        require(rid in expected and kind in ("Create", "NoChange"), "Blob packet permits only its four resource adds.")
+        if media:
+            require(rid in expected and kind == "Create", "Media Blob permits only its two creates.")
+        else:
+            require(rid in expected and kind in ("Create", "NoChange"), "Blob packet permits only its four resource adds.")
         after = row.get("after")
         blob_check_after(rid, after, binding, expected, empty_zone=kind == "Create")
-        report.append({"resourceId": rid, "changeType": kind, "fields": created_fields(after)})
+        if media:
+            role = expected[rid][0]
+            fields = {"id", "type", "name", "apiVersion", "resourceGroup", "properties"}
+            if role == "privateEndpoint":
+                fields.update(("tags", "location"))
+                require(after.get("tags") == params["tags"]["value"], "Media endpoint tags changed.")
+            names = rid[len(scope):].split("/")[2::2]
+            group = after.get("resourceGroup", binding["resourceGroup"])
+            require(row.get("before") is None and set(after) <= fields
+                    and after.get("apiVersion", "2024-05-01") == "2024-05-01"
+                    and after.get("name", names[-1]) in (names[-1], "/".join(names))
+                    and isinstance(group, str) and group.casefold() == binding["resourceGroup"].casefold(),
+                    "Media Blob create has an unexpected previous state, identity or field.")
+            report.append({"resource": role, "changeType": kind, "fields": created_fields(after)})
+        else:
+            report.append({"resourceId": rid, "changeType": kind, "fields": created_fields(after)})
     require(set(expected) <= seen, "ARM preview omitted required Blob resources.")
-    return {"changes": sorted(report, key=lambda row: row["resourceId"]), "nsgComparisons": [],
-            "blockingReasons": [], "rawChangeDigest": digest(sorted(changes, key=lambda row: row["resourceId"].casefold()))}
+    return {"changes": sorted(report, key=lambda row: row["resource" if media else "resourceId"]), "nsgComparisons": [],
+            "blockingReasons": [], "rawChangeDigest": digest(sorted(changes, key=lambda row: row["resourceId"].casefold())),
+            **({"ignoredOutsidePacket": len(changes) - len(report)} if media else {})}
 
 
 def scope_preview(
     raw: dict, binding: dict, params: dict, baseline: dict | None = None, *,
     read: Callable[[list[str]], Any] | None = None, observations: list[dict] | None = None,
 ) -> dict:
-    if binding.get("packet") == "blob":
+    if binding.get("packet") in BLOB_PACKETS:
         return blob_scope_preview(raw, binding, params)
     require(raw.get("status") == "Succeeded" and not raw.get("error"), "ARM preview did not succeed.")
     diagnostics = raw.get("diagnostics")
@@ -1036,12 +1091,17 @@ def make_token(binding: dict, preview: dict, issued: int) -> str:
     return f"{issued}:{digest({'context': binding, 'preview': preview, 'issued': issued})}"
 
 
-def verify_token(token: str, binding: dict, preview: dict, now: int) -> None:
+def binding_issued(token: str, now: int) -> int:
     match = BINDING.fullmatch(token)
     if match is None:
         raise PreviewError("A reviewed preview binding is required.")
     issued = int(match[1])
     require(0 <= now - issued <= MAX_AGE, "Reviewed preview is stale or future-dated.")
+    return issued
+
+
+def verify_token(token: str, binding: dict, preview: dict, now: int) -> None:
+    issued = binding_issued(token, now)
     require(hmac.compare_digest(token, make_token(binding, preview, issued)), "Preview source, phase, configuration or resource delta changed.")
     require(not preview["blockingReasons"], "Preview contains unapproved resource changes.")
 
@@ -1116,12 +1176,16 @@ def run(command: list[str], *, limit: int, timeout: float) -> bytes:
             diagnostic=lambda kind, raw: command_diagnostic(command, kind, raw),
         )
     except PROVENANCE.ProvenanceError as exc:
-        detail = "" if exc.diagnostic is None else " " + json.dumps(exc.diagnostic, separators=(",", ":"), ensure_ascii=True)
+        diagnostic = exc.diagnostic
+        if diagnostic and os.environ.get("GITHUB_JOB") == "media-blob":
+            diagnostic = {key: diagnostic[key] for key in ("operation", "class", "code")}
+        detail = "" if diagnostic is None else " " + json.dumps(diagnostic, separators=(",", ":"), ensure_ascii=True)
         raise PreviewError("Bounded command failed; no further resource execution is authorized." + detail) from exc
 
 
 def cloud_read(args: list[str], *, timeout: float = 60) -> Any:
-    return json.loads(run(["az", *args, "-o", "json"], limit=8 * 1024 * 1024, timeout=timeout))
+    raw = run(["az", *args, "-o", "json"], limit=8 * 1024 * 1024, timeout=timeout)
+    return PROVENANCE.strict_json(raw) if ADMISSION.media_blob_requested(os.environ) else json.loads(raw)
 
 
 def compile_module(name: str) -> dict:
@@ -1654,6 +1718,131 @@ def activation_patch_command(command: str, env: dict, read: Callable = cloud_rea
     return 0
 
 
+def check_media_dispatch(env: dict[str, str]) -> None:
+    production = load_sibling("hosted_gateway_release")
+    release = PROVENANCE.identity(env)
+    operation = env.get("AI4IA_RELEASE_OPERATION")
+    token = env.get("AI4IA_PRIVATE_PREVIEW_BINDING", "")
+    group = f"rg-{env.get('AI4IA_WORKLOAD') or 'ai4ia'}-{env['AZURE_ENV_NAME']}"
+    require(env.get("AI4IA_PRIVATE_STEP") == "media-blob" and ADMISSION.blob_app_read_only(env)
+            and from_environment(env) == "private"
+            and release["repository"] == production.REPOSITORY
+            and release["sourceCommit"] == env.get("AI4IA_RELEASE_SOURCE_SHA")
+            and env.get("AZURE_CLIENT_ID") == production.CLIENT and env.get("AZURE_TENANT_ID") == production.TENANT
+            and env.get("AZURE_SUBSCRIPTION_ID") == production.SUBSCRIPTION
+            and f"/subscriptions/{env['AZURE_SUBSCRIPTION_ID']}/resourceGroups/{group}" == production.RG
+            and env.get("AZURE_LOCATION") == "eastus2"
+            and ((operation == "preview" and not token) or operation == "deploy"),
+            "Only the pinned production media Blob preview or bound first-attempt deploy is admitted.")
+    if operation == "deploy":
+        binding_issued(token, int(time.time()))
+
+
+def check_current_main(env: dict[str, str]) -> None:
+    main = PROVENANCE.strict_json(run(["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/git/ref/heads/main"],
+                                     limit=32 * 1024, timeout=30))
+    require(main.get("object", {}).get("sha") == env["GITHUB_SHA"], "Main changed before scoped execution.")
+
+
+def media_blob_dependencies(
+    env: dict[str, str], app: dict, rows: dict, storage: dict, location: dict, read: Callable,
+) -> tuple[dict, str]:
+    """Bind the existing route, DNS controls and workload role, without any storage data-plane call."""
+    subscription, environment = env["AZURE_SUBSCRIPTION_ID"], env["AZURE_ENV_NAME"]
+    workload = env.get("AI4IA_WORKLOAD") or "ai4ia"
+    group = f"rg-{workload}-{environment}"
+    scope = ["--subscription", subscription, "-g", group]
+    prefix = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/"
+    suffix = f"{workload}-{environment}-api-private"
+    vnet_id = prefix + f"Microsoft.Network/virtualNetworks/vnet-{suffix}"
+    zone = "privatelink.blob.core.windows.net"
+    # Both names use the same uniqueString(resourceGroup().id) in data.bicep.
+    media = storage["id"].rsplit("/", 1)[1]
+    document = "st" + media[3:]
+    require(re.fullmatch(r"sti[a-z0-9]{13}", media) is not None
+            and rows.get("AI4IA_IMAGE_BLOB_CONTAINER", {}).get("value") == "images"
+            and rows.get("AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", {}).get("value", "").removesuffix("/") == f"https://{document}.blob.core.windows.net"
+            and storage.get("allowBlobPublicAccess") is False and storage.get("enableHttpsTrafficOnly") is True
+            and storage.get("privateEndpointConnections") == [] and storage.get("provisioningState") == "Succeeded"
+            and isinstance(storage.get("networkRuleSet"), dict)
+            and canonical_location(storage.get("location"), location) == location["name"],
+            "The serving media account, container or private storage posture changed.")
+
+    identity_id = prefix + f"Microsoft.ManagedIdentity/userAssignedIdentities/id-api-{environment}"
+    identities = app["identity"]["userAssignedIdentities"]
+    require(app["identity"].get("type") == "UserAssigned" and isinstance(identities, dict) and len(identities) == 1
+            and next(iter(identities)).casefold() == identity_id.casefold(), "Media API identity changed.")
+    identity = next(iter(identities.values()))
+    principal = identity["principalId"]
+    require(str(UUID(principal)) == principal and str(UUID(identity["clientId"])) == identity["clientId"]
+            and rows["AZURE_CLIENT_ID"]["value"] == identity["clientId"], "Media workload client is not pinned.")
+    roles = read(["role", "assignment", "list", "--subscription", subscription, "--scope", storage["id"],
+                  "--assignee-object-id", principal, "--fill-principal-name", "false", "--fill-role-definition-name", "false",
+                  "--query", "map(&{id:id,scope:scope,role:roleDefinitionId,principal:principalId,condition:condition},@)"])
+    role = f"/subscriptions/{subscription}/providers/Microsoft.Authorization/roleDefinitions/ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+    assignment = storage["id"] + "/providers/Microsoft.Authorization/roleAssignments/"
+    require(isinstance(roles, list) and len(roles) == 1 and roles[0]["principal"] == principal
+            and roles[0]["id"].casefold().startswith(assignment.casefold())
+            and str(UUID(roles[0]["id"][len(assignment):])) == roles[0]["id"][len(assignment):].casefold()
+            and roles[0]["scope"].casefold() == storage["id"].casefold()
+            and roles[0]["role"].casefold() == role.casefold() and roles[0]["condition"] is None,
+            "Media account requires the existing unconditional API Blob Data Contributor assignment.")
+
+    peer_name = f"pe-{suffix}-blob"
+    peer = read(["network", "private-endpoint", "show", *scope, "-n", peer_name, "--query",
+                 "{id:id,subnet:subnet.id,location:location,tags:tags,state:provisioningState,"
+                 "manual:manualPrivateLinkServiceConnections,connections:map(&{name:name,account:privateLinkServiceId,"
+                 "groups:groupIds,status:privateLinkServiceConnectionState.status},privateLinkServiceConnections)}"])
+    require(peer["id"].casefold() == (prefix + "Microsoft.Network/privateEndpoints/" + peer_name).casefold()
+            and peer["subnet"].casefold() == (vnet_id + "/subnets/cosmos").casefold()
+            and canonical_location(peer["location"], location) == location["name"]
+            and peer["state"] == "Succeeded" and peer["manual"] == []
+            and isinstance(peer["connections"], list) and len(peer["connections"]) == 1,
+            "The document Blob endpoint is not the approved reference.")
+    connection = peer["connections"][0]
+    require(connection["name"] == "document-blob" and connection["groups"] == ["blob"] and connection["status"] == "Approved"
+            and connection["account"].casefold() == (prefix + "Microsoft.Storage/storageAccounts/" + document).casefold(),
+            "Document Blob connection changed.")
+    tags = peer["tags"]
+    require(isinstance(tags, dict) and 0 < len(tags) <= 50 and len({key.casefold() for key in tags}) == len(tags) and all(
+        key and not re.search(r"security[._ -]*control|exempt", key, re.I) and isinstance(value, str) for key, value in tags.items()
+    ), "Media endpoint needs exact document endpoint tags without policy exemptions.")
+
+    network = read(["network", "vnet", "show", *scope, "-n", f"vnet-{suffix}", "--query",
+                    "{id:id,state:provisioningState,dns:dhcpOptions.dnsServers,endpoint:subnets[?name=='cosmos']."
+                    "{id:id,prefix:addressPrefix,delegations:delegations,ips:map(&id,ipConfigurations),"
+                    "pePolicies:privateEndpointNetworkPolicies,state:provisioningState}}"])
+    require(network["id"].casefold() == vnet_id.casefold() and network["state"] == "Succeeded"
+            and network["dns"] == [] and len(network["endpoint"]) == 1,
+            "The existing private VNet or Azure-provided DNS changed.")
+    subnet = network["endpoint"][0]
+    require(subnet["id"].casefold() == peer["subnet"].casefold() and subnet["state"] == "Succeeded"
+            and subnet["prefix"] == env["AI4IA_COSMOS_PRIVATE_ENDPOINT_SUBNET_PREFIX"]
+            and subnet["delegations"] == [] and subnet["pePolicies"] == "Disabled"
+            and isinstance(subnet["ips"], list) and 0 < len(subnet["ips"]) < 27
+            and all(isinstance(ip, str) and ip for ip in subnet["ips"])
+            and len(set(subnet["ips"])) == len(subnet["ips"]),
+            "Endpoint subnet drift or no demonstrated capacity in the reviewed /27.")
+    links = read(["network", "private-dns", "link", "vnet", "list", *scope, "-z", zone, "--query",
+                  "map(&{id:id,vnet:virtualNetwork.id,state:virtualNetworkLinkState,registration:registrationEnabled,"
+                  "ready:provisioningState},@)"])
+    link_id = prefix + f"Microsoft.Network/privateDnsZones/{zone}/virtualNetworkLinks/{suffix}"
+    require(isinstance(links, list) and len(links) == 1 and links[0]["id"].casefold() == link_id.casefold()
+            and links[0]["vnet"].casefold() == vnet_id.casefold()
+            and links[0]["registration"] is False and links[0]["state"] == "Completed" and links[0]["ready"] == "Succeeded",
+            "The shared Blob zone must be linked only to the private API VNet without registration.")
+    records = read(["network", "private-dns", "record-set", "a", "list", *scope, "-z", zone, "--query",
+                    "map(&{name:name,ttl:ttl,addresses:map(&ipv4Address,aRecords)},@)"])
+    subnet_range = ipaddress.IPv4Network(subnet["prefix"])
+    require(isinstance(records, list) and len(records) == 1 and records[0]["name"] == document
+            and type(records[0]["ttl"]) is int and records[0]["ttl"] > 0
+            and isinstance(records[0]["addresses"], list) and len(records[0]["addresses"]) == 1
+            and isinstance(records[0]["addresses"][0], str)
+            and subnet_range.network_address + 4 <= ipaddress.IPv4Address(records[0]["addresses"][0]) < subnet_range.broadcast_address,
+            "Blob DNS must have only the existing private document A record before media creation.")
+    return tags, digest([roles, peer, network, links, records])
+
+
 def blob_compiled_context(env: dict[str, str], read: Callable) -> tuple[dict, dict, dict, None, dict]:
     require(from_environment(env) == "private" and env.get("AI4IA_PRIVATE_MIGRATION_PENDING") == "false",
             "Blob repair requires completed private cutover.")
@@ -1661,20 +1850,34 @@ def blob_compiled_context(env: dict[str, str], read: Callable) -> tuple[dict, di
     workload = env.get("AI4IA_WORKLOAD") or "ai4ia"
     group = f"rg-{workload}-{environment}"
     prefix = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/"
-    app = app_snapshot(env, api_name(environment, "private"), read,
-                       app_read_only=ADMISSION.blob_app_read_only(env))
+    media = env.get("AI4IA_PRIVATE_STEP") == "media-blob"
+    app_read_only = ADMISSION.blob_app_read_only(env)
+    if media:
+        require(app_read_only and env.get("AI4IA_PRIVATE_EXECUTION_BLOCKERS") == "[]",
+                "Media Blob requires unblocked read-only application admission.")
+    app = app_snapshot(env, api_name(environment, "private"), read, app_read_only=app_read_only)
     rows = env_rows(app["properties"]["template"])
-    account = re.fullmatch(r"https://([a-z0-9]{3,24})\.blob\.core\.windows\.net/?",
-                          rows.get("AI4IA_DOCUMENT_BLOB_ACCOUNT_URL", {}).get("value", ""))
-    require(account is not None, "Serving API document Blob binding is missing.")
+    if media:
+        require(app["properties"]["template"]["containers"][0]["image"] == env["AI4IA_API_PRIVATE_INITIAL_IMAGE"]
+                and rows["AI4IA_COSMOS_ENDPOINT"]["value"] == env["AI4IA_PRIVATE_COSMOS_ENDPOINT"]
+                and "https://" + app["properties"]["configuration"]["ingress"]["fqdn"] == env["AI4IA_PRIVATE_API_ORIGIN"],
+                "The admitted API changed before the media Blob snapshot.")
+    packet = "media-blob" if media else "blob"
+    setting = "AI4IA_IMAGE_BLOB_ACCOUNT_URL" if media else "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL"
+    account = re.fullmatch(r"https://([a-z0-9]{3,24})\.blob\.core\.windows\.net/?", rows.get(setting, {}).get("value", ""))
+    require(account is not None, "Serving API Blob binding is missing.")
     assert account is not None
+    projection = "{id:id,publicNetworkAccess:publicNetworkAccess,allowSharedKeyAccess:allowSharedKeyAccess"
+    if media:
+        projection += (",allowBlobPublicAccess:allowBlobPublicAccess,enableHttpsTrafficOnly:enableHttpsTrafficOnly,"
+                       "networkRuleSet:networkRuleSet,privateEndpointConnections:privateEndpointConnections,"
+                       "location:location,provisioningState:provisioningState")
     storage = read(["storage", "account", "show", "--subscription", subscription, "-g", group,
-                    "-n", account[1], "--query",
-                    "{id:id,publicNetworkAccess:publicNetworkAccess,allowSharedKeyAccess:allowSharedKeyAccess}"])
+                    "-n", account[1], "--query", projection + "}"])
     storage_id = prefix + "Microsoft.Storage/storageAccounts/" + account[1]
     require(isinstance(storage, dict) and storage.get("id", "").casefold() == storage_id.casefold()
             and storage.get("publicNetworkAccess") == "Disabled" and storage.get("allowSharedKeyAccess") is False,
-            "Blob repair requires the exact private, Entra-only document account.")
+            "Blob repair requires the exact private, Entra-only account.")
     location = location_evidence(read([
         "rest", "--method", "get", "--subscription", subscription,
         "--url", f"https://management.azure.com/subscriptions/{subscription}/locations?api-version=2022-12-01",
@@ -1684,13 +1887,24 @@ def blob_compiled_context(env: dict[str, str], read: Callable) -> tuple[dict, di
     require(app["properties"].get("managedEnvironmentId", "").casefold()
             == (prefix + f"Microsoft.App/managedEnvironments/cae-{workload}-{environment}-api-private").casefold(),
             "Blob consumer is outside the private API environment.")
-    template = compile_module(MODULES["blob"])
-    tags = deepcopy(app.get("tags", {}))
-    require("SecurityControl" not in tags, "Blob repair cannot inherit a policy exemption.")
+    template = compile_module(MODULES[packet])
+    if media:
+        endpoint = "Microsoft.Network/privateEndpoints"
+        require(set(template["parameters"]) == {"location", "tags", "workload", "environmentName"}
+                and [row["type"] for row in template["resources"]] == [endpoint, endpoint + "/privateDnsZoneGroups"]
+                and all(not {"resources", "copy", "scope", "condition"}.intersection(row) for row in template["resources"])
+                and "outputs" not in template, "Media Blob must compile to just the endpoint and DNS group.")
+        tags, dependencies = media_blob_dependencies(env, app, rows, storage, location, read)
+        evidence = {"mediaDependencies": dependencies, "mediaStorage": digest(storage)}
+    else:
+        tags = deepcopy(app.get("tags", {}))
+        require("SecurityControl" not in tags, "Blob repair cannot inherit a policy exemption.")
+        evidence = {"documentStorage": digest(storage)}
     params = {key: {"value": value} for key, value in {
         "location": canonical, "tags": tags, "workload": workload, "environmentName": environment,
-        "documentStorageAccountId": storage["id"],
     }.items()}
+    if not media:
+        params["documentStorageAccountId"] = {"value": storage["id"]}
     expected = {key: {"value": rows.get(name, {}).get("value")} for key, name in (
         ("appEnvironment", "AI4IA_ENV"), ("apiAuthProvider", "AI4IA_AUTH_PROVIDER"),
         ("entraTenantId", "AI4IA_ENTRA_TENANT_ID"),
@@ -1702,9 +1916,11 @@ def blob_compiled_context(env: dict[str, str], read: Callable) -> tuple[dict, di
     )})
     expected["location"] = {"value": canonical}
     bound = context(env, template, expected)
-    bound.update(packet="blob", parameters=digest(params), currentConfiguration=digest(app),
-                 documentStorage=digest(storage), locationIdentity=location)
-    return template, params, bound, None, params
+    bound.update(packet=packet, parameters=digest(params), currentConfiguration=digest(app),
+                 locationIdentity=location, **evidence)
+    # Media Bicep derives the target. The serving account is an independent comparison, never an override.
+    compare = {**params, "mediaStorageAccountId": {"value": storage_id}} if media else params
+    return template, params, bound, None, compare
 
 
 def compiled_context(env: dict[str, str], read=cloud_read) -> tuple[dict, dict, dict, dict | None, dict]:
@@ -1712,7 +1928,7 @@ def compiled_context(env: dict[str, str], read=cloud_read) -> tuple[dict, dict, 
             and re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")) is not None,
             "Scoped recovery requires a known trusted main commit.")
     phase = from_environment(env)
-    if env.get("AI4IA_PRIVATE_STEP") == "blob":
+    if env.get("AI4IA_PRIVATE_STEP") in BLOB_PACKETS:
         return blob_compiled_context(env, read)
     packet = env.get("AI4IA_PRIVATE_STEP") or {"candidate": "foundation", "activate": "activate", "private": "cutover"}.get(phase)
     if not isinstance(packet, str):
@@ -1884,14 +2100,126 @@ def compiled_context(env: dict[str, str], read=cloud_read) -> tuple[dict, dict, 
     return template, params, bound, baseline, expected
 
 
+def verify_frozen_files(directory: Path, bound: dict) -> None:
+    template = PROVENANCE.read_object(directory / "template.json", 8 * 1024 * 1024)
+    params = PROVENANCE.read_object(directory / "parameters.json", 8 * 1024 * 1024)
+    require(digest(template) == bound["template"] and set(params) == {"parameters"}
+            and digest(params["parameters"]) == bound["parameters"], "Frozen packet changed after preview.")
+
+
+def apply_frozen_packet(
+    env: dict[str, str], directory: Path, bound: dict, preview: dict, expected: dict, output: Path,
+) -> None:
+    media = bound["packet"] == "media-blob"
+    token = env["AI4IA_PRIVATE_PREVIEW_BINDING"]
+    verify_frozen_files(directory, bound)
+    admitted = ADMISSION.admission(env)
+    if bound["packet"] in BLOB_PACKETS:
+        require(admitted.get("AI4IA_PRIVATE_MIGRATION_PENDING") == "false",
+                "Blob repair requires completed private cutover.")
+    if media:
+        require(all(admitted[key] == env[key] for key in (
+            "AI4IA_PRIVATE_EXECUTION_BLOCKERS", "AI4IA_PRIVATE_COSMOS_ENDPOINT",
+            "AI4IA_PRIVATE_API_ORIGIN", "AI4IA_API_PRIVATE_INITIAL_IMAGE", "AZURE_API_APP_NAME",
+        )), "Media Blob read-only application admission changed.")
+    if bound["packet"] in ("activate", "cutover"):
+        current_inventory = legacy_inventory_proof(admitted.get("AI4IA_PRIVATE_LEGACY_INVENTORY", ""), bound)
+        require(current_inventory == bound["legacyInventory"],
+                "Legacy inventory changed after the reviewed preview.")
+    check_current_main(env)
+    name = f"ai4ia-private-{bound['packet']}-{token.split(':')[1][:16]}"
+    existing = subprocess.run([
+        "az", "deployment", "group", "show", "--subscription", bound["subscription"],
+        "-g", bound["resourceGroup"], "-n", name, "--query", "properties.provisioningState",
+        "--only-show-errors", "-o", "json",
+    ], capture_output=True, timeout=60, check=False)
+    # Accept only the CLI's single not-found diagnostic, including its optional Code/Message pair.
+    require(existing.returncode > 0 and len(existing.stderr) <= 16 * 1024 and not existing.stdout.strip()
+            and re.fullmatch(rb"(?:ERROR:[ \t]*)?\(DeploymentNotFound\)(?:[ \t]+[^\r\n]+)?"
+                             rb"(?:\r?\nCode:[ \t]*DeploymentNotFound\r?\nMessage:[ \t]*[^\r\n]+)?",
+                             existing.stderr.strip()) is not None,
+            "Deployment claim already exists or its absence is unproven; never replay.")
+    verify_token(token, bound, preview, int(time.time()))
+    nsg_reads = verify_nsg_reads(preview, bound, cloud_read)
+    if media:
+        verify_frozen_files(directory, bound)
+    verify_token(token, bound, preview, int(time.time()))
+    descriptor = expected.get("sourceSecretMetadata")
+    if bound["packet"] == "candidate":
+        require(isinstance(descriptor, dict) and digest(descriptor) == bound.get("secretMetadataDigest"),
+                "Post-create source metadata proof is missing.")
+    command = [
+        "az", "deployment", "group", "create", "--subscription", bound["subscription"],
+        "-g", bound["resourceGroup"], "-n", name, "--mode", "Incremental",
+        "--template-file", str(directory / "template.json"),
+        "--parameters", "@" + str(directory / "parameters.json"),
+    ]
+    receipt = output / "execution.json"
+    execution = {"context": report_context(bound), "deploymentName": name, "resourceDeployment": "outcome_unknown",
+                 "nsgReads": nsg_reads, "runtimeAcceptance": "not_yet_observed", "modelCalls": 0}
+    if media:
+        # Preserve uncertainty through a timeout or interrupted confirmation, without overwriting a prior attempt.
+        PROVENANCE.write_new(receipt, PROVENANCE.encode(execution))
+        with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as file:
+            file.write("receipt=true\n")
+        result = PROVENANCE.strict_json(run([
+            *command, "--no-prompt", "true", "--only-show-errors", "--query",
+            "{id:id,mode:properties.mode,state:properties.provisioningState}", "-o", "json",
+        ], limit=4096, timeout=1800))
+        target = (f"/subscriptions/{bound['subscription']}/resourceGroups/{bound['resourceGroup']}"
+                  f"/providers/Microsoft.Resources/deployments/{name}")
+        require(isinstance(result, dict) and result["id"].casefold() == target.casefold()
+                and result["mode"] == "Incremental" and result["state"] == "Succeeded",
+                "Media Blob deployment outcome is unconfirmed; stop and reconcile without replay.")
+        execution["resourceDeployment"] = "Succeeded"
+        confirmed = directory / "confirmed.json"
+        PROVENANCE.write_new(confirmed, PROVENANCE.encode(execution))
+        confirmed.replace(receipt)
+        return
+
+    run([*command, "-o", "none"], limit=4096, timeout=1800)
+    execution["resourceDeployment"] = "Succeeded"
+    metadata_failed = False
+    if bound["packet"] == "candidate":
+        assert isinstance(descriptor, dict)
+        try:
+            execution["candidateSecretMetadata"] = candidate_metadata_gate(bound, descriptor, cloud_read)
+        except (MetadataError, PreviewError, OSError, KeyError, TypeError, ValueError, AttributeError):
+            metadata_failed = True
+            execution["candidateSecretMetadata"] = {"status": "failed", "sourceDigest": digest(descriptor)}
+            try:
+                execution["candidateContainment"] = contain_candidate(bound, cloud_read, run)
+            except (PreviewError, OSError, KeyError, TypeError, ValueError):
+                execution["candidateContainment"] = {"status": "unknown", "legacyTouched": False}
+    receipt.write_text(json.dumps(execution, indent=2), encoding="utf-8")
+    if env.get("GITHUB_OUTPUT"):
+        with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as file:
+            file.write("receipt=true\n")
+    require(not metadata_failed,
+            "Candidate secret metadata verification failed; inspect candidate-only containment before continuing.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "verify-binding", "apply", "cleanup", "verify-activation", "verify-cutover"))
+    parser.add_argument("command", choices=("check-media", "prepare", "verify-binding", "apply", "cleanup", "verify-activation", "verify-cutover"))
     args = parser.parse_args()
     env = dict(os.environ)
+    media = ADMISSION.media_blob_requested(env)
+    kind = env.get("AI4IA_RELEASE_KIND")
     packet_dir = None
     retain_packet = False
     try:
+        if args.command == "prepare":
+            with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as file:
+                file.write("authorized=false\n")
+        if args.command == "check-media" or (media and args.command != "cleanup"):
+            check_media_dispatch(env)
+            if args.command == "check-media":
+                check_current_main(env)
+                return 0
+            require(args.command in ("prepare", "apply") and kind == env["AI4IA_RELEASE_OPERATION"]
+                    and (args.command != "apply" or kind == "deploy"),
+                    "Media Blob cannot run any other release operation.")
         if args.command in ("verify-activation", "verify-cutover"):
             execution = PROVENANCE.read_object(Path(env["AI4IA_PRIVATE_ACTIVATION_RECEIPT"]), 64 * 1024)
             print(json.dumps(verify_activation_owner(env, execution), indent=2))
@@ -1905,14 +2233,13 @@ def main() -> int:
             (directory / "parameters.json").unlink(missing_ok=True)
             (directory / "template.json").unlink(missing_ok=True)
             (directory / "patch.json").unlink(missing_ok=True)
+            if media:
+                (directory / "proof.json").unlink(missing_ok=True)
+                (directory / "confirmed.json").unlink(missing_ok=True)
             directory.rmdir()
             return 0
-        if args.command == "prepare":
-            with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as file:
-                file.write("authorized=false\n")
         if args.command == "verify-binding" and (env.get("AI4IA_API_NETWORK_PHASE") or "legacy") == "legacy":
             return 0
-        kind = env.get("AI4IA_RELEASE_KIND")
         if args.command == "verify-binding" and kind == "ordinary":
             require(env.get("GITHUB_REF") == "refs/heads/main", "Ordinary release requires trusted main.")
             current = ADMISSION.admission(env)
@@ -1920,80 +2247,30 @@ def main() -> int:
             return 0
         if args.command == "verify-binding":
             raise PreviewError("A scoped migration packet cannot authorize root azd provisioning; use exact packet apply.")
-        if from_environment(env) in ("activate", "private") and env.get("AI4IA_PRIVATE_STEP") != "blob":
+        if from_environment(env) in ("activate", "private") and env.get("AI4IA_PRIVATE_STEP") not in BLOB_PACKETS:
             return activation_patch_command(args.command, env)
         template, params, bound, baseline, expected = compiled_context(env)
+        require((bound.get("packet") == "media-blob") == media, "Scoped packet does not match the release job.")
+        output = Path(env["RUNNER_TEMP"]) / "ai4ia-private-preview"
         if args.command == "apply":
-            proof = json.loads(Path(env["AI4IA_PRIVATE_PREVIEW_PROOF"]).read_text())
+            require(kind == "deploy" and env.get("AI4IA_RELEASE_PROVISION") == "true",
+                    "Only the explicit reviewed scoped deployment may apply.")
+            directory = Path(env["AI4IA_PRIVATE_PACKET_DIR"])
+            require(directory.resolve().is_relative_to(Path(env["RUNNER_TEMP"]).resolve()),
+                    "Private packet is outside the current runner.")
+            proof_path = Path(env["AI4IA_PRIVATE_PREVIEW_PROOF"])
+            if media:
+                require(directory.is_absolute() and not directory.is_symlink()
+                        and directory.name.startswith(f"ai4ia-private-packet-{env['GITHUB_RUN_ID']}-")
+                        and proof_path == directory / "proof.json", "Media packet is not from this run.")
+            proof = PROVENANCE.read_object(proof_path, 512 * 1024)
             require(proof["context"] == bound, "Deployment inputs changed after reviewed preview.")
             verify_token(env.get("AI4IA_PRIVATE_PREVIEW_BINDING", ""), bound, proof["preview"], int(time.time()))
-            if args.command == "apply":
-                require(kind == "deploy" and env.get("AI4IA_RELEASE_PROVISION") == "true",
-                        "Only the explicit reviewed scoped deployment may apply.")
-                packet_dir = Path(env["AI4IA_PRIVATE_PACKET_DIR"]).resolve()
-                require(packet_dir.is_relative_to(Path(env["RUNNER_TEMP"]).resolve()),
-                        "Private packet is outside the current runner.")
-                saved_template = json.loads((packet_dir / "template.json").read_text())
-                saved_params = json.loads((packet_dir / "parameters.json").read_text())["parameters"]
-                require(digest(saved_template) == bound["template"] and digest(saved_params) == bound["parameters"],
-                        "Frozen packet changed after preview.")
-                admitted = ADMISSION.admission(env)
-                if bound["packet"] == "blob":
-                    require(admitted.get("AI4IA_PRIVATE_MIGRATION_PENDING") == "false",
-                            "Blob repair requires completed private cutover.")
-                if bound["packet"] in ("activate", "cutover"):
-                    current_inventory = legacy_inventory_proof(admitted.get("AI4IA_PRIVATE_LEGACY_INVENTORY", ""), bound)
-                    require(current_inventory == bound["legacyInventory"],
-                            "Legacy inventory changed after the reviewed preview.")
-                main = json.loads(run(["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/git/ref/heads/main"],
-                                      limit=32 * 1024, timeout=30))
-                require(main.get("object", {}).get("sha") == env["GITHUB_SHA"], "Main changed before scoped apply.")
-                name = f"ai4ia-private-{bound['packet']}-{env['AI4IA_PRIVATE_PREVIEW_BINDING'].split(':')[1][:16]}"
-                existing = subprocess.run([
-                    "az", "deployment", "group", "show", "--subscription", bound["subscription"],
-                    "-g", bound["resourceGroup"], "-n", name, "--query", "properties.provisioningState", "-o", "json",
-                ], capture_output=True, timeout=60, check=False)
-                require(existing.returncode != 0 and len(existing.stderr) <= 16 * 1024
-                        and re.search(rb"(?m)^\s*(?:ERROR:\s*)?\(DeploymentNotFound\)", existing.stderr) is not None,
-                        "Deployment claim already exists or its absence is unproven; never replay.")
-                verify_token(env["AI4IA_PRIVATE_PREVIEW_BINDING"], bound, proof["preview"], int(time.time()))
-                nsg_reads = verify_nsg_reads(proof["preview"], bound, cloud_read)
-                verify_token(env["AI4IA_PRIVATE_PREVIEW_BINDING"], bound, proof["preview"], int(time.time()))
-                descriptor = expected.get("sourceSecretMetadata")
-                if bound["packet"] == "candidate":
-                    require(isinstance(descriptor, dict) and digest(descriptor) == bound.get("secretMetadataDigest"),
-                            "Post-create source metadata proof is missing.")
-                run([
-                    "az", "deployment", "group", "create", "--subscription", bound["subscription"],
-                    "-g", bound["resourceGroup"], "-n", name, "--mode", "Incremental",
-                    "--template-file", str(packet_dir / "template.json"),
-                    "--parameters", "@" + str(packet_dir / "parameters.json"), "-o", "none",
-                ], limit=4096, timeout=1800)
-                execution = {"context": bound, "deploymentName": name, "resourceDeployment": "Succeeded",
-                             "nsgReads": nsg_reads, "runtimeAcceptance": "not_yet_observed", "modelCalls": 0}
-                metadata_failed = False
-                if bound["packet"] == "candidate":
-                    assert isinstance(descriptor, dict)
-                    try:
-                        execution["candidateSecretMetadata"] = candidate_metadata_gate(bound, descriptor, cloud_read)
-                    except (MetadataError, PreviewError, OSError, KeyError, TypeError, ValueError, AttributeError):
-                        metadata_failed = True
-                        execution["candidateSecretMetadata"] = {"status": "failed", "sourceDigest": digest(descriptor)}
-                        try:
-                            execution["candidateContainment"] = contain_candidate(bound, cloud_read, run)
-                        except (PreviewError, OSError, KeyError, TypeError, ValueError):
-                            execution["candidateContainment"] = {"status": "unknown", "legacyTouched": False}
-                (Path(env["RUNNER_TEMP"]) / "ai4ia-private-preview" / "execution.json").write_text(
-                    json.dumps(execution, indent=2), encoding="utf-8")
-                if env.get("GITHUB_OUTPUT"):
-                    with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as file:
-                        file.write("receipt=true\n")
-                require(not metadata_failed,
-                        "Candidate secret metadata verification failed; inspect candidate-only containment before continuing.")
-                print("Exact scoped packet applied once. Runtime acceptance remains a separate gate.")
+            packet_dir = directory.resolve()
+            apply_frozen_packet(env, packet_dir, bound, proof["preview"], expected, output)
+            print("Exact scoped packet applied once. Runtime acceptance remains a separate gate.")
             return 0
         require(kind in ("preview", "deploy"), "Explicit preview/deploy operation required.")
-        output = Path(env["RUNNER_TEMP"]) / "ai4ia-private-preview"
         output.mkdir(exist_ok=True)
         packet_dir = Path(tempfile.mkdtemp(prefix=f"ai4ia-private-packet-{env['GITHUB_RUN_ID']}-", dir=env["RUNNER_TEMP"]))
         descriptor = os.open(packet_dir / "parameters.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -2007,6 +2284,7 @@ def main() -> int:
                 "az", "deployment", "group", "what-if", "--subscription", bound["subscription"],
                 "-g", bound["resourceGroup"], "--name", "ai4ia-private-preview",
                 "--template-file", str(template_path), "--parameters", "@" + parameter_path,
+                "--mode", "Incremental", "--result-format", "FullResourcePayloads",
                 "--validation-level", "Provider", "--no-pretty-print", "--no-prompt", "true", "-o", "json",
             ], limit=8 * 1024 * 1024, timeout=300)
         except BaseException:
@@ -2014,27 +2292,30 @@ def main() -> int:
             raise
         if kind != "deploy":
             os.unlink(parameter_path)
-        payload = json.loads(raw)
+        payload = None
         nsg_reads: list[dict] = []
         try:
+            payload = PROVENANCE.strict_json(raw) if media else json.loads(raw)
             preview = scope_preview(payload, bound, expected, baseline, read=cloud_read, observations=nsg_reads)
         except (PreviewError, KeyError, TypeError, ValueError, AttributeError):
             (output / "report.json").write_text(json.dumps(rejected_report(payload, bound), indent=2), encoding="utf-8")
             if Path(parameter_path).exists():
                 os.unlink(parameter_path)
             raise
+        if media:
+            check_current_main(env)
         issued = int(time.time())
         token = make_token(bound, preview, issued)
-        report = {"context": bound, "preview": preview, "issuedAt": issued,
+        report = {"context": report_context(bound), "preview": preview, "issuedAt": issued,
                   "nsgReads": nsg_reads,
-                  "binding": token if not preview["blockingReasons"] else None,
+                  "binding": token if not preview["blockingReasons"] and (not media or kind == "preview") else None,
                   "executionAuthorized": False,
                   "executionBlockers": json.loads(env.get("AI4IA_PRIVATE_EXECUTION_BLOCKERS", "[]"))}
         (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         require(not preview["blockingReasons"], "Preview contains unapproved resource changes; review the sanitized report.")
         if kind == "deploy":
             verify_token(env.get("AI4IA_PRIVATE_PREVIEW_BINDING", ""), bound, preview, issued)
-            proof = output / "proof.json"
+            proof = (packet_dir if media else output) / "proof.json"
             proof.write_text(json.dumps({"context": bound, "preview": preview}), encoding="utf-8")
             with Path(env["GITHUB_ENV"]).open("a", encoding="utf-8") as file:
                 file.write(f"AI4IA_PRIVATE_PREVIEW_PROOF={proof}\n")
@@ -2050,6 +2331,10 @@ def main() -> int:
     finally:
         if packet_dir is not None and not retain_packet:
             (packet_dir / "parameters.json").unlink(missing_ok=True)
+            if media and args.command == "prepare":
+                (packet_dir / "template.json").unlink(missing_ok=True)
+                (packet_dir / "proof.json").unlink(missing_ok=True)
+                packet_dir.rmdir()
 
 
 if __name__ == "__main__":
