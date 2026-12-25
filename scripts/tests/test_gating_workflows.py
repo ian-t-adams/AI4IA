@@ -1643,6 +1643,116 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
     DISABLED_SKIP = ["deployment_enabled=false", "private_image_producer_enabled=false",
                      "blob_packet_admitted=false"]
 
+    MEDIA_CONFIG = {
+        **BLOB_CONFIG, "AI4IA_PRIVATE_STEP": "media-blob", "GITHUB_RUN_ATTEMPT": "1",
+        "AI4IA_RELEASE_SOURCE_SHA": "a" * 40, "AI4IA_DEPLOY_VERIFY_CANARY": "false",
+        "MEDIA_EXTRA_INPUTS": "false", "AI4IA_PRIVATE_PREVIEW_BINDING": "",
+    }
+
+    def test_media_blob_is_exclusive_even_when_other_release_lanes_are_enabled(self) -> None:
+        expression = PrivatePreviewWorkflowTests.expression
+        triggers = self.document.get("on", self.document.get(True))
+        inputs = triggers["workflow_dispatch"]["inputs"]
+        self.assertIn("media-blob", inputs["private_step"]["options"])
+        other = {f"inputs.{key}": "" for key in set(inputs) - {
+            "operation", "private_step", "provision", "image_source_sha", "preview_binding",
+        }}
+        value = self.validation_job["env"]["MEDIA_EXTRA_INPUTS"]
+        extras = value.removeprefix("${{ toJSON(").removesuffix(") }}")
+        self.assertEqual(value, "${{ toJSON(" + extras + ") }}")
+        self.assertFalse(expression(extras, other))
+        for key in other:
+            self.assertTrue(expression(extras, {**other, key: "unexpected"}), key)
+        prefix = "needs.validate-deployment-configuration.outputs."
+        gates = {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main",
+                 "github.run_attempt": "1", "inputs.private_step": "media-blob",
+                 "vars.AI4IA_WEB_RELEASE_ENABLED": "true", "vars.AI4IA_APPS_GATEWAY_STAGE_ENABLED": "true"}
+        for operation, binding in (("preview", ""), ("deploy", "1792860000:" + "f" * 64)):
+            result, output = self.run_validation(posture="false", missing=self.BLOB_MISSING_NORMAL, extra={
+                **self.MEDIA_CONFIG, "AI4IA_RELEASE_OPERATION": operation, "AI4IA_PRIVATE_PREVIEW_BINDING": binding,
+                "AI4IA_WEB_RELEASE_ENABLED": "true", "AI4IA_API_IMAGE_PRODUCER_ENABLED": "true",
+                "AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED": "true",
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            outputs = dict(line.split("=", 1) for line in output.splitlines())
+            self.assertEqual([key for key in outputs if outputs[key] == "true"], ["media_blob_admitted"])
+            self.assertEqual(self.validation_job["outputs"]["media_blob_admitted"],
+                             "${{ steps.validate.outputs.media_blob_admitted }}")
+            values = {"!startsWith(inputs.operation, 'apps-')": True, "!startsWith(inputs.operation, 'web-')": True,
+                      **gates, "inputs.operation": operation, **{prefix + k: v for k, v in outputs.items()}}
+            self.assertEqual([name for name, job in self.jobs.items() if "if" in job and expression(job["if"], values)],
+                             ["media-blob"])
+            for key, value in (("github.run_attempt", "2"), ("github.ref", "refs/heads/other"),
+                               ("inputs.operation", "auto"), ("inputs.private_step", "blob"),
+                               (prefix + "media_blob_admitted", "")):
+                self.assertFalse(expression(self.jobs["media-blob"]["if"], {**values, key: value}))
+        # This job runs independently of the permissionless validator.
+        apps = self.jobs["apps-gateway-release"]["if"]
+        for operation in inputs["operation"]["options"]:
+            if operation.startswith("apps-"):
+                values = {**gates, "inputs.operation": operation}
+                self.assertTrue(expression(apps, {**values, "inputs.private_step": "foundation"}))
+                self.assertFalse(expression(apps, values))
+
+    def test_media_blob_rejects_missing_mixed_or_untrusted_configuration(self) -> None:
+        refused = [
+            {"GITHUB_REF": "refs/heads/other"}, {"GITHUB_EVENT_NAME": "push"}, {"GITHUB_RUN_ATTEMPT": "2"},
+            {"AI4IA_RELEASE_SOURCE_SHA": "b" * 40}, {"AI4IA_RELEASE_SOURCE_SHA": "", "GITHUB_SHA": ""},
+            {"AI4IA_API_NETWORK_PHASE": "candidate"}, {"AI4IA_DEPLOYMENT_ENABLED": "true"},
+            {"AI4IA_DEPLOYMENT_ENABLED": ""}, {"AI4IA_DEPLOY_VERIFY_CANARY": "true"},
+            {"AI4IA_DEPLOY_VERIFY_CANARY": ""}, {"AI4IA_RELEASE_PROVISION": "false"},
+            {"MEDIA_EXTRA_INPUTS": "true"}, {"AI4IA_PRIVATE_PREVIEW_BINDING": "1792860000:" + "f" * 64},
+            {"AI4IA_RELEASE_OPERATION": "deploy", "AI4IA_PRIVATE_PREVIEW_BINDING": "malformed"},
+        ]
+        refused.extend({"AI4IA_RELEASE_OPERATION": value} for value in
+                       ("deploy", "auto", "image", "private-image", "private-pair", "web-rollout", "apps-rollout"))
+        refused.extend({key: ""} for key in self.BLOB_CONFIG if key.startswith("AZURE_") or key.endswith("_PREFIX"))
+        for update in refused:
+            with self.subTest(update=update):
+                result, output = self.run_validation(posture="false", extra={**self.MEDIA_CONFIG, **update})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "")
+
+    def test_media_blob_job_contains_only_gated_arm_packet_steps(self) -> None:
+        job = self.jobs["media-blob"]
+        self.assertEqual(job["needs"], "validate-deployment-configuration")
+        self.assertEqual(job["environment"], "production")
+        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(self.document["concurrency"], {"group": "deploy-production", "cancel-in-progress": False})
+        self.assertNotIn("secrets.", str(job))
+        self.assertEqual(job["env"]["AI4IA_RELEASE_SOURCE_SHA"], "${{ inputs.image_source_sha }}")
+        self.assertEqual(job["env"]["AI4IA_PRIVATE_PREVIEW_BINDING"], "${{ inputs.preview_binding }}")
+        steps = job["steps"]
+        self.assertEqual(len(steps), 12)
+        self.assertFalse(any(forbidden in str(steps) for forbidden in
+                             ("azd ", "az acr", "az login", "post-deploy-verify", "check-resource-providers")))
+        self.assertEqual([step["run"] for step in steps if "run" in step and "curl" not in step["run"]], [
+            "python scripts/preview-api-private.py check-media",
+            "python scripts/check-api-private-network.py --release-mode",
+            "python scripts/preview-api-private.py prepare",
+            "python scripts/preview-api-private.py apply",
+            "python scripts/preview-api-private.py cleanup",
+        ])
+        self.assertEqual([step["uses"].split("@")[0] for step in steps if "uses" in step],
+                         ["actions/checkout", "actions/setup-python", "azure/login",
+                          "actions/upload-artifact", "actions/upload-artifact"])
+        login = next(step for step in steps if step.get("uses") == REVIEWED_AZURE_LOGIN)
+        self.assertEqual(login["with"], SOURCE_IDENTITY_INPUTS)
+        self.assertLess(next(i for i, step in enumerate(steps) if "check-media" in step.get("run", "")), steps.index(login))
+        compiler = next(step for step in steps if "BICEP_VERSION" in step.get("env", {}))
+        self.assertEqual(compiler["env"]["BICEP_VERSION"], next(
+            s["env"]["BICEP_VERSION"] for s in self.jobs["deploy"]["steps"] if "BICEP_VERSION" in s.get("env", {})))
+        self.assertIn("sha256sum --check --strict", compiler["run"])
+        self.assertEqual([s["with"]["path"] for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")],
+                         ["${{ runner.temp }}/ai4ia-private-preview/" + name for name in ("report.json", "execution.json")])
+        apply = next(step for step in steps if step.get("id") == "private_apply")
+        for operation in ("preview", "deploy"):
+            for authorized in ("true", "false", ""):
+                self.assertEqual(PrivatePreviewWorkflowTests.expression(apply["if"], {
+                    "steps.release_mode.outputs.operation": operation,
+                    "steps.private_preview.outputs.authorized": authorized,
+                }), operation == "deploy" and authorized == "true")
+
     def test_disabled_deployment_admits_only_the_dispatched_blob_packet(self) -> None:
         for operation in ("preview", "deploy"):
             with self.subTest(operation=operation):

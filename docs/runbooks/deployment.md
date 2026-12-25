@@ -1972,21 +1972,21 @@ public/shared-key-enabled storage.
 
 **Apps-lane pinned-Multiple posture.** The apps gateway release lane keeps the
 web and private API in `Multiple` revision mode, each with exactly one revision
-at weight 100. Only for this admitted blob preview/deploy
-(`check-api-private-network.py` `blob_app_read_only`, separate from the
-registry-only producer flag), admission and the packet context accept that
-pinned posture as well as `Single` mode. The traffic must be exactly one row,
+at weight 100. In `check-api-private-network.py`, `blob_app_read_only`
+admits `blob`, read-only `blob-verify` and the separate `media-blob` job
+independently of registry-only producers. Admission and the packet context
+accept this pinned posture as well as `Single` mode. In `Multiple` mode
+the traffic must be exactly one row,
 `{revisionName, weight: 100}`, naming a revision. That revision must be active,
 `Healthy` and `Provisioned` with an exact ACR digest, and it must not change
-between reads. The document account binding comes from that serving revision,
+between reads. The account binding comes from that serving revision,
 never from a newer staged app template. Split, partial, multi-row, unnamed,
 labelled, unhealthy, inactive or moving revisions refuse. The blob path emits no
 preserved web/API recovery images and captures no app template or rollback
-target. Do not change revision modes or traffic to run it. Every other
-`private_step`, ordinary, recovery and provisioning operation still requires
-`Single` mode exactly as before.
+target. Do not change revision modes or traffic to run it. This exception does
+not relax `Single` mode for ordinary provisioning or app recovery.
 
-It uses the existing non-delegated `cosmos`
+The document packet uses the existing non-delegated `cosmos`
 endpoint subnet, without writing the VNet, subnets, NSGs, managed environment,
 storage account, app configuration, identity, traffic, gateway or models.
 The expected what-if is **four Create resources only**: the `blob` private
@@ -2014,10 +2014,9 @@ the phase, or reconcile the root merely to repair Blob.
 `blob_packet_admitted=true`, and the `deploy` job runs, only for a
 `workflow_dispatch` on `refs/heads/main` with `operation` `preview` or `deploy`,
 `private_step=blob`, `provision=true` and phase `private` (identity and private
-network variables present). Everything else stays skipped exactly as before
-while the flag is false: push-triggered runs, `auto`, `image`, every other
-`private_step`, `provision=false` and the `apps-*` lane. The private image
-producers keep their own separate gate. The job's
+network variables present). This admission never enables push-triggered runs,
+`auto`, `image`, any other `private_step` or `provision=false`. Image producers,
+apps and web releases, `blob-verify` and `media-blob` have separate gates. The job's
 "Confine the disabled-deployment Blob packet admission" step refuses any other
 observed release mode. On this path the root `azd provision`, `azd deploy`,
 image build/push, canary and Foundry handoff steps stay off because they require
@@ -2100,9 +2099,137 @@ downloads/exports and cleanup), inline attachment originals/deletion, and
 document-processing artifacts. They use the API managed identity in the private
 API environment. The browser/web server calls API routes and does not receive
 Blob URLs; Content Understanding receives binary bytes, not a Blob URL. The
-image/avatar store uses a separate account and is outside this repair. Recheck
-these bindings before applying if deployments have changed; stop if another
+image/avatar store uses a separate account and is outside this repair; its
+separate path is [Media Blob private path (standalone)](#media-blob-private-path-standalone).
+Recheck these bindings before applying if deployments have changed; stop if another
 consumer cannot use this VNet's private path.
+
+### Media Blob private path (standalone)
+
+The private API uses the generated-media account's `images` container for
+image artifacts and the video proof ledger. On 2026-12-25 one caller-filtered
+`PutBlob` returned `403 AuthorizationFailure` during the refused proof. Public
+networking was disabled, the account had no private endpoint, and the serving
+API identity already had Blob Data Contributor. A missing network route is the
+likely cause, not a recovered proof refusal code or proof of write permission.
+Keep public networking, shared keys and anonymous Blob access disabled.
+
+[`infra/modules/media-blob-private-endpoint.bicep`](../../infra/modules/media-blob-private-endpoint.bicep)
+is selected only by the dedicated `media-blob` job in `deploy.yml`, never by
+the document packet or the root. It references the existing `privatelink.blob`
+zone and non-delegated `cosmos` endpoint subnet, reuses the existing VNet link,
+and derives the account name exactly as `data.bicep` does. Compare the target
+independently with the serving revision. The only parameters are `location`,
+`tags`, `workload` and `environmentName`; copy the document endpoint's exact
+tags, without a `SecurityControl` or other exemption.
+
+Do **not** deploy `data.bicep`, the root or any `azd provision` for this. In
+phase `private` the root now declares the media account `publicNetworkAccess:
+Disabled` (`mediaStoragePrivate`, as `documentStoragePrivate` does), so a root
+reconcile can no longer re-enable it. A reconcile would still rewrite
+`networkAcls` and could drop the Defender for Storage resource-access rule that
+policy deployed, and the subscription's storage Modify policy forces `Disabled`
+on any write that is not. That drift is why this repair stays out of the root.
+
+**Evidence (read-only, 2026-12-25; not authorization).**
+
+- The private API environment sits in the `api` subnet of the private VNet,
+  whose DNS is Azure-provided (no custom resolver). The zone has one link (this
+  VNet, registration off) and one A record, for the document account.
+- The existing document endpoint is `Approved` in the `cosmos` endpoint subnet:
+  a /27 with 24 of 27 assignable addresses free. There are no resource locks.
+- The management-group deny policy lists only classic network/storage types; no
+  private endpoint, private DNS or storage type in this packet is denied. No
+  failed activity-log operation in the group over seven days.
+- The reviewer's Provider what-if returned two `Create` and 44 `Ignore` rows.
+  This is not evidence that the production deploy identity has applied anything.
+- The existing production GitHub OIDC identity has unconditional Contributor at
+  the app resource group. This covers the deployment, endpoint and DNS group
+  writes, subnet and zone joins, and the Storage private endpoint approval
+  action. The serving API identity is different: it has one unconditional
+  Storage Blob Data Contributor assignment at the media account. No new role,
+  subscription-wide grant, provider registration or variable change is expected.
+  Stop on a denied operation; do not expand permissions or switch identities.
+
+**Exact limited approval scope.** One incremental resource-group deployment of
+this module into `rg-<workload>-<environment>` whose what-if is exactly:
+
+| Resource | Change |
+| --- | --- |
+| `Microsoft.Network/privateEndpoints/pe-<workload>-<environment>-api-private-media-blob` | Create |
+| its `privateDnsZoneGroups/default` | Create |
+
+Only unrelated in-group `Ignore` rows may accompany these two exact creates.
+Missing, duplicate, changed, unsupported or diagnostic rows stop the release.
+Approval must cover endpoint charges and the managed effects: one NIC and
+subnet address, the account-side private endpoint connection and one media DNS
+A record. Media resolution may briefly fail between endpoint and group creation.
+Do not write the storage definition, ACLs, Defender rule, containers, roles,
+zone, link, VNet, subnets, NSGs, document endpoint, apps, traffic or gateway.
+This release neither activates video nor authorizes any model request.
+
+**Release sequence, once authorized.** Obtain explicit authorization to publish this
+change, pass the required CI and merge through a protected PR. The merge does
+not run this job. Keep `AI4IA_API_NETWORK_PHASE=private`,
+`AI4IA_DEPLOYMENT_ENABLED=false` and `AI4IA_DEPLOY_VERIFY_CANARY=false`.
+Use only the production environment on current `main`, manual first attempt,
+one operator and the existing `deploy-production` concurrency group. Leave all
+unrelated inputs empty. Here `provision=true` selects **only this direct ARM
+packet**, never `azd provision`, image production or an app rollout.
+
+1. Before any apply, reconfirm the exact serving API revision, `images` binding,
+   managed identity and assignment, account security settings and zero endpoint
+   connections. Check the document endpoint, A record IP and TTL, sole
+   non-registering VNet link, Azure-provided DNS, subnet capacity, locks,
+   policy and unchanged API/web traffic and rollback revisions. With separate
+   owner approval, capture **DNS only** from that serving workload: the document
+   hostname resolves privately, media does not yet resolve to a private endpoint,
+   and one unrelated hostname provides a control.
+2. With preview approval dispatch `operation=preview`, `private_step=media-blob`,
+   `provision=true`, `image_source_sha=<exact current main SHA>` and **no**
+   `preview_binding`. Review the `private-preview-<run>-<attempt>` report from
+   that deployment identity's `Provider`, `Incremental`, `FullResourcePayloads`
+   what-if. Require exactly the two creates above, no blockers, the same SHA and a fresh
+   binding. The report contains roles, field names, counts and digests, not raw
+   provider bodies or parameters. A binding prevents drift; it is not approval.
+3. Only with explicit approval for that exact result, dispatch `operation=deploy`
+   with the same step, provision switch and SHA plus the reviewed `preview_binding`
+   within 30 minutes. The job repeats admission and what-if, compares the frozen
+   files, checks current main, expiry and absence of a binding-derived deployment
+   claim, then invokes one incremental resource-group create. Keep the
+   `private-execution-<run>-<attempt>` receipt. On timeout, cancellation,
+   `outcome_unknown`, missing evidence or any ambiguous claim, stop and reconcile
+   ARM state read-only. Never replay. Serialization is not an ARM create-only fence.
+
+**Read-only acceptance.** The job does not execute inside the workload or
+contact Blob data endpoints. A successful ARM deployment is not runtime proof.
+
+1. Verify both resources `Succeeded`, one `Approved` connection, and one NIC
+   IP in the expected subnet. Confirm exactly one new media A record equal to
+   that IP, the same document IP/TTL, link and endpoint, and unchanged account
+   settings, roles, API/web revisions, fallbacks and traffic.
+2. With separate diagnostic approval, repeat only the three DNS checks from
+   the same serving API workload. Require the media host to resolve to the
+   new private IP, the document host to its original IP and the control to be
+   unaffected. Stop on any mismatch or uncertainty.
+3. Only then, with owner approval, use that API workload's existing managed
+   identity for **one** bounded HTTPS
+   [Get Container Properties](https://learn.microsoft.com/rest/api/storageservices/get-container-properties)
+   `HEAD` on its normal media Blob hostname, path `/images?restype=container`.
+   No retries, redirects, list, Blob read, upload or write. Keep only status
+   and pass/fail, never headers, tokens, URLs or container metadata. Stop on
+   any result other than 200, including timeout or unknown outcome.
+
+These controls establish private routing, TLS and authenticated **container
+read** readiness only. They do not prove ledger writes, dispatch or playback.
+The first write requires a separately approved provider-free proof with a fresh
+reference. Never reuse the prior proof or its authorization.
+
+**Rollback requires separate approval.** Remove only the media endpoint's
+`default` zone group, then the media endpoint. Verify the media record and
+connection are gone, the account is still private, the document IP/TTL and
+link are unchanged, and no other resource or data was removed. Never delete
+the shared zone, VNet, storage account, containers, blobs or role assignments.
 
 ### Trusted-main preview-first bootstrap
 

@@ -198,6 +198,18 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         })
         self.assertIn("/subnets/cosmos", endpoint["subnet"]["id"])
 
+    def test_media_storage_stays_private_only_after_private_cutover(self) -> None:
+        data = self.template["resources"]["data"]["properties"]
+        self.assertEqual(data["parameters"]["mediaStoragePrivate"]["value"],
+                         "[equals(parameters('apiNetworkPhase'), 'private')]")
+        self.assertIs(data["template"]["parameters"]["mediaStoragePrivate"]["defaultValue"], False)
+        media = next(row for row in data["template"]["resources"]
+                     if row["type"] == "Microsoft.Storage/storageAccounts" and row["name"] == "[variables('imageStorageName')]")
+        self.assertEqual(media["properties"]["publicNetworkAccess"],
+                         "[if(parameters('mediaStoragePrivate'), 'Disabled', 'Enabled')]")
+        self.assertIs(media["properties"]["allowSharedKeyAccess"], False)
+        self.assertIs(media["properties"]["allowBlobPublicAccess"], False)
+
     def test_location_allowlist_matches_catalog_primary_regions(self) -> None:
         models = json.loads(MODELS.read_text(encoding="utf-8"))
         expected = sorted(
@@ -564,6 +576,8 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
             expected = "Disabled" if row["type"] == "Microsoft.DocumentDB/databaseAccounts" else "Enabled"
             if row["name"] == "[variables('documentStorageName')]":
                 expected = "[if(parameters('documentStoragePrivate'), 'Disabled', 'Enabled')]"
+            if row["name"] == "[variables('imageStorageName')]":
+                expected = "[if(parameters('mediaStoragePrivate'), 'Disabled', 'Enabled')]"
             self.assertEqual(
                 row["properties"]["publicNetworkAccess"],
                 expected,

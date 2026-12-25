@@ -176,6 +176,14 @@
   ],
   "appOperationalWriters": [
     {
+      "name": "AI4IA private media Blob workflow",
+      "file": ".github/workflows/deploy.yml",
+      "marker": "  media-blob:",
+      "operation": "Manual main only: preview or apply the bound two-create media Blob private endpoint and default DNS zone group. No storage definitions, shared DNS zone/link, VNet, app, role or gateway writes.",
+      "status": "app-owned",
+      "line": 2040
+    },
+    {
       "name": "AI4IA steady web revision and traffic",
       "file": "scripts/web_release.py",
       "marker": "azure.patch(body, state.etag)",
@@ -197,7 +205,7 @@
       "marker": "python scripts/web_release.py",
       "operation": "Invoke the independently gated manual-main web preview, rollout, rollback or retirement. No API or gateway writes.",
       "status": "app-owned",
-      "line": 282
+      "line": 285
     },
     {
       "name": "AI4IA steady apps-lane API revision and traffic",
@@ -221,7 +229,7 @@
       "marker": "python scripts/apps_gateway_release.py",
       "operation": "Invoke the independently gated app-only steady gwon rollout/stage/promote/discard/rollback/retire lane, preserving its exact target and one-use dispatch checks.",
       "status": "app-owned",
-      "line": 223
+      "line": 226
     },
     {
       "name": "AI4IA skill reconciliation",
@@ -629,7 +637,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "cosmos",
       "type": "Microsoft.DocumentDB/databaseAccounts",
-      "line": 58,
+      "line": 61,
       "existing": false,
       "scope": null,
       "nameExpression": "cosmosAccountName",
@@ -639,7 +647,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "cosmosDb",
       "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases",
-      "line": 126,
+      "line": 129,
       "existing": false,
       "scope": "cosmos",
       "nameExpression": "'ai4ia'",
@@ -649,7 +657,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "cosmosContainers",
       "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
-      "line": 190,
+      "line": 193,
       "existing": false,
       "scope": "cosmosDb",
       "nameExpression": "c.name",
@@ -659,7 +667,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "cosmosMemoriesContainer",
       "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
-      "line": 222,
+      "line": 225,
       "existing": false,
       "scope": "cosmosDb",
       "nameExpression": "'memories'",
@@ -669,7 +677,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "cosmosPhotoAvatarsContainer",
       "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
-      "line": 275,
+      "line": 278,
       "existing": false,
       "scope": "cosmosDb",
       "nameExpression": "'photoAvatars'",
@@ -679,7 +687,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "cosmosDataRole",
       "type": "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
-      "line": 296,
+      "line": 299,
       "existing": false,
       "scope": "cosmos",
       "nameExpression": "guid(cosmos.id, apiPrincipalId, cosmosDataContributorRoleId)",
@@ -689,7 +697,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "cosmosDiagnostics",
       "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 312,
+      "line": 315,
       "existing": false,
       "scope": "cosmos",
       "nameExpression": "'to-log-analytics'",
@@ -699,7 +707,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "documentStorage",
       "type": "Microsoft.Storage/storageAccounts",
-      "line": 336,
+      "line": 339,
       "existing": false,
       "scope": null,
       "nameExpression": "documentStorageName",
@@ -709,7 +717,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "documentBlobService",
       "type": "Microsoft.Storage/storageAccounts/blobServices",
-      "line": 357,
+      "line": 360,
       "existing": false,
       "scope": "documentStorage",
       "nameExpression": "'default'",
@@ -719,7 +727,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "documentContainer",
       "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
-      "line": 363,
+      "line": 366,
       "existing": false,
       "scope": "documentBlobService",
       "nameExpression": "documentBlobContainer",
@@ -729,7 +737,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "inlineAttachmentContainer",
       "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
-      "line": 376,
+      "line": 379,
       "existing": false,
       "scope": "documentBlobService",
       "nameExpression": "inlineAttachmentBlobContainer",
@@ -739,7 +747,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "documentBlobLifecycle",
       "type": "Microsoft.Storage/storageAccounts/managementPolicies",
-      "line": 388,
+      "line": 391,
       "existing": false,
       "scope": "documentStorage",
       "nameExpression": "'default'",
@@ -749,7 +757,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "documentStorageRole",
       "type": "Microsoft.Authorization/roleAssignments",
-      "line": 423,
+      "line": 426,
       "existing": false,
       "scope": "documentStorage",
       "nameExpression": "guid(documentStorage.id, apiPrincipalId, storageBlobDataContributorRoleId)",
@@ -759,7 +767,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "documentStorageDiagnostics",
       "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 438,
+      "line": 441,
       "existing": false,
       "scope": "documentBlobService",
       "nameExpression": "'to-log-analytics'",
@@ -769,7 +777,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "imageStorage",
       "type": "Microsoft.Storage/storageAccounts",
-      "line": 462,
+      "line": 465,
       "existing": false,
       "scope": null,
       "nameExpression": "imageStorageName",
@@ -779,7 +787,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "imageBlobService",
       "type": "Microsoft.Storage/storageAccounts/blobServices",
-      "line": 483,
+      "line": 486,
       "existing": false,
       "scope": "imageStorage",
       "nameExpression": "'default'",
@@ -789,7 +797,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "imageContainer",
       "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
-      "line": 489,
+      "line": 492,
       "existing": false,
       "scope": "imageBlobService",
       "nameExpression": "imageBlobContainer",
@@ -799,7 +807,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "photoAvatarContainer",
       "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
-      "line": 497,
+      "line": 500,
       "existing": false,
       "scope": "imageBlobService",
       "nameExpression": "photoAvatarBlobContainer",
@@ -809,7 +817,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "imageStorageRole",
       "type": "Microsoft.Authorization/roleAssignments",
-      "line": 505,
+      "line": 508,
       "existing": false,
       "scope": "imageStorage",
       "nameExpression": "guid(imageStorage.id, apiPrincipalId, storageBlobDataContributorRoleId)",
@@ -819,7 +827,7 @@
       "file": "infra/modules/data.bicep",
       "symbol": "imageStorageDiagnostics",
       "type": "Microsoft.Insights/diagnosticSettings",
-      "line": 517,
+      "line": 520,
       "existing": false,
       "scope": "imageBlobService",
       "nameExpression": "'to-log-analytics'",
@@ -996,6 +1004,66 @@
       "owner": "app"
     },
     {
+      "file": "infra/modules/media-blob-private-endpoint.bicep",
+      "symbol": "vnet",
+      "type": "Microsoft.Network/virtualNetworks",
+      "line": 24,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "'vnet-${name}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/media-blob-private-endpoint.bicep",
+      "symbol": "subnet",
+      "type": "Microsoft.Network/virtualNetworks/subnets",
+      "line": 28,
+      "existing": true,
+      "scope": "vnet",
+      "nameExpression": "'cosmos'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/media-blob-private-endpoint.bicep",
+      "symbol": "media",
+      "type": "Microsoft.Storage/storageAccounts",
+      "line": 33,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "mediaStorageName",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/media-blob-private-endpoint.bicep",
+      "symbol": "zone",
+      "type": "Microsoft.Network/privateDnsZones",
+      "line": 37,
+      "existing": true,
+      "scope": null,
+      "nameExpression": "'privatelink.blob.${environment().suffixes.storage}'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/media-blob-private-endpoint.bicep",
+      "symbol": "endpoint",
+      "type": "Microsoft.Network/privateEndpoints",
+      "line": 41,
+      "existing": false,
+      "scope": null,
+      "nameExpression": "'pe-${name}-media-blob'",
+      "owner": "app"
+    },
+    {
+      "file": "infra/modules/media-blob-private-endpoint.bicep",
+      "symbol": "zoneGroup",
+      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+      "line": 59,
+      "existing": false,
+      "scope": "endpoint",
+      "nameExpression": "'default'",
+      "owner": "app"
+    },
+    {
       "file": "infra/modules/models.bicep",
       "symbol": "account",
       "type": "Microsoft.CognitiveServices/accounts",
@@ -1151,7 +1219,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "537e0e90bf05b59c8abf631788cbebc64e90c8fa35b46ee04cc622fccca095e0"
+      "sha256": "d530534393c017a6dfd15ea290831858eb797f3521e50e2d4c9e143689197045"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1171,7 +1239,7 @@
     },
     {
       "file": ".github/workflows/infra-validate.yml",
-      "sha256": "ef4edfb30853c5d6be0c60d3bc6ee8cfbdbbb257c31ef7e60969a91f5b5b1312"
+      "sha256": "f27431f5ba32c07dadec663229f33b01b6970b894a3b64150c29489aad61d29c"
     },
     {
       "file": ".github/workflows/model-retirements.yml",
@@ -1279,7 +1347,7 @@
     },
     {
       "file": "scripts/_private_recovery_packets.py",
-      "sha256": "ce62975db27b9bbc3616be33adccc81744647ed22b4add2513d452172ecdb9be"
+      "sha256": "c7196c56bb478ee515c32c7d88081d37d293d56f63ff3a0456379597556dbe6b"
     },
     {
       "file": "scripts/_production_capacity.py",
@@ -1303,7 +1371,7 @@
     },
     {
       "file": "scripts/check-api-private-network.py",
-      "sha256": "b4bf39eb40d128fb71f9df4ded972c8a26fa6f9a8404830c81c0dcea5002f047"
+      "sha256": "8b95a9a98b5a8cd01b3c88530d42191065897cb0634785508347ceedf78bdbc0"
     },
     {
       "file": "scripts/check-base-image-drift.py",
@@ -1431,7 +1499,7 @@
     },
     {
       "file": "scripts/preview-api-private.py",
-      "sha256": "0d78a4aa20861c15e7aa458921f4db071c8251839f883ddcd67ac8876e726e08"
+      "sha256": "efaa5d9315e1de27afa7c9473ef9e9165be17377965eeb7f72d0f325e9d05484"
     },
     {
       "file": "scripts/provision-entra-apps.ps1",
@@ -1536,7 +1604,7 @@
       "operation": "Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member.",
       "followUp": "Keep app-only membership; never re-add a gateway-owned app.",
       "status": "pending gateway adoption",
-      "line": 1237
+      "line": 1286
     },
     {
       "name": "Root reconciliation",
@@ -1545,7 +1613,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep references gateway resources as existing and postprovision is read-only toward gateway resources (Content Understanding defaults are GET-only).",
       "followUp": "Retire after the gateway release review; blocked while AI4IA_DEPLOYMENT_ENABLED=false keeps releases disabled.",
       "status": "pending gateway adoption",
-      "line": 1277
+      "line": 1326
     },
     {
       "name": "Serving revision restoration",
