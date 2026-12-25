@@ -89,6 +89,7 @@ import { Composer, type UploadItem } from "./Composer";
 import { UnifiedComposer } from "./UnifiedComposer";
 import { voiceChoices } from "./ModelFinder";
 import { useComposerDraft } from "./useComposerDraft";
+import { useVideoCatalog } from "./VideoPrompt";
 import { useComposerRun } from "./useComposerRun";
 import { runClock, type RunClock } from "./RunSummary";
 import { directModels, replayableMessages } from "@/lib/composer";
@@ -2403,6 +2404,8 @@ export function ChatApp({
   // its own copy below via headerLockReasonId, since it lives outside the
   // Sidebar's DOM subtree and can't reference an id from there).
   const ownerBlocked = activeId !== null && (activeOwnerKey === null || activeOwnerKey !== owner.key);
+  const video = useVideoCatalog(owner, chatPilotCompatibilityEnabled);
+  const creatingVideo = draft.task === "Video" && video.catalog !== null && !voiceSelectionLocked;
   const reviewBlocked = ownerBlocked ? "Reopen this conversation to confirm ownership."
     : visibleToolApprovals.length
       ? "Resolve the pending tool approval before starting another task."
@@ -3588,10 +3591,17 @@ export function ChatApp({
     if (imageGenerationOffered) {
       actions.push({ label: "Create an image", icon: "image", onClick: startImagePrompt });
     }
+    if (video.catalog && !ownerBlocked && !voiceSelectionLocked) {
+      actions.push({ label: "Create video", icon: "video", onClick: () => updateDraft({ task: "Video" }) });
+    }
     return actions;
   }, [
     attachmentCapabilities,
     imageGenerationOffered,
+    video.catalog,
+    ownerBlocked,
+    voiceSelectionLocked,
+    updateDraft,
     inlineVoice.supported,
     openAvatarsPage,
     photoAvatarsEnabled,
@@ -3694,13 +3704,13 @@ export function ChatApp({
             title={
               activeId
                 ? sessions.find((session) => session.id === activeId)?.title ?? "Untitled"
-                : null
+                : creatingVideo ? "Create video" : null
             }
             onRename={activeId && !chatPilotCompatibilityEnabled ? (title) => renameSession(activeId, title) : undefined}
             locked={chatBusy || voiceExitLocked}
             lockReason={sidebarDisabledReason}
             lockReasonId={headerLockReasonId}
-            modelLabel={modelLabel}
+            modelLabel={creatingVideo ? null : modelLabel}
             onOpenModel={openModelSettings}
             streaming={streaming}
             toolsOff={(activeId ? sessions.find((session) => session.id === activeId)?.toolsEnabled : draftDefaults.toolsEnabled) === false}
@@ -3978,6 +3988,7 @@ export function ChatApp({
               models={models}
               selectedModel={selectedModel}
               images={imageOptions}
+              video={video}
               voices={voiceLiveEnabled && inlineVoice.supported ? voiceChoices(voiceProviders, realtimeModelList) : []}
               voice={voicePrefsResolved}
               start={startInlineVoice}

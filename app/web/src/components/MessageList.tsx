@@ -464,7 +464,7 @@ function ImageFailureView({ attachment }: { attachment: MessageAttachment }) {
   );
 }
 
-// Video generation and clip playback are retired. Stored history may still hold a
+// Legacy clip playback is retired. Stored history may still hold a
 // `kind: "video"` attachment; show an inert notice instead of a broken player and
 // make no network request. The stored record and its blob are left untouched.
 function RetiredVideoAttachmentView({ attachment }: { attachment: MessageAttachment }) {
@@ -482,8 +482,7 @@ function RetiredVideoAttachmentView({ attachment }: { attachment: MessageAttachm
         fontSize: "0.8em",
       }}
     >
-      <strong>Video unavailable.</strong> Video generation and playback have been
-      removed from AI4IA, so this earlier clip can no longer be played here.
+      <strong>Video unavailable.</strong> This earlier clip can no longer be played here.
       {prompt ? <div style={{ marginTop: 4 }}>Requested: {prompt}</div> : null}
     </div>
   );

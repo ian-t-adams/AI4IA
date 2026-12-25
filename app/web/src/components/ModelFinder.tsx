@@ -3,13 +3,14 @@ import { createPortal } from "react-dom";
 import { modelLabel, textModels } from "@/lib/composer";
 import type { ImageModelOption, ModelEntry } from "@/lib/types";
 import type { VoiceProvider, VoiceProviderId } from "@/lib/voiceLive";
+import { videoSettings, videoStatus, type VideoCapability } from "@/lib/videoJobs";
 import { DialogFrame } from "./DialogFrame";
 
 export type ModelChoice = {
   id: string;
   label: string;
   description: string;
-} & ({ task: "Text" | "Image" } | { task: "Voice"; provider: VoiceProviderId });
+} & ({ task: "Text" | "Image" | "Video" } | { task: "Voice"; provider: VoiceProviderId });
 
 export function voiceChoices(providers: VoiceProvider[], realtime: ModelEntry[]): ModelChoice[] {
   return providers.flatMap((provider) => {
@@ -24,9 +25,10 @@ export function voiceChoices(providers: VoiceProvider[], realtime: ModelEntry[])
   });
 }
 
-export function ModelFinder({ models, images, voices, choose, close }: {
+export function ModelFinder({ models, images, video, voices, choose, close }: {
   models: ModelEntry[];
   images: ImageModelOption[];
+  video: VideoCapability | null;
   voices: ModelChoice[];
   choose: (choice: ModelChoice) => void;
   close: () => void;
@@ -43,6 +45,10 @@ export function ModelFinder({ models, images, voices, choose, close }: {
       label: modelLabel(models.find((m) => m.id === image.id) ?? { displayName: image.displayName, options: [], category: "image" }),
       description: `${image.provider} · generates one image`,
     })),
+    ...(video ? video.profiles.map((profile) => ({
+      task: "Video" as const, id: profile.id, label: profile.fullName,
+      description: `${videoStatus(video, profile)} · ${videoSettings(profile)}`,
+    })) : []),
     ...voices,
   ];
   const matches = choices.filter((item) =>
@@ -61,7 +67,7 @@ export function ModelFinder({ models, images, voices, choose, close }: {
             <option key={task} value={task}>{task === "All" ? "All tasks" : task}</option>)}
         </select>
       </div>
-      <span role="status">{matches.length ? `${matches.length} available choices` : "No available models match."}</span>
+      <span role="status">{matches.length ? `${matches.length} model choices` : "No models match."}</span>
       <div className="finder-list">
         {matches.map((item) => <button type="button"
           key={`${item.task}:${item.task === "Voice" ? item.provider : ""}:${item.id}`}

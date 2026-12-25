@@ -213,6 +213,15 @@ class Settings(BaseSettings):
     apps_gateway_claude_max_tokens: int = Field(default=1024, ge=1, le=2**31 - 1)
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
+    # Default-off apps-lane text-to-video pilot, separate from the retired legacy
+    # video generation and from the provider-free proof CLI. ``read_only`` serves
+    # only the owner's existing jobs; ``paid`` also admits submissions, but only
+    # for verified pilot principals, issued profiles and an explicit per-model
+    # allowance (empty = zero; three in total). Media is always held: no setting
+    # fetches content.
+    apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
+    apps_video_jobs_pilot_principals: str | None = None
+    apps_video_jobs_paid_models: str | None = None
     shared_gateway_activation_manifest: str | None = None
     # Explicit comma-separated opt-in of exact catalog deployment names for
     # non-pilot shared routing. Unlisted deployments, and stateful Responses,
@@ -1805,6 +1814,8 @@ class Settings(BaseSettings):
             for name in disabled_features
             if getattr(self, name)
         )
+        if self.apps_video_jobs_mode != "off":
+            violations.append("AI4IA_APPS_VIDEO_JOBS_MODE=off")
         if self.group_policy_json and self.group_policy_json.strip():
             violations.append("no inherited group-policy configuration")
 
@@ -1845,12 +1856,44 @@ class Settings(BaseSettings):
                 + ". No pilot side effects were started."
             )
 
+    def validate_apps_video_jobs(self) -> None:
+        """The text-to-video pilot needs the strict apps lane and durable private storage."""
+        from .video_jobs.allowance import parse_paid_models
+        from .video_jobs.service import parse_pilot_principals
+
+        try:
+            parse_paid_models(self.apps_video_jobs_paid_models)
+        except ValueError as exc:
+            raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PAID_MODELS is invalid: {exc}") from exc
+        try:
+            parse_pilot_principals(self.apps_video_jobs_pilot_principals)
+        except ValueError as exc:
+            raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS is invalid: {exc}") from exc
+        if self.apps_video_jobs_mode == "off":
+            return
+        if not (self.apps_gateway_enabled and self.shared_gateway_strict):
+            raise RuntimeError("AI4IA_APPS_VIDEO_JOBS_MODE requires the strict apps gateway lane.")
+        if self.hard_quota_enabled:
+            raise RuntimeError(
+                "AI4IA_APPS_VIDEO_JOBS_MODE cannot run under hard quota: the asynchronous video meter is unbounded."
+            )
+        if not (self.image_blob_account_url or "").strip() and self.env != Environment.local:
+            raise RuntimeError("AI4IA_APPS_VIDEO_JOBS_MODE requires durable private Blob storage.")
+        from .video_jobs.issuance import load_issued_profiles, load_video_prices
+
+        try:
+            load_issued_profiles()
+            load_video_prices()
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("The packaged video grant or pinned price data is invalid.") from exc
+
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""
         if self.activity_enabled and self.session_store == SessionStoreKind.cosmos and not self.cosmos_endpoint:
             raise RuntimeError("AI4IA_ACTIVITY_ENABLED requires AI4IA_COSMOS_ENDPOINT for the Cosmos store.")
         self.validate_chat_pilot_isolation()
         self.validate_shared_gateway()
+        self.validate_apps_video_jobs()
         if self.claude_external_enabled and self.claude_gateway_enabled:
             raise RuntimeError("Claude gateway-key and federated authentication modes are mutually exclusive.")
         if self.claude_enabled and not (self.claude_external_enabled or self.claude_gateway_enabled):

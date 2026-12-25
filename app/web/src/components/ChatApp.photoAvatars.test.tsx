@@ -273,9 +273,10 @@ describe("photo avatars in the workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByRole("button", { name: "Photo avatars" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Photo avatars" })).toBeNull();
-    expect(mocks.apiFetch.mock.calls.map(([input]) => String(input))).toEqual([
-      "/api/photo-avatars/config",
+    expect(mocks.apiFetch.mock.calls.map(([input]) => String(input)).sort()).toEqual([
       "/api/decisions/options",
+      "/api/photo-avatars/config",
+      "/api/video-jobs/capability",
     ]);
   });
 

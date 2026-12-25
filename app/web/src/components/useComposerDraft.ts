@@ -3,7 +3,8 @@ import type { ChatParams, GenerationRequest } from "@/lib/types";
 import type { VoicePreferences } from "@/lib/voicePreferences";
 
 export interface ComposerDraft {
-  task: "Text" | "Image" | "Voice";
+  task: "Text" | "Image" | "Video" | "Voice";
+  videoModel?: string;
   text: string;
   liveText: string;
   textModel?: string;

@@ -2083,6 +2083,13 @@
   border-top: 1px solid var(--border);
 }
 
+.chat-thread:has(.video-prompt) .message-viewport:has(.message-empty) { display: none; }
+.chat-thread:has(.message-empty) .unified-composer:has(.video-prompt) {
+  flex: 0 1 auto;
+  max-height: 100%;
+  margin-block: auto;
+}
+
 .task-panel {
   width: calc(100% - 2 * var(--space-4));
   padding-top: var(--space-1);
@@ -2131,12 +2138,33 @@
 .task-fields label:first-child { flex: 2 1 13rem; }
 .image-prompt .composer-toolbar { justify-content: space-between; }
 .image-prompt .composer-textarea { font-size: 1rem; }
-.image-prompt, .compare-review, .candidate, .comparison-results {
+.image-prompt, .video-prompt, .compare-review, .candidate, .comparison-results {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   overflow-wrap: anywhere;
 }
+
+.video-prompt .composer-textarea { font-size: 1rem; overflow-y: auto; resize: vertical; }
+.video-details, .video-controls, .video-job {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.video-controls { padding: var(--space-3); gap: var(--space-3); }
+.video-prompt a { color: var(--accent); }
+.video-controls label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  flex: 1 1 22rem;
+}
+.video-controls input { flex: none; width: 1.125rem; height: 1.125rem; }
+.video-job { border-top: 1px solid var(--border); padding-top: var(--space-2); }
+.video-job strong { color: var(--fg); }
+.video-job video { max-width: 100%; max-height: 45vh; }
+.video-job > .btn { justify-self: start; }
 
 .model-finder {
   display: flex;
