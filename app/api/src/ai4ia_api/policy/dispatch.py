@@ -50,6 +50,12 @@ async def authorize_dispatch(
         expected_surface = "realtime" if profile == "realtime-setup-canary" else "chat"
         if surface != expected_surface:
             raise PolicyError(PolicyDecision("deny", "canary_policy_incompatible"))
+    if surface == "video":
+        entry = binding.service.video_catalog.get(deployment or "")
+        if entry is None or not payload or payload.get("model") != entry.id:
+            raise PolicyError(PolicyDecision("deny", "model_unavailable"))
+        await require_policy(PolicyRequest("model.invoke", model_id=entry.id, deployment=entry.options[0]))
+        return
     if deployment is not None:
         matches = [
             (entry, option) for entry in binding.service.catalog.models
