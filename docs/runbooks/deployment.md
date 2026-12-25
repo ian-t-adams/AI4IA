@@ -2100,9 +2100,120 @@ downloads/exports and cleanup), inline attachment originals/deletion, and
 document-processing artifacts. They use the API managed identity in the private
 API environment. The browser/web server calls API routes and does not receive
 Blob URLs; Content Understanding receives binary bytes, not a Blob URL. The
-image/avatar store uses a separate account and is outside this repair. Recheck
-these bindings before applying if deployments have changed; stop if another
+image/avatar store uses a separate account and is outside this repair; its
+separate path is [Media Blob private path (standalone)](#media-blob-private-path-standalone).
+Recheck these bindings before applying if deployments have changed; stop if another
 consumer cannot use this VNet's private path.
+
+### Media Blob private path (standalone)
+
+**Status: source and read-only evidence only. Nothing is applied, wired or
+activated.** The generated-media account serves the image, video and photo-avatar
+containers. It is public-network `Disabled` with zero private endpoint
+connections, so the private API's authenticated `PutBlob` reaches the public
+address and fails `AuthorizationFailure` (403). RBAC is already correct; only the
+network route is missing. Keep shared-key access, public blob access and public
+network access disabled. Never restore public access or request a policy
+exception.
+
+[`infra/modules/media-blob-private-endpoint.bicep`](../../infra/modules/media-blob-private-endpoint.bicep)
+is the smallest repair: one private endpoint and its `default` DNS zone group.
+It is referenced by no root module, workflow or script (a source test fails if
+that changes), so merging it deploys nothing and adds no runnable write path.
+It reuses the document Blob repair's `privatelink.blob` zone, its link to the API
+VNet and the non-delegated `cosmos` endpoint subnet as `existing` references, and
+derives the account name exactly as `data.bicep` does, so it cannot target any
+other account. Parameters are only `location`, `tags`, `workload` and
+`environmentName`; `tags` must equal the document endpoint's tags and never carry
+`SecurityControl`.
+
+Do **not** deploy `data.bicep`, the root or any `azd provision` for this. In
+phase `private` the root now declares the media account `publicNetworkAccess:
+Disabled` (`mediaStoragePrivate`, as `documentStoragePrivate` does), so a root
+reconcile can no longer re-enable it. A reconcile would still rewrite
+`networkAcls` and could drop the Defender for Storage resource-access rule that
+policy deployed, and the subscription's storage Modify policy forces `Disabled`
+on any write that is not. That drift is why this repair stays out of the root.
+
+**Evidence (read-only, 2026-12-25; ARM GETs and one `Provider`-level what-if).**
+
+- The private API environment sits in the `api` subnet of the private VNet,
+  whose DNS is Azure-provided (no custom resolver). The zone has one link (this
+  VNet, registration off) and one A record, for the document account.
+- The existing document endpoint is `Approved` in the `cosmos` endpoint subnet:
+  a /27 with 24 of 27 assignable addresses free. There are no resource locks.
+- The management-group deny policy lists only classic network/storage types; no
+  private endpoint, private DNS or storage type in this packet is denied. No
+  failed activity-log operation in the group over seven days.
+- The what-if of this module returned exactly two `Create` rows (endpoint and
+  zone group) and every other resource `Ignore`; no `Modify` or `Delete`.
+
+**Exact limited approval scope.** One incremental resource-group deployment of
+this module into `rg-<workload>-<environment>` whose what-if is exactly:
+
+| Resource | Change |
+| --- | --- |
+| `Microsoft.Network/privateEndpoints/pe-<workload>-<environment>-api-private-media-blob` | Create |
+| its `privateDnsZoneGroups/default` | Create |
+
+Any `Modify`, `Delete`, third `Create`, non-`Ignore` row or non-empty diagnostic
+refuses. Excluded: the storage account (settings, containers, role assignments,
+Defender rule), VNet, subnets, NSGs, zone, link, document endpoint, app
+configuration, identity, traffic, gateway and models; data-plane calls; app
+promotion; a model or paid call; a `private_step` workflow packet. The network
+resource provider creates the endpoint's Approved connection as a child of the
+account; that is the only account-side artifact and changes no account property.
+The existing governed apply route (`private_step`) does not support this packet.
+Adding one is a separate reviewed change with its own approval, not part of this
+source.
+
+**Verify before (read-only).**
+
+1. Account: `publicNetworkAccess` is `Disabled`, shared key and public blob
+   access are false, `privateEndpointConnections` is empty, the container list and
+   the API identity's Blob Data Contributor assignment are recorded.
+2. Zone: one link to the API VNet, and an A record set for the document account
+   only. Record the document record's IP and TTL, and the set count, as DNS controls.
+3. Subnet: free addresses remain; no lock; deny-policy list still omits these types.
+4. What-if above shows exactly the two `Create` rows.
+5. From the API environment (separately approved diagnostic), the document account
+   resolves to its private IP and the media host does **not** resolve privately
+   (public address; this is the control for the change).
+
+**Verify after (read-only).** The deployment succeeds with two resources.
+Then check, in order:
+
+1. The endpoint connection is `Approved`, provisioning `Succeeded`, with one NIC
+   address in the endpoint subnet.
+2. The zone gained exactly one A record (the media account host, TTL 10) equal to
+   that NIC address, and the document record's IP and TTL are unchanged; links and
+   the account's `publicNetworkAccess`, key and container settings are unchanged
+   (compare with the before capture).
+3. From the API environment (separately approved diagnostic): the media host
+   resolves to the new private address, the document host still resolves to its own
+   private address, and a name outside both accounts is unaffected.
+4. Only then one authenticated media upload/read (a separate data-plane approval).
+   Never retry with a changed identity, settings or public access. A 403 after
+   the media host resolves privately is no longer a network symptom: stop and
+   report instead of changing settings.
+
+**Risk.** Low and scoped. Only names in the zone change, only for the linked
+API VNet, and only for the new media record. Between endpoint and zone-group
+creation the media name can fail to resolve in that VNet, but the same deployment
+creates both and the account is unreachable today. One address in the subnet is
+consumed. The endpoint approval needs the deploying identity's private-endpoint
+approval right on the account (the what-if at `Provider` level passed for the
+reviewer; confirm for the apply identity). Public access stays `Disabled`, so no
+exposure is added.
+
+**Non-destructive rollback.** Delete only the media endpoint's `default` zone
+group, then the media endpoint itself. That removes the media A record and the
+account's endpoint connection, returning the account to today's state. Do not
+delete or edit the zone, link, document endpoint, VNet, storage account,
+containers, blobs or role assignments, and do not re-run the document packet.
+Verify the media record and connection are gone, the document record, IP and TTL
+are unchanged, and the connection count is zero again. Blobs written through the
+private path remain in the account.
 
 ### Trusted-main preview-first bootstrap
 
