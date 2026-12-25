@@ -10,6 +10,7 @@ import pathlib
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -494,6 +495,52 @@ def test_default_ledger_uses_only_existing_durable_image_storage():
     ledger = verify_gateway._default_ledger(_apps_settings())
     assert isinstance(ledger, GatewayProofRunLedger)
     asyncio.run(ledger.close())
+
+
+@pytest.mark.parametrize(("outcome", "reason"), [
+    ("created", None), ("duplicate", "run_ref_used"), ("denied", "run_ref_ledger_denied"),
+    ("identity", "run_ref_ledger_authentication"), ("transport", "run_ref_ledger_transport"),
+])
+def test_cli_default_binding_and_ledger_refuse_before_send(capsys, monkeypatch, outcome, reason):
+    from azure.core.exceptions import ClientAuthenticationError, HttpResponseError, ResourceExistsError, ServiceRequestError
+    from azure.storage.blob.aio import BlobClient
+
+    calls = []
+    gateway = Gateway()
+
+    async def upload(self, data, **kwargs):
+        calls.append((kwargs["overwrite"], kwargs["retry_total"], len(gateway.requests)))
+        if outcome == "duplicate":
+            raise ResourceExistsError(TOKEN)
+        if outcome == "denied":
+            error = HttpResponseError(TOKEN)
+            error.status_code = 403
+            raise error
+        if outcome == "identity":
+            raise ClientAuthenticationError(TOKEN)
+        if outcome == "transport":
+            raise ServiceRequestError(TOKEN)
+
+    monkeypatch.setattr(BlobClient, "upload_blob", upload)
+    monkeypatch.setattr("azure.identity.aio.get_bearer_token_provider", lambda *_: _token)
+    with patch.dict(os.environ, {
+        "AI4IA_ENV": "prod", "AI4IA_AUTH_PROVIDER": "entra", "AI4IA_GROUP_POLICY_ENABLED": "true",
+        "AI4IA_APPS_GATEWAY_ENABLED": "true", "AZURE_CLIENT_ID": CALLER,
+        "AI4IA_IMAGE_BLOB_ACCOUNT_URL": "https://synthetic.blob.core.windows.net",
+        "AI4IA_IMAGE_BLOB_CONTAINER": "images",
+    }, clear=True):
+        code = main(["--run-ref", "synthetic", "--confirm"],
+                    http_client=httpx.AsyncClient(transport=httpx.MockTransport(gateway)))
+    captured = capsys.readouterr()
+    assert not captured.err and TOKEN not in captured.out and CALLER not in captured.out
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    assert calls == [(False, 0, 0)]
+    assert lines[0] == {"runRef": "synthetic", "result": "started"}
+    if reason:
+        assert code == 2 and not gateway.requests
+        assert lines[1:] == [{"runRef": "synthetic", "result": "refused", "reason": reason}]
+    else:
+        assert code == 0 and lines[-1]["runRefLedger"] == "claimed" and len(gateway.requests) == 3
 
 
 def test_cli_has_no_http_route():

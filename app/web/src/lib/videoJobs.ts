@@ -1,4 +1,5 @@
 import { apiFetch } from "./auth";
+import { privateVideoBytes } from "./privateVideo";
 
 interface Estimate {
   known: boolean;
@@ -26,6 +27,9 @@ export interface VideoProfile {
 
 export interface VideoCapability {
   mode: "off" | "read_only" | "paid";
+  reason?: string;
+  qualificationModel?: string | null;
+  qualificationExpiresAt?: string | null;
   submitAvailable: boolean;
   callerMaySubmit: boolean;
   readAvailable: boolean;
@@ -37,6 +41,8 @@ export interface VideoCapability {
 
 export interface VideoJob {
   handle: string;
+  qualification?: boolean;
+  failure?: string | null;
   model: string;
   fullName: string;
   status: "queued" | "in_progress" | "succeeded" | "content_held" | "failed" | "expired" |
@@ -49,12 +55,26 @@ export interface VideoJob {
 }
 
 export function canGenerate(catalog: VideoCapability, profile: VideoProfile) {
-  return catalog.mode === "paid" && catalog.readAvailable === true &&
+  return catalog.qualificationModel == null && catalog.qualificationExpiresAt == null &&
+    catalog.mode === "paid" && catalog.readAvailable === true &&
     catalog.callerMaySubmit === true && catalog.submitAvailable === true &&
     profile.status === "available" && profile.submissionAllowed === true && Boolean(profile.dataBoundary?.trim());
 }
 
+export const qualificationPrompt = "A red paper boat floats across a calm pond in daylight.";
+
+export function qualificationDeadline(catalog: VideoCapability, profile: VideoProfile) {
+  const expiry = catalog.qualificationExpiresAt;
+  if (catalog.mode !== "paid" || catalog.readAvailable !== true || catalog.callerMaySubmit !== true ||
+    catalog.submitAvailable !== false || catalog.reason !== "policy_held" || profile.status !== "held" ||
+    !profile.dataBoundary?.trim() || catalog.qualificationModel !== profile.id ||
+    !catalog.profiles.every((p) => p.submissionAllowed === false && p.status !== "available") ||
+    typeof expiry !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(expiry)) return 0;
+  return Date.parse(expiry) || 0;
+}
+
 export function videoStatus(catalog: VideoCapability, profile: VideoProfile) {
+  if (qualificationDeadline(catalog, profile) > Date.now()) return "Qualification only";
   if (canGenerate(catalog, profile)) return "Available for pilot";
   if (catalog.mode === "read_only") return "Read only";
   return profile.status === "not_issued" ? "Pending" : "On hold";
@@ -125,8 +145,9 @@ export async function videoJobs(signal: AbortSignal): Promise<VideoJob[]> {
 
 export class VideoRejected extends Error {}
 
-export async function submitVideo(model: string, prompt: string, version: string, signal: AbortSignal) {
-  const response = await apiFetch(root, {
+export async function submitVideo(model: string, prompt: string, version: string, signal: AbortSignal,
+  qualification = false) {
+  const response = await apiFetch(qualification ? `${root}/qualify` : root, {
     ...options, signal, method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model, prompt, consent: { version, nonSensitiveText: true, externalProcessing: true } }),
   });
@@ -138,14 +159,16 @@ export async function submitVideo(model: string, prompt: string, version: string
       unavailable: "This video model is unavailable.",
       not_pilot: "Generation is limited to pilot participants.",
       profile_held: "Generation is on hold for this model.",
-      allowance_exhausted: "The pilot allowance for this model family has been used.",
+      allowance_exhausted: "The pilot allowance for this model has been used.",
+      policy_held: "This model is no longer authorized for this request.",
+      qualification_busy: "Another qualification is in progress. Check recent jobs.",
     };
     const code = error?.detail?.code;
     if (Object.hasOwn(reasons, code)) throw new VideoRejected(reasons[code]);
   }
   if (response.status !== 202) throw new Error("Video submission not confirmed");
   const job = checkedJob(await response.json(), response);
-  if (job.model !== model) throw new Error("Unexpected video model");
+  if (job.model !== model || (job.qualification === true) !== qualification) throw new Error("Unexpected video job");
   return job;
 }
 
@@ -155,32 +178,12 @@ export async function readVideoJob(job: VideoJob, stop: boolean, signal: AbortSi
   if (response.status === 410) return { ...job, status: "expired" as const, clipAvailable: false };
   if (response.status !== 200) throw new Error("Video status unavailable");
   const next = checkedJob(await response.json(), response, job.handle);
-  if (next.model !== job.model) throw new Error("Unexpected video model");
+  if (next.model !== job.model || next.qualification !== job.qualification) throw new Error("Unexpected video job");
   return next;
 }
 
 export async function videoClip(job: VideoJob, signal: AbortSignal) {
   if (job.status !== "succeeded" || job.clipAvailable !== true) throw new Error("Video held");
   const response = await apiFetch(`${root}/${job.handle}/content`, { ...options, signal });
-  if (response.status !== 200 || response.headers.get("Content-Type") !== "video/mp4" ||
-    response.headers.has("Content-Range") || !response.headers.get("Cache-Control")?.includes("no-store")) {
-    await response.body?.cancel();
-    throw new Error("Video content unavailable");
-  }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("Missing video");
-  const chunks: BlobPart[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > 32 * 1024 * 1024) {
-      await reader.cancel();
-      throw new Error("Invalid video size");
-    }
-    chunks.push(new Uint8Array(value));
-  }
-  if (!size) throw new Error("Empty video");
-  return new Blob(chunks, { type: "video/mp4" });
+  return new Blob([await privateVideoBytes(response, "proxy")], { type: "video/mp4" });
 }

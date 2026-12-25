@@ -94,12 +94,16 @@ def _compose(name: str, domain: DomainPolicy, user: AuthenticatedUser | None) ->
 class PolicyService:
     def __init__(
         self, settings: Settings, *, catalog: ModelCatalog, entitlements: EntitlementService,
+        video_catalog: ModelCatalog | None = None,
+        video_pilot: Callable[[AuthenticatedUser], bool] | None = None,
         canary_guard_provider: Callable[[], CanaryDispatchGuard | None] | None = None,
         evaluation_guard_provider: Callable[[], CanaryDispatchGuard | None] | None = None,
         realtime_guard_provider: Callable[[], CanaryDispatchGuard | None] | None = None,
     ) -> None:
         self.settings = settings
         self.catalog = catalog
+        self.video_catalog = video_catalog or ModelCatalog(models=[])
+        self._video_pilot = video_pilot
         self.entitlements = entitlements
         self._binding = object()
         self._canary_guard_provider = canary_guard_provider
@@ -152,8 +156,14 @@ class PolicyService:
                 known = {model.category for model in self.catalog.models}
                 if domain is not None:
                     for rule in (domain.default, *domain.mappings):
-                        if (set(rule.allow) | set(rule.deny) | set(rule.restrict or ())) - known:
+                        if (set(rule.allow) | set(rule.deny) | set(rule.restrict or ())) - known - {"video"}:
                             raise ValueError("Unknown model category in policy.")
+                videos = parsed.domains.get("videoModels")
+                if videos is not None:
+                    known_ids = {row.id for row in self.video_catalog.models}
+                    for rule in (videos.default, *videos.mappings):
+                        if (set(rule.allow) | set(rule.deny) | set(rule.restrict or ())) - known_ids:
+                            raise ValueError("Unknown video model in policy.")
                 for marker in (parsed.canaryActor, parsed.evaluationActor, parsed.realtimeCanaryActor):
                     if marker is not None and marker.restrictions is not None:
                         if set(marker.restrictions.models) - known:
@@ -405,10 +415,31 @@ class PolicyService:
                 if not result.allowed:
                     return result
         if operation == "model.invoke":
-            entry = self.catalog.get(request.model_id or "")
+            model_id = request.model_id or ""
+            video = self.video_catalog.get(model_id)
+            catalog = self.video_catalog if video else self.catalog
+            entry = catalog.get(model_id)
             deployment = request.deployment
-            if entry is None or deployment is None or deployment not in self.catalog.eligible_options(entry):
+            if entry is None or deployment is None or deployment not in catalog.eligible_options(entry):
                 return PolicyDecision("deny", "model_unavailable")
+            if video:
+                if profile is not None:
+                    return PolicyDecision("deny", "canary_policy_incompatible")
+                user = policy.user
+                if (
+                    user is None or user.provider != "entra" or not user.oid or user.subject != user.oid
+                    or self._video_pilot is None or not self._video_pilot(user)
+                    or user.tenant_id != user.tid or user.policy_claims is None
+                    or not user.policy_claims.roles_complete or not user.policy_claims.groups_complete
+                    or internal_user_id(
+                        provider=user.provider, issuer=user.issuer, subject=user.subject, tenant_id=user.tenant_id,
+                    ) != policy.owner_id
+                    or "models" not in policy.domains or "videoModels" not in policy.domains
+                ):
+                    return PolicyDecision("deny", "policy_denied")
+                grant = self._domain(policy, "videoModels", model_id)
+                if not grant.allowed:
+                    return grant
             if profile == "realtime-setup-canary" and entry.category != "realtime":
                 return PolicyDecision("deny", "canary_policy_incompatible")
             for domain, value in (("models", entry.category), ("zones", deployment.residency)):

@@ -564,11 +564,18 @@ agreements, the DPA and Microsoft certifications do not cover this processing.
 Confirm consent for this request and choose **Generate video**. This may incur
 charges. Editing the prompt or changing the model clears consent.
 
+**Qualification only** is a separate, time-limited check for an authorized
+pilot administrator. Select the offered model, review the fixed prompt and
+local deadline, then confirm consent and choose **Run one qualification**.
+This can incur a charge. It does not enable ordinary generation. If the
+result is uncertain or the clip cannot be verified, stop and do not retry.
+
 **Stop waiting** stops status checks, not generation or billing. Waiting ends
 after ten minutes. If the outcome is unknown, check recent jobs before creating
 another request. AI4IA does not resubmit automatically. A completed job does
 not guarantee playback: only independently verified clips can be loaded and
-downloaded privately, for a limited time. No provider link is returned.
+downloaded privately, for a limited time. Choose **Load private clip** to play
+the clip, then **Download MP4** to save a copy. No provider link is returned.
 
 Old conversations still show where an earlier clip was, marked
 "Video unavailable", but it can no longer be played; no saved clips or
