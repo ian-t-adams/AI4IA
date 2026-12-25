@@ -55,7 +55,7 @@ foundry = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.4" },
     { name = "anyio", marker = "extra == 'dev'", specifier = ">=4.14.2" },
-    { name = "azure-ai-projects", marker = "extra == 'foundry'", specifier = "==2.9.0" },
+    { name = "azure-ai-projects", marker = "extra == 'foundry'", specifier = "==2.12.0" },
     { name = "azure-cosmos", specifier = ">=4.16.2,<5" },
     { name = "azure-identity", specifier = ">=1.17" },
     { name = "azure-identity", marker = "extra == 'foundry'", specifier = ">=1.17" },
@@ -319,7 +319,7 @@ wheels = [
 
 [[package]]
 name = "azure-ai-projects"
-version = "2.9.0"
+version = "2.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "azure-core" },
@@ -329,9 +329,9 @@ dependencies = [
     { name = "openai" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/63/c4/2d12f3ba1bc1cc3f844e9d34e602f825dea8d5cae069a203f80591e63091/azure_ai_projects-2.9.0.tar.gz", hash = "sha256:f85902b1c220f5ef999f7892d5fa8b6f1efecf867c73b107df7de614f5821fd3", size = 40061819, upload-time = "2026-10-17T03:57:23.38Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/4d/cbbf6a1b5cae5777d832ee78ac038eaf43ad0dfd75926e3b41b8b344d56e/azure_ai_projects-2.12.0.tar.gz", hash = "sha256:8ca7f40649a955ccf19d47680aa7aad7c28742fcf50a51624cb4e0028037987a", size = 1420004, upload-time = "2026-12-10T21:41:43.194Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/25/cda9f33df69ba45378b7dcbb591b15ca0df0ddf633cbf2359d2f8030f06b/azure_ai_projects-2.9.0-py3-none-any.whl", hash = "sha256:e0e0ea059dee51ea92b65f1e40fa6b50f62636485f8228325f1918f9fb5d7d92", size = 552868, upload-time = "2026-10-17T03:57:26.606Z" },
+    { url = "https://files.pythonhosted.org/packages/78/d1/a7b03d9644e03ac201d15607a77e0a787b2a9be93fa7b62b3f9fe2065b03/azure_ai_projects-2.12.0-py3-none-any.whl", hash = "sha256:cf3979e8c19e95e91e138b162425c665bd579fdb848f6029d51c6a96bac3833e", size = 705262, upload-time = "2026-12-10T21:41:45.452Z" },
 ]
 
 [[package]]
