@@ -1075,6 +1075,8 @@ class ModelGatewayClient:
             )
             headers = {"Content-Type": "application/json"}
             body = {**req.json, "model": binding.model if binding else deployment}
+            if api == "embedding":
+                body["encoding_format"] = "float"
             if binding is not None:
                 headers["anthropic-version"] = ANTHROPIC_VERSION
                 headers["x-claude-placement"] = binding.placement
