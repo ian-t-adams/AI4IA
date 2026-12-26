@@ -600,6 +600,26 @@ def blob_check_after(rid: str, after: Any, binding: dict, expected: dict, *, emp
     require(observed == properties, "Blob endpoint or DNS configuration changed.")
 
 
+def media_ignore_echo(row: dict, rid: str, group: str) -> bool:
+    """FullResourcePayloads can repeat unchanged inventory metadata on an unrelated Ignore."""
+    before, after = row.get("before"), row.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    fields = {"resourceId", "changeType", "before", "after", "delta", "diagnostics", "error", "unsupportedReason"}
+    empty = {"deploymentId", "extension", "identifiers", "symbolicName"}
+    required = {"id", "name", "type", "location", "resourceGroup"}
+    optional = {"identity": dict, "kind": str, "managedBy": str, "sku": dict, "tags": dict}
+    parts = rid.split("/providers/", 1)[1].split("/")
+    return (row.keys() <= fields | empty and all(row.get(key) is None for key in empty)
+            and required <= after.keys() <= required | optional.keys()
+            and all(isinstance(after[key], str) and after[key].strip() for key in required)
+            and all(isinstance(after[key], kind) for key, kind in optional.items() if key in after)
+            and after["id"].casefold() == rid and after["resourceGroup"].casefold() == group.casefold()
+            and after["type"].casefold() == "/".join([parts[0], *parts[1::2]])
+            and after["name"].casefold() in (parts[-1], "/".join(parts[2::2]))
+            and digest(before) == digest(after))
+
+
 def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
     """No foundation replay; media is create-only, not a document idempotency check."""
     require(isinstance(raw, dict) and raw.get("status") == "Succeeded" and not raw.get("error")
@@ -630,8 +650,10 @@ def blob_scope_preview(raw: dict, binding: dict, params: dict) -> dict:
                     and row.get("delta") in (None, []) and row.get("unsupportedReason") is None,
                     "Media Blob preview has unknown scope, diagnostics or changes.")
         if kind == "Ignore":
-            require(rid not in expected and (not media or row.get("after") is None),
-                    "ARM omitted a required Blob resource or ignored a desired state.")
+            require(rid not in expected, "ARM ignored a required Blob resource.")
+            if media and row.get("after") is not None:
+                require(media_ignore_echo(row, rid, binding["resourceGroup"]),
+                        "Media Blob Ignore is not an unchanged metadata echo.")
             continue
         if media:
             require(rid in expected and kind == "Create", "Media Blob permits only its two creates.")

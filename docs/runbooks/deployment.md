@@ -2160,6 +2160,11 @@ this module into `rg-<workload>-<environment>` whose what-if is exactly:
 | its `privateDnsZoneGroups/default` | Create |
 
 Only unrelated in-group `Ignore` rows may accompany these two exact creates.
+`FullResourcePayloads` can repeat inventory metadata on an `Ignore`. A non-null
+`after` must match `before` exactly, including JSON types, identify the same
+resource ID, group, type and name, and contain only recognized metadata, never
+`properties`. Neither target can be ignored. The digest includes every row,
+so even a different matching pair invalidates the previous binding.
 Missing, duplicate, changed, unsupported or diagnostic rows stop the release.
 Approval must cover endpoint charges and the managed effects: one NIC and
 subnet address, the account-side private endpoint connection and one media DNS
@@ -2192,6 +2197,9 @@ packet**, never `azd provision`, image production or an app rollout.
    what-if. Require exactly the two creates above, no blockers, the same SHA and a fresh
    binding. The report contains roles, field names, counts and digests, not raw
    provider bodies or parameters. A binding prevents drift; it is not approval.
+   For an independent `currentConfiguration` comparison, match the runner's
+   Azure CLI and extension set. The optional Container Apps extension can add
+   configuration fields. Never drop fields or substitute a digest to force a match.
 3. Only with explicit approval for that exact result, dispatch `operation=deploy`
    with the same step, provision switch and SHA plus the reviewed `preview_binding`
    within 30 minutes. The job repeats admission and what-if, compares the frozen
