@@ -80,6 +80,12 @@ PROOF_DUPLICATE_STATUS = 409
 PROOF_DUPLICATE_ERROR = "duplicate_submission"
 PROOF_MISSING_KEY_STATUS = 400
 PROOF_MISSING_KEY_ERROR = "invalid_idempotency_key"
+# The only gateway errors a final proof mismatch may name, as exact (status, code) pairs.
+PROOF_REPORTABLE_ERRORS = frozenset({
+    (400, "unsupported_video_headers"),
+    (PROOF_MISSING_KEY_STATUS, PROOF_MISSING_KEY_ERROR),
+    (PROOF_DUPLICATE_STATUS, PROOF_DUPLICATE_ERROR),
+})
 # The gateway's request correlation (the APIM RequestId), required to be a UUID.
 GATEWAY_REQUEST_ID_HEADER = "x-gw-request-id"
 GATEWAY_REQUEST_ID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")

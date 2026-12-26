@@ -120,6 +120,7 @@ def test_three_serial_steps_pass_with_metadata_only(capsys):
     assert steps[0]["verifiedHeader"] is True and steps[0]["proofIdMatch"] is True
     assert steps[2]["localMissingKeyRefused"] is True
     assert all(step["requestIdValid"] is True and step["gatewayRequestId"] == REQUEST_ID for step in steps)
+    assert all("gatewayErrorCode" not in step for step in steps)
     assert lines[-1] == {"runRef": "proof-1", "result": "pass", "steps": 3, "runRefLedger": "none"}
     assert [request.method for request in gateway.requests] == ["POST"] * 3
     for request in gateway.requests:
@@ -153,6 +154,7 @@ def test_step1_mismatch_stops_without_retry_or_redirect(capsys, response):
     code, lines, out = _run(gateway, capsys)
     assert code == 1 and len(gateway.requests) == 1
     assert _steps(lines)[0]["outcome"] == "mismatch" and lines[-1]["result"] == "fail" and lines[-1]["steps"] == 1
+    assert "gatewayErrorCode" not in _steps(lines)[0]
     assert "cdn.example" not in out and proof_id(KEY) not in out
 
 
@@ -325,6 +327,150 @@ def test_key_exactly_120s_old_before_step2_is_still_sent(capsys):
     gateway = Gateway()
     code, _, _ = _run(gateway, capsys, clock=lambda: NOW + timedelta(seconds=120 if gateway.requests else 0))
     assert code == 0 and [request.headers.get("Idempotency-Key") for request in gateway.requests] == [KEY, KEY, None]
+
+
+# --- Allowlisted gateway error diagnostics on a final mismatch ---------------
+
+_DETAIL = "synthetic_gateway_detail_5c2a"
+_STEP_KEYS = {
+    "runRef", "step", "outcome", "httpStatus", "verifiedHeader", "proofIdMatch", "requestIdValid",
+    "gatewayRequestId", "localMissingKeyRefused", "startedAt", "completedAt",
+}
+_REPORTABLE = [(400, "unsupported_video_headers"), (400, "invalid_idempotency_key"), (409, "duplicate_submission")]
+_EXPECTED_BY_INDEX = {1: (409, "duplicate_submission"), 2: (400, "invalid_idempotency_key")}
+
+
+def _gateway_with(index, response):
+    handlers = [_ok_step1, _duplicate, _missing_key]
+    handlers[index] = response
+    return Gateway(*handlers)
+
+
+@pytest.mark.parametrize(("status", "code"), _REPORTABLE)
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_a_final_mismatch_names_only_an_allowlisted_gateway_error(capsys, index, status, code):
+    gateway = _gateway_with(index, lambda request: _error(status, code))
+    run, lines, out = _run(gateway, capsys)
+    steps = _steps(lines)
+    if _EXPECTED_BY_INDEX.get(index) == (status, code):
+        # Control: the same response is the expected one for this step, so it passes and names nothing.
+        assert run == 0 and len(gateway.requests) == 3
+        assert [step["outcome"] for step in steps] == ["pass"] * 3
+        assert all("gatewayErrorCode" not in step for step in steps)
+        return
+    assert run == 1 and len(gateway.requests) == index + 1 and len(steps) == index + 1
+    assert all(step["outcome"] == "pass" and "gatewayErrorCode" not in step for step in steps[:index])
+    assert {key: value for key, value in steps[index].items() if key not in ("startedAt", "completedAt")} == {
+        "runRef": "proof-1", "step": index + 1, "outcome": "mismatch", "httpStatus": status,
+        "verifiedHeader": False if index == 0 else None, "proofIdMatch": False if index == 0 else None,
+        "requestIdValid": True, "gatewayRequestId": REQUEST_ID,
+        "localMissingKeyRefused": True if index == 2 else None, "gatewayErrorCode": code,
+    }
+    assert lines[-1] == {"runRef": "proof-1", "result": "fail", "steps": index + 1, "runRefLedger": "none"}
+    assert KEY not in out and proof_id(KEY) not in out and TOKEN not in out and BASE not in out
+
+
+def test_a_request_id_mismatch_on_an_allowlisted_error_still_names_it(capsys):
+    gateway = Gateway(_ok_step1, lambda request: _error(409, "duplicate_submission", request_id=None))
+    run, lines, _ = _run(gateway, capsys)
+    step = _steps(lines)[1]
+    assert run == 1 and step["outcome"] == "mismatch" and step["requestIdValid"] is False
+    assert step["gatewayErrorCode"] == "duplicate_submission"
+
+
+def _headerless(request):
+    return httpx.Response(400, headers={"Content-Type": "application/json", "x-gw-request-id": REQUEST_ID},
+                          content=b'{"error":{"code":"unsupported_video_headers"}}')
+
+
+def _duplicated_header(request):
+    return httpx.Response(400, headers=[
+        ("Content-Type", "application/json"), ("x-gw-error", "unsupported_video_headers"),
+        ("x-gw-error", "unsupported_video_headers"), ("x-gw-request-id", REQUEST_ID),
+    ], content=b'{"error":{"code":"unsupported_video_headers"}}')
+
+
+_UNREPORTED = [
+    # An allowlisted code or status is not enough: the pair must match exactly.
+    lambda request: _error(409, "unsupported_video_headers"),
+    lambda request: _error(400, "duplicate_submission"),
+    lambda request: _error(409, "invalid_idempotency_key"),
+    lambda request: _error(422, "invalid_idempotency_key"),
+    lambda request: _error(500, "unsupported_video_headers"),
+    # Unknown, near-miss and arbitrary valid-shaped codes are never echoed.
+    lambda request: _error(400, "other_error"),
+    lambda request: _error(409, "other_error"),
+    lambda request: _error(400, _DETAIL),
+    lambda request: _error(409, _DETAIL),
+    lambda request: _error(400, "unsupported_video_header"),
+    lambda request: _error(400, "unsupported_video_headers_"),
+    lambda request: _error(400, "Unsupported_Video_Headers"),
+    # An allowlisted pair that is not an exact gateway error.
+    lambda request: _error(400, "unsupported_video_headers", header="other_error"),
+    lambda request: _error(400, "unsupported_video_headers", header=""),
+    lambda request: _error(400, "unsupported_video_headers", header=_DETAIL),
+    lambda request: _error(400, "unsupported_video_headers", header="Unsupported_Video_Headers"),
+    _headerless,
+    _duplicated_header,
+    lambda request: _error(400, "unsupported_video_headers", body=b'{"error":"unsupported_video_headers"}'),
+    lambda request: _error(400, "unsupported_video_headers", body=b'["unsupported_video_headers"]'),
+    lambda request: _error(400, "unsupported_video_headers", body=b'{"error":{"code":400}}'),
+    lambda request: _error(400, "unsupported_video_headers",
+                           body=b'{"error":{"code":"unsupported_video_headers"},"detail":"' + _DETAIL.encode() + b'"}'),
+    lambda request: _error(400, "unsupported_video_headers",
+                           body=b'{"error":{"code":"unsupported_video_headers","message":"' + _DETAIL.encode() + b'"}}'),
+    lambda request: _error(400, "unsupported_video_headers",
+                           body=b'{"error":{"code":"x","code":"unsupported_video_headers"}}'),
+    lambda request: _error(400, "unsupported_video_headers", body=b'{"error":{"code":"unsupported_video_headers"}'),
+    lambda request: _error(400, "unsupported_video_headers", body=b"\xff"),
+    lambda request: _error(400, "unsupported_video_headers", body=b""),
+    lambda request: _error(400, "unsupported_video_headers",
+                           body=b'{"error":{"code":"unsupported_video_headers"}}' + b" " * 5000),
+    lambda request: _error(400, "unsupported_video_headers", content_type="application/problem+json"),
+    lambda request: _error(400, "unsupported_video_headers", content_type="text/plain"),
+    lambda request: _error(400, "unsupported_video_headers", content_type="application/json; charset=latin-1"),
+    lambda request: _error(400, "unsupported_video_headers", content_type="application/json; charset=utf-8; x=y"),
+]
+
+
+@pytest.mark.parametrize("response", _UNREPORTED)
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_anything_not_an_exact_allowlisted_error_omits_the_field_and_echoes_nothing(capsys, index, response):
+    gateway = _gateway_with(index, response)
+    run, lines, out = _run(gateway, capsys)
+    steps = _steps(lines)
+    assert run == 1 and len(gateway.requests) == index + 1 and len(steps) == index + 1
+    assert steps[index]["outcome"] == "mismatch"
+    assert all(set(step) == _STEP_KEYS for step in steps)
+    assert _DETAIL not in out and "unsupported_video_headers" not in out and "other_error" not in out
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_non_mismatch_failures_never_carry_a_gateway_error_code(capsys, index):
+    def fail(request):
+        raise httpx.ReadTimeout(_DETAIL, request=request)
+
+    run, lines, out = _run(_gateway_with(index, fail), capsys)
+    steps = _steps(lines)
+    assert run == 1 and steps[index]["outcome"] == "error" and set(steps[index]) == _STEP_KEYS
+    assert _DETAIL not in out
+
+
+@pytest.mark.parametrize("delays", [[121], [0, 121]])
+def test_a_stale_key_step_never_carries_a_gateway_error_code(capsys, delays):
+    token = _DelayedToken(delays)
+    run, lines, _ = _run(Gateway(), capsys, binding=(BASE, token), clock=token.clock)
+    steps = _steps(lines)
+    assert run == 1 and steps[-1]["outcome"] == "not_sent"
+    assert all("gatewayErrorCode" not in step for step in steps)
+
+
+def test_the_local_missing_key_refusal_never_carries_a_gateway_error_code(capsys, monkeypatch):
+    monkeypatch.setattr(verify_gateway, "local_missing_key_refused", lambda clock: False)
+    run, lines, _ = _run(Gateway(), capsys)
+    step = _steps(lines)[2]
+    assert run == 1 and step["outcome"] == "mismatch" and step["localMissingKeyRefused"] is False
+    assert "gatewayErrorCode" not in step
 
 
 # --- Gate ------------------------------------------------------------------

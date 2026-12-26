@@ -24,6 +24,9 @@ a stale key is never sent or replaced. Every response must carry a UUID
 ``x-gw-request-id``. Only ``{}`` is ever sent:
 no model, prompt or media, so nothing billable or paid can be requested and no
 model is issued. No redirect is followed and nothing is retried or re-keyed.
+A step whose final outcome is ``mismatch`` adds ``gatewayErrorCode`` only when the
+reply is an exact gateway error whose (status, code) is one of
+``contract.PROOF_REPORTABLE_ERRORS``; the field is omitted otherwise.
 When durable create-only image storage is already configured, the run-ref is
 claimed before any request and a used one is refused; otherwise the operator
 runs each run-ref once. Output is metadata only: never the key, proof ID,
@@ -111,9 +114,10 @@ class StepResult:
     request_id_valid: bool | None = None
     gateway_request_id: str | None = None
     local_missing_key_refused: bool | None = None
+    gateway_error_code: str | None = None
 
     def public(self, run_ref: str) -> dict[str, Any]:
-        return {
+        line: dict[str, Any] = {
             "runRef": run_ref,
             "step": self.step,
             "outcome": self.outcome,
@@ -126,6 +130,9 @@ class StepResult:
             "startedAt": self.started_at.isoformat(),
             "completedAt": self.completed_at.isoformat(),
         }
+        if self.gateway_error_code is not None:
+            line["gatewayErrorCode"] = self.gateway_error_code
+        return line
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +151,12 @@ def _error_code(reply: _Reply) -> str | None:
     return contract.gateway_error_code(
         reply.headers.get("Content-Type"), reply.body, reply.headers.get(contract.ERROR_HEADER),
     )
+
+
+def _reportable_error_code(reply: _Reply) -> str | None:
+    """The code of an exact gateway error, only for an allowlisted (status, code) pair."""
+    code = _error_code(reply)
+    return code if code is not None and (reply.status, code) in contract.PROOF_REPORTABLE_ERRORS else None
 
 
 def local_missing_key_refused(clock: Callable[[], datetime]) -> bool:
@@ -233,6 +246,7 @@ async def run_proof(
             verified_header=result.verified_header, proof_id_match=result.proof_id_match,
             request_id_valid=request_id is not None, gateway_request_id=request_id,
             local_missing_key_refused=local_refusal,
+            gateway_error_code=_reportable_error_code(reply) if outcome == "mismatch" else None,
         ))
         return outcome == "pass"
 
