@@ -570,6 +570,11 @@ class PreviewTests(unittest.TestCase):
             "records": [{"name": doc, "ttl": 10, "aRecords": [{"ipv4Address": "10.241.0.69"}]}],
         }
         ignored = [{"resourceId": row["resourceId"], "changeType": "Ignore", "delta": None} for row in (zone, link, endpoint)]
+        snapshot = {key: zone["after"][key] for key in ("id", "type", "location")}
+        snapshot.update(name=zone["resourceId"].rsplit("/", 1)[1], resourceGroup=bound["resourceGroup"], tags=deepcopy(tags))
+        ignored[0].update(before=snapshot, after=deepcopy(snapshot), deploymentId=None, extension=None,
+                          identifiers=None, symbolicName=None, unsupportedReason=None)
+        ignored[1].update(before=None, after=None)
         for row in (endpoint, group):
             row["resourceId"] = row["resourceId"].replace("-private-blob", "-private-media-blob")
             row["after"].update(id=row["resourceId"], resourceGroup=bound["resourceGroup"])
@@ -599,11 +604,15 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(args[args.index("-n") + 1], "sti" + "a" * 13)
         return jmespath.search(args[args.index("--query") + 1], deepcopy(data[key]))
 
-    def test_media_blob_only_allows_the_two_exact_creates(self):
+    def media_preview_fixture(self):
         _, _, data, raw = self.media_fixture()
         bound, _, _ = fixture()
         bound.update(packet="media-blob", phase="private")
         params = {"tags": {"value": data["peer"]["tags"]}, "mediaStorageAccountId": {"value": data["storage"]["id"]}}
+        return bound, params, data, raw
+
+    def test_media_blob_only_allows_the_two_exact_creates(self):
+        bound, params, data, raw = self.media_preview_fixture()
         result = PREVIEW.scope_preview(raw, bound, params)
         self.assertEqual([(row["resource"], row["changeType"]) for row in result["changes"]],
                          [("privateDnsZoneGroup", "Create"), ("privateEndpoint", "Create")])
@@ -644,6 +653,64 @@ class PreviewTests(unittest.TestCase):
             changed = deepcopy(raw)
             mutate(changed)
             with self.subTest(fault=index), self.assertRaises(PREVIEW.PreviewError):
+                PREVIEW.scope_preview(changed, bound, params)
+
+    def test_media_blob_ignore_echo_must_be_identical_metadata_for_the_unrelated_row(self):
+        bound, params, data, raw = self.media_preview_fixture()
+        row = raw["changes"][2]
+        row["before"].update(identity={"type": "SystemAssigned"}, kind="synthetic",
+                             managedBy=data["peer"]["id"], sku={"capacity": 1})
+        row["after"] = dict(reversed(deepcopy(row["before"]).items()))
+        row["resourceId"] = row["resourceId"].upper()
+        row["delta"] = []
+        result = PREVIEW.scope_preview(raw, bound, params)
+        self.assertEqual(result["ignoredOutsidePacket"], 3)
+        self.assertNotIn("private-tag-value", json.dumps(result))
+        refreshed = deepcopy(raw)
+        for side in ("before", "after"):
+            refreshed["changes"][2][side]["tags"]["Owner"] = "changed"
+        other = PREVIEW.scope_preview(refreshed, bound, params)
+        self.assertEqual(result["changes"], other["changes"])
+        self.assertNotEqual(result["rawChangeDigest"], other["rawChangeDigest"])
+        for index in (0, 1):
+            changed = deepcopy(raw)
+            changed["changes"][index].update(changeType="Ignore", after=None)
+            with self.subTest(ignored_target=index), self.assertRaisesRegex(PREVIEW.PreviewError, "ignored a required"):
+                PREVIEW.scope_preview(changed, bound, params)
+        duplicate = {**row, "resourceId": row["resourceId"].lower()}
+        with self.assertRaisesRegex(PREVIEW.PreviewError, "Duplicate"):
+            PREVIEW.scope_preview({**raw, "changes": [*raw["changes"], duplicate]}, bound, params)
+        foreign = deepcopy(row)
+        foreign["resourceId"] = row["resourceId"].replace(bound["subscription"], data["identity"]["clientId"])
+        for side in ("before", "after"):
+            foreign[side]["id"] = foreign["resourceId"]
+        with self.assertRaisesRegex(PREVIEW.PreviewError, "unknown scope"):
+            PREVIEW.scope_preview({**raw, "changes": [*raw["changes"], foreign]}, bound, params)
+        for label, mutate in {
+            "absent prior": lambda r: r.pop("before"),
+            "empty snapshots": lambda r: r.update(before={}, after={}),
+            "non-object": lambda r: r.update(before=[], after=[]),
+            "changed metadata": lambda r: r["after"]["tags"].update(Owner="changed"),
+            "boolean is not one": lambda r: r["after"]["sku"].update(capacity=True),
+            "float is not integer": lambda r: r["after"]["sku"].update(capacity=1.0),
+            "delta": lambda r: r.update(delta=[{}]),
+            "unsupported": lambda r: r.update(unsupportedReason="unknown"),
+            "diagnostic": lambda r: r.update(diagnostics=[{}]),
+            "error": lambda r: r.update(error={}),
+            "extension": lambda r: r.update(extension={}),
+            "unknown envelope field": lambda r: r.update(extra={}),
+        }.items():
+            changed = deepcopy(raw)
+            mutate(changed["changes"][2])
+            with self.subTest(label), self.assertRaises(PREVIEW.PreviewError):
+                PREVIEW.scope_preview(changed, bound, params)
+        for field, value in (("id", data["peer"]["id"]), ("resourceGroup", "other"), ("name", "other"),
+                             ("type", "Microsoft.Network/other"), ("location", ""), ("identity", []),
+                             ("tags", None), ("properties", {})):
+            changed = deepcopy(raw)
+            for side in ("before", "after"):
+                changed["changes"][2][side][field] = value
+            with self.subTest(field=field), self.assertRaises(PREVIEW.PreviewError):
                 PREVIEW.scope_preview(changed, bound, params)
 
     def test_media_blob_context_binds_the_serving_workload_and_existing_private_route(self):
@@ -749,8 +816,8 @@ class PreviewTests(unittest.TestCase):
     def test_media_blob_reviews_freezes_and_dispatches_once_or_stops(self):
         template = json.loads(_compile(ROOT / "infra/modules/media-blob-private-endpoint.bicep").stdout)
         cases = {
-            "preview-refused": ("duplicate-json", "provider-diagnostic"),
-            "deploy-refused": ("wrong-binding", "changed-what-if", "changed-storage"),
+            "preview-refused": ("duplicate-json", "provider-diagnostic", "invalid-echo"),
+            "deploy-refused": ("wrong-binding", "changed-what-if", "changed-echo", "changed-storage"),
             "apply-refused": ("template", "parameters", "wrapper", "proof", "wrong-run", "changed-app", "changed-dns",
                               "readmission", "main", "claimed", "unknown-claim", "conflicting-claim", "mixed-claim",
                               "noisy-claim", "expired-during-claim", "changed-during-claim", "prior-receipt"),
@@ -824,6 +891,11 @@ class PreviewTests(unittest.TestCase):
                     return b'{"status":"Failed",' + json.dumps(raw).encode()[1:]
                 if failure == "provider-diagnostic":
                     raw["diagnostics"] = [{"message": provider_text}]
+                if failure == "invalid-echo":
+                    raw["changes"][2]["after"]["tags"]["Owner"] = provider_text
+                if failure == "changed-echo" and len(previews) == 2:
+                    for side in ("before", "after"):
+                        raw["changes"][2][side]["tags"]["Owner"] = provider_text
                 if failure == "changed-what-if" and len(previews) == 2:
                     raw["changes"].pop()
                 return json.dumps(raw).encode()
