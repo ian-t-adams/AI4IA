@@ -1829,6 +1829,7 @@ def test_apps_avatar_only_bounds_admin_wall_clock_including_token_and_relay(tmp_
         state.usage = FakeUsageService()
         assert admin_is_unrestricted(user, state.settings)
         assert c.get("/api/voice/live/config").json()["avatarRequired"] is True
+        assert c.get("/api/photo-avatars/config").json()["liveMaxSeconds"] == 1
         connector = state.speech_apps_connector
         auth = [realtime_module.BEARER_SUBPROTOCOL, "synthetic"]
         with pytest.raises(WebSocketDisconnect), c.websocket_connect(

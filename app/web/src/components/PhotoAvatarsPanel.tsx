@@ -101,6 +101,7 @@ function creationBlockedReason(
   if (!config.enabled || !config.available) return photoAvatarUnavailableText(config.reason);
   const limits = config.limits;
   if (limits && limits.avatarCount >= limits.maxAvatars) {
+    if (config.canDelete !== true) return "Your avatar gallery is full.";
     // An unrestricted admin skips the per-user cap, but the gallery can only list this many.
     return limits.unlimited
       ? `You have ${limits.avatarCount} avatars, the most the gallery can list. Delete one to create another.`
@@ -275,7 +276,7 @@ function AvatarItem({
   onRecord: (record: PhotoAvatar) => void;
   onGone: (avatar: PhotoAvatar) => void;
   onAnnounce: (message: string) => void;
-  onDelete: (avatar: PhotoAvatar) => void;
+  onDelete?: (avatar: PhotoAvatar) => void;
   onReport: (avatar: PhotoAvatar) => void;
   onUse?: (avatar: PhotoAvatar) => void;
   useDisabledReason: string | null;
@@ -420,7 +421,7 @@ function AvatarItem({
         </dl>
         {ready && disclosureText ? <p>{disclosureText}</p> : null}
       </details>
-      {confirming ? (
+      {confirming && onDelete ? (
         <div
           className="photo-avatar-actions"
           role="group"
@@ -470,7 +471,7 @@ function AvatarItem({
               Report
             </button>
           ) : null}
-          <button
+          {onDelete && <button
             ref={deleteRef}
             type="button"
             className="btn btn-sm"
@@ -479,7 +480,7 @@ function AvatarItem({
             aria-label={`Delete ${avatar.displayName}`}
           >
             Delete
-          </button>
+          </button>}
         </div>
       )}
     </li>
@@ -917,6 +918,7 @@ export function PhotoAvatarsPanel({
         !autoOpenedRef.current &&
         listResult.value.length === 0 &&
         configResult.status === "fulfilled" &&
+        configResult.value.creationEnabled !== false &&
         configResult.value.canCreate
       ) {
         autoOpenedRef.current = true;
@@ -1059,10 +1061,11 @@ export function PhotoAvatarsPanel({
   };
 
   const disabled = config !== null && !config.enabled;
-  const unavailable = config !== null && config.enabled && !config.available;
-  const blockedReason = creationBlockedReason(config, configError);
+  const creationEnabled = config?.creationEnabled !== false;
+  const unavailable = creationEnabled && config !== null && config.enabled && !config.available;
+  const blockedReason = creationEnabled ? creationBlockedReason(config, configError) : null;
   const canOpenForm = config !== null && list.phase === "ready" && blockedReason === null;
-  const usage = usageText(config?.limits ?? null);
+  const usage = creationEnabled ? usageText(config?.limits ?? null) : null;
   const label = config?.disclosure?.label?.trim() || "AI-generated";
   const rate = config?.pricing?.estimatedUsdPerLiveMinute;
   const livePrice = formatPhotoAvatarPrice(rate, config?.pricing?.currency, rate != null);
@@ -1071,7 +1074,7 @@ export function PhotoAvatarsPanel({
     : !config
       ? "Checking avatar availability..."
       : !config.enabled || !(config.useAvailable ?? config.available)
-        ? config.available ? "Live use is unavailable for this account." : photoAvatarUnavailableText(config.reason)
+        ? config.available || !creationEnabled ? "Live use is unavailable for this account." : photoAvatarUnavailableText(config.reason)
         : useDisabledReason;
 
   return (
@@ -1088,17 +1091,18 @@ export function PhotoAvatarsPanel({
         headerGap={0}
       >
         <div className="photo-avatar-panel">
-          {linkedId ? <a href="#/avatars">All my avatars</a> : (
+          {linkedId ? <a href="#/avatars">All my avatars</a> : config?.enabled && creationEnabled ? (
             <p className="photo-avatar-intro">
               Describe a fictional adult. Each portrait is labelled <strong>{label}</strong>.
             </p>
-          )}
+          ) : null}
           {onUse ? (
             <>
               <p className="photo-avatar-intro">
                 Select Use in Voice Live, then choose Start talking. Avatar time is billed while connected,
-                even during silence. {livePrice ? `Estimated ${livePrice} per minute, plus voice usage.` :
+                even during silence. {livePrice ? `Standard estimate: ${livePrice} per minute, plus voice usage. Actual cost may differ.` :
                   "Live avatar cost is unknown."}
+                {config?.liveMaxSeconds ? ` Session limit: ${config.liveMaxSeconds} seconds.` : null}
               </p>
               {liveUseDisabledReason && liveUseDisabledReason !== blockedReason ? (
                 <p role="status" className="photo-avatar-note">{liveUseDisabledReason}</p>
@@ -1132,7 +1136,7 @@ export function PhotoAvatarsPanel({
                     </h3>
                     {usage ? <p className="photo-avatar-meta">{usage}</p> : null}
                   </div>
-                  {!linkedId && list.phase === "ready" ? (
+                  {creationEnabled && !linkedId && list.phase === "ready" ? (
                     <button
                       ref={toggleRef}
                       type="button"
@@ -1160,7 +1164,7 @@ export function PhotoAvatarsPanel({
                     ) : null}
                   </p>
                 ) : null}
-                {config && !linkedId ? (
+                {creationEnabled && config && !linkedId ? (
                   <CreateAvatarForm
                     key={formKey}
                     formId={formId}
@@ -1186,8 +1190,8 @@ export function PhotoAvatarsPanel({
                   </div>
                 ) : avatars.length === 0 ? (
                   <p className="photo-avatar-empty">
-                    No avatars yet. An avatar you create appears here with its status while it
-                    generates.
+                    {creationEnabled ? "No avatars yet. An avatar you create appears here with its status while it generates."
+                      : "There are no saved avatars in your library."}
                   </p>
                 ) : (
                   <ul className="photo-avatar-grid" aria-labelledby={headingId}>
@@ -1203,7 +1207,7 @@ export function PhotoAvatarsPanel({
                         onRecord={receive}
                         onGone={forget}
                         onAnnounce={setAnnouncement}
-                        onDelete={(item) => void remove(item)}
+                        onDelete={config?.canDelete === true && !configError ? (item) => void remove(item) : undefined}
                         onReport={setReporting}
                         onUse={onUse}
                         useDisabledReason={liveUseDisabledReason}

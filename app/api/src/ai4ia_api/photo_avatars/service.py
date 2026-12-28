@@ -40,6 +40,7 @@ from ..policy.context import current_binding, require_bound_policy, require_poli
 from ..policy.dispatch import require_apps_avatar_owner
 from ..policy.models import PolicyError, PolicyRequest
 from ..policy.service import PolicyService
+from ..realtime_avatar import effective_max_seconds
 from ..usage.models import PHOTO_AVATAR_PROVIDER, PHOTO_AVATAR_TARGET, TokenUsage, UsageTarget
 from ..usage.pricing import PricingBook
 from ..usage.service import UsageService
@@ -246,6 +247,10 @@ class PhotoAvatarService:
             useAvailable=await self._usable_now() if creation else availability.available,
             creationEnabled=creation,
             canDelete=not apps or self._settings.apps_avatar_delete_enabled,
+            liveMaxSeconds=(
+                math.ceil(effective_max_seconds(self._settings, unrestricted=unrestricted))
+                if apps and self._settings.speech_voice_live_enabled else None
+            ),
             reason=availability.reason,
             canCreate=(
                 creation and availability.available

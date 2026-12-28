@@ -2201,8 +2201,10 @@ export function ChatApp({
     [voiceProviderConfig],
   );
   const voiceProviders = authorizedVoiceProviders.providers;
+  const avatarRequired = voiceProviderConfig?.avatarRequired === true;
   const voiceLiveEnabled = Boolean(
     voiceLiveConfig.enabled &&
+      (!avatarRequired || photoAvatarsEnabled) &&
       authorizedVoiceProviders.defaultProviderId &&
       voiceProviders.some(
         (provider) =>
@@ -2321,8 +2323,8 @@ export function ChatApp({
   );
 
   const authorizedVoiceLiveConfig = useMemo(
-    () => ({ ...voiceLiveConfig, enabled: voiceLiveEnabled, toolsAvailable: voiceToolsAvailable }),
-    [voiceLiveConfig, voiceLiveEnabled, voiceToolsAvailable],
+    () => ({ ...voiceLiveConfig, enabled: voiceLiveEnabled, toolsAvailable: voiceToolsAvailable, avatarRequired }),
+    [voiceLiveConfig, voiceLiveEnabled, voiceToolsAvailable, avatarRequired],
   );
   const inlineVoice = useInlineVoiceLive({
     config: authorizedVoiceLiveConfig,
@@ -2352,14 +2354,15 @@ export function ChatApp({
     : !inlineVoice.supported
       ? "Live voice isn't supported in this browser."
       : !avatarVideoSupported
-        ? "This browser can't play avatar video. Choose Voice only to continue without an avatar."
+        ? avatarRequired ? "This browser can't play avatar video."
+          : "This browser can't play avatar video. Choose Voice only to continue without an avatar."
         : inlineVoice.active
           ? "End the current voice session before choosing an avatar."
           : inlineVoice.saving || voiceExitLocked || inlineVoice.persistenceError
             ? "Finish saving the voice transcript before choosing an avatar. Use Retry saving or Stop waiting below."
             : null;
   const avatarStartBlockedReason = requestedLiveAvatarId === null
-    ? null
+    ? avatarRequired ? "Choose a ready avatar before starting live voice." : null
     : !photoAvatarsEnabled
       ? "Photo avatars are unavailable for this account."
       : avatarVoiceUseDisabledReason
@@ -2367,7 +2370,8 @@ export function ChatApp({
           ? "Checking your avatar before starting..."
           : liveAvatarChoices.error
             ?? (!selectedLiveAvatar
-              ? "This avatar is no longer ready or available. Choose another avatar or Voice only."
+              ? avatarRequired ? "This avatar is no longer ready or available. Choose another avatar."
+                : "This avatar is no longer ready or available. Choose another avatar or Voice only."
               : null));
   // A newer deployed web build blocks new live sessions (any provider, with or
   // without an avatar) until the page is reloaded; a running session continues.
@@ -2622,6 +2626,7 @@ export function ChatApp({
               displayName: candidate.displayName,
             })),
             avatarId: requestedLiveAvatarId,
+            avatarRequired,
             onAvatarChange: (nextAvatar: string | null) =>
               updateVoicePrefs({ ...voicePrefsResolved, speechAvatarId: nextAvatar }),
             avatarVideoSupported,
@@ -2660,6 +2665,7 @@ export function ChatApp({
       voiceProviderConfig?.openaiRealtimeProtocol,
       liveAvatarChoices.avatars,
       requestedLiveAvatarId,
+      avatarRequired,
       avatarVideoSupported,
       photoAvatarsEnabled,
       openAvatarsPage,
@@ -3584,7 +3590,7 @@ export function ChatApp({
         onClick: () => document.querySelector<HTMLButtonElement>(".composer-attach-button")?.click(),
       });
     }
-    if (voiceLiveEnabled && inlineVoice.supported && requestedLiveAvatarId === null) {
+    if (voiceLiveEnabled && inlineVoice.supported && !avatarRequired && requestedLiveAvatarId === null) {
       actions.push({ label: "Talk live", icon: "mic", onClick: startInlineVoice });
     }
     if (photoAvatarsEnabled && requestedLiveAvatarId === null) {
@@ -3608,6 +3614,7 @@ export function ChatApp({
     openAvatarsPage,
     photoAvatarsEnabled,
     requestedLiveAvatarId,
+    avatarRequired,
     startImagePrompt,
     startInlineVoice,
     voiceLiveEnabled,
@@ -3814,6 +3821,7 @@ export function ChatApp({
                   ) : lobbyOnStage ? (
                     <PhotoAvatarVoiceCard
                       key={owner.key}
+                      avatarRequired={avatarRequired}
                       avatar={selectedLiveAvatar}
                       voice={voicePrefsResolved.speech.voice}
                       disabledReason={voiceStartBlockedReason}
@@ -3890,6 +3898,7 @@ export function ChatApp({
                 {lobbyVisible && lobbyCompact ? (
                   <PhotoAvatarVoiceCard
                     key={owner.key}
+                    avatarRequired={avatarRequired}
                     compact
                     avatar={selectedLiveAvatar}
                     voice={voicePrefsResolved.speech.voice}
