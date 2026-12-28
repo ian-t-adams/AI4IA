@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import email.utils
 import json
-import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -28,21 +27,6 @@ from .media import validate_mp4
 _SUBMIT_TIMEOUT = 60.0
 _STATUS_TIMEOUT = 30.0
 
-
-class _DropVideoJobRequestLines(logging.Filter):
-    """httpx logs each request URL at INFO; a job URL carries the raw gateway ID."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            return f"{contract.OPERATION_PATH}" not in record.getMessage()
-        except Exception:  # noqa: BLE001 - a malformed record is not ours to judge
-            return True
-
-
-_REQUEST_LINE_FILTER = _DropVideoJobRequestLines()
-for _name in ("httpx", "httpx2"):
-    if _REQUEST_LINE_FILTER not in logging.getLogger(_name).filters:
-        logging.getLogger(_name).addFilter(_REQUEST_LINE_FILTER)
 
 FailureKind = Literal[
     "rejected", "throttled", "unknown_outcome", "not_found", "not_ready", "expired",

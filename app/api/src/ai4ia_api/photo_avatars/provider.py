@@ -35,6 +35,7 @@ from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from ..config import GatewayAuthMode, Settings, SpeechTransport
 from ..gateway.client import ModelGatewayError
+from ..gateway.media_attribution import media_headers, media_request_id, observe_media_response
 from ..gateway.priority import PRIORITY_HEADER, get_request_priority
 from ..hard_quota.dispatch import admitted_dispatch
 from ..http_retry import request_with_retry
@@ -247,7 +248,7 @@ async def eligibility_get(
                             break
                         data.extend(chunk)
                 return httpx.Response(response.status_code, content=bytes(data), headers={
-                    "x-gw-request-id": response.headers.get("x-gw-request-id", ""),
+                    "x-gw-request-id": media_request_id(response.headers) or "",
                 })
             finally:
                 await response.aclose()
@@ -269,6 +270,7 @@ class PhotoAvatarGateway:
         apps_token_provider: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
         settings.validate_speech_transport()
+        self._settings = settings
         apps = settings.speech_transport == SpeechTransport.apps_gateway
         if settings.shared_gateway_strict and not apps:
             raise RuntimeError("Photo avatars are unavailable in strict shared gateway mode.")
@@ -344,10 +346,16 @@ class PhotoAvatarGateway:
             headers["S7PTTL"] = str(ttl)
         return headers
 
-    async def _get(self, url: str, correlation_id: str | None, timeout: float) -> httpx.Response:
+    async def _get(
+        self, url: str, correlation_id: str | None, timeout: float, *, owner: str = "", record_id: str = "",
+    ) -> httpx.Response:
         headers = await self._headers(correlation_id, timeout=timeout)
         if self.requires_existing_project:
-            return await self._client.get(url, headers=headers, timeout=timeout, follow_redirects=False)
+            headers.update(media_headers(self._settings, "avatar-read", owner, record_id))
+            with suppress_http_instrumentation():
+                response = await self._client.get(url, headers=headers, timeout=timeout, follow_redirects=False)
+            observe_media_response("avatar-read", response.status_code, response.headers)
+            return response
         return await request_with_retry(
             lambda: self._client.get(
                 url, headers=headers, timeout=timeout, follow_redirects=False,
@@ -402,6 +410,7 @@ class PhotoAvatarGateway:
 
     async def create_avatar(
         self, provider_id: str, body: dict[str, Any], *, correlation_id: str | None = None,
+        owner: str = "", record_id: str = "",
     ) -> CreateOutcome:
         """Send one create through owner admission. Never retried.
 
@@ -430,15 +439,16 @@ class PhotoAvatarGateway:
                 "avatar", payload, target=url,
                 required=self._hard_quota_enabled, policy_required=self._group_policy_enabled,
             ) as admission:
+                if self.requires_existing_project:
+                    headers.update(media_headers(self._settings, "avatar-create", owner, record_id))
                 state["sent"] = True
-                response = await self._client.put(
-                    url,
-                    headers=headers,
-                    json=body,
-                    timeout=CREATE_TIMEOUT_SECONDS,
-                    follow_redirects=False,
-                )
+                with suppress_http_instrumentation():
+                    response = await self._client.put(
+                        url, headers=headers, json=body, timeout=CREATE_TIMEOUT_SECONDS, follow_redirects=False,
+                    )
                 state["response"] = response
+                if self.requires_existing_project:
+                    observe_media_response("avatar-create", response.status_code, response.headers)
                 if response.is_success:
                     admission.report()
         except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -465,10 +475,12 @@ class PhotoAvatarGateway:
             )
             return CreateOutcome("unknown", response.status_code)
 
-    async def get_avatar(self, provider_id: str, *, correlation_id: str | None = None) -> ReadOutcome:
+    async def get_avatar(
+        self, provider_id: str, *, correlation_id: str | None = None, owner: str = "", record_id: str = "",
+    ) -> ReadOutcome:
         url = self.avatar_url(provider_id)
         try:
-            response = await self._get(url, correlation_id, READ_TIMEOUT_SECONDS)
+            response = await self._get(url, correlation_id, READ_TIMEOUT_SECONDS, owner=owner, record_id=record_id)
         except (httpx.HTTPError, OSError):
             return ReadOutcome("unknown")
         if response.status_code == 200:
@@ -477,13 +489,20 @@ class PhotoAvatarGateway:
             return ReadOutcome("absent", status=404)
         return ReadOutcome("unknown", status=response.status_code)
 
-    async def delete_avatar(self, provider_id: str, *, correlation_id: str | None = None) -> DeleteKind:
+    async def delete_avatar(
+        self, provider_id: str, *, correlation_id: str | None = None, owner: str = "", record_id: str = "",
+    ) -> DeleteKind:
         url = self.avatar_url(provider_id)
         try:
-            response = await self._client.delete(
-                url, headers=await self._headers(correlation_id), timeout=READ_TIMEOUT_SECONDS,
-                follow_redirects=False,
-            )
+            headers = await self._headers(correlation_id)
+            if self.requires_existing_project:
+                headers.update(media_headers(self._settings, "avatar-delete", owner, record_id))
+            with suppress_http_instrumentation():
+                response = await self._client.delete(
+                    url, headers=headers, timeout=READ_TIMEOUT_SECONDS, follow_redirects=False,
+                )
+            if self.requires_existing_project:
+                observe_media_response("avatar-delete", response.status_code, response.headers)
         except (httpx.HTTPError, OSError):
             return "failed"
         if response.status_code in {200, 202, 204}:

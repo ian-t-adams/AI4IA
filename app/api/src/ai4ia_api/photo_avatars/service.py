@@ -365,7 +365,7 @@ class PhotoAvatarService:
         try:
             outcome = await self._gateway.create_avatar(
                 record.providerAvatarId, build_create_body(prompt, attributes),
-                correlation_id=record.correlationId,
+                correlation_id=record.correlationId, owner=record.userId, record_id=record.id,
             )
         except (QuotaError, PolicyError):
             # Admission refused it before the request left: nothing was sent.
@@ -473,7 +473,7 @@ class PhotoAvatarService:
         if record.lastReconciledAt is not None and now - record.lastReconciledAt < interval:
             return record
         read = await self._gateway.get_avatar(
-            record.providerAvatarId, correlation_id=self._correlation(),
+            record.providerAvatarId, correlation_id=self._correlation(), owner=record.userId, record_id=record.id,
         )
         fields: dict[str, Any] = {"lastReconciledAt": now}
         if read.kind == "absent":
@@ -633,7 +633,7 @@ class PhotoAvatarService:
             # A read now reaches a different account; keep refusing live use.
             return record
         read = await self._gateway.get_avatar(
-            record.providerAvatarId, correlation_id=self._correlation(),
+            record.providerAvatarId, correlation_id=self._correlation(), owner=record.userId, record_id=record.id,
         )
         fields: dict[str, Any] = {"lastReconciledAt": self._clock()}
         if read.kind == "found" and read.avatar is not None and read.avatar.state == "succeeded":
@@ -704,7 +704,7 @@ class PhotoAvatarService:
                 owner, avatar_id, {"status": "deleting", "deleteRequestedAt": now},
             ) or record
         result = await self._gateway.delete_avatar(
-            record.providerAvatarId, correlation_id=self._correlation(),
+            record.providerAvatarId, correlation_id=self._correlation(), owner=record.userId, record_id=record.id,
         )
         if result not in {"deleted", "absent"}:
             raise PhotoAvatarError(

@@ -524,7 +524,10 @@ job snapshot (`poll=false`), without fetching media or advancing a pending job.
 The API-only `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` is an empty-by-default
 comma-separated list of supported operations. Enable a name only after gateway
 acceptance of that operation's metadata. `video-create`, `video-status` and
-`video-content` send `x-gw-session: vid.<app handle>`, the selected
+`video-content` use `x-gw-session: vid.<app handle>`; `avatar-create`,
+`avatar-read`, `avatar-delete` and `avatar-live` use `av.<app record ID>`.
+The suffix is the opaque 32-hex app identifier, never a gateway job or
+provider avatar ID. Both send the selected
 `x-gw-feature`, the existing 24-hex app-scoped owner pseudonym in
 `x-gw-end-user` and a generated W3C `traceparent`. The gateway owns any further
 aliasing. Only an authenticated, matching Entra owner qualifies. The web proxy
@@ -1304,10 +1307,10 @@ API-only settings; no azd/IaC propagation is provided:
 |---|---|
 | `AI4IA_SPEECH_TRANSPORT` | `off` (default), `legacy_gateway` (existing routing and credentials where already configured; not admitted on strict lanes), or `apps_gateway` (requires the existing apps lane; the only Speech transport admitted on strict lanes). Chosen at startup; no fallback. |
 | `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`; no code default. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. Recommended value: `gpt-realtime`. The browser cannot select a different one. |
-| `AI4IA_SPEECH_APPS_REALTIME_ORIGIN` | Required when enabling Speech Voice Live in `apps_gateway`; no default. The separately configured gateway WebSocket origin: `wss://` with a host only (no path other than `/`, query, fragment, user information, or port other than 443). Startup refuses it unset or invalid. It is never derived from the apps REST base host, and nothing falls back to that host. |
+| `AI4IA_SPEECH_APPS_REALTIME_ORIGIN` | Required when enabling Speech Voice Live in `apps_gateway`; no default. The separately issued private APIM origin `wss://<service>.azure-api.net`, optional `:443` and trailing slash only. Never derived from the apps REST base; no fallback. |
 
 The apps transport uses the existing apps bearer and audience, never a
-subscription key. REST uses the apps base. Live avatar sessions connect to
+subscription key. REST uses the apps base. Both voice-only and live avatar sessions connect to
 `{AI4IA_SPEECH_APPS_REALTIME_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=<AI4IA_SPEECH_APPS_MODEL>`:
 exactly those two query parameters, with the model taken only from the
 validated startup value. The app does not choose or create a project,
@@ -1315,7 +1318,13 @@ connect directly to Speech, or retry a failed apps request. The
 `AI4IA_PHOTO_AVATARS_ENABLED` switch gates management; live avatars also need
 `AI4IA_SPEECH_VOICE_LIVE_ENABLED`. Set both `AI4IA_VOICE_PROVIDER_ALLOWLIST` and
 `AI4IA_VOICE_DEFAULT_PROVIDER` to `speech_voice_live`; keep Azure OpenAI realtime
-disabled and supply the existing browser Origin allowlist outside local.
+disabled and supply `AI4IA_REALTIME_ALLOWED_ORIGINS` outside local.
+The browser offers tools only when both the API and web switches permit them.
+With group restrictions, the panel's managed Speech model needs the `realtime`
+category if `models` is present, and `unscoped_service` if `tools` is present.
+This is separate from `video` and `videoModels`. A `zones` restriction remains
+unsupported for managed Speech. Avatar `create` and `use` grants are independent;
+only the latter is needed to use an existing ready avatar.
 See the [Speech enablement boundary](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Conversation and request chat restrictions

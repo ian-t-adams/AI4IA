@@ -1761,6 +1761,54 @@ def test_apps_speech_admits_voice_without_an_avatar_or_a_legacy_connection(tmp_p
         c.__exit__(None, None, None)
 
 
+@pytest.mark.parametrize("tagged", [False, True])
+def test_live_owned_avatar_labels_only_an_authenticated_app_record(tmp_path, tagged):
+    from tests.test_speech_apps_transport import _voice_settings
+    from tests.test_video_policy import TENANT, pilot
+
+    user = pilot()
+
+    class Auth:
+        async def authenticate(self, credentials):
+            return user
+
+    async def token():
+        return "synthetic-token"
+
+    c, rig = _avatar_client()
+    try:
+        state = c.app.state
+        c.portal.call(rig.seed, user.internal_user_id)
+        state.settings = _voice_settings(
+            tmp_path, photo_avatars_enabled=True, entra_tenant_id=TENANT, session_store="cosmos",
+            cosmos_endpoint="https://synthetic.documents.azure.com",
+            photo_avatar_blob_account_url="https://synthetic.blob.core.windows.net",
+            realtime_allowed_origins="http://localhost:3000",
+            apps_media_attribution_features="avatar-live" if tagged else "",
+        )
+        state.settings.validate_runtime()
+        state.auth_provider = Auth()
+        state.speech_apps_token = token
+        state.speech_apps_connector = FakeRealtimeConnector()
+        with c.websocket_connect(
+            f"/api/voice/live{AVATAR_QUERY}", subprotocols=["ai4ia-bearer", "synthetic"],
+            headers={**_origin(), "x-gw-session": "spoof", "x-gw-end-user": "spoof"},
+        ) as ws:
+            assert AVATAR_PROVIDER_ID not in ws.receive_text()
+        [call] = state.speech_apps_connector.connects
+        headers = call["headers"]
+        if tagged:
+            assert headers["x-gw-session"] == f"av.{AVATAR_RECORD_ID}"
+            assert headers["x-gw-feature"] == "avatar-live"
+            assert len(headers["x-gw-end-user"]) == 24
+            assert headers["traceparent"].startswith("00-")
+        else:
+            assert not any(name.startswith("x-gw-") for name in headers)
+        assert all(value not in str(headers) for value in ("spoof", AVATAR_PROVIDER_ID, user.internal_user_id))
+    finally:
+        c.__exit__(None, None, None)
+
+
 @pytest.mark.parametrize("apps", [False, True])
 def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(apps, tmp_path):
     hostile = {"type": "session.update", "session": {
@@ -1792,7 +1840,9 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
             )
             c.app.state.speech_apps_connector = connector
             c.app.state.speech_apps_token = token
-            public = c.get("/api/voice/live/config").json()["providers"][0]
+            config = c.get("/api/voice/live/config").json()
+            assert config["toolsAvailable"] is False
+            public = config["providers"][0]
             assert public["defaultManagedModelId"] == "gpt-realtime"
             assert [model["id"] for model in public["managedModels"]] == ["gpt-realtime"]
             assert public["capabilities"]["echoCancellation"]["clientReference"] is None

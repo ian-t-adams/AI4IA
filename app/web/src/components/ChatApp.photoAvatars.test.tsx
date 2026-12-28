@@ -88,7 +88,7 @@ vi.mock("@/lib/inspector", () => ({
   deleteMemory: mocks.deleteMemory,
 }));
 vi.mock("./VoiceLiveProvider", () => ({
-  useVoiceLiveConfig: () => ({ enabled: mocks.voiceEnabled, toolsAvailable: false }),
+  useVoiceLiveConfig: () => ({ enabled: mocks.voiceEnabled, toolsAvailable: true }),
 }));
 vi.mock("@/lib/avatarVideo", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/avatarVideo")>()),
@@ -245,6 +245,37 @@ afterEach(() => {
 });
 
 describe("photo avatars in the workspace", () => {
+  it.each([true, false])("intersects the web tools switch with the Speech API setting: %s", async (toolsAvailable) => {
+    enableVoice();
+    mocks.getVoiceLiveConfig.mockResolvedValue({
+      defaultProviderId: "speech_voice_live", enabledProviderIds: ["speech_voice_live"],
+      providers: [...voiceProviderCatalog.providers], toolsAvailable,
+    });
+    render(<ChatApp />);
+    await waitFor(() => expect(mocks.useInlineVoiceLive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ config: expect.objectContaining({ enabled: true, toolsAvailable }) }),
+    ));
+  });
+
+  it("opens an authenticated avatar link without browsing, creating, or starting voice", async () => {
+    const path = `/api/photo-avatars/${READY.id}`;
+    window.history.replaceState(null, "", `/#/avatars/${READY.id}`);
+    mocks.apiFetch.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/photo-avatars/config") return json({ ...ENABLED, available: true });
+      if (String(input) === path) return json(READY);
+      return json({ code: "not_found" }, 404);
+    });
+    try {
+      render(<ChatApp />);
+      expect(await screen.findByRole("heading", { name: READY.displayName })).toBeVisible();
+      expect(mocks.apiFetch.mock.calls.map(([input]) => String(input))).not.toContain("/api/photo-avatars");
+      expect(mocks.apiFetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+      expect(mocks.voiceAvatar).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("previews a live voice model without persisting preferences or starting the microphone", async () => {
     enableVoice();
     render(<ChatApp />);

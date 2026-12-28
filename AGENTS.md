@@ -15,7 +15,7 @@ Apps. The browser uses the Next.js web app; FastAPI owns auth, sessions, tools,
 memory, document/library access, usage, and model routing. Model traffic flows
 only through the gateway-owned shared apps route (`AI4IA_APPS_GATEWAY_ENABLED`).
 Azure OpenAI realtime, legacy Speech routes and Code Interpreter are not served
-(refused under apps-lane strict mode). Speech Voice Live for owned avatars and
+(refused under apps-lane strict mode). Speech Voice Live with or without an owned avatar and
 photo avatar management are default off on the existing apps lane. Claude uses only the separately issued
 nonstreaming apps Messages bridge, not the legacy Claude transports.
 
@@ -53,7 +53,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    `openai` model API and their generated policies are removed from source.
    Azure OpenAI realtime, legacy Speech routes and Code Interpreter are **not
    served (refused under apps-lane strict mode)**. The optional apps Speech
-   transport is restricted to owned live avatars and photo avatar management.
+   transport is restricted to catalog-bound Voice Live and photo avatar management.
    The accepted non-model exceptions
    are direct non-model control/data planes
    such as WebIQ grounding, Azure Monitor, Key Vault,
@@ -1876,6 +1876,12 @@ The photo-avatar and Voice Live APIM APIs are removed; records and previews are
 retained, not deleted. Only `AI4IA_SPEECH_TRANSPORT=apps_gateway` admits these
 features on the apps lane. Use its existing bearer and app-bound project,
 with no runtime project creation, alternate host, redirect, retry or fallback.
+Only the signed workload's explicitly invoked `photo_avatars.verify_gateway`
+checks the two eligibility GETs without a user or feature activation. Never
+mix it with the video proof. The relay uses a separately issued APIM WSS
+origin; voice-only does not need an avatar, but a requested avatar must pass
+the owner grant. Policy checks the managed Speech model at open and on each
+frame, never by looking up a same-named OpenAI deployment.
 Keep runtime configuration separate from rollout authority; see the
 [feature runbook](docs/runbooks/feature-enablement.md#custom-photo-avatars).
 

@@ -135,6 +135,7 @@ async def get_live_voice_config(request: Request) -> VoiceLiveRuntimeConfig:
     return VoiceLiveRuntimeConfig(
         defaultProviderId=settings.voice_default_provider_id,
         enabledProviderIds=enabled_provider_ids,
+        toolsAvailable=settings.realtime_tools_enabled,
         providers=catalog.public_providers(
             enabled_provider_ids,
             apps_speech_model=(

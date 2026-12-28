@@ -58,6 +58,7 @@ from ..auth.base import AuthCredentials, AuthError, AuthenticatedUser
 from ..catalog import DeploymentOption, ModelCatalog
 from ..config import Environment, GatewayAuthMode, Settings, SpeechTransport, speech_apps_realtime_base
 from ..conversations.policy import resolve_conversation_policy
+from ..gateway.media_attribution import media_headers, observe_media_response
 from ..gateway_tracing import client_operation, inject_trace_headers
 from ..logging_setup import emit_custom_event, emit_security_block, new_correlation_id, set_correlation_id
 from ..realtime_canary import (
@@ -1021,6 +1022,8 @@ class AiohttpRealtimeConnector:
                 raise aiohttp.ClientConnectionError("Apps Speech cannot retry its WebSocket handshake.")
             attempted = True
             response = await handler(request)
+            if request.headers.get("x-gw-feature") == "avatar-live":
+                observe_media_response("avatar-live", response.status, response.headers)
             if 300 <= response.status < 400:
                 response.close()
                 raise aiohttp.ClientConnectionError("Apps Speech cannot redirect its WebSocket handshake.")
@@ -2939,8 +2942,13 @@ async def voice_live(websocket: WebSocket) -> None:
             if telemetry.span is not None:
                 telemetry.tool_kinds = ["function"] if bridge.tools else []
             try:
+                outgoing = inject_trace_headers(headers, telemetry.span)
+                if provider_resolution.apps_speech_url is not None and avatar is not None:
+                    outgoing = {**outgoing, **media_headers(
+                        settings, "avatar-live", user.internal_user_id, avatar.record_id,
+                    )}
                 async with connector.connect(
-                    url=url, headers=inject_trace_headers(headers, telemetry.span),
+                    url=url, headers=outgoing,
                     timeout=settings.realtime_timeout_seconds,
                 ) as upstream:
                     connected = True

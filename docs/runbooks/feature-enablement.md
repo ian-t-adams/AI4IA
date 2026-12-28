@@ -425,7 +425,7 @@ inference) and Content Understanding (a non-model control plane). Search, Blob,
 Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
-Speech Voice Live for owned avatars and photo avatar management may use the
+Speech Voice Live with or without an owned avatar and photo avatar management may use the
 separately enabled apps transport; neither permits direct provider calls.
 
 Whisper transcription is currently selected by the packaged apps manifest and its
@@ -965,16 +965,20 @@ executes this command against a live service.
 **Source only, default off.** Strict mode admits Speech Voice Live only with
 `AI4IA_SPEECH_TRANSPORT=apps_gateway`; Azure OpenAI realtime stays refused. The
 relay retains browser authentication, Origin validation, policy and metering.
-Apps Voice Live requires an active owner-scoped avatar grant. It uses the
+Voice-only works independently. An avatar session additionally requires an
+active owner-scoped avatar grant. Both use the
 existing apps bearer in the server WebSocket handshake, never a browser
 credential or gateway key. The handshake goes to the separately configured
-`AI4IA_SPEECH_APPS_REALTIME_ORIGIN` (`wss://` gateway origin), never the apps
+`AI4IA_SPEECH_APPS_REALTIME_ORIGIN` (private APIM `wss://<service>.azure-api.net`), never the apps
 REST host. It uses the startup-configured `AI4IA_SPEECH_APPS_MODEL`
 (recommended: `gpt-realtime`); startup refuses either one unset or invalid. It does not offer
 client-reference echo cancellation. Refusals do not trigger another transport.
 See the [API settings](../configuration-reference.md#speech-voice-live-second-voice-provider).
-This source change does not configure the application or its existing web Voice
-Live controls, grant identity access, qualify the provider path, or authorize rollout.
+The selected model must match the issued handshake. If group policy restricts
+model categories, preserve existing grants and explicitly include `realtime`
+for Speech users; a `video` grant does not include voice. Both the initial
+connection and subsequent frames enforce it. The web and API tools switches
+must agree before the UI offers tools. No access or release is implied.
 
 ARM Incremental mode does not delete a previously provisioned Speech Voice Live
 APIM API or its API-scoped subscription. Removing them is a separate change:
@@ -1175,6 +1179,22 @@ host and content checks and never carry the apps bearer. Live avatars require
 both features and the existing owner grant. Existing records and previews are
 retained, not deleted. Disable the feature switches to turn off apps Speech; do
 not switch to a legacy gateway as a rollback.
+
+**Eligibility only.** After separate approval, run
+`python -m ai4ia_api.photo_avatars.verify_gateway --confirm` once inside the
+signed API workload with the packaged apps configuration, not on a workstation.
+No Speech flag or additional deployment is required. It sends only a bodyless
+GET to `/photo-avatars/features`, followed only on success by
+`/photo-avatars/project`, relative to the issued apps base. Require `eligible`
+and both gateway request IDs: HTTP 200, exact `CustomAvatar` feature and
+`kind: PhotoAvatar` project, respectively. Retain only the fixed outcome,
+operation, status and request IDs. No name, avatar inventory, owner ledger,
+management write, WebSocket, retry, or billable call belongs in this check.
+It does not verify the live model, preview copying or permission to create.
+The gateway must bind both REST and WSS to the original owning account,
+not just a different account in the same region. The signed API release
+removes legacy environment rows, so it is **not** a Speech activation packet.
+Never restore retired keys or weaken strict mode to enable the feature.
 
 **Degradation and rollback.** Existing avatars stay visible and deletable with
 `usable: false`. ARM Incremental mode does not delete what an earlier provision

@@ -122,7 +122,7 @@ def test_apps_voice_startup_model_and_strict_matrix(tmp_path, model):
             settings.model_copy(update={flag: True}).validate_runtime()
 
 
-async def test_apps_speech_and_video_can_share_a_policy_without_disabling_frame_checks(tmp_path):
+async def test_apps_speech_and_video_can_share_a_policy_without_disabling_frame_checks():
     from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
     from ai4ia_api.policy.dispatch import authorize_dispatch
     from ai4ia_api.policy.models import PolicyError
@@ -341,3 +341,78 @@ def test_signed_eligibility_uses_only_fixed_gets_without_enabling_speech(case, c
         result = json.loads(out)
         assert result["result"] == "eligible"
         assert [row["gatewayRequestId"] for row in result["checks"]] == [REQUEST_ID, REQUEST_ID]
+
+
+@pytest.mark.parametrize("tagged", [False, True])
+def test_owner_avatar_tags_follow_the_record_not_the_provider_or_inbound_headers(tmp_path, tagged, caplog):
+    import hashlib
+    import logging
+
+    from tests.test_photo_avatar_api import BODY, Harness
+    from tests.test_video_gateway_proof import REQUEST_ID
+    from tests.test_video_policy import TENANT, pilot
+
+    owner = pilot()
+    settings = apps_settings(
+        tmp_path, photo_avatars_enabled=True, entra_tenant_id=TENANT, session_store="cosmos",
+        cosmos_endpoint="https://synthetic.documents.azure.com",
+        photo_avatar_blob_account_url="https://synthetic.blob.core.windows.net",
+        apps_media_attribution_features="avatar-create,avatar-read,avatar-delete" if tagged else "",
+    )
+    settings.validate_runtime()
+    requests = []
+
+    class Auth:
+        async def authenticate(self, credentials):
+            return owner
+
+    async def token():
+        return "synthetic-token"
+
+    def handle(request):
+        requests.append(request)
+        if request.url.path.endswith("/features"):
+            return httpx.Response(200, json=["CustomAvatar"])
+        if request.url.path.endswith("/project"):
+            return httpx.Response(200, json={"kind": "PhotoAvatar"})
+        return httpx.Response(200, json={"state": "Running"}, headers={"x-gw-request-id": REQUEST_ID})
+
+    harness = Harness()
+    client = harness.client
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    logging.getLogger().addHandler(caplog.handler)
+    try:
+        harness.app.state.auth_provider = Auth()
+        service = harness.service
+        service._settings = settings
+        service._gateway = PhotoAvatarGateway(settings, http_client=http, apps_token_provider=token)
+        service._capability = CapabilityProbe(service._gateway, "CustomAvatar")
+        caplog.set_level(logging.INFO)
+        spoof = {"x-gw-end-user": "attacker", "x-gw-feature": "other", "x-gw-session": "av." + "1" * 32}
+        reply = client.post("/api/photo-avatars", json=BODY, headers=spoof)
+        assert reply.status_code == 202
+        record = reply.json()["id"]
+        service._clock.advance(6)
+        assert client.get(f"/api/photo-avatars/{record}", headers=spoof).status_code == 200
+        assert client.delete(f"/api/photo-avatars/{record}", headers=spoof).status_code == 204
+        checks = [r for r in requests if r.url.path.endswith(("/features", "/project"))]
+        assert checks and all(not set(spoof).intersection(r.headers) for r in checks)
+        operations = [r for r in requests if r not in checks]
+        assert [r.method for r in operations] == ["PUT", "GET", "DELETE"]
+        pseudo = hashlib.sha256(f"ai4ia:user:{owner.internal_user_id}".encode()).hexdigest()[:24]
+        for request, action in zip(operations, ("create", "read", "delete"), strict=True):
+            if tagged:
+                assert request.headers["x-gw-end-user"] == pseudo
+                assert request.headers["x-gw-session"] == f"av.{record}"
+                assert request.headers["x-gw-feature"] == f"avatar-{action}"
+                assert request.headers["traceparent"].startswith("00-")
+            else:
+                assert not set(spoof).intersection(request.headers)
+            assert record not in str(request.url)
+        assert BODY["displayName"] not in operations[0].content.decode()
+        assert operations[0].url.path.rsplit("/", 1)[1] not in caplog.text
+        assert all(value not in caplog.text for value in (pseudo, BODY["prompt"], "synthetic-token", record))
+    finally:
+        logging.getLogger().removeHandler(caplog.handler)
+        client.portal.call(http.aclose)
+        harness.close()
