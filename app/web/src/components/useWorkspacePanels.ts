@@ -12,7 +12,7 @@ import {
   toggleMobileDrawer,
   type MobileDrawer,
 } from "@/lib/workspaceLayout";
-import { hashForView, viewFromHash, type WorkspaceView } from "@/lib/workspaceView";
+import { hashForView, mediaIdFromHash, viewFromHash, type WorkspaceView } from "@/lib/workspaceView";
 import type { SidebarMode } from "./Sidebar";
 import { useMediaQuery } from "./useMediaQuery";
 import { allowWorkspaceNavigation } from "./useStudioDraft";
@@ -70,6 +70,7 @@ export function useWorkspacePanels({ chatOnly = false }: { chatOnly?: boolean } 
   const [rightCollapsed, setRightCollapsed] = useStoredPreference("ai4ia.rightCollapsed");
   const [drawer, setDrawer] = useState<MobileDrawer>(null);
   const [view, setView] = useState<WorkspaceView>("chat");
+  const [mediaId, setMediaId] = useState<string | null>(null);
   const currentView = useRef<WorkspaceView>("chat");
 
   // The hash names the page; read it after hydration and follow back/forward.
@@ -82,6 +83,7 @@ export function useWorkspacePanels({ chatOnly = false }: { chatOnly?: boolean } 
         return;
       }
       currentView.current = next;
+      setMediaId(chatOnly ? null : mediaIdFromHash(currentHash()));
       setView(next);
     };
     sync();
@@ -105,8 +107,9 @@ export function useWorkspacePanels({ chatOnly = false }: { chatOnly?: boolean } 
     if (next !== currentView.current && !allowWorkspaceNavigation()) return;
     currentView.current = next;
     setView(next);
+    setMediaId(null);
     setDrawer(null);
-    if (viewFromHash(currentHash()) === next) return;
+    if (viewFromHash(currentHash()) === next && !mediaIdFromHash(currentHash())) return;
     const { pathname, search } = window.location;
     window.history.pushState(null, "", `${pathname}${search}${hashForView(next)}`);
   }, [chatOnly]);
@@ -161,6 +164,7 @@ export function useWorkspacePanels({ chatOnly = false }: { chatOnly?: boolean } 
 
   return {
     view,
+    mediaId,
     navigate,
     phone,
     compact,

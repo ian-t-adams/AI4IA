@@ -550,8 +550,10 @@ On versions with the video pilot, choose **Create video** in a new chat or
 **Video** in the composer. **Find a model** > **Video** also shows all five
 options: MiniMax H3 Max, MiniMax H3 Max Turbo, LTX 2.5 Fast, LTX 2.5 Pro
 and Kling v3 Pro (US Data Zone). The first four use Global Standard.
-Selecting a model shows its fixed settings, processing scope and requested-duration
-estimate. A price does not enable generation and is not an invoice or spending limit.
+Selecting a model shows its settings, processing scope and requested-duration
+estimate. When a model offers more than one combination, choose **Video settings**
+to change it and see the corresponding estimate. A price does not enable
+generation and is not an invoice or spending limit.
 Missing or expired pricing appears as **Unknown**. Pending and held models
 are visible but cannot be run. In read-only mode you can check recent jobs.
 
@@ -562,13 +564,16 @@ No conversation, memory, documents or tools are sent. Fal processes your prompt
 outside Microsoft under [its own terms](https://fal.ai/legal). Microsoft customer
 agreements, the DPA and Microsoft certifications do not cover this processing.
 Confirm consent for this request and choose **Generate video**. This may incur
-charges. Editing the prompt or changing the model clears consent.
+charges. Editing the prompt, model or settings clears consent.
 
 **Stop waiting** stops status checks, not generation or billing. Waiting ends
 after ten minutes. If the outcome is unknown, check recent jobs before creating
 another request. AI4IA does not resubmit automatically. A completed job does
 not guarantee playback: only independently verified clips can be loaded and
-downloaded privately, for a limited time. No provider link is returned.
+downloaded privately, for a limited time. Choose **Load private clip** to play
+the clip, then **Download MP4** to save a copy. No provider link is returned.
+**Open private job** links to that result in AI4IA. Opening the link requires
+the original account, does not start or poll a job, and never extends its expiry.
 
 Old conversations still show where an earlier clip was, marked
 "Video unavailable", but it can no longer be played; no saved clips or
@@ -608,10 +613,13 @@ avatars; until then the sidebar shows no **Photo avatars** entry. See
 
 When they are on, **Photo avatars** in the sidebar opens your gallery. Describe a
 fictional adult and give the avatar a name. Style, age, gender, and ethnicity are
-optional and start unspecified. Before creating, you confirm that the character is
+optional and start unspecified. One checkbox confirms that the character is
 fictional, an adult, and not modeled on a real or identifiable person. Each
 creation is billed and counts toward your avatar and 24-hour limits, which the form
-shows along with the estimated cost.
+shows along with the estimated cost. Changing the description or attributes
+clears the confirmation. Select a name to open a private link to that avatar.
+Only the signed-in owner can open it. Creation and live use are separate:
+you may be able to use an existing avatar even when creation is unavailable.
 
 Generation typically takes under a minute, and the gallery shows its progress while
 it is open. Every preview is labelled **AI-generated**. An avatar marked
@@ -652,7 +660,8 @@ pick a ready avatar from the **Avatar** list with Azure Speech selected.
 Unavailable avatars and failed availability checks are explained explicitly;
 they never silently start an audio-only session.
 
-Avatar time is billed per second while the session is connected, even when nobody
+The gallery shows the estimated per-minute avatar rate separately from voice
+usage. Avatar time is billed per second while the session is connected, even when nobody
 is talking, so a session ends on its own after a stretch of silence (a countdown
 warns you first) or at its time limit. **End session** stops it at once. If your
 browser can't play the avatar video, live avatar use is disabled with an

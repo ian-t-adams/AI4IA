@@ -47,6 +47,7 @@ PHOTO_AVATAR_TARGET = "photo_avatar"
 #: Live avatar time on the Speech Voice Live relay: the same provider identity,
 #: its own target so rollups separate per-avatar creation from per-second use.
 PHOTO_AVATAR_LIVE_TARGET = "photo_avatar_live"
+APPS_VIDEO_PROVIDER = "apps_gateway_video"
 
 
 def cost_bearing_attempt(rec: "UsageRollupSource") -> bool:
@@ -59,13 +60,14 @@ def cost_bearing_attempt(rec: "UsageRollupSource") -> bool:
     Treating billability as the cost signal made every sandbox rollup report
     known ``$0`` with zero unknown-cost requests. Photo avatar rows are recorded
     only for dispatched creates, so each one is cost-bearing for the same reason.
+    An asynchronous video submit is an attempt, not a priced completion.
     """
 
     return (
         rec.billable
         or rec.providerCompleted
         or rec.workflowDispatchClaimed
-        or rec.provider in {CODE_INTERPRETER_PROVIDER, PHOTO_AVATAR_PROVIDER, "microsoft_decision"}
+        or rec.provider in {CODE_INTERPRETER_PROVIDER, PHOTO_AVATAR_PROVIDER, APPS_VIDEO_PROVIDER, "microsoft_decision"}
     )
 #: Target/agent label carried alongside the provider, so the admin agents panel
 #: also shows sandbox executions as their own row.

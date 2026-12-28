@@ -56,11 +56,11 @@ JOB_LIFETIME_SECONDS = 15 * 60
 MAX_JOB_JSON_BYTES = 4096
 # Status codes with a defined meaning on GET status.
 NOT_FOUND, NOT_READY, GONE = 404, 409, 410
-# Source pin: GET /video/jobs/{id}/content is NOT implemented. The gateway holds
-# media (502 video_content_unverified) and the app has no qualified streaming
-# validator, so no setting can enable a content request. A succeeded job is
-# shown as content held. Qualifying content needs a separate reviewed change.
-CONTENT_QUALIFIED = False
+# A private qualification attempt never changes this reviewed per-model permit.
+QUALIFIED_MODELS: frozenset[str] = frozenset()
+MAX_CONTENT_BYTES = 33_554_432
+CONTENT_TIMEOUT_SECONDS = 45
+CONTENT_MEDIA_TYPE = "video/mp4"
 DUPLICATE_SUBMISSION_ERROR = "duplicate_submission"
 
 # Approved paid pilot: at most one submission per model id and three in total
@@ -80,7 +80,7 @@ PROOF_DUPLICATE_STATUS = 409
 PROOF_DUPLICATE_ERROR = "duplicate_submission"
 PROOF_MISSING_KEY_STATUS = 400
 PROOF_MISSING_KEY_ERROR = "invalid_idempotency_key"
-# The only gateway errors a final proof mismatch may name, as exact (status, code) pairs.
+# Exact (status, code) pairs for gatewayErrorCode, separate from step 1's refusalCategory.
 PROOF_REPORTABLE_ERRORS = frozenset({
     (400, "unsupported_video_headers"),
     (PROOF_MISSING_KEY_STATUS, PROOF_MISSING_KEY_ERROR),
@@ -120,7 +120,7 @@ def gateway_error_code(content_type: str | None, body: bytes | None, error_heade
         return None
     try:
         payload = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or set(payload) != {"error"}:
         return None

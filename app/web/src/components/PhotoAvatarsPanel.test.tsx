@@ -158,10 +158,13 @@ async function fillValidDraft(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText("Description"), "A calm host in a blue jacket");
 }
 
+function confirmation(config = CONFIG) {
+  const text = config.attestation!.statements.map((statement) => statement.text).join(" ");
+  return screen.getByRole("checkbox", { name: `I confirm: ${text}` });
+}
+
 async function attestAll(user: ReturnType<typeof userEvent.setup>, config = CONFIG) {
-  for (const statement of config.attestation!.statements) {
-    await user.click(screen.getByRole("checkbox", { name: statement.text }));
-  }
+  await user.click(confirmation(config));
 }
 
 let objectUrls = 0;
@@ -197,6 +200,35 @@ afterEach(() => {
 });
 
 describe("availability", () => {
+  it("shows an owner's live choice and its rate independently of creation permission", async () => {
+    on("GET", CONFIG_PATH, () => json({
+      ...CONFIG, available: false, reason: "policy_denied", canCreate: false, useAvailable: true,
+      pricing: { ...CONFIG.pricing, estimatedUsdPerLiveMinute: 0.6 },
+    }));
+    render(<PhotoAvatarsPanel onClose={vi.fn()} onUse={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Use Host A in Voice Live" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "New avatar" })).toBeDisabled();
+    expect(screen.getByText(/\$0.60 per minute/)).toBeVisible();
+  });
+
+  it.each(["owned", "missing", "mismatch"])("loads the original avatar only for an exact owner link: %s", async (kind) => {
+    on("GET", `${LIST}/${ID_A}`, () => kind === "missing" ? json({ code: "not_found" }, 404)
+      : json(kind === "mismatch" ? PENDING : READY_A));
+    const use = vi.fn();
+    render(<PhotoAvatarsPanel onClose={vi.fn()} onUse={use} linkedId={ID_A} />);
+    if (kind === "owned") {
+      expect(await screen.findByRole("heading", { name: "Host A" })).toBeVisible();
+      expect(screen.getByRole("link", { name: "All my avatars" })).toHaveAttribute("href", "#/avatars");
+    } else {
+      expect(await screen.findByRole("alert")).toHaveTextContent(/unavailable/i);
+      expect(screen.queryByText(/Pending host|Host A/)).toBeNull();
+    }
+    expect(calls("GET", `${LIST}/${ID_A}`)).toHaveLength(1);
+    expect(calls("GET", LIST)).toHaveLength(0);
+    expect(calls("POST", LIST)).toHaveLength(0);
+    expect(use).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["capability_unavailable", /Limited Access approval for custom avatars/],
     ["policy_denied", /access policy doesn't allow you to create/],
@@ -392,18 +424,12 @@ describe("creating an avatar", () => {
     await user.selectOptions(screen.getByLabelText("Style"), "Stylized3D");
     expect(create).toBeDisabled();
 
-    const boxes = CONFIG.attestation!.statements.map((statement) =>
-      screen.getByRole("checkbox", { name: statement.text }),
-    );
-    await user.click(boxes[0]);
-    await user.click(boxes[1]);
-    expect(create).toBeDisabled();
-    expect(screen.getByText(/To create an avatar, confirm each statement\./)).toBeInTheDocument();
-    await user.click(boxes[2]);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    await user.click(confirmation());
     expect(create).toBeEnabled();
-    await user.click(boxes[1]);
+    await user.click(confirmation());
     expect(create).toBeDisabled();
-    await user.click(boxes[1]);
+    await user.click(confirmation());
     expect(create).toBeEnabled();
     expect(screen.getByText(/Each creation is billed\. Estimated cost: \$2\.00 per avatar \(price list fixture-v1\)\./)).toBeInTheDocument();
 
@@ -450,9 +476,7 @@ describe("creating an avatar", () => {
     await attestAll(user);
     await user.click(screen.getByRole("button", { name: "Create avatar" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The confirmation statements changed.");
-    for (const statement of CONFIG.attestation!.statements) {
-      expect(screen.getByRole("checkbox", { name: statement.text })).not.toBeChecked();
-    }
+    expect(confirmation()).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Create avatar" })).toBeDisabled();
     await attestAll(user, next);
     await user.click(screen.getByRole("button", { name: "Create avatar" }));
@@ -483,9 +507,7 @@ describe("creating an avatar", () => {
     // A definite refusal (these 5xx codes are all raised before dispatch) is
     // no unknown outcome: the gallery is not re-read and the ticks stay.
     expect(calls("GET", LIST)).toHaveLength(1);
-    for (const statement of CONFIG.attestation!.statements) {
-      expect(screen.getByRole("checkbox", { name: statement.text })).toBeChecked();
-    }
+    expect(confirmation()).toBeChecked();
   });
 
   it.each([
@@ -512,9 +534,7 @@ describe("creating an avatar", () => {
     expect(await screen.findByRole("heading", { name: "Office guide" })).toBeInTheDocument();
     expect(calls("GET", LIST)).toHaveLength(2);
     // The same form is not immediately re-sendable: the ticks are cleared.
-    for (const statement of CONFIG.attestation!.statements) {
-      expect(screen.getByRole("checkbox", { name: statement.text })).not.toBeChecked();
-    }
+    expect(confirmation()).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Create avatar" })).toBeDisabled();
     expect(calls("POST", LIST)).toHaveLength(1);
   });
@@ -575,19 +595,15 @@ describe("creating an avatar", () => {
     await waitFor(() => expect(calls("GET", CONFIG_PATH)).toHaveLength(2));
     await screen.findByText("Deleted Host A.");
 
-    const boxes = next.attestation!.statements.map((statement) =>
-      screen.getByRole("checkbox", { name: statement.text }),
-    );
     if (changed) {
-      // New wording: the earlier ticks are consent to text that is gone.
-      for (const box of boxes) expect(box).not.toBeChecked();
+      expect(confirmation(next)).not.toBeChecked();
       expect(create).toBeDisabled();
-      expect(screen.getByText(/To create an avatar, confirm each statement\./)).toBeInTheDocument();
+      expect(screen.getByText(/To create an avatar, confirm the character\./)).toBeInTheDocument();
       await attestAll(user, next);
       expect(create).toBeEnabled();
     } else {
       // Control: an unchanged version keeps the ticks and Create stays available.
-      for (const box of boxes) expect(box).toBeChecked();
+      expect(confirmation(next)).toBeChecked();
       expect(create).toBeEnabled();
     }
     await user.click(create);
@@ -600,12 +616,13 @@ describe("creating an avatar", () => {
     render(<PhotoAvatarsPanel onClose={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: "New avatar" }));
     await user.type(screen.getByLabelText("Name"), "Guide");
-    await attestAll(user);
     const description = screen.getByLabelText("Description");
     await user.type(description, "0123456789");
+    await attestAll(user);
     expect(screen.getByText("10 / 10 characters")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create avatar" })).toBeEnabled();
     await user.type(description, "AB");
+    expect(confirmation()).not.toBeChecked();
     expect(screen.getByText("12 / 10 characters · 2 over the limit")).toBeInTheDocument();
     expect(description).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "Create avatar" })).toBeDisabled();

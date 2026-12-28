@@ -43,6 +43,21 @@ _NOISY_SDK_LOGGERS = (
     "azure.cosmos._cosmos_http_logging_policy",
     "azure.monitor.opentelemetry.exporter",
 )
+
+
+class _PrivateMediaRequestFilter(logging.Filter):
+    """HTTP client and access loggers otherwise emit verbatim private media URLs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return not any(part in message for part in (
+            "/video/jobs", "/video-jobs/", "/photo-avatars/", "/photoavatars/", "/voice/live?",
+        ))
+
+
+_MEDIA_FILTER = _PrivateMediaRequestFilter()
+for _name in ("httpx", "httpx2", "uvicorn.access"):
+    logging.getLogger(_name).addFilter(_MEDIA_FILTER)
 _HEALTH_PATHS = frozenset({"/health/live", "/health/ready"})
 
 

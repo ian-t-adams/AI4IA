@@ -23,7 +23,7 @@ from .agents.service import AgentService
 from .agents.summarization import build_summarization_service
 from .agents.tool_exec import attachable_tool_names, build_tools
 from .catalog import load_catalog
-from .config import Environment, Settings, get_settings
+from .config import Environment, Settings, SpeechTransport, get_settings
 from .chat_pilot import IsolatedChatPilot
 from .sessions.composer import ComposerConflict
 from .proof_host import RevisionHostGuard
@@ -205,10 +205,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.document_library = build_document_library(settings)
         gateway = ModelGatewayClient(settings, http_client=http)
         app.state.gateway = gateway
-        # Voice Live: the upstream realtime-WS connector. Default OFF,
-        # so this is unused unless settings.realtime_enabled is true. Swappable in
-        # tests (a fake socket) the same way app.state.gateway is.
         app.state.realtime_connector = AiohttpRealtimeConnector()
+        apps_speech_token = None
+        if settings.speech_transport == SpeechTransport.apps_gateway and (
+            settings.photo_avatars_enabled or settings.speech_voice_live_enabled
+        ):
+            apps_speech_token = gateway.apps_speech_token_provider()
+        if settings.speech_transport == SpeechTransport.apps_gateway and settings.speech_voice_live_enabled:
+            app.state.speech_apps_connector = AiohttpRealtimeConnector(single_attempt=True)
+            app.state.speech_apps_token = apps_speech_token
         app.state.voice_provider_catalog = load_voice_provider_catalog()
         app.state.catalog = settings.gateway_consumer_catalog(load_catalog(
             settings.model_catalog_path,
@@ -335,12 +340,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             enabled=settings.entitlements_enabled,
             cache_ttl_seconds=settings.entitlement_cache_ttl_seconds,
         )
+        from .video_jobs.profiles import video_catalog
+
+        video_jobs = _build_video_jobs(settings, gateway)
+        app.state.video_jobs = video_jobs
         app.state.policy = PolicyService(
             settings, catalog=app.state.catalog, entitlements=app.state.entitlements,
+            video_catalog=video_catalog(app.state.catalog.residencyPolicy, video_jobs.issued),
+            video_pilot=video_jobs.caller_may_submit,
             canary_guard_provider=lambda: getattr(app.state, "canary_dispatch_guard", None),
             evaluation_guard_provider=lambda: getattr(app.state, "evaluation_dispatch_guard", None),
             realtime_guard_provider=lambda: getattr(app.state, "realtime_canary_dispatch_guard", None),
         )
+        video_jobs.policy = app.state.policy
         app.state.canary_policy_probe = app.state.policy.canary_probe
         app.state.evaluation_policy_probe = app.state.policy.evaluation_probe
         app.state.realtime_canary_policy_probe = app.state.policy.realtime_canary_probe
@@ -423,13 +435,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # image_blob_account_url is set; an in-memory store locally/in tests.
         # Independent of the document library (image generation ships live).
         app.state.image_artifacts = ImageArtifactStore(build_image_blob_store(settings))
-        app.state.video_jobs = _build_video_jobs(settings, gateway)
         # Custom photo avatars (default OFF). None while the flag is off, so every
         # route except /config answers 404 and no provider client, store or Blob
         # container is constructed.
         app.state.photo_avatars = build_photo_avatar_service(
             settings, entitlements=app.state.entitlements, usage=app.state.usage,
-            policy=app.state.policy,
+            policy=app.state.policy, apps_token_provider=apps_speech_token,
         )
         # Durable store for over-cap ``process_document`` results.
         # Same shared-instance rationale as images/video; reuses the document

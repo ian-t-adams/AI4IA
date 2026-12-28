@@ -14,8 +14,9 @@ AI4IA is a governed, multi-model, multi-region agentic chat app on Azure Contain
 Apps. The browser uses the Next.js web app; FastAPI owns auth, sessions, tools,
 memory, document/library access, usage, and model routing. Model traffic flows
 only through the gateway-owned shared apps route (`AI4IA_APPS_GATEWAY_ENABLED`).
-Realtime, Voice Live, photo avatars and Code Interpreter are not served
-(refused under apps-lane strict mode). Claude uses only the separately issued
+Azure OpenAI realtime, legacy Speech routes and Code Interpreter are not served
+(refused under apps-lane strict mode). Speech Voice Live with or without an owned avatar and
+photo avatar management are default off on the existing apps lane. Claude uses only the separately issued
 nonstreaming apps Messages bridge, not the legacy Claude transports.
 
 ## Monorepo map
@@ -50,8 +51,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    gateway-owned shared apps route; FastAPI translates provider schemas but never
    turns that into direct provider egress. The app-local SimpleL7Proxy, its APIM
    `openai` model API and their generated policies are removed from source.
-   Realtime/Voice Live, photo avatars and Code Interpreter are **not
-   served (refused under apps-lane strict mode)**. The only accepted exceptions
+   Azure OpenAI realtime, legacy Speech routes and Code Interpreter are **not
+   served (refused under apps-lane strict mode)**. The optional apps Speech
+   transport is restricted to catalog-bound Voice Live and photo avatar management.
+   The accepted non-model exceptions
    are direct non-model control/data planes
    such as WebIQ grounding, Azure Monitor, Key Vault,
    Blob, Cosmos, and Azure AI Search (Content Understanding is direct only off
@@ -98,7 +101,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    every other field is refused before egress. `tts-hd` is retired and a saved
    tts-hd choice is served by gpt-4o-mini-tts.
    Activation still requires the resolved owner manifest, synthetic hub proof,
-   reviewed canary plan and operator approval. Review capture and user
+   reviewed canary plan and operator approval. Review capture and general user
    attribution remain unavailable; never reuse memory/tool consent, invent
    headers or add a speculative sink. See the configuration reference's
    shared-gateway canary boundary before changing it.
@@ -152,8 +155,8 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    tariff. See the [apps gateway configuration](docs/configuration-reference.md).
    The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
    manifest-issued chat/Responses/embedding models and forbids every legacy
-   model route, including separately configured realtime/Voice Live, Claude,
-   photo-avatar and Code Interpreter transports. Legacy credentials are ignored,
+   model route, including separately configured Azure OpenAI realtime, legacy
+   Speech, Claude and Code Interpreter transports. Legacy credentials are ignored,
    not fallback authority; see the deployment runbook's strict-mode boundary.
    `infra/models.json` is the source of truth; generated runtime catalog data must
    match it. `runtimeEnabled` is a strict optional Boolean, default true: false
@@ -531,7 +534,11 @@ controls and existing offline no-export controls must stay non-vacuous.
 The request-local `TraceSummarySource` projection is independent of export sampling.
 Keep `gwtrace.summary/v1` bounded and content-free; save it only inside existing
 owner records, never in a new store. Extend its wire shape additively and do not
-enable gateway identity headers or raw gateway response enrichment.
+enable gateway identity headers or raw gateway response enrichment in tracing.
+The separate default-empty `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` is for
+gateway-approved, owner-bound media operations only. Generate correlation at
+dispatch, never from browser headers or for probes. Never put app item links,
+user labels, provider IDs or content on spans.
 
 Request spans instrument the actual `create_app` instance through the public
 FastAPI instrumentor, not the distro's replacement of a prebound constructor.
@@ -1124,10 +1131,14 @@ Its behavioral tests must record stub calls even while preview mode is on.
 
 Runtime media gates must be explicit Booleans, not inferred from artifact-store
 construction or Blob URLs. Enabled image generation outside local requires
-durable storage. Video generation, clip playback and the Sora desired deployments
+durable storage. Legacy video generation, clip playback and the Sora desired deployments
 are removed; stored `kind: "video"` attachments render as an inert unavailable
 notice with no serve route or Blob configuration. Do not delete retained clips,
-records or cloud resources without separate approval.
+records or cloud resources without separate approval. The separate apps-lane
+Fal jobs path uses owner-private media, reviewed model/option tuples and one
+consented submit. Keep grants and ordinary playback permits empty until issued.
+The signed provider-free CLI is separate: only an exact verified first-step
+400 may identify a fixed refusal; status or response size alone never does.
 Platform metrics use single-resource ARM GETs and Monitoring Reader on the app
 resource group, not the subscription batch API. Regional metrics endpoint settings
 are retained for compatibility but ignored. Preprovision naming validation
@@ -1769,7 +1780,7 @@ validators share `app/web/test-fixtures/workflow_money.json`.
 
 **Not served (refused under apps-lane strict mode).** The realtime, GA and
 Speech Voice Live APIM APIs, keys and base URLs are removed from IaC; the apps
-lane forces realtime, GA realtime and Voice Live off. The relay/adapter source
+lane forces Azure OpenAI realtime and legacy Speech off. The relay/adapter source
 contract below remains for a future reviewed gateway-owned route.
 
 `AI4IA_REALTIME_GA_ENABLED=false` stages no GA infrastructure; enabling it only
@@ -1861,11 +1872,20 @@ Issue #413 stays open for its realtime/model/cutover and approved cleanup criter
 
 ## Live photo avatars on Speech Voice Live
 
-**Not served (refused under apps-lane strict mode).** The photo-avatar and Voice
-Live APIM APIs are removed; records and previews are retained, not deleted. The
-source contract below applies only if a reviewed route is restored.
+The photo-avatar and Voice Live APIM APIs are removed; records and previews are
+retained, not deleted. Only `AI4IA_SPEECH_TRANSPORT=apps_gateway` admits these
+features on the apps lane. Use its existing bearer and app-bound project,
+with no runtime project creation, alternate host, redirect, retry or fallback.
+Only the signed workload's explicitly invoked `photo_avatars.verify_gateway`
+checks the two eligibility GETs without a user or feature activation. Never
+mix it with the video proof. The relay uses a separately issued APIM WSS
+origin; voice-only does not need an avatar, but a requested avatar must pass
+the owner grant. Policy checks the managed Speech model at open and on each
+frame, never by looking up a same-named OpenAI deployment.
+Keep runtime configuration separate from rollout authority; see the
+[feature runbook](docs/runbooks/feature-enablement.md#custom-photo-avatars).
 
-Live avatars reused the relay → APIM Voice Live WebSocket path. `output_protocol: websocket` is mandatory: never enable
+Live avatars reuse the selected Speech Voice Live WebSocket path. `output_protocol: websocket` is mandatory: never enable
 WebRTC, forward ICE/TURN credentials or SDP, or open a browser media plane without
 a new owner-approved exception.
 

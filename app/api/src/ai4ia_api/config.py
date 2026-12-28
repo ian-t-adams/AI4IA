@@ -27,7 +27,9 @@ from .official_mcp_catalog import load_official_mcp_catalog
 from .realtime_protocol import RealtimeProtocol
 from .voice_provider_catalog import (
     EXPECTED_PROVIDER_IDS,
+    SPEECH_APPS_REALTIME_API_VERSION,
     SPEECH_VOICE_LIVE_PROVIDER_ID,
+    SpeechVoiceProvider,
     load_voice_provider_catalog,
 )
 
@@ -58,6 +60,26 @@ class GatewayAuthMode(str, Enum):
     none = "none"
     api_key = "api_key"
     bearer = "bearer"
+
+
+class SpeechTransport(str, Enum):
+    off = "off"
+    legacy_gateway = "legacy_gateway"
+    apps_gateway = "apps_gateway"
+
+
+def speech_apps_realtime_base(value: str) -> str:
+    """Canonical ``wss://host`` for the separately configured apps Voice Live origin.
+
+    The origin is its own gateway setting: it is never derived from or
+    compared to the apps REST base, and nothing falls back to that host.
+    """
+    match = re.fullmatch(r"wss://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.azure-api\.net)(?::443)?/?", value)
+    if not match:
+        raise RuntimeError(
+            "AI4IA_SPEECH_APPS_REALTIME_ORIGIN requires the issued wss://<service>.azure-api.net origin."
+        )
+    return f"wss://{match[1]}"
 
 
 _DIRECT_MODEL_GATEWAY_HOST_SUFFIXES = (
@@ -213,15 +235,20 @@ class Settings(BaseSettings):
     apps_gateway_claude_max_tokens: int = Field(default=1024, ge=1, le=2**31 - 1)
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
+    apps_media_attribution_features: str = ""
+    _media_attribution_features: frozenset[str] = PrivateAttr(default=frozenset())
     # Default-off apps-lane text-to-video pilot, separate from the retired legacy
     # video generation and from the provider-free proof CLI. ``read_only`` serves
     # only the owner's existing jobs; ``paid`` also admits submissions, but only
     # for verified pilot principals, issued profiles and an explicit per-model
-    # allowance (empty = zero; three in total). Media is always held: no setting
-    # fetches content.
+    # allowance (empty = zero; three in total). Ordinary playback also requires
+    # a separate per-model permit.
     apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
     apps_video_jobs_pilot_principals: str | None = None
     apps_video_jobs_paid_models: str | None = None
+    # Unset = no qualification. Names the one release whose operator-written,
+    # per-model private gates may each admit one attempt (video_jobs/qualification).
+    apps_video_qualification_release: str | None = None
     shared_gateway_activation_manifest: str | None = None
     # Explicit comma-separated opt-in of exact catalog deployment names for
     # non-pilot shared routing. Unlisted deployments, and stateful Responses,
@@ -306,6 +333,9 @@ class Settings(BaseSettings):
     realtime_allowed_origins: str | None = None
     # Voice provider rollout. The browser may only select an allowlisted provider;
     # the API validates the allowlist and default provider at startup.
+    speech_transport: SpeechTransport = SpeechTransport.off
+    speech_apps_model: str = ""
+    speech_apps_realtime_origin: str = ""
     speech_voice_live_enabled: bool = False
     voice_provider_allowlist: str = "azure_openai"
     voice_default_provider: str = "azure_openai"
@@ -484,6 +514,7 @@ class Settings(BaseSettings):
     # Legacy lane only: app-global APIM subscription key.
     official_mcp_subscription_key: str | None = None
     _apps_toolbox_mcp_endpoint: str | None = PrivateAttr(default=None)
+    _apps_speech_base: str | None = PrivateAttr(default=None)
     _apps_content_understanding: bool = PrivateAttr(default=False)
     # Optional explicit path to the packaged catalog (tests/overrides). When unset
     # the loader uses the packaged copy, then the infra dev fallback.
@@ -1163,17 +1194,24 @@ class Settings(BaseSettings):
         self.shared_gateway_claude_messages_enabled = False
         self.shared_gateway_video_jobs_enabled = False
         for name in (
-            "realtime_enabled", "realtime_ga_enabled", "speech_voice_live_enabled",
+            "realtime_enabled", "realtime_ga_enabled",
             "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
-            "photo_avatars_enabled", "document_compute_enabled", "inline_document_compute_enabled",
+            "document_compute_enabled", "inline_document_compute_enabled",
             "image_editing_enabled",
         ):
             setattr(self, name, False)
-        # Realtime/voice are off in this lane; retained legacy selectors must not refuse startup.
         self.realtime_protocol = RealtimeProtocol.preview
-        self.voice_provider_allowlist = "azure_openai"
-        self.voice_default_provider = "azure_openai"
+        # Retained legacy selectors must not enable Speech or refuse apps startup.
+        if self.speech_transport != SpeechTransport.apps_gateway:
+            self.speech_voice_live_enabled = False
+            self.photo_avatars_enabled = False
+        if not self.speech_voice_live_enabled:
+            self.voice_provider_allowlist = "azure_openai"
+            self.voice_default_provider = "azure_openai"
         manifest = self.validate_shared_gateway()
+        self._apps_speech_base = manifest.base_url if manifest and (
+            self.speech_transport == SpeechTransport.apps_gateway
+        ) else None
         self.official_mcp_gateway_url = None
         self.official_mcp_subscription_key = None
         self._apps_toolbox_mcp_endpoint = (
@@ -1215,6 +1253,10 @@ class Settings(BaseSettings):
         return self._apps_toolbox_mcp_endpoint if self.apps_gateway_enabled else None
 
     @property
+    def apps_speech_base(self) -> str | None:
+        return self._apps_speech_base if self.apps_gateway_enabled else None
+
+    @property
     def apps_content_understanding_enabled(self) -> bool:
         """Content Understanding goes only through the issued apps gateway route."""
         return self.apps_gateway_enabled and self._apps_content_understanding
@@ -1249,10 +1291,12 @@ class Settings(BaseSettings):
                     "and AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin."
                 )
             unsupported = (
-                "realtime_enabled", "realtime_ga_enabled", "speech_voice_live_enabled",
+                "realtime_enabled", "realtime_ga_enabled",
                 "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
-                "photo_avatars_enabled", "document_compute_enabled", "inline_document_compute_enabled",
+                "document_compute_enabled", "inline_document_compute_enabled",
             )
+            if self.speech_transport != SpeechTransport.apps_gateway:
+                unsupported += ("speech_voice_live_enabled", "photo_avatars_enabled")
             if any(getattr(self, name) for name in unsupported):
                 raise RuntimeError(
                     "AI4IA_SHARED_GATEWAY_STRICT disables legacy model routes; set "
@@ -1657,6 +1701,26 @@ class Settings(BaseSettings):
                 "Staging does not supply a verified runtime capability."
             )
 
+    def validate_speech_transport(self) -> None:
+        if self.speech_transport == SpeechTransport.apps_gateway:
+            if not self.apps_speech_base:
+                raise RuntimeError(
+                    "AI4IA_SPEECH_TRANSPORT=apps_gateway requires the existing apps gateway lane."
+                )
+            if self.speech_voice_live_enabled:
+                speech_apps_realtime_base(self.speech_apps_realtime_origin)
+                speech = load_voice_provider_catalog().get(SPEECH_VOICE_LIVE_PROVIDER_ID)
+                model = speech.get_managed_model(self.speech_apps_model) if isinstance(speech, SpeechVoiceProvider) else None
+                if model is None or model.apiVersion != SPEECH_APPS_REALTIME_API_VERSION:
+                    raise RuntimeError(
+                        "Apps Speech Voice Live requires AI4IA_SPEECH_APPS_MODEL to name a catalog model "
+                        "offered at the pinned apps Voice Live API version."
+                    )
+        elif self.speech_transport == SpeechTransport.off and (
+            self.speech_voice_live_enabled or self.photo_avatars_enabled
+        ):
+            raise RuntimeError("Photo avatars and Speech Voice Live require an enabled AI4IA_SPEECH_TRANSPORT.")
+
     def validate_photo_avatars(self) -> None:
         """Fail closed on an enabled photo avatar feature without its prerequisites.
 
@@ -1856,19 +1920,32 @@ class Settings(BaseSettings):
                 + ". No pilot side effects were started."
             )
 
+    @property
+    def media_attribution_features(self) -> frozenset[str]:
+        return self._media_attribution_features
+
     def validate_apps_video_jobs(self) -> None:
         """The text-to-video pilot needs the strict apps lane and durable private storage."""
         from .video_jobs.allowance import parse_paid_models
+        from .video_jobs.qualification import valid_release
         from .video_jobs.service import parse_pilot_principals
 
         try:
-            parse_paid_models(self.apps_video_jobs_paid_models)
+            paid = parse_paid_models(self.apps_video_jobs_paid_models)
         except ValueError as exc:
             raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PAID_MODELS is invalid: {exc}") from exc
         try:
-            parse_pilot_principals(self.apps_video_jobs_pilot_principals)
+            pilots = parse_pilot_principals(self.apps_video_jobs_pilot_principals)
         except ValueError as exc:
             raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS is invalid: {exc}") from exc
+        if self.apps_video_qualification_release is not None and (
+            not valid_release(self.apps_video_qualification_release)
+            or self.apps_video_jobs_mode != "paid" or not self.group_policy_enabled
+            or self.auth_provider != AuthProviderKind.entra or len(pilots) != 1 or not paid
+        ):
+            raise RuntimeError(
+                "Video qualification requires a release label, paid mode, paid models, one Entra pilot and group policy."
+            )
         if self.apps_video_jobs_mode == "off":
             return
         if not (self.apps_gateway_enabled and self.shared_gateway_strict):
@@ -1889,11 +1966,15 @@ class Settings(BaseSettings):
 
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""
+        from .gateway.media_attribution import selected_features
+
+        self._media_attribution_features = selected_features(self)
         if self.activity_enabled and self.session_store == SessionStoreKind.cosmos and not self.cosmos_endpoint:
             raise RuntimeError("AI4IA_ACTIVITY_ENABLED requires AI4IA_COSMOS_ENDPOINT for the Cosmos store.")
         self.validate_chat_pilot_isolation()
         self.validate_shared_gateway()
         self.validate_apps_video_jobs()
+        self.validate_speech_transport()
         if self.claude_external_enabled and self.claude_gateway_enabled:
             raise RuntimeError("Claude gateway-key and federated authentication modes are mutually exclusive.")
         if self.claude_enabled and not (self.claude_external_enabled or self.claude_gateway_enabled):
@@ -2094,7 +2175,10 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "speech_voice_live requires AI4IA_SPEECH_VOICE_LIVE_ENABLED=true."
             )
-        if self.speech_voice_live_enabled and not self.realtime_enabled:
+        if (
+            self.speech_voice_live_enabled and not self.realtime_enabled
+            and self.speech_transport != SpeechTransport.apps_gateway
+        ):
             raise RuntimeError(
                 "Speech Voice Live requires AI4IA_REALTIME_ENABLED=true."
             )
@@ -2103,7 +2187,12 @@ class Settings(BaseSettings):
                 "Speech Voice Live requires AI4IA_VOICE_PROVIDER_ALLOWLIST to include "
                 "speech_voice_live."
             )
-        if self.speech_voice_live_enabled:
+        if self.speech_voice_live_enabled and self.speech_transport == SpeechTransport.apps_gateway:
+            if not self.realtime_enabled and "azure_openai" in allowlist:
+                raise RuntimeError(
+                    "Apps Speech Voice Live requires a Speech-only voice provider allowlist."
+                )
+        if self.speech_voice_live_enabled and self.speech_transport == SpeechTransport.legacy_gateway:
             if not self.speech_voice_live_base_url or not self.speech_voice_live_gateway_api_key:
                 raise RuntimeError(
                     "Speech Voice Live requires AI4IA_SPEECH_VOICE_LIVE_BASE_URL and "
@@ -2128,7 +2217,7 @@ class Settings(BaseSettings):
                     "Speech Voice Live requires an APIM-style HTTPS/WSS base URL at "
                     "/speech/voice-live."
                 )
-        if self.speech_voice_live_gateway_api_key:
+        if self.speech_transport == SpeechTransport.legacy_gateway and self.speech_voice_live_gateway_api_key:
             if self.speech_voice_live_gateway_api_key == self.realtime_gateway_api_key:
                 raise RuntimeError(
                     "Speech Voice Live requires a distinct gateway key; do not reuse "
@@ -2139,7 +2228,7 @@ class Settings(BaseSettings):
                     "Speech Voice Live requires a distinct gateway key; do not reuse "
                     "AI4IA_MODEL_GATEWAY_API_KEY."
                 )
-        if self.realtime_enabled and self.env != Environment.local and (
+        if (self.realtime_enabled or self.speech_voice_live_enabled) and self.env != Environment.local and (
             not self.realtime_allowed_origin_list
         ):
             # An empty Origin allowlist reflects (allows any) only in local. In a
@@ -2150,7 +2239,7 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "Voice Live requires an Origin allowlist outside local. Set "
                 "AI4IA_REALTIME_ALLOWED_ORIGINS to the web origin(s), or disable "
-                "the feature with AI4IA_REALTIME_ENABLED=false."
+                "the enabled live voice features."
             )
         if (
             self.document_understanding_enabled

@@ -414,7 +414,7 @@ existing `id-api-slurmfactory` UAMI (client
 All app model clients share strict dispatch: chat, Responses, agents/tool
 loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
-Realtime, Voice Live, photo avatars and Code Interpreter are **not served
+Azure OpenAI realtime, the legacy Speech gateway and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, legacy Claude,
 audio chat/TTS, Cohere embeddings and MAI
 Thinking. FLUX.2 is served for generation only through the manifest-issued
@@ -425,6 +425,8 @@ inference) and Content Understanding (a non-model control plane). Search, Blob,
 Cosmos, identity and telemetry planes are not inference routing. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
+Speech Voice Live with or without an owned avatar and photo avatar management may use the
+separately enabled apps transport; neither permits direct provider calls.
 
 Whisper transcription is currently selected by the packaged apps manifest and its
 owner-authorized snapshot operation delta. Gateway LIVE confirmation was received
@@ -660,6 +662,16 @@ notice is an unavailable-state disclosure, not saved opt-in or live capture
 evidence. Review/study capture and user attribution remain unavailable pending
 separate verified identity, global-deny, consent, reviewer and retention
 controls.
+
+### Apps media correlation
+
+Keep `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` unset until each named media
+operation has gateway support and separate release approval. It is an API
+setting, not an azd variable. The [configuration reference](../configuration-reference.md)
+lists the exact operations and header shapes. Verify a joined request using
+only an opaque request ID, expected feature and owner-only item link. Never
+copy a provider URL, user identity or prompt into a trace. Clear the setting
+to stop labeling; that neither disables authorization nor retries any work.
 
 ### Group policy and reviewed publishing
 
@@ -950,7 +962,23 @@ executes this command against a live service.
 
 ### Speech Voice Live (second voice provider)
 
-**Not served (refused under apps-lane strict mode).** The Speech Voice Live APIM API, base URL and key are removed from source.
+**Source only, default off.** Strict mode admits Speech Voice Live only with
+`AI4IA_SPEECH_TRANSPORT=apps_gateway`; Azure OpenAI realtime stays refused. The
+relay retains browser authentication, Origin validation, policy and metering.
+Voice-only works independently. An avatar session additionally requires an
+active owner-scoped avatar grant. Both use the
+existing apps bearer in the server WebSocket handshake, never a browser
+credential or gateway key. The handshake goes to the separately configured
+`AI4IA_SPEECH_APPS_REALTIME_ORIGIN` (private APIM `wss://<service>.azure-api.net`), never the apps
+REST host. It uses the startup-configured `AI4IA_SPEECH_APPS_MODEL`
+(recommended: `gpt-realtime`); startup refuses either one unset or invalid. It does not offer
+client-reference echo cancellation. Refusals do not trigger another transport.
+See the [API settings](../configuration-reference.md#speech-voice-live-second-voice-provider).
+The selected model must match the issued handshake. If group policy restricts
+model categories, preserve existing grants and explicitly include `realtime`
+for Speech users; a `video` grant does not include voice. Both the initial
+connection and subsequent frames enforce it. The web and API tools switches
+must agree before the UI offers tools. No access or release is implied.
 
 ARM Incremental mode does not delete a previously provisioned Speech Voice Live
 APIM API or its API-scoped subscription. Removing them is a separate change:
@@ -1142,7 +1170,31 @@ See [Memory architecture](../memory.md).
 
 ### Custom photo avatars
 
-**Not served (refused under apps-lane strict mode).** Photo avatar REST and live avatars depend on the removed photo-avatar and Speech Voice Live APIM APIs. Existing records and previews are retained, not deleted.
+**Source only, default off.** Apps photo avatar management uses only the
+existing gateway lane and its app-bound home project. Runtime never creates or
+replaces that project; missing or unreadable project state makes avatars
+unavailable. Limited Access and the `CustomAvatar` capability probe still gate
+creation. Lists remain owner-scoped in Cosmos; previews retain their independent
+host and content checks and never carry the apps bearer. Live avatars require
+both features and the existing owner grant. Existing records and previews are
+retained, not deleted. Disable the feature switches to turn off apps Speech; do
+not switch to a legacy gateway as a rollback.
+
+**Eligibility only.** After separate approval, run
+`python -m ai4ia_api.photo_avatars.verify_gateway --confirm` once inside the
+signed API workload with the packaged apps configuration, not on a workstation.
+No Speech flag or additional deployment is required. It sends only a bodyless
+GET to `/photo-avatars/features`, followed only on success by
+`/photo-avatars/project`, relative to the issued apps base. Require `eligible`
+and both gateway request IDs: HTTP 200, exact `CustomAvatar` feature and
+`kind: PhotoAvatar` project, respectively. Retain only the fixed outcome,
+operation, status and request IDs. No name, avatar inventory, owner ledger,
+management write, WebSocket, retry, or billable call belongs in this check.
+It does not verify the live model, preview copying or permission to create.
+The gateway must bind both REST and WSS to the original owning account,
+not just a different account in the same region. The signed API release
+removes legacy environment rows, so it is **not** a Speech activation packet.
+Never restore retired keys or weaken strict mode to enable the feature.
 
 **Degradation and rollback.** Existing avatars stay visible and deletable with
 `usable: false`. ARM Incremental mode does not delete what an earlier provision

@@ -103,6 +103,7 @@ export interface VoiceLiveProviderCatalogResponse {
   defaultProviderId: VoiceProviderId;
   enabledProviderIds: VoiceProviderId[];
   providers: VoiceProvider[];
+  toolsAvailable?: boolean;
   // Informational server selection, never a browser-selectable routing knob.
   openaiRealtimeProtocol?: "preview" | "ga";
 }

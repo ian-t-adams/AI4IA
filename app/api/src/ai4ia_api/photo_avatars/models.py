@@ -226,6 +226,7 @@ class PhotoAvatarDisclosureInfo(_Contract):
 class PhotoAvatarPricing(_Contract):
     currency: str
     estimatedUsdPerAvatar: float | None = None
+    estimatedUsdPerLiveMinute: float | None = None
     known: bool
     priceVersion: str | None = None
 
@@ -245,6 +246,7 @@ class PhotoAvatarConfig(_Contract):
 
     enabled: bool
     available: bool
+    useAvailable: bool | None = None
     reason: AvailabilityReason
     # Available and under both limits (an unrestricted admin: under the listing bound).
     canCreate: bool

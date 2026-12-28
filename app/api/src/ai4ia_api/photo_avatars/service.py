@@ -228,9 +228,11 @@ class PhotoAvatarService:
         unrestricted = admin_is_unrestricted(user, self._settings)
         max_avatars, max_per_day = self._caps(unrestricted)
         estimate = self._pricing.estimate_avatar(self._catalog.billingModelId)
+        live = self._pricing.estimate_avatar_seconds(self._catalog.liveBillingModelId, seconds=60)
         return PhotoAvatarConfig(
             enabled=True,
             available=availability.available,
+            useAvailable=await self._usable_now(),
             reason=availability.reason,
             canCreate=(
                 availability.available
@@ -256,6 +258,7 @@ class PhotoAvatarService:
             pricing=PhotoAvatarPricing(
                 currency=estimate.currency,
                 estimatedUsdPerAvatar=_micro_to_usd(estimate.micro_usd) if estimate.known else None,
+                estimatedUsdPerLiveMinute=_micro_to_usd(live.micro_usd) if live.known else None,
                 known=estimate.known,
                 priceVersion=estimate.version,
             ),
@@ -362,7 +365,7 @@ class PhotoAvatarService:
         try:
             outcome = await self._gateway.create_avatar(
                 record.providerAvatarId, build_create_body(prompt, attributes),
-                correlation_id=record.correlationId,
+                correlation_id=record.correlationId, owner=record.userId, record_id=record.id,
             )
         except (QuotaError, PolicyError):
             # Admission refused it before the request left: nothing was sent.
@@ -450,6 +453,7 @@ class PhotoAvatarService:
             status="complete" if accepted else "error",
             provider_completed=accepted,
             correlation_id=record.correlationId,
+            resource_ref=record.id[:8],
             billable_units=1 if accepted else None,
             billing_unit="avatar" if accepted else None,
         )
@@ -469,7 +473,7 @@ class PhotoAvatarService:
         if record.lastReconciledAt is not None and now - record.lastReconciledAt < interval:
             return record
         read = await self._gateway.get_avatar(
-            record.providerAvatarId, correlation_id=self._correlation(),
+            record.providerAvatarId, correlation_id=self._correlation(), owner=record.userId, record_id=record.id,
         )
         fields: dict[str, Any] = {"lastReconciledAt": now}
         if read.kind == "absent":
@@ -629,7 +633,7 @@ class PhotoAvatarService:
             # A read now reaches a different account; keep refusing live use.
             return record
         read = await self._gateway.get_avatar(
-            record.providerAvatarId, correlation_id=self._correlation(),
+            record.providerAvatarId, correlation_id=self._correlation(), owner=record.userId, record_id=record.id,
         )
         fields: dict[str, Any] = {"lastReconciledAt": self._clock()}
         if read.kind == "found" and read.avatar is not None and read.avatar.state == "succeeded":
@@ -700,7 +704,7 @@ class PhotoAvatarService:
                 owner, avatar_id, {"status": "deleting", "deleteRequestedAt": now},
             ) or record
         result = await self._gateway.delete_avatar(
-            record.providerAvatarId, correlation_id=self._correlation(),
+            record.providerAvatarId, correlation_id=self._correlation(), owner=record.userId, record_id=record.id,
         )
         if result not in {"deleted", "absent"}:
             raise PhotoAvatarError(
@@ -851,6 +855,8 @@ class PhotoAvatarService:
         )
 
     async def _ensure_project(self) -> bool:
+        if self._gateway.requires_existing_project:
+            return await self._gateway.get_project(correlation_id=self._correlation()) == "present"
         if self._project_ready:
             return True
         async with self._project_lock:
