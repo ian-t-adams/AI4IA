@@ -3,7 +3,9 @@
 Default zero: with no operator allowance every paid submission is refused. The
 operator may name profile ids. Each named id may be claimed once across all
 identities, and the release at most three times in total even if all five are
-named. Claims are durable, create-only and taken before egress, so an unknown
+named. Only a gated qualification attempt may use the same ledger up to one
+claim per model (five); it never adds a second budget. Claims are durable,
+create-only and taken before egress, so an unknown
 outcome still consumes them, and a claimed id is no longer offered. This counts
 submissions only; it holds no money.
 """
@@ -12,7 +14,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from .contract import PAID_MAX_TOTAL
-from .profiles import profile
+from .profiles import PROFILES, profile
+from .qualification import MAX_ATTEMPTS
 from .store import VideoJobStore
 
 
@@ -44,20 +47,34 @@ class PaidAllowance:
     def configured(self, model_id: str) -> bool:
         return model_id in self._models
 
-    async def available(self, model_id: str) -> bool:
+    async def available(self, model_id: str, *, total: int = PAID_MAX_TOTAL) -> bool:
         if not self.configured(model_id) or await self._store.paid_slot_claimed(_model_slot(model_id)):
             return False
-        for slot in range(1, PAID_MAX_TOTAL + 1):
+        for slot in range(1, _total(total) + 1):
             if not await self._store.paid_slot_claimed(f"total-{slot}"):
                 return True
         return False
 
-    async def claim(self, model_id: str, when: datetime) -> None:
+    async def claim(self, model_id: str, when: datetime, *, total: int = PAID_MAX_TOTAL) -> None:
         if model_id not in self._models:
             raise PaidAllowanceExhausted
         if not await self._store.claim_paid_slot(_model_slot(model_id), when):
             raise PaidAllowanceExhausted
-        for slot in range(1, PAID_MAX_TOTAL + 1):
+        for slot in range(1, _total(total) + 1):
             if await self._store.claim_paid_slot(f"total-{slot}", when):
                 return
         raise PaidAllowanceExhausted
+
+    async def claimed_models(self) -> frozenset[str]:
+        """Release-wide per-model claims, for exact qualification history checks."""
+        return frozenset([item.id for item in PROFILES if await self._store.paid_slot_claimed(_model_slot(item.id))])
+
+    async def claimed_total(self) -> int:
+        return sum([await self._store.paid_slot_claimed(f"total-{slot}") for slot in range(1, MAX_ATTEMPTS + 1)])
+
+
+def _total(total: int) -> int:
+    # Ordinary pilot: three. Only the gated qualification scope may reach one per model.
+    if total not in {PAID_MAX_TOTAL, MAX_ATTEMPTS}:
+        raise ValueError("unsupported video allowance total")
+    return total

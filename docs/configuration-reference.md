@@ -504,15 +504,118 @@ packaged, SHA-256-pinned `apps_video_prices.json` gateway price data, shown in
 every mode (even before issuance) while inside their window and otherwise
 unknown, never zero; they are requested-job estimates, not actual charges.
 Price data grants nothing and does not affect the provider-free proof CLI, which
-requires only the grant to be empty. Media is not
-qualified: no setting fetches content, a succeeded job is shown as content held,
-and the clip routes refuse. While `AI4IA_GROUP_POLICY_ENABLED` is on, video is
-held (`policy_held`) because group policy has no reviewed grant for the video
-surface; policy is not loosened. A caller limited by entitlements sees the
-profiles but none as available. Owner reads of an expired job return 410, and
-expired jobs leave the list. Poll/stop serialization is in-process only and Blob
-records have no compare-and-swap, so multi-replica polling is not qualified:
-any non-off mode requires a single serving API replica.
+requires only the grant to be empty. A caller limited by entitlements sees the
+profiles but none as available.
+
+`AI4IA_GROUP_POLICY_ENABLED` is required for video in production. Each of the
+five profile IDs is then a video-only catalog entry (category `video`, one
+logical option: Global Standard, or `DataZoneStandard` in the US Data Zone for
+Kling, subject to the usual residency check) that never appears in chat, agent,
+tool or routing catalogs. Video `model.invoke` needs the `video` category in the
+policy `models` domain **and** that exact ID in the `videoModels` domain through
+an exact verified role or group mapping; `videoModels` refuses default allows,
+wildcards and unknown IDs, so an absent grant is `policy_held`. Denials, zones,
+limits, group spend, entitlements and restricted execution profiles still
+apply, the caller must still be a configured pilot whose verified Entra token,
+owner and tenant agree, and the decision is rechecked immediately before every
+gateway request.
+
+Job records are owner-private Blobs updated only by ETag compare-and-swap. A
+poll claim lasts at most 120 seconds and never outlives the ten-minute wait; an
+abandoned or uncertain claim expires to unknown instead of being replayed.
+Stop-waiting fences an in-flight poll or submit, and a stale worker cannot
+overwrite a newer state, so status and stop no longer depend on a single API
+replica. Owner reads of an expired job return 410, and expired jobs leave the
+list.
+
+Ordinary media stays held: the source per-model media permit list is empty, so
+a succeeded ordinary job shows content held and its clip routes refuse. A
+separate qualification method exists for the sole pilot. Unset
+`AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE` (default) disables it. Setting it to an
+opaque release label (7–64 characters from letters, digits, `.`, `_` and `-`)
+requires `paid` mode, group policy, Entra auth, exactly one pilot principal and
+the model in `AI4IA_APPS_VIDEO_JOBS_PAID_MODELS`, and it holds every ordinary
+submission. Each attempt needs its own operator-written, create-only private
+gate Blob, `_ai4ia-control/video-jobs/qualification/v1/<model>.json`, in the
+video container:
+
+```json
+{"schema": "ai4ia.video-qualification-gate/v1", "app": "ai4ia", "release": "<label>",
+ "model": "<profile id>", "principal": "<digest>", "issuedAt": "<UTC>",
+ "expiresAt": "<UTC>", "windowEndsAt": "<UTC>", "state": "open"}
+```
+
+`principal` is the lowercase SHA-256 hex of
+`ai4ia.video-qualification/v1\n<label>\n<tenantGuid>\n<objectGuid>` (lowercase
+GUIDs), so a gate never stores an identity. A gate lives at most 30 minutes and
+admits nothing before its `issuedAt` (no clock-skew allowance) or at or after
+its `expiresAt`. All gates share one release window: the
+`fal-minimax-h3-max-turbo` gate comes first and its `windowEndsAt` fixes the
+cutoff, at most 30 minutes after that gate's `issuedAt`, so all five attempts
+fit inside one short window. Every later gate must
+repeat that exact cutoff, expire no later than it, and be issued no earlier
+than the previous gate's `acceptedAt`, so no gate extends the window or is
+scheduled ahead. The API copies each consumed gate's cutoff into that attempt's
+private job record, so rewriting an accepted gate's cutoff later also halts.
+Any later model is admitted only when every other
+gate present has the same release and identity and is operator-`accepted`, its
+job succeeded with a verified private clip, and the release-wide ledger matches
+that history exactly. The capability offer, the gate close and the final
+pre-egress check each reread and recheck all of this, and each rechecks the
+deadline against a fresh clock after its slow history, ledger and policy reads
+and immediately before it returns the offer, consumes the gate or sends. A second open gate, or an
+attempt awaiting acceptance,
+returns 409 `qualification_busy`; malformed, foreign, expired, revoked, missing,
+out-of-window or inconsistent history returns 403 `policy_held`. When that pilot is also an
+authorized, verified app admin, capability reports `qualificationModel` and
+`qualificationExpiresAt` (otherwise both null), and
+`POST /api/video-jobs/qualify` takes the ordinary body with normal consent and
+exactly the prompt `A red paper boat floats across a calm pond in daylight.`
+The API consumes the gate by compare-and-swap before the allowance claim, then
+rereads the whole history, policy, admin and token state before egress. A lost
+acknowledgement or storage failure returns 503, and nothing is retried. Only the
+operator moves a consumed gate to `accepted` (adding `acceptedAt`, by
+conditional overwrite) after verifying private playback and accounting;
+revoking or deleting a gate halts the sequence. Qualification uses the same
+create-only ledger, one claim per model and at most five for this scope, while
+ordinary submissions stay capped at three.
+
+The operator sequence for one release window is:
+
+1. Activate the release label with every prerequisite above. That single
+   revision holds ordinary submissions; it is not repeated per attempt.
+2. Create the `fal-minimax-h3-max-turbo` gate create-only (`If-None-Match: *`)
+   with `state: open`, `issuedAt` set to the current UTC time, `expiresAt` at
+   most 30 minutes later, and `windowEndsAt` at most 30 minutes after
+   `issuedAt` and no earlier than `expiresAt`.
+3. The pilot submits once through `/qualify` before `expiresAt`; the API marks
+   the gate `consumed`. Nothing retries. An expired, unused gate halts
+   qualification until the operator separately decides on a replacement; once
+   the first attempt has consumed the `fal-minimax-h3-max-turbo` gate, its
+   window is fixed and a replacement gate cannot move it.
+4. After verifying that job's private playback and accounting, overwrite its
+   gate conditionally (`If-Match` on its ETag) to `state: accepted` with
+   `acceptedAt` set to the current UTC time. Never accept an uncertain,
+   failed or unverified attempt.
+5. For the next model only, create its gate create-only with `issuedAt` at or
+   after that `acceptedAt`, the same `windowEndsAt`, and `expiresAt` no later
+   than `windowEndsAt`. Repeat steps 3–5 one model at a time.
+6. At the cutoff the window closes for every remaining model. A failed,
+   revoked, uncertain or out-of-window history halts qualification; this
+   method has no resume, reset or extension path.
+
+A qualification job fetches content once from `<apps base>/video/jobs/<id>/content`
+with the same identity: no redirect or compression, one canonical
+`Content-Length` from 1 to 33,554,432 bytes, `video/mp4` only, a 45-second
+limit and structural MP4 validation of a narrow nonfragmented AVC subset
+(anything else stays held). The clip is stored create-only in the owner's
+private Blob prefix, read back and hash-checked before the job shows
+`succeeded`. A gateway `502 video_content_unverified`, framing or storage
+failure is terminal and never requested again. Playback and download recheck
+the digest, MP4 structure and authorization, and return private, `no-store`,
+`nosniff` responses with an explicit `Content-Length`. Qualification metadata,
+including gateway request IDs, is shown only to that admin owner and never
+includes provider URLs.
 
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to unset: on the apps lane it follows issuance of an OCR operation in

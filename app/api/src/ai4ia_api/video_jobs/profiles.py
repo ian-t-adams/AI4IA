@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from ..catalog import DeploymentOption, ModelCatalog, ModelEntry
+
 FAMILIES = frozenset({"minimax", "ltx", "kling"})
 
 GLOBAL_STANDARD = "Global Standard"
@@ -64,3 +66,20 @@ _BY_ID = {profile.id: profile for profile in PROFILES}
 
 def profile(profile_id: str) -> VideoProfile | None:
     return _BY_ID.get(profile_id)
+
+
+def video_catalog(residency: str, issued: tuple[VideoProfile, ...]) -> ModelCatalog:
+    """Policy metadata only. Never merge these logical choices into the routing catalog."""
+    rows: list[ModelEntry] = []
+    for item in PROFILES:
+        zonal = item.data_boundary == US_DATA_ZONE
+        rows.append(ModelEntry(
+            id=item.id, displayName=item.full_name, category="video", api="video_jobs",
+            format="fal", toolCalling=False,
+            runtimeEnabled=item in issued and (zonal or item.data_boundary == GLOBAL_STANDARD),
+            options=[DeploymentOption(
+                deploymentName=item.id, region="gateway", dataZone="US" if zonal else None,
+                sku="DataZoneStandard" if zonal else "GlobalStandard",
+            )],
+        ))
+    return ModelCatalog(models=rows, residencyPolicy=residency)

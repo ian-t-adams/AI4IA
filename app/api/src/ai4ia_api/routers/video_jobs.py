@@ -10,8 +10,9 @@ against the authenticated owner on every read.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, AsyncIterator
 
+from azure.core.exceptions import AzureError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -24,7 +25,18 @@ from ..usage.service import UsageService
 from ..video_jobs.contract import MAX_PROMPT_UNITS
 from ..video_jobs.service import SubmitConsent, VideoJobError, VideoJobsService
 
-router = APIRouter(prefix="/api/video-jobs", tags=["video-jobs"])
+
+async def _private_response(response: Response) -> AsyncIterator[None]:
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        yield
+    except (AzureError, OSError):
+        # Storage exceptions can include the private path. A lost acknowledgement
+        # is not proof of failure and must not prompt an automatic retry.
+        raise HTTPException(status_code=503, detail="Video job state is unavailable.") from None
+
+
+router = APIRouter(prefix="/api/video-jobs", tags=["video-jobs"], dependencies=[Depends(_private_response)])
 
 _HANDLE_RE = re.compile(r"^[0-9a-f]{32}$")
 
@@ -88,8 +100,21 @@ async def capability(request: Request, user: AuthenticatedUser = Depends(get_cur
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def submit(
-    body: SubmitRequest, request: Request, response: Response,
-    user: AuthenticatedUser = Depends(get_current_user),
+    body: SubmitRequest, request: Request, user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    return await _submit(body, request, user, qualification=False)
+
+
+@router.post("/qualify", status_code=status.HTTP_202_ACCEPTED)
+async def qualify(
+    body: SubmitRequest, request: Request, user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """One gated qualification attempt; refused unless the sole admin pilot holds an open gate."""
+    return await _submit(body, request, user, qualification=True)
+
+
+async def _submit(
+    body: SubmitRequest, request: Request, user: AuthenticatedUser, *, qualification: bool,
 ) -> dict[str, Any]:
     service = _service(request)
     entitlements: EntitlementService = request.app.state.entitlements
@@ -107,7 +132,8 @@ async def submit(
         external_processing=body.consent.externalProcessing,
     )
     try:
-        record = await service.submit(user, model_id=body.model, prompt=body.prompt, consent=consent)
+        record = await service.submit(user, model_id=body.model, prompt=body.prompt, consent=consent,
+                                      qualification=qualification)
     except VideoJobError as exc:
         raise _http(exc) from exc
     metering: UsageService = request.app.state.usage
@@ -118,7 +144,6 @@ async def submit(
         usage=TokenUsage(), status="complete" if record.gatewayJobId else "error", provider_completed=False,
         correlation_id=get_correlation_id(), billable_units=1, billing_unit="video",
     )
-    response.headers["Cache-Control"] = "private, no-store"
     return service.public(record)
 
 
@@ -127,7 +152,7 @@ async def list_jobs(request: Request, user: AuthenticatedUser = Depends(get_curr
     service = _service(request)
     await _block_disabled(request, user.internal_user_id)
     try:
-        records = await service.jobs(user.internal_user_id)
+        records = await service.jobs(user)
     except VideoJobError as exc:
         raise _http(exc) from exc
     return {"jobs": [service.public(record) for record in records]}
@@ -138,7 +163,7 @@ async def job_status(handle: str, request: Request, user: AuthenticatedUser = De
     service = _service(request)
     await _block_disabled(request, user.internal_user_id)
     try:
-        record = await service.status(user.internal_user_id, _handle(handle))
+        record = await service.status(user, _handle(handle))
     except VideoJobError as exc:
         raise _http(exc) from exc
     return service.public(record)
@@ -150,25 +175,24 @@ async def stop_waiting(handle: str, request: Request, user: AuthenticatedUser = 
     service = _service(request)
     await _block_disabled(request, user.internal_user_id)
     try:
-        record = await service.stop_waiting(user.internal_user_id, _handle(handle))
+        record = await service.stop_waiting(user, _handle(handle))
     except VideoJobError as exc:
         raise _http(exc) from exc
     return service.public(record)
 
 
 async def _clip(handle: str, request: Request, user: AuthenticatedUser, disposition: str) -> Response:
-    # Media is unqualified (contract.CONTENT_QUALIFIED): the service refuses
-    # every clip with a fixed owner-checked 404/409/410.
     service = _service(request)
     await _block_disabled(request, user.internal_user_id)
     try:
-        data = await service.clip(user.internal_user_id, _handle(handle))
+        data = await service.clip(user, _handle(handle))
     except VideoJobError as exc:
         raise _http(exc) from exc
     return Response(
         content=data, media_type="video/mp4",
         headers={
             "Cache-Control": "private, no-store",
+            "Content-Length": str(len(data)),
             "Content-Disposition": f'{disposition}; filename="video-{handle[:8]}.mp4"',
             "X-Content-Type-Options": "nosniff",
         },

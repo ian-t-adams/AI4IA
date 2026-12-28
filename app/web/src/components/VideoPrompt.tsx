@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  canGenerate, readVideoJob, submitVideo, validVideoPrompt, videoCapability, videoClip, videoEstimate,
+  canGenerate, qualificationDeadline, qualificationPrompt, readVideoJob, submitVideo, validVideoPrompt,
+  videoCapability, videoClip, videoEstimate,
   videoJobs, VideoRejected, videoSettings, videoStatus, type VideoCapability, type VideoJob,
 } from "@/lib/videoJobs";
 import { useCurrentOwner, type CurrentOwner } from "./MemoryPreferenceProvider";
@@ -18,7 +19,8 @@ export function useVideoCatalog(owner: CurrentOwner, isolated: boolean) {
       if (request.signal.aborted || !owner.isCurrent()) return;
       setResult((last) => {
         if (failed && last?.owner === owner && last.catalog) {
-          return { owner, catalog: { ...last.catalog, submitAvailable: false }, failed };
+          return { owner, catalog: { ...last.catalog, submitAvailable: false, callerMaySubmit: false,
+            qualificationModel: null, qualificationExpiresAt: null }, failed };
         }
         return { owner, catalog, failed };
       });
@@ -81,7 +83,8 @@ function PrivateClip({ job }: { job: VideoJob }) {
     {loading ? "Loading clip…" : "Load private clip"}
   </button>;
   return <>
-    <video controls playsInline src={url} aria-label={`Generated video: ${job.fullName}`} />
+    <video controls playsInline src={url} aria-label={`Generated video: ${job.fullName}`}
+      onError={() => { URL.revokeObjectURL(url); setFailed(true); }} />
     <a download="generated-video.mp4" href={url}>Download MP4</a>
   </>;
 }
@@ -126,7 +129,8 @@ function JobStatus({ initial }: { initial: VideoJob }) {
   if (expired) return null;
   return <div className="video-job">
     <strong>{job.fullName}</strong>
-    <span role="status">{statusLabels[job.status] ?? statusLabels.unknown}</span>
+    <span role="status">{job.failure === "video_content_unverified"
+      ? "Clip verification failed. Nothing was retried." : statusLabels[job.status] ?? statusLabels.unknown}</span>
     <RequestedEstimate estimate={job.estimate} />
     {waiting && <div className="task-actions">
       <button type="button" className="btn" disabled={stopping} onClick={() => setStopping(true)}>Stop waiting</button>
@@ -158,6 +162,14 @@ export function VideoPrompt({ catalog, selected, choose, busy, refresh }: {
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [submittedCatalog, setSubmittedCatalog] = useState<VideoCapability>();
+  const [attempted, setAttempted] = useState<string[]>([]);
+  const deadline = qualificationDeadline(catalog, profile);
+  const watchExpiry = useCallback((notify: () => void) => {
+    if (!deadline) return () => {};
+    const timer = setTimeout(notify, Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [deadline]);
+  const expired = useSyncExternalStore(watchExpiry, () => deadline > 0 && deadline <= Date.now(), () => true);
   const submission = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => submission.current?.abort(), [owner]);
   useEffect(() => {
@@ -172,25 +184,35 @@ export function VideoPrompt({ catalog, selected, choose, busy, refresh }: {
     });
     return () => request.abort();
   }, [catalog.readAvailable, owner]);
-  const allowed = canGenerate(catalog, profile) && submittedCatalog !== catalog;
-  const valid = validVideoPrompt(prompt, catalog.maxPromptLength);
+  const qualification = deadline > 0;
+  const allowed = qualification ? !expired && !attempted.includes(profile.id)
+    : canGenerate(catalog, profile) && submittedCatalog !== catalog;
+  const text = qualification ? qualificationPrompt : prompt;
+  const valid = validVideoPrompt(text, catalog.maxPromptLength);
   const ready = allowed && !busy && !sending && valid && consent;
   async function generate() {
     if (!ready || submission.current || !owner.isCurrent()) return;
+    const remaining = deadline - Date.now();
+    if (qualification && remaining <= 0) {
+      setConsent(false);
+      return;
+    }
     const request = new AbortController();
     submission.current = request;
     const current = () => !request.signal.aborted && owner.isCurrent();
     setSending(true);
     setSubmittedCatalog(catalog);
+    if (qualification) setAttempted((models) => [...models, profile.id]);
     setConsent(false);
     setMessage("");
     setPrompt("");
     try {
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(90_000)]);
-      const job = await submitVideo(profile.id, prompt, catalog.consentVersion, signal);
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(qualification ? Math.min(90_000, remaining) : 90_000)]);
+      const job = await submitVideo(profile.id, text, catalog.consentVersion, signal, qualification);
       if (current()) setJobs((items) => [job, ...items.filter((item) => item.handle !== job.handle)]);
     } catch (error) {
       if (current()) setMessage(error instanceof VideoRejected ? error.message
+        : qualification ? "Outcome unknown. You may still be charged. Do not retry. Check recent jobs."
         : "Outcome unknown. You may still be charged. Check recent jobs before starting another. Nothing was resubmitted.");
     } finally {
       if (current()) {
@@ -213,27 +235,32 @@ export function VideoPrompt({ catalog, selected, choose, busy, refresh }: {
         <RequestedEstimate key={profile.id} estimate={profile.estimate} />
       </div>
     </div>
-    {!allowed && !sending && <span role="status">{submittedCatalog === catalog ? "Updating video availability…"
+    {qualification && allowed && <span role="status">One paid qualification with a fixed prompt.
+      {" "}Submit before <time dateTime={catalog.qualificationExpiresAt ?? undefined}>
+        {new Date(deadline).toLocaleTimeString()}</time> (local time).</span>}
+    {!allowed && !sending && <span role="status">{expired ? "The qualification window has closed."
+      : qualification ? "Qualification closed. Check recent jobs."
+      : submittedCatalog === catalog ? "Updating video availability…"
       : catalog.mode === "read_only" ? "Read only. You can check existing jobs."
       : catalog.mode === "paid" && !catalog.callerMaySubmit ? "Generation is limited to pilot participants."
       : "Generation is not enabled for this model."}</span>}
     <div className="composer-card">
       <textarea className="composer-textarea" rows={2} aria-label="Video prompt" aria-describedby="video-notice"
         placeholder="Describe a scene using non-sensitive text only" disabled={!allowed || sending || busy}
-        value={prompt} maxLength={Math.min(1000, catalog.maxPromptLength)}
+        value={text} readOnly={qualification} maxLength={Math.min(1000, catalog.maxPromptLength)}
         onChange={(event) => { setPrompt(event.target.value); setConsent(false); }} />
       <div className="video-controls">
         <div id="video-notice">{catalog.providerNotice} <a href="https://fal.ai/legal"
           target="_blank" rel="noopener noreferrer">Fal terms</a> apply. Microsoft customer agreements, the DPA and
           Microsoft certifications do not cover this processing. No chat history, files or tools are included.
           {" "}Generation may incur charges, even if the clip is unavailable.</div>
-        {prompt && !valid && <span role="alert">Use one line of plain text without links, @ mentions or references.</span>}
+        {text && !valid && <span role="alert">Use one line of plain text without links, @ mentions or references.</span>}
         <div className="task-actions">
-          <label><input type="checkbox" checked={consent} disabled={!allowed || !valid || busy || sending}
+          <label><input type="checkbox" checked={allowed && consent} disabled={!allowed || !valid || busy || sending}
             onChange={(event) => setConsent(event.target.checked)} />
             I confirm this text is non-sensitive and agree to Fal processing it for this generation.</label>
           <button type="button" className="btn btn-primary" disabled={!ready} onClick={generate}>
-            {sending ? "Submitting…" : "Generate video"}
+            {sending ? "Submitting…" : qualification ? "Run one qualification" : "Generate video"}
           </button>
         </div>
       </div>

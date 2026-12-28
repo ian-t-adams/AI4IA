@@ -222,6 +222,9 @@ class Settings(BaseSettings):
     apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
     apps_video_jobs_pilot_principals: str | None = None
     apps_video_jobs_paid_models: str | None = None
+    # Unset = no qualification. Names the one release whose operator-written,
+    # per-model private gates may each admit one attempt (video_jobs/qualification).
+    apps_video_qualification_release: str | None = None
     shared_gateway_activation_manifest: str | None = None
     # Explicit comma-separated opt-in of exact catalog deployment names for
     # non-pilot shared routing. Unlisted deployments, and stateful Responses,
@@ -1859,16 +1862,25 @@ class Settings(BaseSettings):
     def validate_apps_video_jobs(self) -> None:
         """The text-to-video pilot needs the strict apps lane and durable private storage."""
         from .video_jobs.allowance import parse_paid_models
+        from .video_jobs.qualification import valid_release
         from .video_jobs.service import parse_pilot_principals
 
         try:
-            parse_paid_models(self.apps_video_jobs_paid_models)
+            paid = parse_paid_models(self.apps_video_jobs_paid_models)
         except ValueError as exc:
             raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PAID_MODELS is invalid: {exc}") from exc
         try:
-            parse_pilot_principals(self.apps_video_jobs_pilot_principals)
+            pilots = parse_pilot_principals(self.apps_video_jobs_pilot_principals)
         except ValueError as exc:
             raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS is invalid: {exc}") from exc
+        if self.apps_video_qualification_release is not None and (
+            not valid_release(self.apps_video_qualification_release)
+            or self.apps_video_jobs_mode != "paid" or not self.group_policy_enabled
+            or self.auth_provider != AuthProviderKind.entra or len(pilots) != 1 or not paid
+        ):
+            raise RuntimeError(
+                "Video qualification requires a release label, paid mode, paid models, one Entra pilot and group policy."
+            )
         if self.apps_video_jobs_mode == "off":
             return
         if not (self.apps_gateway_enabled and self.shared_gateway_strict):

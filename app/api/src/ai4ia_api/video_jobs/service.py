@@ -1,20 +1,19 @@
 """Apps-lane text-to-video pilot: one submit, bounded polling, gated content.
 
 Polling is driven by the owner's status requests, never a background loop or a
-retry: the service calls the gateway at most once per request and no sooner
+retry: the service polls at most once per request and no sooner
 than ``max(5 s, Retry-After)`` after the previous call, and stops waiting ten
 minutes after acceptance. "Stop waiting" is local only. The browser only ever
 sees an app-owned opaque handle; the raw gateway job ID stays in the owner's
 private record, and the record's owner is verified again after every await.
 Prompts, raw IDs, credentials and media are never logged.
 
-Serialization of a job's poll and stop uses an in-process lock, and Blob
-records have no compare-and-swap. Multi-replica polling is therefore NOT
-qualified: enabling any non-off mode requires a single serving API replica.
+The private job Blob's ETag fences each worker. An abandoned claim expires
+closed: no other worker can know whether a lost response required a longer wait.
 """
 from __future__ import annotations
 
-import asyncio
+import hmac
 import logging
 import re
 import secrets
@@ -24,13 +23,21 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal, Mapping
 from uuid import UUID
 
+from azure.core.exceptions import AzureError
+
 from ..auth.base import AuthenticatedUser
+from ..admin_pending import admin_pending_admitted
 from ..config import Settings
-from . import contract
+from ..policy.context import current_binding
+from ..policy.dispatch import authorize_dispatch
+from ..policy.models import ADMIN_OPERATIONS, PolicyError, PolicyRequest
+from ..policy.service import PolicyService
+from . import contract, qualification as gates
 from .allowance import PaidAllowance, PaidAllowanceExhausted, parse_paid_models
 from .idempotency import mint_idempotency_key
 from .issuance import PriceBinding, estimate, load_issued_profiles, load_video_prices
-from .profiles import PROFILES, VideoProfile, profile
+from .media import validate_mp4
+from .profiles import PROFILES, VideoProfile, profile, video_catalog
 from .store import ACTIVE, VideoJobRecord, VideoJobStore
 from .transport import VideoGatewayError, VideoJobsTransport, encode_submit_body
 
@@ -40,6 +47,7 @@ MAX_PROMPT_UNITS = contract.MAX_PROMPT_UNITS
 MIN_POLL_SECONDS = contract.MIN_POLL_SECONDS
 MAX_WAIT = timedelta(seconds=contract.MAX_WAIT_SECONDS)
 JOB_LIFETIME = timedelta(seconds=contract.JOB_LIFETIME_SECONDS)
+CLAIM_WINDOW = timedelta(seconds=120)
 CONSENT_VERSION = "fal-text-v1"
 # Gateway-owner prompt rule: strictly text, so no link, path, address or
 # reference handle rides in a prompt.
@@ -118,6 +126,7 @@ class VideoJobsService:
     settings: Settings
     transport: VideoJobsTransport | None
     store: VideoJobStore
+    policy: PolicyService | None = None
     issued: tuple[VideoProfile, ...] = ()
     # Gateway price data, independent of issuance: estimates show in every mode.
     prices: Mapping[str, PriceBinding] = field(default_factory=dict)
@@ -126,7 +135,6 @@ class VideoJobsService:
     allowance: PaidAllowance | None = None
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     mint_key: Callable[[], str] = mint_idempotency_key
-    _locks: dict[tuple[str, str], asyncio.Lock] = field(default_factory=dict, init=False, repr=False)
 
     @classmethod
     def build(
@@ -141,7 +149,8 @@ class VideoJobsService:
             logger.warning("video price package unavailable; estimates are unknown")
             prices = {}
         return cls(
-            settings=settings, transport=transport, store=store, issued=load_issued_profiles(), prices=prices,
+            settings=settings, transport=transport, store=store,
+            issued=load_issued_profiles(), prices=prices,
             pilot_principals=parse_pilot_principals(settings.apps_video_jobs_pilot_principals),
             allowance=PaidAllowance(models, store) if models else None,
         )
@@ -165,30 +174,207 @@ class VideoJobsService:
         pair = (_guid(user.tid), _guid(user.oid))
         return pair[0] is not None and pair[1] is not None and pair in self.pilot_principals
 
-    @property
-    def policy_held(self) -> bool:
-        # Group policy has no reviewed grant for the video surface, so its
-        # dispatch authorization would refuse; hold rather than loosen policy.
-        return self.settings.group_policy_enabled
+    async def _authorize(
+        self, user: AuthenticatedUser, model: str, *, qualification: bool, final: bool = False,
+    ) -> None:
+        binding = current_binding()
+        required = self.settings.group_policy_enabled
+        release = self.settings.apps_video_qualification_release
+        denied = VideoJobError(403, "policy_held", "Video generation is not available under this policy.")
+        if (
+            not self.caller_may_submit(user) or self.mode == "off" or self.settings.chat_pilot_isolation_enabled
+            or self.settings.hard_quota_enabled or self._issued(model) is None
+            or self._issued(model) != profile(model)
+            or (self.settings.env == "prod" and not required)
+            or (qualification != (release is not None))
+            or (qualification and (
+                not required or not gates.valid_release(release) or not admin_pending_admitted()
+                or len(self.pilot_principals) != 1 or self.settings.auth_provider != "entra"
+            ))
+            or (required and (
+                binding is None or binding.user != user or self.policy is None
+                or not self.policy.enabled or binding.service is not self.policy
+            ))
+        ):
+            raise denied
+        try:
+            catalog = self.policy.video_catalog if self.policy else video_catalog(
+                self.settings.data_residency.strip().lower(), self.issued,
+            )
+            if catalog.resolve_deployment(model) is None:
+                raise denied
+            if qualification and binding is not None:
+                actor = await binding.resolve()
+                if not any(
+                    binding.service.decide(actor, PolicyRequest(operation, legacy_admin=True)).allowed
+                    for operation in ADMIN_OPERATIONS
+                ):
+                    raise denied
+            await authorize_dispatch(
+                "video", deployment=model, expected_owner=user.internal_user_id, service=self.policy,
+                required=required, payload={"model": model}, final=final,
+            )
+        except PolicyError as exc:
+            raise VideoJobError(
+                exc.status_code, "policy_held", denied.detail, retry_after=exc.decision.retry_after_seconds,
+            ) from exc
 
-    async def _profile_status(self, item: VideoProfile, entitled: bool) -> tuple[ProfileStatus, bool]:
-        issued = self._issued(item.id)
-        if issued is None:
-            return "not_issued", False
-        held = (
-            self.mode != "paid" or self.policy_held or not entitled
-            or item.data_boundary is None or self.allowance is None
-            or not await self.allowance.available(item.id)
+    # --- Qualification gates ---------------------------------------------
+
+    def _principal(self, user: AuthenticatedUser) -> str | None:
+        release = self.settings.apps_video_qualification_release
+        pair = (_guid(user.tid), _guid(user.oid))
+        if (
+            not gates.valid_release(release) or pair[0] is None or pair[1] is None
+            or pair not in self.pilot_principals or len(self.pilot_principals) != 1
+        ):
+            return None
+        assert release is not None
+        return gates.principal_digest(release, pair[0], pair[1])
+
+    async def _gate_history(
+        self, user: AuthenticatedUser, *, handle: str | None = None,
+    ) -> gates.OpenGate | gates.Busy | None:
+        """The one pending gate for this release and caller, after an exact history check.
+
+        ``handle=None`` looks for an open gate; otherwise for the gate this
+        attempt consumed. Every other gate must be operator-accepted with its
+        job delivered, the first model must come first, every gate must sit in
+        the first gate's single release window, and the release-wide ledger
+        must equal that history. Anything else halts (None); another pending
+        gate or an unaccepted previous attempt is ``"busy"``.
+        """
+        release, principal = self.settings.apps_video_qualification_release, self._principal(user)
+        if release is None or principal is None or self.allowance is None:
+            return None
+        present: dict[str, tuple[gates.Gate, str]] = {}
+        for item in PROFILES:
+            found = await self.store.read_gate(item.id)
+            if found == gates.MALFORMED:
+                return None
+            if found is not None:
+                present[item.id] = found
+        if any(
+            gate.release != release or not hmac.compare_digest(gate.principal, principal)
+            for gate, _ in present.values()
+        ):
+            return None
+        pending = [mid for mid, (gate, _) in present.items() if gate.state in {"open", "consumed"}]
+        if len(pending) != 1:
+            return "busy" if pending else None
+        target = pending[0]
+        gate, etag = present[target]
+        if handle is None and gate.state == "consumed":
+            return "busy"
+        if gate.state != ("open" if handle is None else "consumed") or gate.handle != handle:
+            return None
+        if not gate.bound(model=target, release=release, principal=principal, now=self.clock()):
+            return None
+        prior = {mid: item for mid, (item, _) in present.items() if mid != target}
+        if (target == gates.FIRST_MODEL) == bool(prior) or (
+            target != gates.FIRST_MODEL and gates.FIRST_MODEL not in prior
+        ):
+            return None
+        if not gates.one_window(prior.values(), gate):
+            return None
+        for item in prior.values():
+            if item.state != "accepted" or not await self._delivered(user.internal_user_id, item):
+                return None
+        expected = set(prior) | ({target} if handle is not None else set())
+        if (
+            await self.allowance.claimed_models() != expected
+            or await self.allowance.claimed_total() != len(expected)
+        ):
+            return None
+        # Those reads are slow: the deadline is rechecked against a fresh clock.
+        if not gate.live(self.clock()):
+            return None
+        return gates.OpenGate(gate, etag)
+
+    async def _delivered(self, owner: str, gate: gates.Gate) -> bool:
+        found = await self.store.read(owner, gate.handle) if gate.handle else None
+        return found is not None and found[0].qualification and found[0].model == gate.model and (
+            found[0].status == "succeeded" and found[0].clipDigest is not None
+            and found[0].qualificationWindowEndsAt == gate.windowEndsAt
         )
-        return ("held" if held else "available"), not held
+
+    async def _qualification_active(self, owner: str) -> bool:
+        now = self.clock()
+        for handle in await self.store.handles(owner):
+            found = await self.store.read(owner, handle)
+            if found is None or not found[0].qualification or self._expired(found[0]):
+                continue
+            if (found[0].status in ACTIVE and now < found[0].deadlineAt) or self._current(found[0]):
+                return True
+        return False
+
+    async def _qualification_offer(self, user: AuthenticatedUser) -> gates.Gate | None:
+        try:
+            found = await self._gate_history(user)
+            if not isinstance(found, gates.OpenGate) or self.allowance is None:
+                return None
+            await self._authorize(user, found.gate.model, qualification=True)
+            if (
+                await self._qualification_active(user.internal_user_id)
+                or not await self.allowance.available(found.gate.model, total=gates.MAX_ATTEMPTS)
+                or not found.gate.live(self.clock())
+            ):
+                return None
+        except (VideoJobError, AzureError, OSError):
+            return None  # uncertain or refused: no offer
+        return found.gate
+
+    async def _close_gate(self, user: AuthenticatedUser, model: str, handle: str) -> gates.Gate:
+        """Consume the caller's open gate for exactly this model, once, before any claim."""
+        busy = VideoJobError(409, "qualification_busy", "Another qualification attempt is open.")
+        denied = VideoJobError(403, "policy_held", "Video generation is not available under this policy.")
+        found = await self._gate_history(user)
+        if found is None:
+            raise denied
+        if found == "busy" or await self._qualification_active(user.internal_user_id):
+            raise busy
+        if found.gate.model != model:
+            raise denied
+        if self.allowance is None or not await self.allowance.available(model, total=gates.MAX_ATTEMPTS):
+            raise VideoJobError(403, "allowance_exhausted", "The paid video allowance for this model is used up.")
+        now = self.clock()
+        if not found.gate.live(now):
+            raise denied
+        closed = found.gate.model_copy(update={"state": "consumed", "handle": handle, "consumedAt": now})
+        if not await self.store.close_gate(closed, etag=found.etag):
+            raise busy
+        return closed
+
+    async def _gate_confirmed(self, user: AuthenticatedUser, record: VideoJobRecord) -> bool:
+        """Fresh pre-egress proof: this attempt alone consumed a still-valid gate on intact history."""
+        found = await self._gate_history(user, handle=record.handle)
+        return isinstance(found, gates.OpenGate) and found.gate.model == record.model and (
+            record.qualificationWindowEndsAt is not None
+            and found.gate.windowEndsAt == record.qualificationWindowEndsAt
+            and found.gate.live(self.clock())
+        )
 
     async def capability(self, user: AuthenticatedUser, *, entitled: bool = True) -> dict[str, Any]:
         now = self.clock()
         may_submit = self.caller_may_submit(user)
         profiles: list[dict[str, Any]] = []
         any_available = False
+        policy_held = False
+        qualifying = self.settings.apps_video_qualification_release is not None
         for item in PROFILES:
-            status, open_ = await self._profile_status(item, entitled)
+            status: ProfileStatus = "not_issued" if self._issued(item.id) is None else "held"
+            if (
+                status == "held" and self.mode == "paid" and entitled and may_submit and not qualifying
+                and self.allowance is not None and self.allowance.configured(item.id)
+            ):
+                try:
+                    await self._authorize(user, item.id, qualification=False)
+                except VideoJobError:
+                    policy_held = True
+                else:
+                    if await self.allowance.available(item.id):
+                        status = "available"
+            open_ = status == "available"
             any_available = any_available or open_
             profiles.append({
                 "id": item.id,
@@ -201,6 +387,9 @@ class VideoJobsService:
                 "estimate": estimate(self.prices.get(item.id), now).public(),
             })
         mode = self.mode
+        offer = None
+        if qualifying and mode == "paid" and entitled and may_submit:
+            offer = await self._qualification_offer(user)
         submit_available = mode == "paid" and any_available and may_submit
         if self.settings.apps_video_jobs_mode != "off" and mode == "off":
             reason = "lane_unavailable"
@@ -210,7 +399,7 @@ class VideoJobsService:
             reason = "read_only"
         elif not self.issued:
             reason = "not_issued"
-        elif self.policy_held:
+        elif qualifying or (policy_held and not any_available):
             reason = "policy_held"
         elif not entitled:
             reason = "entitlement_limited"
@@ -220,6 +409,8 @@ class VideoJobsService:
             reason = "available" if any_available else "held"
         return {
             "mode": mode,
+            "qualificationModel": offer.model if offer else None,
+            "qualificationExpiresAt": offer.expiresAt.astimezone(timezone.utc).isoformat() if offer else None,
             "submitAvailable": submit_available,
             "readAvailable": mode != "off",
             "callerMaySubmit": may_submit,
@@ -241,19 +432,19 @@ class VideoJobsService:
 
     async def submit(
         self, user: AuthenticatedUser, *, model_id: str, prompt: str, consent: SubmitConsent,
+        qualification: bool = False,
     ) -> VideoJobRecord:
         if self.mode != "paid" or self.transport is None:
             raise VideoJobError(404, "unavailable", "Video generation is unavailable.")
         if not self.caller_may_submit(user):
             raise VideoJobError(403, "not_pilot", "Video generation is limited to pilot participants.")
-        if self.policy_held:
-            raise VideoJobError(403, "policy_held", "Video generation is not available under group policy.")
         item = profile(model_id)
         issued = self._issued(model_id)
         if item is None or issued is None:
             raise VideoJobError(404, "unavailable", "That video model is not available.")
         if item.data_boundary is None:
             raise VideoJobError(409, "profile_held", "That video model is not yet available.")
+        await self._authorize(user, item.id, qualification=qualification)
         if self.allowance is None or not self.allowance.configured(item.id):
             raise VideoJobError(403, "allowance_exhausted", "No paid video allowance is configured.")
         if not (
@@ -261,42 +452,66 @@ class VideoJobsService:
         ):
             raise VideoJobError(400, "consent_required", "Confirm the external processing notice to continue.")
         validate_prompt(prompt)
+        if qualification and prompt != gates.PROMPT:
+            raise VideoJobError(422, "invalid_prompt", "Qualification accepts only the approved synthetic prompt.")
         body = item.body(prompt)
         if len(encode_submit_body(body)) > contract.MAX_REQUEST_BYTES:
             raise VideoJobError(422, "invalid_prompt", "The request is too large to send.")
         owner = user.internal_user_id
+        handle = secrets.token_hex(16)
         from ..hard_quota.dispatch import admitted_dispatch
 
         async with admitted_dispatch(
-            "video", body, deployment=None, target="apps:/video/jobs",
+            "video", body, deployment=item.id, target="apps:/video/jobs",
             required=self.settings.hard_quota_enabled, policy_required=self.settings.group_policy_enabled,
         ) as admission:
             try:
+                window = None
+                if qualification:
+                    # Closed first: a lost or refused gate never costs the one-per-model claim.
+                    window = (await self._close_gate(user, item.id, handle)).windowEndsAt
                 # Durable, create-only, before egress: consumed even if the outcome is unknown.
-                await self.allowance.claim(item.id, self.clock())
+                await self.allowance.claim(
+                    item.id, self.clock(), total=gates.MAX_ATTEMPTS if qualification else contract.PAID_MAX_TOTAL,
+                )
             except PaidAllowanceExhausted as exc:
                 admission.outcome = "error"
                 raise VideoJobError(
                     403, "allowance_exhausted", "The paid video allowance for this model is used up.",
                 ) from exc
+            except VideoJobError:
+                admission.outcome = "error"
+                raise
             now = self.clock()
             price = estimate(self.prices.get(item.id), now)
             record = VideoJobRecord(
-                handle=secrets.token_hex(16), owner=owner, model=item.id, family=item.family,
+                handle=handle, owner=owner, model=item.id, family=item.family,
                 status="unknown", acceptedAt=now, deadlineAt=now + MAX_WAIT,
+                qualification=qualification, qualificationWindowEndsAt=window, claimUntil=now + CLAIM_WINDOW,
                 expiresAt=now + JOB_LIFETIME, nextPollAt=now + timedelta(seconds=MIN_POLL_SECONDS),
                 estimateUsd=price.usd, estimateValidFrom=price.valid_from,
                 estimateValidUntil=price.valid_until, priceId=price.price_id,
             )
             # Persisted before egress: a crash or cancellation leaves a visible
             # unknown job, never a silent resubmission.
-            await self.store.put(record)
+            version = await self.store.write(record, etag=None)
+            if version is None:
+                raise VideoJobError(409, "conflict", "Video job already exists.")
             await self.store.add_handle(owner, record.handle)
             key = self.mint_key()
+
+            async def before_submit() -> None:
+                await self._guard_send(user, record, version)
+                if self.mode != "paid" or not self._current(record):
+                    raise VideoGatewayError("not_sent")
+                if qualification and not await self._gate_confirmed(user, record):
+                    raise VideoGatewayError("not_sent")
+
             try:
-                job = await self.transport.submit(body, idempotency_key=key)
+                job = await self.transport.submit(admission.payload, idempotency_key=key, before_send=before_submit)
             except VideoGatewayError as exc:
                 logger.info("video job submit outcome kind=%s status=%s", exc.kind, exc.status)
+                record.submitRequestId = exc.request_id
                 if exc.kind == "unknown_outcome":
                     admission.outcome = "unknown"
                     record.failure = "outcome_unknown"
@@ -306,6 +521,7 @@ class VideoJobsService:
                     record.failure = exc.kind if exc.kind in {"not_sent", "throttled", "rejected"} else "unavailable"
             else:
                 admission.outcome = "complete"
+                record.submitRequestId = job.request_id
                 record.gatewayJobId = job.id
                 # Anchored to the response, not the request start.
                 record.nextPollAt = self.clock() + timedelta(seconds=max(MIN_POLL_SECONDS, job.retry_after or 0))
@@ -319,85 +535,153 @@ class VideoJobsService:
                     # in_progress, or success already at acceptance: the next
                     # owner poll confirms it before the single content fetch.
                     record.status = "in_progress"
-        await self.store.put(record)
+        record = await self._finish(record, version)
         logger.info("video job recorded family=%s status=%s", record.family, record.status)
         return record
 
     # --- Reads -----------------------------------------------------------
 
-    async def _owned(self, owner: str, handle: str) -> VideoJobRecord:
-        record = await self.store.get(owner, handle)
-        if record is None:
+    async def _live(self, owner: str, handle: str) -> tuple[VideoJobRecord, str]:
+        found = await self.store.read(owner, handle)
+        if found is None or (found[0].qualification and not admin_pending_admitted()):
             raise VideoJobError(404, "not_found", "Not found.")
-        return record
+        if self._expired(found[0]):
+            raise VideoJobError(410, "expired", "This video job has expired.")
+        return found
 
     def _expired(self, record: VideoJobRecord) -> bool:
         return record.status == "expired" or self.clock() >= record.expiresAt
 
-    async def _live(self, owner: str, handle: str) -> VideoJobRecord:
-        """Owner-checked record; an expired job is gone (410) whatever its last status."""
-        record = await self._owned(owner, handle)
-        if self._expired(record):
-            raise VideoJobError(410, "expired", "This video job has expired.")
-        return record
+    def _current(self, record: VideoJobRecord) -> bool:
+        return record.claimUntil is not None and self.clock() < min(
+            record.claimUntil, record.deadlineAt, record.expiresAt,
+        )
 
-    async def jobs(self, owner: str) -> list[VideoJobRecord]:
+    async def _guard_send(self, user: AuthenticatedUser, record: VideoJobRecord, version: str) -> None:
+        policy = self.settings.group_policy_json
+        await self._authorize(user, record.model, qualification=record.qualification, final=True)
+        current, etag = await self._live(record.owner, record.handle)
+        if (
+            version != etag or not self._current(current) or policy != self.settings.group_policy_json
+            or (self.settings.group_policy_enabled and (
+                user.policy_claims is None or not user.policy_claims.expires_at
+                or user.policy_claims.expires_at <= datetime.now(timezone.utc).timestamp()
+            ))
+        ):
+            raise VideoJobError(409, "conflict", "The video job is no longer waiting.")
+
+    async def _finish(self, record: VideoJobRecord, version: str) -> VideoJobRecord:
+        current, etag = await self._live(record.owner, record.handle)
+        if version == etag:
+            if not self._current(current):
+                record = current
+                record.status = "timed_out" if self.clock() >= current.deadlineAt else "unknown"
+                record.failure = "outcome_unknown"
+            record.claimUntil = None
+            if await self.store.write(record, etag=version):
+                return record
+        return (await self._live(record.owner, record.handle))[0]
+
+    async def jobs(self, user: AuthenticatedUser) -> list[VideoJobRecord]:
         self.require_reads()
+        owner = user.internal_user_id
         records: list[VideoJobRecord] = []
         for handle in await self.store.handles(owner):
-            record = await self.store.get(owner, handle)
-            if record is not None and not self._expired(record):
-                records.append(record)
+            found = await self.store.read(owner, handle)
+            if found is None or self._expired(found[0]):
+                continue
+            record, _ = found
+            if record.qualification or record.status == "succeeded":
+                try:
+                    await self._authorize(user, record.model, qualification=record.qualification)
+                except VideoJobError:
+                    continue
+            records.append(record)
         return records
 
-    async def status(self, owner: str, handle: str) -> VideoJobRecord:
-        record = await self._status(owner, handle)
+    async def status(self, user: AuthenticatedUser, handle: str) -> VideoJobRecord:
+        record = await self._status(user, handle)
         if self._expired(record):
             raise VideoJobError(410, "expired", "This video job has expired.")
         return record
 
-    async def _status(self, owner: str, handle: str) -> VideoJobRecord:
+    async def _status(self, user: AuthenticatedUser, handle: str) -> VideoJobRecord:
         self.require_reads()
-        record = await self._live(owner, handle)
-        if record.status not in ACTIVE:
+        owner = user.internal_user_id
+        record, etag = await self._live(owner, handle)
+        if record.qualification or record.status in ACTIVE or record.status == "succeeded":
+            await self._authorize(user, record.model, qualification=record.qualification)
+        if record.status not in ACTIVE or record.gatewayJobId is None or self.transport is None:
             return record
-        lock = self._locks.setdefault((owner, handle), asyncio.Lock())
-        async with lock:
-            record = await self._live(owner, handle)
-            if record.status not in ACTIVE or record.gatewayJobId is None or self.transport is None:
-                return record
-            now = self.clock()
-            if now >= record.deadlineAt:
-                record.status = "timed_out"
-                await self.store.put(record)
-                return record
-            if now < record.nextPollAt:
-                return record
-            job_id = record.gatewayJobId
-            try:
-                job = await self.transport.status(job_id, expected_model=record.model)
-            except VideoGatewayError as exc:
-                logger.info("video job status kind=%s status=%s", exc.kind, exc.status)
-                error = exc
-                return await self._after_await(
-                    owner, handle, job_id, lambda current: self._status_error(current, error),
-                )
-            return await self._after_await(owner, handle, job_id, lambda current: self._status_ok(
-                current, job.status, job.retry_after,
-            ))
+        now = self.clock()
+        if now >= record.deadlineAt or (record.claimUntil is not None and not self._current(record)):
+            return await self._finish(record, etag)
+        if record.claimUntil is not None or now < record.nextPollAt:
+            return record
+        record.claimUntil = min(now + CLAIM_WINDOW, record.deadlineAt)
+        version = await self.store.write(record, etag=etag)
+        if version is None:
+            return (await self._live(owner, handle))[0]
 
-    async def _after_await(
-        self, owner: str, handle: str, job_id: str, apply: Callable[[VideoJobRecord], Any],
-    ) -> VideoJobRecord:
-        """Re-read and re-verify the owner's record after a gateway await."""
-        current = await self._owned(owner, handle)
-        if current.gatewayJobId != job_id:
-            raise VideoJobError(404, "not_found", "Not found.")
-        if current.status not in ACTIVE:
-            return current  # e.g. the owner stopped waiting meanwhile
-        apply(current)
-        await self.store.put(current)
-        return current
+        async def before_poll() -> None:
+            await self._guard_send(user, record, version)
+
+        try:
+            job = await self.transport.status(
+                record.gatewayJobId, expected_model=record.model, before_send=before_poll,
+            )
+        except VideoGatewayError as exc:
+            logger.info("video job status kind=%s status=%s", exc.kind, exc.status)
+            record.statusRequestId = exc.request_id
+            self._status_error(record, exc)
+        else:
+            record.statusRequestId = job.request_id
+            self._status_ok(record, job.status, job.retry_after)
+            if job.status == "succeeded" and self._content_permitted(record):
+                await self._fetch_clip(user, record, version)
+        return await self._finish(record, version)
+
+    def _content_permitted(self, record: VideoJobRecord) -> bool:
+        qualifying = self.settings.apps_video_qualification_release is not None
+        if not self.settings.group_policy_enabled:
+            return False
+        if record.qualification:
+            return qualifying and admin_pending_admitted() and self.mode == "paid"
+        return not qualifying and record.model in contract.QUALIFIED_MODELS
+
+    async def _fetch_clip(self, user: AuthenticatedUser, record: VideoJobRecord, version: str) -> None:
+        if not record.gatewayJobId or self.transport is None:
+            raise VideoJobError(409, "content_held", "The video is not available.")
+
+        async def guard() -> None:
+            await self._guard_send(user, record, version)
+            if not self._current(record) or not self._content_permitted(record):
+                raise VideoJobError(409, "content_held", "The video is not available.")
+
+        try:
+            await guard()
+            if record.qualification and not (record.submitRequestId and record.statusRequestId):
+                record.failure = "missing_request_id"
+                return
+            clip = await self.transport.content(record.gatewayJobId, before_send=guard)
+            record.contentRequestId = clip.request_id
+            await guard()
+        except VideoGatewayError as exc:
+            record.contentRequestId = exc.request_id
+            record.failure = "video_content_unverified" if exc.kind == "video_content_unverified" else "content_held"
+            return
+        except VideoJobError as exc:
+            if exc.status != 409:
+                raise
+            record.failure = "content_held"
+            return
+        if record.qualification and not record.contentRequestId:
+            record.failure = "missing_request_id"
+            return
+        if not await self.store.save_clip(record, clip.data):
+            record.failure = "storage_unverified"
+            return
+        record.status = "succeeded"
 
     def _next_poll(self, retry_after: int | None) -> datetime:
         # Anchored to the response time; never sooner than max(5 s, Retry-After).
@@ -424,26 +708,40 @@ class VideoJobsService:
         elif status == "expired":
             record.status = "expired"
         else:
-            # Succeeded, but media is unqualified (contract.CONTENT_QUALIFIED):
-            # no content request is ever made.
+            # Only a successful private write and readback can promote this.
             record.status = "content_held"
 
-    async def stop_waiting(self, owner: str, handle: str) -> VideoJobRecord:
+    async def stop_waiting(self, user: AuthenticatedUser, handle: str) -> VideoJobRecord:
         self.require_reads()
-        # Same lock as polling: a stop issued during an in-flight poll waits for
-        # it and is then applied, never overwritten by that poll's result.
-        lock = self._locks.setdefault((owner, handle), asyncio.Lock())
-        async with lock:
-            record = await self._live(owner, handle)
-            if record.status in ACTIVE:
-                record.status = "stopped"
-                await self.store.put(record)
-            return record
+        for _ in range(4):
+            record, etag = await self._live(user.internal_user_id, handle)
+            if record.qualification:
+                await self._authorize(user, record.model, qualification=True)
+            if record.status not in ACTIVE and record.claimUntil is None:
+                return record
+            record.status, record.claimUntil = "stopped", None
+            if await self.store.write(record, etag=etag):
+                return record
+        raise VideoJobError(409, "conflict", "The job changed while stopping.")
 
-    async def clip(self, owner: str, handle: str) -> bytes:
-        """Fixed refusal: no clip is ever fetched or stored (contract.CONTENT_QUALIFIED)."""
+    async def clip(self, user: AuthenticatedUser, handle: str) -> bytes:
+        """Reauthorize the owner on both sides of a private, digest-bound read."""
         self.require_reads()
-        record = await self._live(owner, handle)
+        record, version = await self._live(user.internal_user_id, handle)
+        if record.status == "succeeded" and self._content_permitted(record):
+            await self._authorize(user, record.model, qualification=record.qualification)
+            data = await self.store.read_clip(record)
+            if data is None:
+                raise VideoJobError(409, "content_held", "The video is not available.")
+            try:
+                validate_mp4(data)
+            except ValueError as exc:
+                raise VideoJobError(409, "content_held", "The video is not available.") from exc
+            _, latest = await self._live(user.internal_user_id, handle)
+            await self._authorize(user, record.model, qualification=record.qualification, final=True)
+            if latest != version or not self._content_permitted(record) or self._expired(record):
+                raise VideoJobError(409, "content_held", "The video is not available.")
+            return data
         if record.status == "content_held":
             raise VideoJobError(409, "content_held", "The video is not available.")
         raise VideoJobError(409, "not_ready", "The video is not ready.")
@@ -460,10 +758,19 @@ class VideoJobsService:
             "acceptedAt": record.acceptedAt.isoformat(),
             "deadlineAt": record.deadlineAt.isoformat(),
             "expiresAt": record.expiresAt.isoformat(),
-            "nextPollSeconds": max(0, int((record.nextPollAt - now).total_seconds() + 0.999))
+            "nextPollSeconds": max(MIN_POLL_SECONDS if record.claimUntil else 0,
+                                   int((record.nextPollAt - now).total_seconds() + 0.999))
             if record.status in ACTIVE else 0,
             "elapsedSeconds": max(0, int((now - record.acceptedAt).total_seconds())),
-            "clipAvailable": False,
+            "clipAvailable": record.status == "succeeded" and bool(record.clipDigest)
+            and self._content_permitted(record) and not self._expired(record),
+            **({
+                "qualification": True,
+                "requestIds": {
+                    "submit": record.submitRequestId, "status": record.statusRequestId,
+                    "content": record.contentRequestId,
+                },
+            } if record.qualification and admin_pending_admitted() else {}),
             "estimate": {
                 "usd": record.estimateUsd,
                 "known": record.estimateUsd is not None,

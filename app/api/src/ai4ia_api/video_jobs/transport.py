@@ -1,6 +1,6 @@
 """Apps-gateway video job transport: one POST and bounded status GETs, no replay.
 
-There is deliberately no content operation (``contract.CONTENT_QUALIFIED``).
+The separately authorized content GET is bounded, identity-encoded and never retried.
 
 Relative to the issued apps base on the lane's existing workload identity. No
 end-user header, HMAC, user export or attribution override is sent, and no
@@ -10,9 +10,11 @@ or provider text (including upstream URLs) is ever surfaced.
 """
 from __future__ import annotations
 
+import asyncio
 import email.utils
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Literal, Protocol
@@ -22,6 +24,7 @@ from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from . import contract
 from .idempotency import StaleIdempotencyKey, require_fresh
+from .media import validate_mp4
 
 _SUBMIT_TIMEOUT = 60.0
 _STATUS_TIMEOUT = 30.0
@@ -44,19 +47,22 @@ for _name in ("httpx", "httpx2"):
 
 FailureKind = Literal[
     "rejected", "throttled", "unknown_outcome", "not_found", "not_ready", "expired",
-    "unavailable", "invalid_response", "redirect", "not_sent",
-
+    "unavailable", "invalid_response", "redirect", "not_sent", "video_content_unverified",
 ]
 
 
 class VideoGatewayError(Exception):
     """Safe classification only; never carries a payload, URL or provider text."""
 
-    def __init__(self, kind: FailureKind, *, status: int | None = None, retry_after: int | None = None) -> None:
+    def __init__(
+        self, kind: FailureKind, *, status: int | None = None, retry_after: int | None = None,
+        request_id: str | None = None,
+    ) -> None:
         super().__init__(kind)
         self.kind: FailureKind = kind
         self.status = status
         self.retry_after = retry_after
+        self.request_id = request_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,11 +71,27 @@ class GatewayJob:
     status: str
     model: str
     retry_after: int | None
+    request_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayClip:
+    data: bytes
+    request_id: str | None
+
+
+def _request_id(response: httpx.Response) -> str | None:
+    value = response.headers.get(contract.GATEWAY_REQUEST_ID_HEADER)
+    return value if value and contract.GATEWAY_REQUEST_ID_RE.fullmatch(value) else None
+
+
+BeforeSend = Callable[[], Awaitable[None]]
 
 
 class VideoJobsTransport(Protocol):
-    async def submit(self, body: dict[str, Any], *, idempotency_key: str) -> GatewayJob: ...
-    async def status(self, job_id: str, *, expected_model: str) -> GatewayJob: ...
+    async def submit(self, body: dict[str, Any], *, idempotency_key: str, before_send: BeforeSend) -> GatewayJob: ...
+    async def status(self, job_id: str, *, expected_model: str, before_send: BeforeSend) -> GatewayJob: ...
+    async def content(self, job_id: str, *, before_send: BeforeSend) -> GatewayClip: ...
 
 
 def retry_after_seconds(value: str | None, *, now: datetime | None = None) -> int | None:
@@ -122,7 +144,7 @@ def _job(response: httpx.Response, *, expected_model: str) -> GatewayJob:
     ):
         raise VideoGatewayError("invalid_response", status=code)
     return GatewayJob(
-        id=job_id, status=status, model=model,
+        id=job_id, status=status, model=model, request_id=_request_id(response),
         retry_after=retry_after_seconds(response.headers.get("Retry-After")),
     )
 
@@ -136,7 +158,46 @@ def _status_error(response: httpx.Response) -> VideoGatewayError:
         contract.NOT_FOUND: "not_found", contract.NOT_READY: "not_ready",
         contract.GONE: "expired", 429: "throttled",
     }.get(code, "unavailable" if code >= 500 else "rejected")  # type: ignore[assignment]
-    return VideoGatewayError(kind, status=code, retry_after=retry_after)
+    return VideoGatewayError(kind, status=code, retry_after=retry_after, request_id=_request_id(response))
+
+
+async def _read_clip(response: httpx.Response) -> GatewayClip:
+    headers = response.headers
+    request_id = _request_id(response)
+    invalid = VideoGatewayError("invalid_response", request_id=request_id)
+    if any(name in headers for name in (
+        "Content-Encoding", "Location", "Content-Location", "Link", "Content-Range", "Refresh", "Trailer",
+    )):
+        raise invalid
+    error = response.status_code == 502
+    if error:
+        limit = contract.MAX_ERROR_JSON_BYTES
+    else:
+        lengths = headers.get_list("Content-Length")
+        if (
+            response.status_code != 200 or headers.get("Content-Type", "").lower() != contract.CONTENT_MEDIA_TYPE
+            or "Transfer-Encoding" in headers or len(lengths) != 1 or not re.fullmatch(r"[1-9][0-9]{0,7}", lengths[0])
+            or int(lengths[0]) > contract.MAX_CONTENT_BYTES
+        ):
+            raise invalid
+        limit = int(lengths[0])
+    data = bytearray()
+    async for chunk in response.aiter_raw():
+        if len(data) + len(chunk) > limit:
+            raise invalid
+        data.extend(chunk)
+    raw = bytes(data)
+    if error and contract.gateway_error_code(
+        headers.get("Content-Type"), raw, headers.get(contract.ERROR_HEADER),
+    ) == "video_content_unverified":
+        raise VideoGatewayError("video_content_unverified", status=502, request_id=request_id)
+    if error or len(raw) != limit:
+        raise invalid
+    try:
+        validate_mp4(raw)
+    except ValueError as exc:
+        raise invalid from exc
+    return GatewayClip(raw, request_id)
 
 
 class HttpVideoJobsTransport:
@@ -168,7 +229,7 @@ class HttpVideoJobsTransport:
         if client is not self._http:
             await client.aclose()
 
-    async def submit(self, body: dict[str, Any], *, idempotency_key: str) -> GatewayJob:
+    async def submit(self, body: dict[str, Any], *, idempotency_key: str, before_send: BeforeSend) -> GatewayJob:
         try:
             content = encode_submit_body(body)
         except (TypeError, ValueError) as exc:
@@ -176,6 +237,7 @@ class HttpVideoJobsTransport:
         if not 0 < len(content) <= contract.MAX_REQUEST_BYTES:
             raise VideoGatewayError("not_sent")
         headers = {**await self._headers(contract.JOB_MEDIA_TYPE), "Content-Type": contract.REQUEST_MEDIA_TYPE}
+        await before_send()
         # Checked after the token await, immediately before the one POST; a stale
         # key is refused locally and never replaced.
         try:
@@ -204,19 +266,22 @@ class HttpVideoJobsTransport:
                 return _job(response, expected_model=body["model"])
             except VideoGatewayError as exc:
                 # Accepted, but the handle is unusable: the job may exist.
-                raise VideoGatewayError("unknown_outcome", status=response.status_code) from exc
+                raise VideoGatewayError(
+                    "unknown_outcome", status=response.status_code, request_id=_request_id(response),
+                ) from exc
         if response.status_code in {contract.NOT_READY, 500, 502, 503, 504} or 200 <= response.status_code < 400:
             # Duplicate/conflict, server failure, redirect or another success code: uncertain.
-            raise VideoGatewayError("unknown_outcome", status=response.status_code)
+            raise VideoGatewayError("unknown_outcome", status=response.status_code, request_id=_request_id(response))
         error = _status_error(response)
         if error.kind in {"not_found", "expired", "unavailable"}:
             error.kind = "rejected"
         raise error
 
-    async def status(self, job_id: str, *, expected_model: str) -> GatewayJob:
+    async def status(self, job_id: str, *, expected_model: str, before_send: BeforeSend) -> GatewayJob:
         if not contract.JOB_ID_RE.fullmatch(job_id):
             raise VideoGatewayError("invalid_response")
         headers = await self._headers(contract.JOB_MEDIA_TYPE)
+        await before_send()
         client = self._client(_STATUS_TIMEOUT)
         try:
             with suppress_http_instrumentation():
@@ -234,3 +299,24 @@ class HttpVideoJobsTransport:
         if job.id != job_id:
             raise VideoGatewayError("invalid_response", status=response.status_code)
         return job
+
+    async def content(self, job_id: str, *, before_send: BeforeSend) -> GatewayClip:
+        if not contract.JOB_ID_RE.fullmatch(job_id):
+            raise VideoGatewayError("invalid_response")
+        timeout = contract.CONTENT_TIMEOUT_SECONDS
+        client = self._client(timeout)
+        try:
+            async with asyncio.timeout(timeout):
+                headers = await self._headers(contract.CONTENT_MEDIA_TYPE)
+                headers["Accept-Encoding"] = "identity"
+                await before_send()
+                with suppress_http_instrumentation():
+                    async with client.stream(
+                        "GET", f"{self._base}{contract.status_path(job_id)}/content",
+                        headers=headers, follow_redirects=False, timeout=timeout,
+                    ) as response:
+                        return await _read_clip(response)
+        except (TimeoutError, httpx.HTTPError, httpx.StreamError) as exc:
+            raise VideoGatewayError("unavailable") from exc
+        finally:
+            await self._close(client)

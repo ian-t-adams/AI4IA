@@ -35,6 +35,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import re
 import sys
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, Protocol
 
 import httpx
+from azure.core.exceptions import ClientAuthenticationError, HttpResponseError, ServiceRequestError, ServiceResponseError
 from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from . import contract
@@ -296,6 +298,14 @@ async def _execute(
             # Claimed before any egress, so a crash later still consumes the run-ref.
             try:
                 claimed = await ledger.claim_gateway_proof_run(run_ref, clock())
+            except HttpResponseError as exc:
+                if exc.status_code == 403:
+                    return _refuse("run_ref_ledger_denied", run_ref)
+                if isinstance(exc, ClientAuthenticationError) or exc.status_code == 401:
+                    return _refuse("run_ref_ledger_authentication", run_ref)
+                return _refuse("run_ref_ledger_unavailable", run_ref)
+            except (ServiceRequestError, ServiceResponseError, TimeoutError):
+                return _refuse("run_ref_ledger_transport", run_ref)
             except Exception:  # noqa: BLE001 - storage detail is never printed
                 return _refuse("run_ref_ledger_unavailable", run_ref)
             if not claimed:
@@ -404,4 +414,6 @@ def main(
 
 
 if __name__ == "__main__":
+    # Only the standalone process: SDK logging can contain identity and storage details.
+    logging.disable(logging.CRITICAL)
     raise SystemExit(main())

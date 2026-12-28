@@ -11,6 +11,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -159,15 +160,16 @@ class Env(SimpleNamespace):
         self.client.__exit__(None, None, None)
 
 
-def _env(*, mode="paid", models=",".join(ALL_IDS), principals=PRINCIPALS, issued=ISSUED_ALL):
+def _env(*, mode="paid", models=",".join(ALL_IDS), principals=PRINCIPALS, issued=ISSUED_ALL, **settings):
     app = create_app(_apps_settings(
         apps_video_jobs_mode=mode, apps_video_jobs_paid_models=models,
-        apps_video_jobs_pilot_principals=principals,
+        apps_video_jobs_pilot_principals=principals, **settings,
     ))
     app.dependency_overrides[get_current_user] = _user
     gateway, clock = Gateway(), Clock()
     client = TestClient(app)
-    client.__enter__()
+    with patch("ai4ia_api.video_jobs.service.load_issued_profiles", return_value=parse_issued_profiles(issued)):
+        client.__enter__()
     service = app.state.video_jobs
     if mode != "off":
         service.transport = HttpVideoJobsTransport(
@@ -176,7 +178,6 @@ def _env(*, mode="paid", models=",".join(ALL_IDS), principals=PRINCIPALS, issued
     service.store = VideoJobStore(InMemoryBlobStore())
     if service.allowance is not None:
         service.allowance = PaidAllowance(parse_paid_models(models), service.store)
-    service.issued = parse_issued_profiles(issued)
     service.prices = parse_video_prices(PRICES_JSON)
     service.clock = clock
     return Env(client=client, app=app, service=service, gateway=gateway, clock=clock)
@@ -713,12 +714,11 @@ def test_stop_waiting_is_local_only(env):
     assert [r.method for r in env.gateway.requests] == ["POST"]
 
 
-# --- Content is hard-disabled ----------------------------------------------
+# --- No ordinary media permits ---------------------------------------------
 
 
-def test_success_is_content_held_and_no_content_request_exists(env):
-    assert contract.CONTENT_QUALIFIED is False
-    assert not hasattr(HttpVideoJobsTransport, "content")
+def test_success_is_content_held_and_no_content_request_is_sent(env):
+    assert contract.QUALIFIED_MODELS == frozenset()
     assert not any("content" in name for name in type(env.app.state.settings).model_fields if "video" in name)
     handle = _accept(env)
     env.clock.advance(5)
@@ -835,7 +835,8 @@ def test_entitlement_limited_caller_is_never_shown_available(env):
     assert env.gateway.requests == []
 
 
-def test_stop_during_an_in_flight_poll_is_applied_not_discarded():
+@pytest.mark.parametrize("event", ["stop", "expiry", "abandoned", "cancelled", "handoff"])
+def test_independent_workers_fence_polls_and_lost_responses(event):
     from ai4ia_api.video_jobs.service import VideoJobsService
     from ai4ia_api.video_jobs.transport import GatewayJob
 
@@ -843,35 +844,130 @@ def test_stop_during_an_in_flight_poll_is_applied_not_discarded():
         def __init__(self):
             self.started, self.release = asyncio.Event(), asyncio.Event()
 
-        async def submit(self, body, *, idempotency_key):
+        async def submit(self, body, *, idempotency_key, before_send):
+            await before_send()
             return GatewayJob(id=GATEWAY_ID, status="queued", model=body["model"], retry_after=5)
 
-        async def status(self, job_id, *, expected_model):
+        async def status(self, job_id, *, expected_model, before_send):
+            await before_send()
+            assert not self.started.is_set(), "duplicate poll"
             self.started.set()
             await self.release.wait()
             return GatewayJob(id=GATEWAY_ID, status="in_progress", model=expected_model, retry_after=5)
 
     async def scenario():
         clock, transport = Clock(), SlowTransport()
-        store = VideoJobStore(InMemoryBlobStore())
+        blob = InMemoryBlobStore()
+        store = VideoJobStore(blob)
         settings = _apps_settings(apps_video_jobs_mode="paid", apps_video_jobs_paid_models="fal-minimax-h3-max",
                                   apps_video_jobs_pilot_principals=PRINCIPALS)
         service = VideoJobsService.build(settings, transport, store)
         service.issued, service.clock = parse_issued_profiles(ISSUED_ALL), clock
+        other = VideoJobsService.build(settings, transport, VideoJobStore(blob))
+        other.issued, other.clock = service.issued, clock
         user = AuthenticatedUser(internal_user_id="owner-a", subject="owner-a", issuer="synthetic-issuer",
                                  provider="entra", tid=TENANT, oid=OIDS["owner-a"])
-        from ai4ia_api.video_jobs.service import SubmitConsent
+        from ai4ia_api.video_jobs.service import SubmitConsent, VideoJobError
 
         record = await service.submit(user, model_id="fal-minimax-h3-max", prompt=PROMPT,
                                       consent=SubmitConsent(CONSENT_VERSION, True, True))
         clock.advance(5)
-        poll = asyncio.create_task(service.status("owner-a", record.handle))
-        await transport.started.wait()
-        stop = asyncio.create_task(service.stop_waiting("owner-a", record.handle))
-        await asyncio.sleep(0)
+        poll = asyncio.create_task(service.status(user, record.handle))
+        await asyncio.wait_for(transport.started.wait(), 2)
+        assert (await other.status(user, record.handle)).status == "queued"
+        if event == "stop":
+            assert (await other.stop_waiting(user, record.handle)).status == "stopped"
+        elif event == "expiry":
+            clock.advance(contract.JOB_LIFETIME_SECONDS)
+            transport.release.set()
+            with pytest.raises(VideoJobError) as error:
+                await poll
+            assert error.value.status == 410 and not await other.jobs(user)
+            return
+        elif event in {"abandoned", "cancelled"}:
+            if event == "cancelled":
+                poll.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await poll
+            clock.advance(120)
+            assert (await other.status(user, record.handle)).status == "unknown"
         transport.release.set()
-        await poll
-        assert (await stop).status == "stopped"
-        assert (await service.status("owner-a", record.handle)).status == "stopped"
+        expected = {"stop": "stopped", "handoff": "in_progress"}.get(event, "unknown")
+        if not poll.cancelled():
+            assert (await poll).status == expected
+        assert (await other.status(user, record.handle)).status == expected
+        with pytest.raises(VideoJobError, match="used up"):
+            await other.submit(user, model_id=record.model, prompt=PROMPT,
+                               consent=SubmitConsent(CONSENT_VERSION, True, True))
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("rewritten", [False, True])
+def test_send_guard_is_fenced_by_the_admission_records_etag(rewritten):
+    """Another worker's write, even one leaving the record current, ends this admission unsent."""
+    from ai4ia_api.video_jobs.service import SubmitConsent, VideoJobError, VideoJobsService
+    from ai4ia_api.video_jobs.transport import GatewayJob
+
+    sent: list[dict] = []
+    blob = InMemoryBlobStore()
+
+    class Transport:
+        async def submit(self, body, *, idempotency_key, before_send):
+            if rewritten:
+                other = VideoJobStore(blob)
+                (handle,) = await other.handles("owner-a")
+                current, etag = await other.read("owner-a", handle)
+                assert await other.write(current, etag=etag)
+            await before_send()
+            sent.append(body)
+            return GatewayJob(id=GATEWAY_ID, status="queued", model=body["model"], retry_after=5)
+
+    async def scenario():
+        settings = _apps_settings(apps_video_jobs_mode="paid", apps_video_jobs_paid_models="fal-minimax-h3-max",
+                                  apps_video_jobs_pilot_principals=PRINCIPALS)
+        service = VideoJobsService.build(settings, Transport(), VideoJobStore(blob))
+        service.issued, service.clock = parse_issued_profiles(ISSUED_ALL), Clock()
+        user = AuthenticatedUser(internal_user_id="owner-a", subject="owner-a", issuer="synthetic-issuer",
+                                 provider="entra", tid=TENANT, oid=OIDS["owner-a"])
+        submit = service.submit(user, model_id="fal-minimax-h3-max", prompt=PROMPT,
+                                consent=SubmitConsent(CONSENT_VERSION, True, True))
+        if rewritten:
+            with pytest.raises(VideoJobError) as error:
+                await submit
+            assert error.value.status == 409 and not sent
+        else:
+            assert (await submit).status == "queued" and len(sent) == 1
+
+    asyncio.run(scenario())
+
+
+def test_azure_claim_requires_exact_etag_and_no_replay():
+    from azure.core import MatchConditions
+    from azure.core.exceptions import ResourceModifiedError
+
+    from ai4ia_api.library.blob_store import AzureBlobStore
+
+    class Client:
+        def get_blob_client(self, **kwargs):
+            return self
+
+        async def download_blob(self, **kwargs):
+            return SimpleNamespace(properties=SimpleNamespace(etag='"old"'), readall=self.readall)
+
+        async def readall(self):
+            return b"old"
+
+        async def upload_blob(self, data, **kwargs):
+            assert kwargs["retry_total"] == 0 and kwargs["overwrite"] is True
+            assert kwargs["match_condition"] == MatchConditions.IfNotModified
+            if kwargs["etag"] != '"old"':
+                raise ResourceModifiedError("conflict")
+            return {"etag": '"next"'}
+
+    blob = AzureBlobStore("unused", "unused", service_client=Client())
+    assert asyncio.run(blob.get_versioned("record")) == (b"old", '"old"')
+    assert asyncio.run(blob.write_if_current("record", b"new", etag='"old"')) == '"next"'
+    assert asyncio.run(blob.write_if_current("record", b"new", etag='"other"')) is None
+    with pytest.raises(ValueError):
+        asyncio.run(blob.write_if_current("record", b"new", etag="*"))

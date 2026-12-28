@@ -1,0 +1,754 @@
+"""Offline qualification controls: real app, synthetic auth, in-memory Blob and mocked HTTP."""
+import asyncio
+import base64
+import hashlib
+import json
+from dataclasses import replace
+from datetime import timedelta
+
+import httpx
+import pytest
+
+from ai4ia_api.library.blob_store import InMemoryBlobStore
+from ai4ia_api.video_jobs import contract, qualification as gates
+from ai4ia_api.video_jobs.allowance import PaidAllowance, PaidAllowanceExhausted
+from ai4ia_api.video_jobs.media import validate_mp4
+from ai4ia_api.video_jobs.store import PAID_LEDGER_PREFIX, VideoJobStore
+from ai4ia_api.video_jobs.transport import HttpVideoJobsTransport, VideoGatewayError
+from tests.test_apps_video_jobs import (
+    ALL_IDS, BASE, CONSENT, GATEWAY_ID, NOW, OIDS, PROMPT, TENANT, TOKEN, _apps_settings, _job, _token,
+)
+from tests.test_video_policy import governed, pilot, policy_for
+
+# One locally encoded 16x16 black frame, AVC, SEI removed; decoded with ffmpeg.
+FRAME = base64.b64decode("""
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMVbW9vdgAAAGxtdmhkAAAAAAAAAAAA
+AAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAA
+AABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAj90cmFrAAAAXHRraGQAAAADAAAA
+AAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAA
+AAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAA
+AAG3bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZp
+ZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABYm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAA
+ACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAASJzdGJsAAAAvnN0c2QAAAAAAAAA
+AQAAAK5hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2
+My4yNC4xMDAgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANGF2Y0MBZAAK/+EAF2dkAAqs2V7ARAAA
+AwAEAAADAAg8SJZYAQAGaOvjyyLA/fj4AAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAACg
+AAAAAAAAABhzdHRzAAAAAAAAAAEAAAABAABAAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAQAAAAEA
+AAAUc3RzegAAAAAAAAAUAAAAAQAAABRzdGNvAAAAAAAAAAEAAANFAAAAYnVkdGEAAABabWV0YQAA
+AAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRh
+dGEAAAABAAAAAExhdmY2My4xNi4xMDAAAAAIZnJlZQAAABxtZGF0AAAAEGWIhAAV//73ye/Apuvb
+34E=
+""")
+MODEL = gates.FIRST_MODEL
+PILOT = f"{TENANT}/{OIDS['owner-a']}"
+REQUESTS = [f"00000000-0000-4000-8000-00000000000{i}" for i in (1, 2, 3)]
+RELEASE = "synthetic-release-1"
+OTHERS = tuple(mid for mid in ALL_IDS if mid != gates.FIRST_MODEL)
+# The release window cutoff every synthetic gate repeats unless a test moves it.
+CUTOFF = NOW + gates.MAX_WINDOW
+
+
+def media_response(data=FRAME, *, code=200, **headers):
+    return httpx.Response(code, stream=httpx.ByteStream(data), headers={
+        "Content-Type": "video/mp4", "Content-Length": str(len(data)), **headers,
+    })
+
+
+def gate_bytes(env, model, *, state="open", lifetime=600, issued=0, release=RELEASE, oid=OIDS["owner-a"],
+               window=CUTOFF, **extra):
+    """What the operator writes create-only: no identity, only its release-bound digest."""
+    now = env.clock()
+    return json.dumps({
+        "schema": gates.GATE_SCHEMA, "app": "ai4ia", "release": release, "model": model,
+        "principal": gates.principal_digest(release, TENANT, oid),
+        "issuedAt": (now + timedelta(seconds=issued)).isoformat(),
+        "expiresAt": (now + timedelta(seconds=issued + lifetime)).isoformat(),
+        "windowEndsAt": window.isoformat(), "state": state, **extra,
+    }).encode()
+
+
+def blob(env):
+    return env.service.store._blob
+
+
+def open_gate(env, model=MODEL, **kwargs):
+    assert asyncio.run(blob(env).create(gates.gate_path(model), gate_bytes(env, model, **kwargs)))
+
+
+def overwrite_gate(env, model, data):
+    path = gates.gate_path(model)
+    assert asyncio.run(blob(env).write_if_current(path, data, etag=blob(env)._versions[path]))
+
+
+def gate_state(env, model):
+    return json.loads(blob(env)._data[gates.gate_path(model)])
+
+
+def accept(env, model):
+    """The operator's conditional overwrite after verified private playback and accounting."""
+    overwrite_gate(env, model, json.dumps({
+        **gate_state(env, model), "state": "accepted", "acceptedAt": env.clock().isoformat(),
+    }).encode())
+
+
+def ledger(env):
+    return sorted(path.removeprefix(PAID_LEDGER_PREFIX) for path in blob(env)._data if path.startswith(PAID_LEDGER_PREFIX))
+
+
+def expected_ledger(models):
+    return sorted([f"model-{m}.json" for m in models] + [f"total-{i}.json" for i in range(1, len(models) + 1)])
+
+
+def attempt(env, model):
+    env.gateway.statuses.append(_job(model=model))
+    env.media = media_response()
+    accepted = qualify(env, model)
+    assert accepted.status_code == 202, accepted.text
+    env.clock.advance(5)
+    assert env.get("/" + accepted.json()["handle"]).json()["status"] == "succeeded"
+    return accepted.json()["handle"]
+
+
+def _media_env(model=MODEL, *, qualifying=True, grants=None, models=None, gate=True):
+    history = qualifying and gate and model != gates.FIRST_MODEL
+    chosen = grants or ((gates.FIRST_MODEL, model) if history else (model,))
+    env = governed(policy_for(*chosen), principals=PILOT, models=models or ",".join(chosen),
+                   apps_video_qualification_release=RELEASE if qualifying else None)
+    env.media = media_response()
+    env.on_content = None
+
+    def respond(request):
+        assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+        if request.url.path.endswith("/content"):
+            assert str(request.url) == f"{BASE}/video/jobs/{GATEWAY_ID}/content"
+            assert request.method == "GET" and request.headers["Accept-Encoding"] == "identity"
+            env.gateway.requests.append(request)
+            if env.on_content is not None:
+                env.on_content()
+            response = env.media
+            index = 2
+        else:
+            response = env.gateway(request)
+            index = 0 if request.method == "POST" else 1
+        response.headers.setdefault("x-gw-request-id", REQUESTS[index])
+        return response
+
+    env.service.transport = HttpVideoJobsTransport(
+        BASE, _token, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    if history:
+        open_gate(env, gates.FIRST_MODEL)
+        attempt(env, gates.FIRST_MODEL)
+        accept(env, gates.FIRST_MODEL)
+        env.gateway.requests.clear()
+    env.gateway.statuses.append(_job(model=model))
+    env.media = media_response()
+    if qualifying and gate:
+        open_gate(env, model)
+    return env
+
+
+def qualify(env, model=MODEL, consent=CONSENT, prompt=gates.PROMPT):
+    return env.client.post("/api/video-jobs/qualify", json={"model": model, "prompt": prompt, "consent": consent})
+
+
+@pytest.mark.parametrize("model", ALL_IDS)
+def test_one_admin_owner_attempt_per_model_with_private_playback_after_handoff(model, caplog):
+    env = _media_env(model)
+    try:
+        prior = [] if model == gates.FIRST_MODEL else [gates.FIRST_MODEL]
+        assert ledger(env) == expected_ledger(prior)
+        capability = env.get("/capability").json()
+        assert capability["qualificationModel"] == model
+        assert capability["qualificationExpiresAt"] == (env.clock() + timedelta(seconds=600)).isoformat()
+        assert capability["mode"] == "paid" and capability["readAvailable"] and capability["callerMaySubmit"]
+        assert capability["reason"] == "policy_held"
+        assert not capability["submitAvailable"] and not any(r["submissionAllowed"] for r in capability["profiles"])
+        assert {r["status"] for r in capability["profiles"]} == {"held"}
+        assert env.submit(model=model).status_code == 403
+        assert qualify(env, model, {**CONSENT, "externalProcessing": False}).status_code == 400
+        for prompt in (PROMPT, gates.PROMPT[:-1], gates.PROMPT + " ", gates.PROMPT.lower()):
+            assert qualify(env, model, prompt=prompt).json()["detail"]["code"] == "invalid_prompt"
+        assert not env.gateway.requests and gate_state(env, model)["state"] == "open"
+        assert ledger(env) == expected_ledger(prior)
+        accepted = qualify(env, model)
+        assert accepted.status_code == 202 and accepted.json()["qualification"]
+        assert set(accepted.json()) >= {"handle", "model", "status", "requestIds", "clipAvailable", "estimate"}
+        assert gate_state(env, model)["state"] == "consumed"
+        assert gate_state(env, model)["handle"] == accepted.json()["handle"]
+        assert ledger(env) == expected_ledger([*prior, model])
+        path = "/" + accepted.json()["handle"]
+        assert qualify(env, model).json()["detail"]["code"] == "qualification_busy"
+        assert env.get("/capability").json()["qualificationModel"] is None
+        assert env.get("/capability").json()["qualificationExpiresAt"] is None
+        assert env.get(path + "/content").status_code == 409
+        env.clock.advance(5)
+        original = env.service
+        env.app.state.video_jobs = replace(original, store=VideoJobStore(original.store._blob))
+        done = env.get(path).json()
+        assert done["status"] == "succeeded" and done["clipAvailable"]
+        assert done["requestIds"] == dict(zip(("submit", "status", "content"), REQUESTS, strict=True))
+        env.app.state.video_jobs = original
+        for action, kind in (("content", "inline"), ("download", "attachment")):
+            response = env.get(f"{path}/{action}")
+            assert response.status_code == 200 and response.content == FRAME
+            assert response.headers["Content-Length"] == str(len(FRAME))
+            assert response.headers["Content-Type"] == "video/mp4"
+            assert response.headers["Content-Disposition"].startswith(kind)
+            assert response.headers["Cache-Control"] == "private, no-store"
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert [r.method for r in env.gateway.requests] == ["POST", "GET", "GET"]
+        assert json.loads(env.gateway.requests[0].content)["prompt"] == gates.PROMPT
+        gate_text = blob(env)._data[gates.gate_path(model)].decode()
+        for private in (gates.PROMPT, GATEWAY_ID, env.user.internal_user_id, OIDS["owner-a"], BASE, TOKEN):
+            assert private not in json.dumps(done) and private not in caplog.text
+        for private in (env.user.internal_user_id, OIDS["owner-a"], TENANT):
+            assert private not in gate_text
+        env.user = pilot(roles=[])
+        assert env.get(path).status_code == 404 and env.get(path + "/download").status_code == 404
+        assert env.get("").json() == {"jobs": []}
+        env.user = pilot()
+        store = original.store._blob
+        store._data[f"{env.user.internal_user_id}/video-jobs{path}.mp4"] = FRAME[:-1]
+        assert env.get(path + "/content").status_code == 409
+        # Digest-consistent but structurally invalid bytes are still never served.
+        malformed, record_path = FRAME.replace(b"vide", b"abcd"), f"{env.user.internal_user_id}/video-jobs{path}.json"
+        store._data[f"{env.user.internal_user_id}/video-jobs{path}.mp4"] = malformed
+        stored = json.loads(store._data[record_path])
+        store._data[record_path] = json.dumps({**stored, "clipDigest": hashlib.sha256(malformed).hexdigest()}).encode()
+        assert env.get(path + "/content").status_code == 409
+        env.clock.advance(contract.JOB_LIFETIME_SECONDS)
+        assert env.get(path + "/content").status_code == 410
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("failure", ["502", "truncated", "invalid", "request_id", "lost_storage_ack", "expired"])
+def test_terminal_media_failure_never_replays_or_serves(failure):
+    env = _media_env()
+    try:
+        reason = "content_held"
+        if failure == "502":
+            reason = "video_content_unverified"
+            env.media = media_response(
+                json.dumps({"error": {"code": reason}}).encode(), code=502,
+                **{"Content-Type": "application/json", "x-gw-error": reason},
+            )
+        elif failure == "truncated":
+            env.media = media_response(FRAME[:-1], **{"Content-Length": str(len(FRAME))})
+        elif failure == "invalid":
+            env.media = media_response(FRAME.replace(b"vide", b"abcd"))
+        elif failure == "request_id":
+            reason = "missing_request_id"
+            env.media.headers["x-gw-request-id"] = "https://not-a-request.invalid"
+        elif failure == "expired":
+            env.on_content = lambda: env.clock.advance(contract.JOB_LIFETIME_SECONDS)
+        else:
+            reason = "storage_unverified"
+            blob = env.service.store._blob
+            create = blob.create
+
+            async def lost(path, *args):
+                result = await create(path, *args)
+                if path.endswith(".mp4"):
+                    raise TimeoutError
+                return result
+
+            blob.create = lost
+        path = "/" + qualify(env).json()["handle"]
+        env.clock.advance(5)
+        for _ in range(2):
+            response = env.get(path)
+            if failure == "expired":
+                assert response.status_code == 410
+            else:
+                assert response.json()["status"] == "content_held" and not response.json()["clipAvailable"]
+                assert response.json()["failure"] == reason and "https:" not in response.text
+            assert env.get(path + "/content").status_code in {409, 410}
+        assert len(env.gateway.requests) == 3 and qualify(env).status_code == 409
+    finally:
+        env.close()
+
+
+def test_unqualified_pilot_cannot_use_admin_method_or_another_models_permit(monkeypatch):
+    for permit in (ALL_IDS[-1], MODEL):
+        monkeypatch.setattr(contract, "QUALIFIED_MODELS", frozenset({permit}))
+        env = _media_env(qualifying=False)
+        try:
+            assert qualify(env).status_code == 403
+            path = "/" + env.submit(model=MODEL).json()["handle"]
+            env.clock.advance(5)
+            result = env.get(path).json()
+            assert result["clipAvailable"] is (permit == MODEL) and "requestIds" not in result
+            assert len(env.gateway.requests) == (3 if permit == MODEL else 2)
+            assert env.get(path + "/download").status_code == (200 if permit == MODEL else 409)
+            monkeypatch.setattr(contract, "QUALIFIED_MODELS", frozenset())
+            assert env.get(path + "/download").status_code == 409
+        finally:
+            env.close()
+
+
+def test_qualification_requires_admin_even_with_exact_claim_grant():
+    env = _media_env()
+    try:
+        config = policy_for(MODEL)
+        config["domains"]["videoModels"]["mappings"][0]["value"] = "pilot"
+        env.service.settings.group_policy_json = json.dumps(config)
+        env.user = pilot(roles=["pilot"])
+        assert env.get("/capability").json()["qualificationModel"] is None
+        assert qualify(env).status_code == 403 and not env.gateway.requests
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("problem", [
+    "missing", "expired", "too_long", "before_issue", "wrong_release", "wrong_identity", "revoked", "malformed",
+    "wrong_model", "unverified", "release_changed", "no_window", "window_too_long", "outlives_window",
+])
+def test_gate_refusals_fail_closed_before_any_claim_or_egress(problem):
+    env = _media_env(gate=False)
+    try:
+        if problem == "expired":
+            open_gate(env, lifetime=600)
+            env.clock.advance(600)
+        elif problem == "too_long":
+            open_gate(env, lifetime=1801)
+        elif problem == "before_issue":
+            open_gate(env, issued=1)
+        elif problem == "no_window":
+            raw = json.loads(gate_bytes(env, MODEL))
+            del raw["windowEndsAt"]
+            assert asyncio.run(blob(env).create(gates.gate_path(MODEL), json.dumps(raw).encode()))
+        elif problem == "window_too_long":
+            open_gate(env, window=env.clock() + gates.MAX_WINDOW + timedelta(seconds=1))
+        elif problem == "outlives_window":
+            open_gate(env, lifetime=600, window=env.clock() + timedelta(seconds=599))
+        elif problem == "wrong_release":
+            open_gate(env, release="synthetic-release-2")
+        elif problem == "wrong_identity":
+            open_gate(env, oid=OIDS["owner-b"])
+        elif problem == "revoked":
+            open_gate(env, state="revoked")
+        elif problem == "malformed":
+            open_gate(env, note="extra")
+        elif problem == "wrong_model":
+            asyncio.run(blob(env).create(gates.gate_path(MODEL), gate_bytes(env, OTHERS[0])))
+        elif problem == "unverified":
+            open_gate(env)
+            env.user = pilot(roles=[])
+        elif problem == "release_changed":
+            open_gate(env)
+            env.service.settings.apps_video_qualification_release = "synthetic-release-2"
+        before = dict(blob(env)._data)
+        capability = env.get("/capability").json()
+        assert capability["qualificationModel"] is None and capability["qualificationExpiresAt"] is None
+        assert qualify(env).status_code == 403
+        assert not env.gateway.requests and not ledger(env) and blob(env)._data == before
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("lifetime,advance,issued,window", [
+    (1800, 1799, 0, None), (600, 60, 60, None), (600, 599, 0, 600), (600, 0, 0, 1800),
+])
+def test_gate_boundaries_admit_one_attempt(lifetime, advance, issued, window):
+    env = _media_env(gate=False)
+    try:
+        cutoff = CUTOFF if window is None else env.clock() + timedelta(seconds=window)
+        open_gate(env, lifetime=lifetime, issued=issued, window=cutoff)
+        env.clock.advance(advance)
+        assert env.get("/capability").json()["qualificationModel"] == MODEL
+        assert qualify(env).status_code == 202 and env.gateway.calls("POST") == 1
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("race", ["cas_lost", "lost_ack", "revoked_before_send", "expired_before_send",
+                                  "window_moved_before_send", "policy_revoked_before_send"])
+def test_gate_races_and_uncertainty_never_send_or_retry(race):
+    env = _media_env(gate=False)
+    try:
+        open_gate(env, lifetime=60)
+        store, path = blob(env), gates.gate_path(MODEL)
+        write = store.write_if_current
+        if race == "cas_lost":
+            async def other_worker(target, data, *, etag):
+                if target == path:
+                    taken = gate_bytes(env, MODEL, state="consumed", lifetime=60, handle="e" * 32,
+                                       consumedAt=env.clock().isoformat())
+                    await write(target, taken, etag=etag)
+                return await write(target, data, etag=etag)
+
+            store.write_if_current = other_worker
+        elif race == "lost_ack":
+            async def lost(target, data, *, etag):
+                result = await write(target, data, etag=etag)
+                if target == path:
+                    raise TimeoutError
+                return result
+
+            store.write_if_current = lost
+        else:
+            claim = env.service.allowance.claim
+
+            async def after_claim(*args, **kwargs):
+                await claim(*args, **kwargs)
+                if race == "revoked_before_send":
+                    revoked = {**gate_state(env, MODEL), "state": "revoked", "handle": None, "consumedAt": None}
+                    await write(path, json.dumps(revoked).encode(), etag=store._versions[path])
+                elif race == "expired_before_send":
+                    env.clock.advance(60)
+                elif race == "window_moved_before_send":
+                    moved = {**gate_state(env, MODEL), "windowEndsAt": (CUTOFF - timedelta(seconds=1)).isoformat()}
+                    await write(path, json.dumps(moved).encode(), etag=store._versions[path])
+                else:
+                    env.service.settings.group_policy_json = json.dumps(policy_for(OTHERS[0]))
+
+            env.service.allowance.claim = after_claim
+        response = qualify(env)
+        if race == "cas_lost":
+            assert response.json()["detail"]["code"] == "qualification_busy"
+            assert gate_state(env, MODEL)["handle"] == "e" * 32 and not ledger(env)
+        elif race == "lost_ack":
+            assert response.status_code == 503 and "_ai4ia-control" not in response.text
+            assert gate_state(env, MODEL)["state"] == "consumed" and not ledger(env)
+        elif race == "policy_revoked_before_send":
+            assert response.status_code in {403, 409}
+        else:
+            assert response.status_code == 202
+            assert (response.json()["status"], response.json()["failure"]) == ("failed", "not_sent")
+            assert ledger(env) == ["model-" + MODEL + ".json", "total-1.json"]
+        store.write_if_current = write
+        env.service.settings.group_policy_json = json.dumps(policy_for(MODEL))
+        assert qualify(env).status_code == (403 if race == "revoked_before_send" else 409)
+        assert env.get("/capability").json()["qualificationModel"] is None
+        assert not env.gateway.requests
+    finally:
+        env.close()
+
+
+def test_turbo_first_one_at_a_time_then_each_of_five_once():
+    env = _media_env(grants=ALL_IDS, models=",".join(ALL_IDS), gate=False)
+    try:
+        env.gateway.statuses.clear()
+        other = OTHERS[0]
+        open_gate(env, other)
+        assert env.get("/capability").json()["qualificationModel"] is None
+        assert qualify(env, other).status_code == 403
+        open_gate(env, MODEL)
+        assert env.get("/capability").json()["qualificationModel"] is None
+        assert qualify(env, MODEL).json()["detail"]["code"] == "qualification_busy"
+        assert not env.gateway.requests and not ledger(env)
+        assert gate_state(env, MODEL)["state"] == gate_state(env, other)["state"] == "open"
+        overwrite_gate(env, other, gate_bytes(env, other, state="revoked"))
+        # A revoked gate is unresolved history: the operator must remove it first.
+        assert env.get("/capability").json()["qualificationModel"] is None
+        assert qualify(env, MODEL).status_code == 403 and not ledger(env)
+        del blob(env)._data[gates.gate_path(other)]
+        assert env.get("/capability").json()["qualificationModel"] == MODEL
+        assert qualify(env, other).status_code == 403
+        first = attempt(env, MODEL)
+        open_gate(env, other)
+        # Delivered but not yet accepted by the operator: nothing else may start.
+        assert gate_state(env, MODEL)["state"] == "consumed"
+        assert qualify(env, other).json()["detail"]["code"] == "qualification_busy"
+        assert env.get("/capability").json()["qualificationModel"] is None
+        assert gate_state(env, MODEL)["handle"] == first
+        accept(env, MODEL)
+        for index, model in enumerate(OTHERS):
+            if index:
+                open_gate(env, model)
+            assert env.get("/capability").json()["qualificationModel"] == model
+            attempt(env, model)
+            accept(env, model)
+        assert ledger(env) == expected_ledger(ALL_IDS)
+        assert env.gateway.calls("POST") == len(ALL_IDS)
+        assert [json.loads(r.content)["prompt"] for r in env.gateway.requests if r.method == "POST"] == [gates.PROMPT] * 5
+        assert env.submit(model=MODEL).status_code == 403
+        assert all(qualify(env, model).status_code == 403 for model in ALL_IDS)
+        assert env.gateway.calls("POST") == len(ALL_IDS)
+    finally:
+        env.close()
+
+
+HISTORY = ["accepted", "consumed", "revoked", "malformed", "foreign_release", "missing_first", "failed_job",
+           "missing_job", "extra_claim", "foreign_claim", "forward_gate", "revoked_after_close"]
+
+
+@pytest.mark.parametrize("history", HISTORY)
+def test_each_next_model_needs_accepted_delivered_history(history):
+    target = OTHERS[0]
+    env = _media_env(grants=ALL_IDS, models=",".join(ALL_IDS), gate=False)
+    try:
+        env.gateway.statuses.clear()
+        open_gate(env)
+        first = attempt(env, MODEL)
+        if history != "consumed":
+            accept(env, MODEL)
+        store = blob(env)
+        record_path = f"{env.user.internal_user_id}/video-jobs/{first}.json"
+        if history == "revoked":
+            overwrite_gate(env, MODEL, json.dumps({**gate_state(env, MODEL), "state": "revoked", "acceptedAt": None}).encode())
+        elif history == "malformed":
+            overwrite_gate(env, MODEL, b"{}")
+        elif history == "foreign_release":
+            overwrite_gate(env, MODEL, json.dumps({**gate_state(env, MODEL), "release": "synthetic-release-0"}).encode())
+        elif history == "missing_first":
+            del store._data[gates.gate_path(MODEL)]
+        elif history == "failed_job":
+            store._data[record_path] = json.dumps({**json.loads(store._data[record_path]), "status": "failed"}).encode()
+        elif history == "missing_job":
+            del store._data[record_path]
+        elif history == "extra_claim":
+            assert asyncio.run(env.service.store.claim_paid_slot("total-5", env.clock()))
+        elif history == "foreign_claim":
+            # Same count, different model: the ledger must name exactly the gated models.
+            del store._data[f"{PAID_LEDGER_PREFIX}model-{MODEL}.json"]
+            assert asyncio.run(env.service.store.claim_paid_slot(f"model-{OTHERS[1]}", env.clock()))
+        elif history == "forward_gate":
+            open_gate(env, OTHERS[1])
+        open_gate(env, target)
+        if history == "revoked_after_close":
+            claim, write = env.service.allowance.claim, store.write_if_current
+
+            async def after_claim(*args, **kwargs):
+                await claim(*args, **kwargs)
+                path = gates.gate_path(MODEL)
+                revoked = {**gate_state(env, MODEL), "state": "revoked", "acceptedAt": None}
+                await write(path, json.dumps(revoked).encode(), etag=store._versions[path])
+
+            env.service.allowance.claim = after_claim
+        env.gateway.statuses.append(_job(model=target))
+        env.media = media_response()
+        before, posts = ledger(env), env.gateway.calls("POST")
+        offered = env.get("/capability").json()["qualificationModel"]
+        response = qualify(env, target)
+        if history == "accepted":
+            assert offered == target and response.status_code == 202
+            assert env.gateway.calls("POST") == posts + 1
+            return
+        assert env.gateway.calls("POST") == posts
+        if history == "revoked_after_close":
+            assert offered == target and response.json()["failure"] == "not_sent"
+            assert ledger(env) == expected_ledger([MODEL, target])
+        else:
+            assert offered is None
+            assert response.status_code == (409 if history in {"consumed", "forward_gate"} else 403)
+            assert ledger(env) == before and gate_state(env, target)["state"] == "open"
+    finally:
+        env.close()
+
+
+WINDOW = ["control", "extended", "outlives", "at_cutoff", "issued_before_acceptance", "anchor_moved",
+          "window_rewritten", "window_moved_before_send"]
+
+
+@pytest.mark.parametrize("case", WINDOW)
+def test_later_gates_share_the_first_gates_release_window(case):
+    """One cutoff, fixed by the first model's gate and rechecked at offer, close and egress."""
+    target = OTHERS[0]
+    env = _media_env(grants=ALL_IDS, models=",".join(ALL_IDS), gate=False)
+    try:
+        env.gateway.statuses.clear()
+        cutoff = env.clock() + timedelta(minutes=20)
+        open_gate(env, window=cutoff)
+        attempt(env, MODEL)
+        if case == "issued_before_acceptance":
+            open_gate(env, target, window=cutoff)
+            env.clock.advance(1)
+        accept(env, MODEL)
+        remaining = (cutoff - env.clock()).total_seconds()
+        if case == "window_rewritten":
+            # A later cutoff (still inside the maximum) written consistently into every
+            # gate differs from the one the API recorded when the first attempt consumed its gate.
+            cutoff += timedelta(minutes=5)
+            overwrite_gate(env, MODEL, json.dumps({**gate_state(env, MODEL), "windowEndsAt": cutoff.isoformat()}).encode())
+        if case == "extended":
+            open_gate(env, target, window=cutoff + timedelta(seconds=1))
+        elif case == "outlives":
+            open_gate(env, target, window=cutoff, lifetime=remaining + 1)
+        elif case != "issued_before_acceptance":
+            open_gate(env, target, window=cutoff, lifetime=remaining)
+        store, first = blob(env), gates.gate_path(MODEL)
+        if case == "at_cutoff":
+            env.clock.advance(remaining)
+        elif case == "anchor_moved":
+            overwrite_gate(env, MODEL, json.dumps({**gate_state(env, MODEL), "issuedAt": env.clock().isoformat()}).encode())
+        elif case == "window_moved_before_send":
+            claim = env.service.allowance.claim
+
+            async def after_claim(*args, **kwargs):
+                await claim(*args, **kwargs)
+                moved = {**gate_state(env, MODEL), "windowEndsAt": (cutoff - timedelta(seconds=1)).isoformat()}
+                await store.write_if_current(first, json.dumps(moved).encode(), etag=store._versions[first])
+
+            env.service.allowance.claim = after_claim
+        env.gateway.statuses.append(_job(model=target))
+        env.media = media_response()
+        before, posts = ledger(env), env.gateway.calls("POST")
+        offer = env.get("/capability").json()
+        response = qualify(env, target)
+        if case == "control":
+            assert offer["qualificationModel"] == target
+            assert offer["qualificationExpiresAt"] == cutoff.isoformat()
+            assert response.status_code == 202 and env.gateway.calls("POST") == posts + 1
+            return
+        assert env.gateway.calls("POST") == posts
+        if case == "window_moved_before_send":
+            assert offer["qualificationModel"] == target and response.json()["failure"] == "not_sent"
+            assert ledger(env) == expected_ledger([MODEL, target])
+        else:
+            assert offer["qualificationModel"] is None and offer["qualificationExpiresAt"] is None
+            assert response.status_code == 403
+            assert ledger(env) == before and gate_state(env, target)["state"] == "open"
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("stage", ["control", "history_reads", "offer_reads", "consume", "egress"])
+def test_deadline_is_rechecked_after_slow_reads(stage):
+    """Time spent in history, ledger, policy or guard reads never carries a stale admission."""
+    env = _media_env(gate=False)
+    try:
+        open_gate(env, lifetime=60)
+        service = env.service
+
+        def expire():
+            env.clock.advance(60)
+
+        if stage == "history_reads":
+            claimed_total = service.allowance.claimed_total
+
+            async def slow_ledger():
+                result = await claimed_total()
+                expire()
+                return result
+
+            service.allowance.claimed_total = slow_ledger
+        elif stage == "offer_reads":
+            available = service.allowance.available
+
+            async def slow_available(*args, **kwargs):
+                result = await available(*args, **kwargs)
+                expire()
+                return result
+
+            service.allowance.available = slow_available
+        offer = env.get("/capability").json()
+        if stage == "consume":
+            available = service.allowance.available
+
+            async def slow_before_cas(*args, **kwargs):
+                result = await available(*args, **kwargs)
+                expire()
+                return result
+
+            service.allowance.available = slow_before_cas
+        elif stage == "egress":
+            history, claim = service._gate_history, service.allowance.claim
+
+            async def after_claim(*args, **kwargs):
+                await claim(*args, **kwargs)
+
+                async def slow_history(*args, **kwargs):
+                    result = await history(*args, **kwargs)
+                    expire()
+                    return result
+
+                service._gate_history = slow_history
+
+            service.allowance.claim = after_claim
+        response = qualify(env)
+        if stage == "control":
+            assert offer["qualificationModel"] == MODEL and response.status_code == 202
+            assert env.gateway.calls("POST") == 1
+            return
+        assert not env.gateway.requests
+        if stage in {"history_reads", "offer_reads"}:
+            assert offer["qualificationModel"] is None and offer["qualificationExpiresAt"] is None
+        else:
+            assert offer["qualificationModel"] == MODEL
+        if stage == "egress":
+            assert response.status_code == 202 and response.json()["failure"] == "not_sent"
+            assert gate_state(env, MODEL)["state"] == "consumed"
+        else:
+            assert response.status_code == 403 and response.json()["detail"]["code"] == "policy_held"
+            assert gate_state(env, MODEL)["state"] == "open" and not ledger(env)
+    finally:
+        env.close()
+
+
+async def test_qualification_scope_alone_reaches_one_per_model():
+    allowance = PaidAllowance(frozenset(ALL_IDS), VideoJobStore(InMemoryBlobStore()))
+    for model in ALL_IDS[:3]:
+        await allowance.claim(model, NOW)
+    assert not await allowance.available(ALL_IDS[4])
+    assert await allowance.available(ALL_IDS[4], total=gates.MAX_ATTEMPTS)
+    await allowance.claim(ALL_IDS[4], NOW, total=gates.MAX_ATTEMPTS)
+    with pytest.raises(PaidAllowanceExhausted):
+        await allowance.claim(ALL_IDS[4], NOW, total=gates.MAX_ATTEMPTS)
+    with pytest.raises(ValueError):
+        await allowance.available(ALL_IDS[3], total=4)
+
+
+QUALIFYING = {
+    "env": "prod", "group_policy_enabled": True, "group_policy_json": json.dumps(policy_for(MODEL)),
+    "entra_tenant_id": TENANT, "apps_video_jobs_mode": "paid", "apps_video_jobs_paid_models": MODEL,
+    "apps_video_jobs_pilot_principals": PILOT, "apps_video_qualification_release": RELEASE,
+}
+
+
+@pytest.mark.parametrize("change", [
+    {"apps_video_qualification_release": "short"}, {"apps_video_qualification_release": "bad label!"},
+    {"apps_video_qualification_release": ""}, {"apps_video_jobs_mode": "read_only"},
+    {"group_policy_enabled": False}, {"apps_video_jobs_paid_models": None},
+    {"apps_video_jobs_pilot_principals": f"{PILOT},{TENANT}/{OIDS['owner-b']}"},
+])
+def test_qualification_release_requires_every_activation_prerequisite(change):
+    _apps_settings(**QUALIFYING).validate_apps_video_jobs()
+    with pytest.raises(RuntimeError):
+        _apps_settings(**{**QUALIFYING, **change}).validate_apps_video_jobs()
+
+
+@pytest.mark.parametrize("bad", [
+    FRAME[:32], FRAME[:-1], FRAME + b"extra", FRAME.replace(b"avcC", b"junk"),
+    FRAME.replace(b"vide", b"soun"), FRAME.replace(b"mdat", b"junk"),
+    FRAME.replace(b"url \0\0\0\1", b"url \0\0\0\0"), FRAME.replace(b"stco", b"junk"),
+    FRAME[:-20] + b"\xff" * 20, FRAME.replace(b"\0\0\3E", b"\0\0\3F"),
+])
+def test_malformed_structure_is_refused(bad):
+    validate_mp4(FRAME)
+    with pytest.raises(ValueError):
+        validate_mp4(bad)
+
+
+@pytest.mark.parametrize("header,value", [
+    ("Content-Length", None), ("Content-Length", "0"), ("Content-Length", "33554433"),
+    ("Content-Length", "1"), ("Content-Length", "duplicate"), ("Content-Length", "+857"),
+    ("Transfer-Encoding", "chunked"), ("Content-Encoding", "gzip"), ("Link", "unsafe"),
+    ("Content-Type", "text/html"), ("Content-Range", "partial"), ("Location", "unsafe"), ("redirect", "302"),
+])
+async def test_content_rejects_unsafe_framing_and_redirects(header, value):
+    response = media_response()
+    if value is None:
+        del response.headers[header]
+    elif header == "redirect":
+        response.status_code = 302
+    elif value == "duplicate":
+        response.headers = httpx.Headers([*response.headers.multi_items(), (header, str(len(FRAME)))])
+    else:
+        response.headers[header] = value
+    calls = []
+
+    def send(request):
+        calls.append(request)
+        return response
+
+    async def guard():
+        await asyncio.sleep(0)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        transport = HttpVideoJobsTransport(BASE, _token, http_client=client)
+        with pytest.raises(VideoGatewayError):
+            await transport.content(GATEWAY_ID, before_send=guard)
+        assert len(calls) == 1
