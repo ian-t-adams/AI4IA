@@ -162,7 +162,10 @@ class Blob(httpx.AsyncBaseTransport):
 
 class Harness:
     def __init__(self, **settings) -> None:
-        values = dict(photo_avatars_enabled=True, model_gateway_url="https://proxy.test/openai")
+        values = dict(
+            photo_avatars_enabled=True, speech_transport="legacy_gateway",
+            model_gateway_url="https://proxy.test/openai",
+        )
         values.update(settings)
         self.app = create_app(make_settings(**values))
         self.client = TestClient(self.app)
@@ -227,7 +230,7 @@ def test_the_service_exists_only_while_the_flag_is_on():
     off = create_app(make_settings())
     with TestClient(off):
         assert off.state.photo_avatars is None
-    on = create_app(make_settings(photo_avatars_enabled=True))
+    on = create_app(make_settings(photo_avatars_enabled=True, speech_transport="legacy_gateway"))
     with TestClient(on):
         assert on.state.photo_avatars is not None
 

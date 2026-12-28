@@ -851,6 +851,8 @@ class PhotoAvatarService:
         )
 
     async def _ensure_project(self) -> bool:
+        if self._gateway.requires_existing_project:
+            return await self._gateway.get_project(correlation_id=self._correlation()) == "present"
         if self._project_ready:
             return True
         async with self._project_lock:

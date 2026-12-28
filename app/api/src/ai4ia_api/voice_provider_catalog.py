@@ -22,6 +22,7 @@ from pydantic import (
 
 AZURE_OPENAI_PROVIDER_ID = "azure_openai"
 SPEECH_VOICE_LIVE_PROVIDER_ID = "speech_voice_live"
+SPEECH_APPS_REALTIME_API_VERSION = "2026-04-10"
 EXPECTED_PROVIDER_IDS = (AZURE_OPENAI_PROVIDER_ID, SPEECH_VOICE_LIVE_PROVIDER_ID)
 EXPECTED_SPEECH_MANAGED_MODEL_IDS = (
     "gpt-realtime",
@@ -384,7 +385,7 @@ class AzureOpenAIVoiceProviderPublic(_VoiceProviderPublicBase):
 class SpeechVoiceProviderPublic(_VoiceProviderPublicBase):
     id: Literal["speech_voice_live"]
     selectionMode: Literal["managed_model_catalog"]
-    defaultManagedModelId: Literal["gpt-realtime"]
+    defaultManagedModelId: str
     managedModels: list[VoiceProviderManagedModel]
     sessionDefaults: SpeechVoiceProviderSessionDefaults
     capabilities: SpeechVoiceProviderCapabilities
@@ -446,10 +447,18 @@ class SpeechVoiceProvider(_VoiceProviderBase):
             ),
         )
 
-    def public_view(self) -> SpeechVoiceProviderPublic:
-        return SpeechVoiceProviderPublic.model_validate(
+    def public_view(self, *, apps_model: str | None = None) -> SpeechVoiceProviderPublic:
+        public = SpeechVoiceProviderPublic.model_validate(
             self.model_dump(exclude={"endpointPath"})
         )
+        if apps_model is not None:
+            model = self.get_managed_model(apps_model)
+            if model is None:
+                raise RuntimeError("The apps Voice Live model is not in the catalog.")
+            public.defaultManagedModelId = model.id
+            public.managedModels = [model]
+            public.capabilities.echoCancellation.clientReference = None
+        return public
 
 
 VoiceProvider: TypeAlias = Annotated[
@@ -494,11 +503,15 @@ class VoiceProviderCatalog(BaseModel):
             allowed.append(provider_id)
         return allowed
 
-    def public_providers(self, provider_ids: Sequence[str]) -> list[VoiceProviderPublic]:
+    def public_providers(
+        self, provider_ids: Sequence[str], *, apps_speech_model: str | None = None,
+    ) -> list[VoiceProviderPublic]:
         out: list[VoiceProviderPublic] = []
         for provider_id in provider_ids:
             provider = self.get(provider_id)
-            if provider is not None:
+            if isinstance(provider, SpeechVoiceProvider):
+                out.append(provider.public_view(apps_model=apps_speech_model))
+            elif provider is not None:
                 out.append(provider.public_view())
         return out
 

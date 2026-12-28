@@ -270,6 +270,7 @@ async def test_issued_operations_remain_shared_only_without_proxy_credentials(st
 def test_separate_realtime_transports_cannot_resolve_in_strict_mode(provider, strict):
     settings = _settings(
         shared_gateway_strict=strict, speech_voice_live_enabled=True,
+        speech_transport="legacy_gateway",
         speech_voice_live_base_url="https://legacy.example.invalid/voice",
         speech_voice_live_gateway_api_key="unused",
         voice_provider_allowlist="azure_openai,speech_voice_live",
@@ -284,7 +285,7 @@ def test_separate_realtime_transports_cannot_resolve_in_strict_mode(provider, st
 
 @pytest.mark.parametrize("strict", [False, True])
 async def test_separate_legacy_clients_cannot_be_constructed_in_strict_mode(strict):
-    settings = _settings(shared_gateway_strict=strict)
+    settings = _settings(shared_gateway_strict=strict, speech_transport="legacy_gateway")
     async with httpx.AsyncClient(transport=httpx.MockTransport(_legacy_send)) as http:
         if strict:
             with pytest.raises(CodeInterpreterError, match="strict shared gateway"):

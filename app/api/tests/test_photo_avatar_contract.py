@@ -125,7 +125,7 @@ class FakeService:
 
 
 def _client(enabled: bool) -> tuple[TestClient, FakeService]:
-    app = create_app(make_settings(photo_avatars_enabled=enabled))
+    app = create_app(make_settings(photo_avatars_enabled=enabled, speech_transport="legacy_gateway"))
     client = TestClient(app)
     client.__enter__()
     fake = FakeService()

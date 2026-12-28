@@ -1,9 +1,8 @@
 # Custom photo avatars: design and phased plan
 
-> **Not served (refused under apps-lane strict mode).** The photo-avatar and
-> Speech Voice Live APIM APIs this design depends on are removed from AI4IA
-> source. Existing records and previews are retained, not deleted. The design
-> below is historical.
+> The APIM design below is historical. The optional apps Speech transport is
+> default off; see the [current source and enablement boundary](runbooks/feature-enablement.md#custom-photo-avatars).
+> Existing records and previews are retained, not deleted.
 
 > **Status (2026-09-26): enabled in production.** Phase 1 (create from a description,
 > then status, preview, list, delete and report) and Phase 2 (real-time conversation on
