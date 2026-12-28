@@ -40,6 +40,39 @@ AAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRh
 dGEAAAABAAAAAExhdmY2My4xNi4xMDAAAAAIZnJlZQAAABxtZGF0AAAAEGWIhAAV//73ye/Apuvb
 34E=
 """)
+# Four 16x16 black frames interleaved with 44.1 kHz stereo silence, encoded and decoded locally with ffmpeg.
+AVC_AAC = base64.b64decode("""
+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
+""")
 MODEL = gates.FIRST_MODEL
 PILOT = f"{TENANT}/{OIDS['owner-a']}"
 REQUESTS = [f"00000000-0000-4000-8000-00000000000{i}" for i in (1, 2, 3)]
@@ -761,6 +794,49 @@ def test_malformed_structure_is_refused(bad):
     validate_mp4(FRAME)
     with pytest.raises(ValueError):
         validate_mp4(bad)
+
+
+@pytest.mark.parametrize("audio", [False, True])
+def test_interleaved_soundtrack_requires_requested_audio_through_private_download(monkeypatch, audio):
+    monkeypatch.setattr(contract, "QUALIFIED_MODELS", frozenset({MODEL}))
+    env = _media_env(qualifying=False)
+    try:
+        env.media = media_response(AVC_AAC)
+        response = env.client.post("/api/video-jobs", json={
+            "model": MODEL, "prompt": PROMPT, "consent": CONSENT, "audio": audio,
+        })
+        path = "/" + response.json()["handle"]
+        env.clock.advance(5)
+        assert env.get(path).json()["clipAvailable"] is audio
+        clip = env.get(path + "/download")
+        assert clip.status_code == (200 if audio else 409)
+        if audio:
+            assert clip.content == AVC_AAC and clip.headers["cache-control"] == "private, no-store"
+            # A matching digest is not permission to expose audio on an older job without settings.
+            stored = blob(env)._data
+            key = f"{env.user.internal_user_id}/video-jobs{path}.json"
+            record = json.loads(stored[key])
+            del record["settings"]
+            stored[key] = json.dumps(record).encode()
+            assert env.get(path + "/download").status_code == 409
+        assert len(env.gateway.requests) == 3
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize(("original", "bad"), [
+    (b"mp4a", b"enca"), (b"soun", b"vide"), (b"esds", b"junk"),
+    (b"\x03\x80\x80\x80\x25\0\x02\0", b"\x03\x80\x80\x80\x25\0\x02\x40"),  # external URL flag
+    (b"\x05\x80\x80\x80\x05\x12\x10", b"\x05\x80\x80\x80\x05\x2a\x10"),  # not AAC-LC
+    (b"\0\0\x05\xf0\0\0\x06\x02", b"\0\0\x05\xef\0\0\x06\x02"),  # overlapping samples
+    (b"\0\0\x05\xf0\0\0\x06\x02", b"\0\0\x05\xf1\0\0\x06\x02"),  # unclaimed byte
+    (b"\0\0\0\x17\0\0\0\1\0\0\0\x3d", b"\0\0\0\x16\0\0\0\1\0\0\0\x3d"),  # short preroll group
+])
+def test_soundtrack_cannot_hide_overlapping_samples_external_data_or_unknown_codec(original, bad):
+    validate_mp4(AVC_AAC, allow_audio=True)
+    assert AVC_AAC.count(original) == 1
+    with pytest.raises(ValueError):
+        validate_mp4(AVC_AAC.replace(original, bad), allow_audio=True)
 
 
 @pytest.mark.parametrize("header,value", [

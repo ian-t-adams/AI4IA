@@ -67,6 +67,10 @@ class VideoJobRecord(BaseModel):
     priceId: str | None = None
     failure: str | None = None
 
+    @property
+    def audio_requested(self) -> bool:
+        return self.settings is not None and self.settings.audio is True
+
 
 class _Index(BaseModel):
     model_config = ConfigDict(extra="forbid")

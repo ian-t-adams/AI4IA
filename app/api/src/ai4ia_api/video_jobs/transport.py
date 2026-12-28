@@ -74,7 +74,7 @@ BeforeSend = Callable[[], Awaitable[dict[str, str] | None]]
 class VideoJobsTransport(Protocol):
     async def submit(self, body: dict[str, Any], *, idempotency_key: str, before_send: BeforeSend) -> GatewayJob: ...
     async def status(self, job_id: str, *, expected_model: str, before_send: BeforeSend) -> GatewayJob: ...
-    async def content(self, job_id: str, *, before_send: BeforeSend) -> GatewayClip: ...
+    async def content(self, job_id: str, *, before_send: BeforeSend, allow_audio: bool = False) -> GatewayClip: ...
 
 
 def retry_after_seconds(value: str | None, *, now: datetime | None = None) -> int | None:
@@ -144,7 +144,7 @@ def _status_error(response: httpx.Response) -> VideoGatewayError:
     return VideoGatewayError(kind, status=code, retry_after=retry_after, request_id=_request_id(response))
 
 
-async def _read_clip(response: httpx.Response) -> GatewayClip:
+async def _read_clip(response: httpx.Response, *, allow_audio: bool) -> GatewayClip:
     headers = response.headers
     request_id = _request_id(response)
     invalid = VideoGatewayError("invalid_response", request_id=request_id)
@@ -177,7 +177,7 @@ async def _read_clip(response: httpx.Response) -> GatewayClip:
     if error or len(raw) != limit:
         raise invalid
     try:
-        validate_mp4(raw)
+        validate_mp4(raw, allow_audio=allow_audio)
     except ValueError as exc:
         raise invalid from exc
     return GatewayClip(raw, request_id)
@@ -283,7 +283,7 @@ class HttpVideoJobsTransport:
             raise VideoGatewayError("invalid_response", status=response.status_code)
         return job
 
-    async def content(self, job_id: str, *, before_send: BeforeSend) -> GatewayClip:
+    async def content(self, job_id: str, *, before_send: BeforeSend, allow_audio: bool = False) -> GatewayClip:
         if not contract.JOB_ID_RE.fullmatch(job_id):
             raise VideoGatewayError("invalid_response")
         timeout = contract.CONTENT_TIMEOUT_SECONDS
@@ -297,7 +297,7 @@ class HttpVideoJobsTransport:
                         "GET", f"{self._base}{contract.status_path(job_id)}/content",
                         headers=headers, follow_redirects=False, timeout=timeout,
                     ) as response:
-                        return await _read_clip(response)
+                        return await _read_clip(response, allow_audio=allow_audio)
         except (TimeoutError, httpx.HTTPError, httpx.StreamError) as exc:
             raise VideoGatewayError("unavailable") from exc
         finally:
