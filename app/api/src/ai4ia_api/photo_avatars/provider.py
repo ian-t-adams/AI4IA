@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from ..config import GatewayAuthMode, Settings, SpeechTransport
 from ..gateway.client import ModelGatewayError
@@ -42,6 +43,7 @@ from .catalog import ATTRIBUTE_NAMES, load_photo_avatar_catalog
 logger = logging.getLogger(__name__)
 
 API_PATH = "ai4ia-photo-avatars-v1"
+APPS_PATH = "/photo-avatars"
 PROVIDER_ID_PREFIX = "ai4ia-"
 # AI4IA-issued ids: 26 characters, under the receipt redactor's 32-character
 # threshold, and inside the provider's own rule below. APIM enforces the same
@@ -217,6 +219,48 @@ DeleteKind = Literal["deleted", "absent", "rejected", "failed"]
 ProjectState = Literal["present", "absent", "unknown"]
 
 
+async def eligibility_get(
+    client: httpx.AsyncClient, root: str, operation: Literal["features", "project"],
+    token_provider: Callable[[], Awaitable[str]],
+) -> httpx.Response:
+    """The two account reads shared by the runtime and the signed, user-free check."""
+    timeout = FEATURES_TIMEOUT_SECONDS if operation == "features" else READ_TIMEOUT_SECONDS
+    async with asyncio.timeout(timeout):
+        token = await token_provider()
+        request = httpx.Request(
+            "GET", f"{root}/{operation}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json", "Accept-Encoding": "identity"},
+            extensions={"timeout": httpx.Timeout(timeout).as_dict()},
+        )
+        with suppress_http_instrumentation():
+            response = await client.send(request, stream=True, follow_redirects=False)
+            try:
+                data = bytearray()
+                if (
+                    response.status_code in (200, 404)
+                    and response.headers.get("content-type", "").split(";")[0].strip().lower() == "application/json"
+                    and response.headers.get("content-encoding", "identity").lower() == "identity"
+                ):
+                    async for chunk in response.aiter_bytes():
+                        if len(data) + len(chunk) > 65536:
+                            data.clear()
+                            break
+                        data.extend(chunk)
+                return httpx.Response(response.status_code, content=bytes(data), headers={
+                    "x-gw-request-id": response.headers.get("x-gw-request-id", ""),
+                })
+            finally:
+                await response.aclose()
+
+
+def project_state(response: httpx.Response) -> ProjectState:
+    if response.status_code == 200:
+        project = _json(response)
+        if isinstance(project, dict) and project.get("kind") == "PhotoAvatar":
+            return "present"
+    return "absent" if provider_not_found(response) else "unknown"
+
+
 class PhotoAvatarGateway:
     """Fixed legacy or apps gateway transport for photo avatars."""
 
@@ -233,7 +277,7 @@ class PhotoAvatarGateway:
         if apps:
             if not settings.apps_speech_base or apps_token_provider is None:
                 raise RuntimeError("The apps gateway route and bearer are required for photo avatars.")
-            self._root = f"{settings.apps_speech_base}/photo-avatars"
+            self._root = f"{settings.apps_speech_base}{APPS_PATH}"
         else:
             base = httpx.URL(settings.model_gateway_url)
             self._root = str(base.copy_with(path=f"/{API_PATH}", query=None, fragment=None))
@@ -315,8 +359,11 @@ class PhotoAvatarGateway:
     async def features(self, *, correlation_id: str | None = None) -> frozenset[str] | None:
         """The account's features, or None when the read failed or looked wrong."""
         try:
-            response = await self._get(self.url("/features"), correlation_id, FEATURES_TIMEOUT_SECONDS)
-        except (httpx.HTTPError, OSError):
+            if self._apps_token_provider is not None:
+                response = await eligibility_get(self._client, self._root, "features", self._apps_token_provider)
+            else:
+                response = await self._get(self.url("/features"), correlation_id, FEATURES_TIMEOUT_SECONDS)
+        except (httpx.HTTPError, OSError, ModelGatewayError):
             return None
         if response.status_code != 200:
             return None
@@ -324,8 +371,10 @@ class PhotoAvatarGateway:
 
     async def get_project(self, *, correlation_id: str | None = None) -> ProjectState:
         try:
+            if self._apps_token_provider is not None:
+                return project_state(await eligibility_get(self._client, self._root, "project", self._apps_token_provider))
             response = await self._get(self.url("/project"), correlation_id, READ_TIMEOUT_SECONDS)
-        except (httpx.HTTPError, OSError):
+        except (httpx.HTTPError, OSError, ModelGatewayError):
             return "unknown"
         if response.status_code == 200:
             return "present"

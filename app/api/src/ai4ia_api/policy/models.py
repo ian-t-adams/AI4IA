@@ -48,7 +48,7 @@ ADMIN_OPERATIONS: frozenset[PolicyOperation] = frozenset({
     "admin.metrics.websearch.read", "admin.mcp.inspect", "admin.mcp.refresh",
 })
 PolicyOperation = Literal[
-    "model.invoke", "tool.invoke",
+    "model.invoke", "tool.invoke", "speech.invoke",
     "document.read", "document.upload", "document.process", "document.compute",
     "document.export", "document.share", "document.annotate", "document.memory",
     "document.analyzers", "document.index",

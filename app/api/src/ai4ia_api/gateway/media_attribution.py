@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Mapping
 from typing import Literal, get_args
+from uuid import UUID
 
 from .._vendor.gwtrace import new_traceparent
 from ..auth.userid import internal_user_id
@@ -12,6 +14,16 @@ from ..policy.context import current_binding
 from ..usage.service import telemetry_identifier
 
 MediaFeature = Literal["video-create", "video-status", "video-content"]
+
+
+def media_request_id(headers: Mapping[str, str]) -> str | None:
+    value = headers.get("x-gw-request-id")
+    if not value or len(value) != 36:
+        return None
+    try:
+        return value if str(UUID(value)) == value.lower() else None
+    except ValueError:
+        return None
 
 
 def selected_features(settings: Settings) -> frozenset[str]:

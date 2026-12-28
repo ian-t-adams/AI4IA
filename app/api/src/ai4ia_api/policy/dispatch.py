@@ -100,7 +100,12 @@ async def authorize_dispatch(
             name = "unscoped_service"
         await require_policy(PolicyRequest("tool.invoke", tool_name=name))
         return
-    # Some Speech Voice Live targets are service agents, not catalog deployments.
+    if surface == "realtime" and binding.service.settings.apps_speech_base:
+        if not payload or payload.get("operation") != "session_open":
+            raise PolicyError(PolicyDecision("deny", "model_unavailable"))
+        await require_policy(PolicyRequest("speech.invoke", model_id=payload.get("speechModel")))
+        return
+    # Some legacy Speech Voice Live targets are service agents, not catalog deployments.
     if surface == "realtime" and "models" not in actor.domains and "zones" not in actor.domains:
         await require_policy(PolicyRequest("tool.invoke", tool_name="unscoped_service"))
         return

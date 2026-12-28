@@ -49,7 +49,7 @@ AVATAR_KEYS = {
     "readyAt",
 }
 CONFIG_KEYS = {
-    "enabled", "available", "reason", "canCreate", "limits", "attributes",
+    "enabled", "available", "useAvailable", "reason", "canCreate", "limits", "attributes",
     "attestation", "disclosure", "pricing", "feedback",
 }
 
@@ -206,7 +206,9 @@ def test_enabled_shapes_are_the_published_contract():
         "fictional", "adult", "notRealPerson",
     ]
     assert set(config["disclosure"]) == {"label", "text"}
-    assert set(config["pricing"]) == {"currency", "estimatedUsdPerAvatar", "known", "priceVersion"}
+    assert set(config["pricing"]) == {
+        "currency", "estimatedUsdPerAvatar", "estimatedUsdPerLiveMinute", "known", "priceVersion",
+    }
     assert set(config["feedback"]) == {"reasons", "detailsMaxChars", "microsoftReportUrl"}
     assert created.status_code == 202
     assert set(created.json()) == AVATAR_KEYS

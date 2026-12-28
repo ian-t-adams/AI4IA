@@ -47,7 +47,7 @@ def test_speech_is_off_unless_transport_is_selected():
         make_settings(speech_transport="apps_gateway").validate_runtime()
 
 
-VOICE_ORIGIN = "wss://synthetic-voice.example.invalid"
+VOICE_ORIGIN = "wss://synthetic-voice.azure-api.net"
 
 
 def _voice_settings(tmp_path, **overrides):
@@ -75,6 +75,11 @@ def _voice_settings(tmp_path, **overrides):
     "wss://user:secret@synthetic-voice.example.invalid",
     "wss://synthetic-voice.example.invalid:8443",
     " wss://synthetic-voice.example.invalid",
+    "wss://untrusted.example.invalid",
+    "wss://speech.services.ai.azure.com",
+    "wss://synthetic-voice.azure-api.net.evil.invalid",
+    "wss://synthetic-voice.azure-api.net:443/path",
+    "wss://synthetic-voice.azure-api.net?model=other",
 ])
 def test_apps_voice_startup_refuses_a_missing_or_invalid_realtime_origin(tmp_path, origin):
     with pytest.raises(RuntimeError, match="AI4IA_SPEECH_APPS_REALTIME_ORIGIN"):
@@ -115,6 +120,47 @@ def test_apps_voice_startup_model_and_strict_matrix(tmp_path, model):
     ):
         with pytest.raises(RuntimeError, match="STRICT disables legacy model routes"):
             settings.model_copy(update={flag: True}).validate_runtime()
+
+
+async def test_apps_speech_and_video_can_share_a_policy_without_disabling_frame_checks(tmp_path):
+    from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
+    from ai4ia_api.policy.dispatch import authorize_dispatch
+    from ai4ia_api.policy.models import PolicyError
+    from ai4ia_api.routers.realtime import _check_voice_frame_policy
+    from tests.test_video_policy import ALL_IDS, TENANT, governed, policy_for
+
+    config = policy_for(*ALL_IDS)
+    config["domains"]["models"]["default"]["allow"].append("realtime")
+    env = governed(config, speech_transport="apps_gateway", speech_voice_live_enabled=True,
+                   speech_apps_realtime_origin=VOICE_ORIGIN, speech_apps_model="gpt-realtime",
+                   voice_provider_allowlist="speech_voice_live", voice_default_provider="speech_voice_live",
+                   realtime_allowed_origins="https://web.example.invalid")
+    state = env.app.state
+    try:
+        assert env.get("/capability").json()["submitAvailable"]
+        assert TENANT in state.settings.allowed_tenants
+        resolution = _resolve_live_voice_provider(state, state.settings, "speech_voice_live", model=None, region=None)
+        bind_authenticated(state.policy, env.user)
+
+        async def open_voice(model):
+            await authorize_dispatch(
+                "realtime", deployment=None, required=True, expected_owner=env.user.internal_user_id,
+                payload={"operation": "session_open", "speechModel": model}, final=True,
+            )
+
+        await open_voice(resolution.model_id)
+        await _check_voice_frame_policy(resolution, state.policy, avatar=True)
+        with pytest.raises(PolicyError):
+            await open_voice("other")
+        config["domains"]["models"]["default"]["allow"] = ["video"]
+        state.settings.group_policy_json = json.dumps(config)
+        with pytest.raises(PolicyError):
+            await open_voice(resolution.model_id)
+        with pytest.raises(PolicyError):
+            await _check_voice_frame_policy(resolution, state.policy, avatar=False)
+    finally:
+        clear_policy_context()
+        env.close()
 
 
 @pytest.mark.parametrize("transport", [SpeechTransport.off, SpeechTransport.legacy_gateway])
@@ -186,6 +232,8 @@ async def test_apps_avatar_scoped_routes_and_one_attempt(tmp_path, failure):
             return httpx.Response(200, json=["CustomAvatar"])
         if failure == "missing-project":
             return httpx.Response(404, json={"error": {"code": "NotFound"}})
+        if request.url.path.endswith("/project"):
+            return httpx.Response(200, json={"kind": "PhotoAvatar"})
         if request.method == "DELETE":
             return httpx.Response(204)
         return httpx.Response(200, json={"state": "Succeeded"})
@@ -234,3 +282,62 @@ async def test_apps_avatar_scoped_routes_and_one_attempt(tmp_path, failure):
             set_request_priority(None)
             await avatars.close()
             await gateway.close()
+
+
+@pytest.mark.parametrize("case", [
+    "ok", "not-entitled", "bad-features", "wrong-project", "missing-project", "oversize",
+    "redirect", "auth-failure", "timeout", "off", "override", "bad-arguments",
+])
+def test_signed_eligibility_uses_only_fixed_gets_without_enabling_speech(case, capsys, monkeypatch):
+    from ai4ia_api.photo_avatars import verify_gateway
+    from tests.test_video_gateway_proof import BASE, REQUEST_ID, _apps_settings
+
+    settings = _apps_settings(apps_media_attribution_features="video-create")
+    if case == "off":
+        settings = make_settings()
+    if case == "override":
+        settings.apps_gateway_config_path = "untrusted"
+    assert not settings.photo_avatars_enabled and not settings.speech_voice_live_enabled
+    calls = []
+
+    async def token(_self, manifest):
+        if case == "auth-failure":
+            raise ModelGatewayError(503, "private-error")
+        return "private-token"
+
+    def handle(request):
+        calls.append(request)
+        if case == "timeout":
+            raise httpx.ReadTimeout("private-error")
+        if case == "redirect":
+            return httpx.Response(302, headers={"Location": "https://private.invalid"})
+        headers = {"x-gw-request-id": REQUEST_ID, "set-cookie": "hidden=private-text"}
+        if request.url.path.endswith("/features"):
+            body = {"bad-features": {"CustomAvatar": True}, "not-entitled": ["Other"],
+                    "oversize": ["CustomAvatar", "x" * 100000]}.get(case, ["CustomAvatar"])
+            return httpx.Response(200, headers=headers, json=body)
+        if case == "missing-project":
+            return httpx.Response(404, headers=headers, json={"error": {"code": "NotFound"}})
+        return httpx.Response(200, headers=headers, json={
+            "kind": "Other" if case == "wrong-project" else "PhotoAvatar", "name": "private-text",
+        })
+
+    monkeypatch.setattr(ModelGatewayClient, "_shared_token", token)
+    args = ["--confirm"] if case != "bad-arguments" else ["--confirm", "--base", "private-text"]
+    rc = verify_gateway.main(args, settings_factory=lambda: settings, transport=httpx.MockTransport(handle))
+    out, err = capsys.readouterr()
+    assert not err and (rc == 0) == (case == "ok")
+    assert not any(value in out for value in ("private-", "CustomAvatar", "PhotoAvatar", "https://"))
+    count = 2 if case in {"ok", "wrong-project", "missing-project"} else (
+        0 if case in {"auth-failure", "off", "override", "bad-arguments"} else 1
+    )
+    assert [str(r.url) for r in calls] == [f"{BASE}/photo-avatars/{op}" for op in ("features", "project")][:count]
+    for request in calls:
+        assert request.method == "GET" and not request.content
+        assert request.headers["Authorization"] == "Bearer private-token"
+        assert not any(k.startswith("x-gw-") or k in {"cookie", "idempotency-key", "traceparent"} for k in request.headers)
+    assert not settings.photo_avatars_enabled and not settings.speech_voice_live_enabled
+    if case == "ok":
+        result = json.loads(out)
+        assert result["result"] == "eligible"
+        assert [row["gatewayRequestId"] for row in result["checks"]] == [REQUEST_ID, REQUEST_ID]

@@ -74,27 +74,12 @@ def speech_apps_realtime_base(value: str) -> str:
     The origin is its own gateway setting: it is never derived from or
     compared to the apps REST base, and nothing falls back to that host.
     """
-    error = RuntimeError(
-        "AI4IA_SPEECH_APPS_REALTIME_ORIGIN must be a wss:// origin with a host and no path, "
-        "query, fragment, user information or port other than 443."
-    )
-    raw = (value or "").strip()
-    if not raw or raw != value or "?" in raw or "#" in raw or any(ch.isspace() for ch in raw):
-        raise error
-    parsed = urlparse(raw)
-    try:
-        port = parsed.port
-    except ValueError:
-        raise error from None
-    host = parsed.hostname or ""
-    if (
-        parsed.scheme != "wss" or not host or "@" in parsed.netloc
-        or parsed.username is not None or parsed.password is not None
-        or port not in (None, 443) or parsed.path not in ("", "/")
-        or parsed.params or parsed.query or parsed.fragment
-    ):
-        raise error
-    return f"wss://{host}"
+    match = re.fullmatch(r"wss://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.azure-api\.net)(?::443)?/?", value)
+    if not match:
+        raise RuntimeError(
+            "AI4IA_SPEECH_APPS_REALTIME_ORIGIN requires the issued wss://<service>.azure-api.net origin."
+        )
+    return f"wss://{match[1]}"
 
 
 _DIRECT_MODEL_GATEWAY_HOST_SUFFIXES = (

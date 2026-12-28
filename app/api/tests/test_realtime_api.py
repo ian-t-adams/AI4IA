@@ -1731,6 +1731,36 @@ class PricedUsageService(FakeUsageService):
         self.pricing = pricing
 
 
+def test_apps_speech_admits_voice_without_an_avatar_or_a_legacy_connection(tmp_path):
+    from tests.test_speech_apps_transport import VOICE_ORIGIN, _voice_settings
+
+    c = _speech_client()
+    try:
+        state = c.app.state
+        state.settings = _voice_settings(
+            tmp_path, allow_dev_auth=True, realtime_allowed_origins="http://localhost:3000",
+        )
+        connector = ScriptedRealtimeConnector([UpstreamMessage("close", close_code=1000, source_event="CLOSE")])
+        state.speech_apps_connector = connector
+
+        async def token():
+            return "synthetic-token"
+
+        state.speech_apps_token = token
+        state.usage = FakeUsageService()
+        with c.websocket_connect(SPEECH_QUERY, subprotocols=[DEV_SUBPROTOCOL, "alice"], headers=_origin()) as ws:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+        assert closed.value.code == 1000
+        [call] = connector.connects
+        assert call["url"] == f"{VOICE_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=gpt-realtime"
+        assert call["headers"]["Authorization"] == "Bearer synthetic-token"
+        assert "x-gw-session" not in call["headers"] and not state.realtime_connector.connects
+        assert len(state.usage.calls) == 1 and state.usage.calls[0]["target"].provider == "speech_voice_live"
+    finally:
+        c.__exit__(None, None, None)
+
+
 @pytest.mark.parametrize("apps", [False, True])
 def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(apps, tmp_path):
     hostile = {"type": "session.update", "session": {
@@ -1755,7 +1785,7 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
 
             c.app.state.settings = apps_settings(
                 tmp_path, allow_dev_auth=True, admin_subjects="alice", speech_apps_model="gpt-realtime",
-                speech_apps_realtime_origin="wss://synthetic-voice.example.invalid",
+                speech_apps_realtime_origin="wss://synthetic-voice.azure-api.net",
                 photo_avatars_enabled=True, speech_voice_live_enabled=True,
                 voice_provider_allowlist="speech_voice_live", voice_default_provider="speech_voice_live",
                 realtime_allowed_origins="http://localhost:3000",
@@ -1766,8 +1796,7 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
             assert public["defaultManagedModelId"] == "gpt-realtime"
             assert [model["id"] for model in public["managedModels"]] == ["gpt-realtime"]
             assert public["capabilities"]["echoCancellation"]["clientReference"] is None
-            for refused in ("?provider=speech_voice_live", AVATAR_QUERY + "&model=gpt-4.1",
-                            AVATAR_QUERY + "&echoRef=client"):
+            for refused in (AVATAR_QUERY + "&model=gpt-4.1", AVATAR_QUERY + "&echoRef=client"):
                 with pytest.raises(WebSocketDisconnect), c.websocket_connect(
                     f"/api/voice/live{refused}", subprotocols=[DEV_SUBPROTOCOL, "alice"], headers=_origin(),
                 ):
@@ -1803,7 +1832,7 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
         if apps:
             assert token_calls == [True]
             assert request["url"] == (
-                "wss://synthetic-voice.example.invalid/ai4ia-realtime/voice-live/realtime"
+                "wss://synthetic-voice.azure-api.net/ai4ia-realtime/voice-live/realtime"
                 "?api-version=2026-04-10&model=gpt-realtime"
             )
             assert request["headers"]["Authorization"] == "Bearer synthetic-token"

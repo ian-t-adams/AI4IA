@@ -228,9 +228,11 @@ class PhotoAvatarService:
         unrestricted = admin_is_unrestricted(user, self._settings)
         max_avatars, max_per_day = self._caps(unrestricted)
         estimate = self._pricing.estimate_avatar(self._catalog.billingModelId)
+        live = self._pricing.estimate_avatar_seconds(self._catalog.liveBillingModelId, seconds=60)
         return PhotoAvatarConfig(
             enabled=True,
             available=availability.available,
+            useAvailable=await self._usable_now(),
             reason=availability.reason,
             canCreate=(
                 availability.available
@@ -256,6 +258,7 @@ class PhotoAvatarService:
             pricing=PhotoAvatarPricing(
                 currency=estimate.currency,
                 estimatedUsdPerAvatar=_micro_to_usd(estimate.micro_usd) if estimate.known else None,
+                estimatedUsdPerLiveMinute=_micro_to_usd(live.micro_usd) if live.known else None,
                 known=estimate.known,
                 priceVersion=estimate.version,
             ),
@@ -450,6 +453,7 @@ class PhotoAvatarService:
             status="complete" if accepted else "error",
             provider_completed=accepted,
             correlation_id=record.correlationId,
+            resource_ref=record.id[:8],
             billable_units=1 if accepted else None,
             billing_unit="avatar" if accepted else None,
         )

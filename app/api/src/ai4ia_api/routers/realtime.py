@@ -1767,13 +1767,15 @@ async def _check_voice_frame_policy(
             "model.invoke", model_id=resolution.model_id,
             deployment=resolution.deployment,
         ))
+    elif resolution.apps_speech_url is not None:
+        requests.append(PolicyRequest("speech.invoke", model_id=resolution.model_id))
     else:
         requests.append(PolicyRequest("tool.invoke", tool_name="unscoped_service"))
     if avatar:
         requests.append(PolicyRequest("avatar.use"))
 
     def validate(actor: EffectivePolicy) -> None:
-        if resolution.deployment is not None:
+        if resolution.deployment is not None or resolution.apps_speech_url is not None:
             return
         binding = current_binding()
         if binding is None:
@@ -2742,9 +2744,6 @@ async def voice_live(websocket: WebSocket) -> None:
     # own record ids; a wrong provider or a malformed id never reaches a store.
     avatar_param = websocket.query_params.get(_avatar.AVATAR_QUERY_PARAM)
     avatar_record_id: str | None = None
-    if provider_resolution.apps_speech_url is not None and avatar_param is None:
-        await _deny(websocket, WS_POLICY_VIOLATION, security_reason="avatar_required")
-        return
     if avatar_param is not None:
         if provider_resolution.provider.id != SPEECH_VOICE_LIVE_PROVIDER_ID:
             await _deny(
@@ -2895,6 +2894,8 @@ async def voice_live(websocket: WebSocket) -> None:
         await _deny(websocket, WS_POLICY_VIOLATION, security_reason="canary_policy_denied")
         return
     open_payload = {"operation": "session_open", "endpoint": url}
+    if provider_resolution.apps_speech_url is not None:
+        open_payload["speechModel"] = provider_resolution.model_id
     if setup is not None:
         open_payload.update({"protocol": "ga", "provider": AZURE_OPENAI_PROVIDER_ID})
     connected = False
