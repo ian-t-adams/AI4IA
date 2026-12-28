@@ -17,7 +17,7 @@ from ai4ia_api.video_jobs.media import validate_mp4
 from ai4ia_api.video_jobs.store import PAID_LEDGER_PREFIX, VideoJobStore
 from ai4ia_api.video_jobs.transport import HttpVideoJobsTransport, VideoGatewayError
 from tests.test_apps_video_jobs import (
-    ALL_IDS, BASE, CONSENT, GATEWAY_ID, NOW, OIDS, PROMPT, TENANT, TOKEN, _apps_settings, _job, _token,
+    ALL_IDS, BASE, CONSENT, EXPECTED_BODIES, GATEWAY_ID, NOW, OIDS, PROMPT, TENANT, TOKEN, _apps_settings, _job, _token,
 )
 from tests.test_video_policy import governed, pilot, policy_for
 
@@ -143,12 +143,12 @@ def attempt(env, model):
     return accepted.json()["handle"]
 
 
-def _media_env(model=MODEL, *, qualifying=True, grants=None, models=None, gate=True, features=""):
+def _media_env(model=MODEL, *, qualifying=True, grants=None, models=None, gate=True, features="", **settings):
     history = qualifying and gate and model != gates.FIRST_MODEL
     chosen = grants or ((gates.FIRST_MODEL, model) if history else (model,))
-    env = governed(policy_for(*chosen), principals=PILOT, models=models or ",".join(chosen),
-                   apps_video_qualification_release=RELEASE if qualifying else None,
-                   apps_media_attribution_features=features)
+    env = governed(settings.pop("base_policy", policy_for(*chosen)), principals=PILOT, models=models or ",".join(chosen),
+                   apps_video_qualification_release=settings.pop("release", RELEASE) if qualifying else None,
+                   apps_media_attribution_features=features, **settings)
     env.media = media_response()
     env.on_content = None
 
@@ -185,6 +185,250 @@ def _media_env(model=MODEL, *, qualifying=True, grants=None, models=None, gate=T
 
 def qualify(env, model=MODEL, consent=CONSENT, prompt=gates.PROMPT):
     return env.client.post("/api/video-jobs/qualify", json={"model": model, "prompt": prompt, "consent": consent})
+
+
+PILOT_RELEASE = "b" * 64
+START = "/api/video-jobs/qualification/start"
+OPEN = {"release": PILOT_RELEASE, "open": True}
+PILOT_ORDER = (MODEL, *OTHERS)
+
+
+def approved_window(**changes):
+    return json.dumps({
+        "version": 1, "release": PILOT_RELEASE,
+        "principal": gates.principal_digest(PILOT_RELEASE, TENANT, OIDS["owner-a"]),
+        "startsAt": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "expiresAt": CUTOFF.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "domains": {
+            name: {"default": {}, "mappings": [{"claim": "roles", "value": "admin", "allow": allowed}]}
+            for name, allowed in (("models", ["video"]), ("videoModels", ALL_IDS))
+        }, **changes,
+    })
+
+
+def browser_env(**changes):
+    from unittest.mock import patch
+
+    from ai4ia_api.video_jobs.issuance import parse_video_prices
+    from ai4ia_api.video_jobs.profiles import PROFILES
+
+    with patch("ai4ia_api.video_jobs.issuance.load_issued_profiles", return_value=PROFILES):
+        env = _media_env(gate=False, grants=ALL_IDS, **{
+            "release": PILOT_RELEASE, "apps_video_qualification_window": approved_window(),
+            "admin_subjects": OIDS["owner-a"], "base_policy": {"version": 1},
+            "usage_metering_enabled": True, **changes,
+        })
+    env.service.prices = parse_video_prices(json.dumps({"schemaVersion": 1, "models": [
+        {"id": model, "price": {"usd": 0.12, "priceId": "fixture", "validFrom": NOW.isoformat(),
+                                 "validUntil": (CUTOFF + timedelta(minutes=1)).isoformat()}}
+        for model in ALL_IDS
+    ]}).encode())
+    return env
+
+
+def pilot_submit(env, model=MODEL, **changes):
+    return env.client.post("/api/video-jobs/qualify", json={
+        "model": model, "prompt": gates.PROMPT, "consent": CONSENT, "release": PILOT_RELEASE, **changes,
+    })
+
+
+def confirm(env, job, **changes):
+    return env.client.post(f"/api/video-jobs/{job['handle']}/accept-playback", json={
+        "release": PILOT_RELEASE, "played": True, "sha256": hashlib.sha256(FRAME).hexdigest(),
+        "requestIds": job["requestIds"], **changes,
+    })
+
+
+def test_five_manual_admin_choices_use_one_window_and_require_private_receipts():
+    env = browser_env()
+    try:
+        control = env.get("/capability").json()
+        assert control["qualificationPilot"]["phase"] == "start"
+        assert not control["submitAvailable"] and not env.gateway.requests and not blob(env)._data
+        assert env.submit().status_code == 403
+        assert pilot_submit(env).status_code == 403
+        assert env.client.post(START, json=OPEN).status_code == 204
+        assert env.client.post(START, json=OPEN).status_code == 409
+        for index, model in enumerate(PILOT_ORDER):
+            capability = env.get("/capability").json()
+            assert capability["qualificationModel"] == model and not capability["submitAvailable"]
+            step = capability["qualificationPilot"]
+            assert step["phase"] == "submit" and step["prompt"] == gates.PROMPT and step["model"] == model
+            assert step["step"] == index + 1 and step["total"] == 5
+            assert ledger(env) == expected_ledger(PILOT_ORDER[:index])
+            assert len(env.gateway.requests) == 3 * index
+            assert qualify(env, model).status_code == 403
+            assert pilot_submit(env, model, release="a" * 64).status_code == 403
+            assert pilot_submit(env, model, durationSeconds=5).status_code == 422
+            assert pilot_submit(env, model, consent={**CONSENT, "nonSensitiveText": False}).status_code == 400
+            env.media = media_response()
+            env.gateway.statuses = [_job(model=model)]
+            result = pilot_submit(env, model)
+            assert result.status_code == 202, result.text
+            assert json.loads(env.gateway.requests[-1].content) == {
+                "model": model, "prompt": gates.PROMPT, **EXPECTED_BODIES[model],
+            }
+            assert pilot_submit(env, model).status_code == 409
+            review = env.get("/capability").json()["qualificationPilot"]
+            assert review["phase"] == "review" and review["job"]["handle"] == result.json()["handle"]
+            path = "/" + result.json()["handle"]
+            env.clock.advance(5)
+            job = env.get(path).json()
+            assert job["clipAvailable"] and env.get(path + "/content").content == FRAME
+            assert confirm(env, job, sha256="a" * 64).status_code == 409
+            assert confirm(env, job, played=False).status_code == 422
+            assert confirm(env, job, requestIds={**job["requestIds"], "submit": REQUESTS[2]}).status_code == 409
+            rows = env.app.state.usage._repo._by_user[env.user.internal_user_id]
+            assert len(rows) == index + 1
+            entry = rows.pop()
+            assert confirm(env, job).status_code == 409
+            rows.append(entry)
+            assert gate_state(env, model)["state"] == "consumed"
+            assert confirm(env, job).status_code == 204
+            assert confirm(env, job).status_code == 409
+            accepted = gate_state(env, model)
+            assert accepted["state"] == "accepted"
+            assert gates.parse_gate(json.dumps(accepted).encode(), model).windowEndsAt == CUTOFF
+            assert len(env.gateway.requests) == 3 * (index + 1)
+        assert env.get("/capability").json()["qualificationPilot"]["phase"] == "complete"
+        assert env.gateway.calls("POST") == 5 and ledger(env) == expected_ledger(ALL_IDS)
+        assert all(not any(h.startswith("x-gw-") or h == "traceparent" for h in r.headers)
+                   for r in env.gateway.requests)
+        assert not contract.QUALIFIED_MODELS
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("case", ["wrong_pilot", "no_claim", "deny", "not_started", "expired", "no_window",
+                                  "model_denied", "unavailable_price", "admin_disabled"])
+def test_browser_qualification_does_not_grant_itself_access(case):
+    policy = {"version": 1}
+    if case == "deny":
+        policy = {"domains": {"videoModels": {"default": {"deny": [MODEL]}}}}
+    if case == "model_denied":
+        policy = {"domains": {"models": {"default": {"allow": []}}}}
+    env = browser_env(base_policy=policy, apps_video_qualification_window=None if case == "no_window" else approved_window())
+    try:
+        if case == "wrong_pilot":
+            env.user = pilot().model_copy(update={"oid": OIDS["owner-b"]})
+        elif case == "no_claim":
+            env.user = pilot(roles=[])
+        elif case == "admin_disabled":
+            env.service.settings.admin_api_secret = "synthetic-only"
+        elif case == "expired":
+            env.clock.advance(1800)
+        elif case == "not_started":
+            env.clock.advance(-1)
+        elif case == "unavailable_price":
+            env.service.prices = {}
+        assert env.get("/capability").json().get("qualificationPilot") is None
+        assert env.client.post(START, json=OPEN).status_code in (403, 404)
+        assert not blob(env)._data and not env.gateway.requests
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("phase", ["start", "accept", "next"])
+def test_lost_gate_write_cannot_be_replayed_or_extend_the_window(phase):
+    env = browser_env()
+    try:
+        owner_store = blob(env)
+        original = owner_store.write_if_current
+        writes = []
+
+        async def lose_ack(path, data, *, etag):
+            saved = await original(path, data, etag=etag)
+            if path.startswith(gates.GATE_PREFIX):
+                writes.append(path)
+            if saved and (
+                phase == "start" and path == gates.WINDOW_PATH
+                or phase == "accept" and path == gates.gate_path(MODEL) and json.loads(data)["state"] == "accepted"
+                or phase == "next" and path == gates.gate_path(OTHERS[0])
+            ):
+                raise OSError("synthetic acknowledgement lost")
+            return saved
+
+        owner_store.write_if_current = lose_ack
+        if phase == "start":
+            assert env.client.post(START, json=OPEN).status_code == 503
+            assert env.client.post(START, json=OPEN).status_code == 409
+            assert writes == [gates.WINDOW_PATH] and not env.gateway.requests
+        else:
+            assert env.client.post(START, json=OPEN).status_code == 204
+            job = pilot_submit(env).json()
+            env.clock.advance(5)
+            done = env.get("/" + job["handle"]).json()
+            assert confirm(env, done).status_code == 503
+            before = list(writes)
+            assert confirm(env, done).status_code == 409
+            assert writes == before and env.gateway.calls("POST") == 1
+            current = env.get("/capability").json()
+            assert current["qualificationModel"] == (OTHERS[0] if phase == "next" else None)
+            env.clock.advance(1795)
+            assert env.get("/capability").json().get("qualificationPilot") is None
+            assert pilot_submit(env, OTHERS[0]).status_code == 403
+            assert env.gateway.calls("POST") == 1
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("change", ["expiry", "authorization", "gate", "transient", "unchanged"])
+def test_approved_pilot_does_not_retry_or_send_after_revocation(change):
+    env = browser_env()
+    try:
+        if change == "expiry":
+            env.clock.advance(1790)
+        assert env.client.post(START, json=OPEN).status_code == 204
+        job = pilot_submit(env).json()
+        path = "/" + job["handle"]
+        env.clock.advance(5)
+
+        async def before_status():
+            if change == "expiry":
+                env.clock.advance(5)
+            if change == "authorization":
+                env.service.settings.group_policy_json = json.dumps({"domains": {"models": {"default": {}}}})
+            if change == "gate":
+                await blob(env).delete(gates.gate_path(MODEL))
+            return TOKEN
+
+        env.service.transport._token_provider = before_status
+        if change == "transient":
+            env.gateway.statuses = [httpx.Response(503)]
+        result = env.get(path)
+        if change == "authorization":
+            assert result.status_code == 403
+        else:
+            assert result.json()["status"] == ("succeeded" if change == "unchanged" else "unknown")
+        count = {"unchanged": 3, "transient": 2}.get(change, 1)
+        assert len(env.gateway.requests) == count
+        env.clock.advance(10)
+        env.get(path)
+        assert len(env.gateway.requests) == count
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("change", ["role", "mixed", "allow", "duplicate", "models", "principal", "release", "long"])
+def test_ambiguous_or_widened_pilot_approval_is_rejected_without_showing_the_selector(change):
+    approval = json.loads(approved_window())
+    domain = approval["domains"]["videoModels"]
+    if change == "role":
+        domain["mappings"][0]["value"] = "*"
+    if change == "mixed":
+        domain["mappings"][0]["value"] = "sensitive-role"
+    if change == "allow":
+        domain["default"]["allow"] = list(ALL_IDS)
+    if change == "duplicate":
+        domain["mappings"].append(domain["mappings"][0])
+    if change == "models":
+        domain["mappings"][0]["allow"].pop()
+    if change in {"principal", "release"}:
+        approval[change] = "8" * 64
+    if change == "long":
+        approval["expiresAt"] = (CUTOFF + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with pytest.raises(RuntimeError, match="video qualification|Video qualification") as error:
+        browser_env(apps_video_qualification_window=json.dumps(approval))
+    assert "sensitive-role" not in str(error.value)
 
 
 @pytest.mark.parametrize("model", ALL_IDS)

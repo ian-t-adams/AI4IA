@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/auth";
@@ -41,6 +42,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("requires every independent admission gate, and expires the requested estimate in an open panel", async () => {
@@ -145,6 +147,116 @@ it("keeps operator-only offers out of the composer even if mixed with an ordinar
     expect(generate()).toBeDisabled();
   }
   expect(fetchVideo.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});
+
+const approved = {
+  release: "b".repeat(64), model: profile.id, step: 1, total: 5, expiresAt: iso(600),
+  prompt: "A red paper boat floats across a calm pond in daylight.",
+};
+const approvedCatalog: VideoCapability = {
+  ...catalog, profiles: [{ ...profile, submissionAllowed: false, status: "held" }],
+  reason: "policy_held", submitAvailable: false,
+};
+const reviewIds = {
+  submit: "00000000-0000-4000-8000-000000000001", status: "00000000-0000-4000-8000-000000000002",
+  content: "00000000-0000-4000-8000-000000000003",
+};
+const reviewJob = { ...job, qualification: true, requestIds: reviewIds };
+
+it("opens only the approved window, then sends the shown default exactly once with fresh consent", async () => {
+  fetchVideo.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json(reviewJob, { status: 202 }));
+  const { rerender } = render(prompt({
+    ...approvedCatalog, qualificationPilot: { ...approved, phase: "start" },
+  }), { wrapper: MemoryPreferenceProvider });
+  expect(screen.getByText(approved.prompt)).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByLabelText("Video model")).toBeNull();
+  expect(screen.getByText(/\$0\.123456/)).toBeVisible();
+  expect(fetchVideo).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Start video checks" }));
+  await tick(0);
+  expect(fetchVideo.mock.calls[0][0]).toBe("/api/video-jobs/qualification/start");
+  expect(JSON.parse(String(fetchVideo.mock.calls[0][1]?.body))).toEqual({ release: approved.release, open: true });
+  rerender(prompt({
+    ...approvedCatalog, qualificationModel: approved.model, qualificationExpiresAt: approved.expiresAt,
+    qualificationPilot: { ...approved, phase: "submit" },
+  }));
+  const send = screen.getByRole("button", { name: "Generate test video" });
+  expect(send).toBeDisabled();
+  expect(screen.getByText(/Fal processes this/)).toBeVisible();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(send);
+  fireEvent.click(send);
+  await tick(7000);
+  expect(fetchVideo).toHaveBeenCalledTimes(2);
+  expect(fetchVideo.mock.calls[1][0]).toBe("/api/video-jobs/qualify");
+  expect(JSON.parse(String(fetchVideo.mock.calls[1][1]?.body))).toEqual({
+    model: approved.model, release: approved.release, prompt: approved.prompt,
+    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
+  });
+});
+
+it("checks status only on demand and requires a played, digest-bound private clip before acceptance", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:synthetic");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  fetchVideo.mockResolvedValueOnce(Response.json({ ...reviewJob, status: "succeeded", clipAvailable: true }))
+    .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { headers: {
+      "Content-Type": "video/mp4", "Cache-Control": "private, no-store", "X-AI4IA-Video-Bytes": "3",
+    } })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const { unmount } = render(prompt({
+    ...approvedCatalog, qualificationPilot: { ...approved, phase: "review", job: reviewJob },
+  }), { wrapper: MemoryPreferenceProvider });
+  const check = screen.getByRole("button", { name: "Check status" });
+  expect(check).toBeDisabled();
+  await tick(5000);
+  expect(fetchVideo).not.toHaveBeenCalled();
+  fireEvent.click(check);
+  await tick(0);
+  expect(fetchVideo.mock.calls[0][0]).toBe(path);
+  expect(fetchVideo).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Load private clip" }));
+  await vi.waitFor(async () => {
+    await tick(0);
+    expect(screen.getByLabelText(/Generated video/)).toBeVisible();
+  });
+  const approve = screen.getByRole("button", { name: "Confirm playback" });
+  expect(approve).toBeDisabled();
+  fireEvent.ended(screen.getByLabelText(/Generated video/));
+  expect(approve).toBeEnabled();
+  expect(fetchVideo).toHaveBeenCalledTimes(2);
+  fireEvent.click(approve);
+  fireEvent.click(approve);
+  await tick(0);
+  expect(fetchVideo).toHaveBeenCalledTimes(3);
+  expect(fetchVideo.mock.calls[2][0]).toBe(`${path}/accept-playback`);
+  expect(JSON.parse(String(fetchVideo.mock.calls[2][1]?.body))).toEqual({
+    release: approved.release, played: true, requestIds: reviewIds,
+    sha256: "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
+  });
+  unmount();
+  expect(revoke).toHaveBeenCalledWith("blob:synthetic");
+});
+
+it("refuses expired or ambiguous offers and never resubmits after a lost acknowledgement", async () => {
+  const offer: VideoCapability = {
+    ...approvedCatalog, qualificationModel: approved.model, qualificationExpiresAt: approved.expiresAt,
+    qualificationPilot: { ...approved, phase: "submit" },
+  };
+  const { rerender } = render(prompt({ ...offer, submitAvailable: true }), { wrapper: MemoryPreferenceProvider });
+  expect(screen.queryByRole("button", { name: "Generate test video" })).toBeNull();
+  rerender(prompt(offer));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fetchVideo.mockRejectedValueOnce(new Error("private error"));
+  fireEvent.click(screen.getByRole("button", { name: "Generate test video" }));
+  await tick(1000);
+  expect(screen.getByRole("alert")).toHaveTextContent(/not confirmed/i);
+  expect(screen.queryByText(/private error/)).toBeNull();
+  expect(fetchVideo).toHaveBeenCalledOnce();
+  await tick(599_000);
+  expect(screen.queryByRole("button", { name: "Generate test video" })).toBeNull();
+  expect(fetchVideo).toHaveBeenCalledOnce();
 });
 
 it("uses the selected model's priced options, resets consent, and submits only the option ID", async () => {

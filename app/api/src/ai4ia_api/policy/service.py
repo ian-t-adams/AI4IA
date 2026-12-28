@@ -445,6 +445,17 @@ class PolicyService:
                 if profile is not None:
                     return PolicyDecision("deny", "canary_policy_incompatible")
                 user = policy.user
+                window = self.settings.video_qualification
+                if window is not None:
+                    # Scope both positive grants to this video decision. Never install a
+                    # global models domain or loosen a restriction already in force.
+                    scoped = dict(policy.domains)
+                    for name, domain in window.policy.domains.items():
+                        existing = self._domain(policy, name, "video" if name == "models" else model_id)
+                        if not existing.allowed:
+                            return existing
+                        scoped[name] = _compose(name, domain, user)
+                    policy = replace(policy, domains=MappingProxyType(scoped))
                 if (
                     user is None or user.provider != "entra" or not user.oid or user.subject != user.oid
                     or self._video_pilot is None or not self._video_pilot(user)

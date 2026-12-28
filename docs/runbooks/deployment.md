@@ -2643,6 +2643,77 @@ leftover candidate by treating it as a rollback. Inspect the dispatch records,
 traffic and exact active revisions first; stop for operator disposition.
 Failures never trigger an automatic traffic change or cleanup.
 
+### Signed video qualification
+
+This is a **separate opt-in** to the signed apps API rollout, not an
+infrastructure deployment. The checked-in grant is empty. Do not dispatch
+until the provider-free check on the empty-grant build succeeds, the gateway
+owner issues the five exact routes and trusted delivery contract, and a
+separately reviewed package change lists exactly those five IDs in
+`apps_video_models.json`, in the order of `apps_video_prices.json`. Never
+derive issuance from prices, enable the retired video switch, change Defender,
+or use a client-supplied URL. The controls neither create gateway quota nor
+approve a provider call. See the [full activation and playback contract](../configuration-reference.md).
+
+1. Keep ordinary deployment disabled, the private phase and apps lane on.
+   Verify one existing subject from `AI4IA_ADMIN_SUBJECTS` in the configured
+   tenant, its current app admin authorization and one **existing** exact
+   Entra role or group claim. Subject membership alone is not a role claim.
+   Missing or incomplete claims, a required extra admin secret, incompatible
+   policy, disabled metering/entitlements or inaccessible private `images`
+   storage block the browser pilot. Do not change any of them as part of
+   release. Verify the prior revision is safe to retain for rollback. A
+   second active revision requires separate idle evidence and retirement
+   approval, never automatic retirement.
+2. On the final exact main SHA, produce `private-image` and `private-pair`
+   separately with `image_source_sha` and `provision=false`. Preserve both
+   original receipts. Confirm API and web support the same pilot. For the web
+   follow [Signed web release](#signed-web-release). Use only the temporary
+   producer and web gates for their respective operations. Before opening
+   either require it absent and no competing run, bind the manual run by ID
+   and SHA, and in `finally` clear only the gate this operation created and
+   verify absence, including after a timeout. Uncertain dispatch is not a
+   retry or cancellation. Do not enable ordinary deployment.
+3. An operator separately approves a single JSON object via the masked
+   production `AI4IA_APPS_MEDIA_APPROVAL` setting. This is private approval
+   metadata, **not** an auth credential; no token, real identity or selector
+   belongs in a workflow input, source, receipt or log. Its exact keys are:
+   `profile` = `video-qualification-v1`; `receiptSha256` = the release script's
+   `digest` of the original private API receipt; `grantSha256` = SHA-256 of
+   the grant file bytes; `pilotSha256` = SHA-256 of UTF-8
+   `ai4ia.video-pilot/v1\n<tenant>\n<subject>` (actual newlines, canonical
+   lowercase GUIDs); `claim` = `roles` or `groups`; `value` = the reviewed
+   exact role or group GUID; `startsAt` and `expiresAt` = UTC
+   `YYYY-MM-DDTHH:MM:SSZ`. Use lowercase hex digests. The start may be at most
+   30 minutes ahead; the fixed deadline is exclusive, at most 30 minutes after
+   start, within the price window. Leave time for signed rollout. The API
+   receives only the matching pilot pair, exact model IDs, paid mode,
+   release digest and qualification window. It retains the original group
+   policy. Keep the existing private container and workload identity.
+4. Follow the [apps release lane](#steady-apps-gateway-release-lane) using
+   `operation=apps-preview`, `media_profile=video-qualification-v1`, the
+   original `api_image_receipt`, exact `image_source_sha`, `provision=false`,
+   default `private_step` and no other inputs. Review the current revision,
+   release, models, five added names and times. For `operation=apps-rollout`
+   repeat those inputs plus the exact `media.previewBinding` in
+   `preview_binding` within 30 minutes. Drift refuses; the run-specific
+   suffix is the only unbound candidate field. The head is rechecked before
+   traffic. Remove the temporary approval after use. No stage/proof, gateway
+   mutation, app grant edit or automatic model invocation occurs. Roll out
+   the web using its own `web-preview` and `web-rollout`, not the API receipt.
+5. Only the operator uses **Video** in the app. Each generation needs fresh
+   consent. Confirm private playback and matching accounting before advancing.
+   A failed or uncertain operation stops; never reset the marker, gate or
+   paid ledger. Expiry denies further pilot use without a cleanup job.
+   Keep the previous API revision until rollback; neither retirement of
+   that fallback nor copying an active window into another build is allowed.
+   For regression restore web first if needed, then use `apps-rollback`
+   with **no** profile, approval inputs or receipt. This switches traffic
+   back without deleting anything. Roll-forward into the pilot is refused.
+   After separately approved retirement, the next rollout may copy the
+   serving baseline only if the inactive desired pilot matches it except
+   for its signed image, suffix and five profile rows.
+
 ### Steady apps gateway release lane
 
 **As built:** the unlabeled ON revision `gwon-a0034ff-47739120631` (main
@@ -2689,7 +2760,8 @@ only the exact production gateway peering (read-only).
 4. `operation=apps-rollback` (no receipt) requires exactly one other active,
    Healthy, Provisioned `gwon-` revision, otherwise it refuses
    `rollback-target-ambiguous` or `rollback-target-unavailable`. It moves 100%
-   to that revision and confirms both stay active. Re-running it rolls forward.
+   to that revision and confirms both stay active. Re-running it rolls forward
+   for ordinary releases, never into a video qualification window.
 5. `operation=apps-retire` (no receipt) requires a healthy serving revision and
    deactivates every other active gw/gwon/c2/c3 revision of this app, with a
    readback for each; it never touches the serving revision.

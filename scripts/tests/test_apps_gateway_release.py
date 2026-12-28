@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -354,6 +356,144 @@ class InventoryTests(unittest.TestCase):
                 with self.subTest(method=method, path=path), self.assertRaises(MODULE.Refused):
                     azure.call(method, path, body)
             http.assert_not_called()
+
+
+class VideoQualificationReleaseTests(Base):
+    TENANT = "11111111-2222-4333-8444-555555555555"
+    ADMIN = "11111111-2222-4333-8444-555555555556"
+    ROLE = "synthetic-video-pilot"
+    NOW = int(datetime(2026, 12, 29, 1, 0, tzinfo=timezone.utc).timestamp())
+
+    def setUp(self):
+        prices = json.loads((ROOT / "app" / "api" / "src" / "ai4ia_api" / "data" / "apps_video_prices.json").read_bytes())
+        self.models = [item["id"] for item in prices["models"]]
+        self.grant = json.dumps({"schemaVersion": 1, "models": [{"id": model} for model in self.models]}).encode()
+        self.approval = {
+            "profile": "video-qualification-v1", "receiptSha256": MODULE.digest(RECEIPT),
+            "grantSha256": hashlib.sha256(self.grant).hexdigest(),
+            "pilotSha256": hashlib.sha256(f"ai4ia.video-pilot/v1\n{self.TENANT}\n{self.ADMIN}".encode()).hexdigest(),
+            "claim": "roles", "value": self.ROLE,
+            "startsAt": "2026-12-29T01:00:00Z", "expiresAt": "2026-12-29T01:30:00Z",
+        }
+        self.env = {
+            "GITHUB_SHA": RECEIPT["sourceCommit"], "AI4IA_RELEASE_SOURCE_SHA": RECEIPT["sourceCommit"],
+            "AI4IA_RELEASE_PROVISION": "false", "AI4IA_PRIVATE_STEP": "foundation", "AI4IA_DEPLOYMENT_ENABLED": "false",
+            "MEDIA_PROFILE": "video-qualification-v1", "MEDIA_APPROVAL": json.dumps(self.approval),
+            "MEDIA_EXTRA_RELEASE_INPUTS": "false",
+        }
+        self.enterContext(patch.object(MODULE.time, "time", return_value=self.NOW))
+        self.head = self.enterContext(patch.object(MODULE.PROVENANCE, "run_bounded",
+                                                   return_value=json.dumps({"object": {"sha": "a" * 40}}).encode()))
+        self.cloud = Cloud()
+        self.base = self.cloud.app["properties"]["template"]
+        config = {
+            "AI4IA_ENV": "prod", "AI4IA_AUTH_PROVIDER": "entra", "AI4IA_ALLOW_DEV_AUTH": "False",
+            "AI4IA_SESSION_STORE": "cosmos", "AI4IA_ENTRA_TENANT_ID": self.TENANT,
+            "AI4IA_ADMIN_SUBJECTS": f"{self.ADMIN},11111111-2222-4333-8444-555555555557",
+            "AI4IA_GROUP_POLICY_ENABLED": "True", "AI4IA_GROUP_POLICY_JSON": '{"version":1}',
+            "AI4IA_HARD_QUOTA_ENABLED": "False", "AI4IA_IMAGE_BLOB_ACCOUNT_URL": "https://synthetic.blob.core.windows.net/",
+            "AI4IA_IMAGE_BLOB_CONTAINER": "images",
+        }
+        self.base["containers"][0]["env"].extend({"name": name, "value": value} for name, value in config.items())
+        self.cloud.revisions[SERVING]["properties"]["template"] = deepcopy(self.base)
+
+    def test_only_the_reviewed_current_main_can_publish_the_approved_window(self):
+        with self.assertRaises(MODULE.Refused):
+            self.release(self.cloud, dry_run=True, **self.env)  # unissued shipping package
+        with patch.object(MODULE, "video_grant_bytes", return_value=self.grant):
+            result = self.release(self.cloud, dry_run=True, **self.env)
+            self.assertEqual(self.cloud.writes, [])
+            binding = result["media"]["previewBinding"]
+            self.assertEqual(result["media"]["models"], self.models)
+            self.assertNotIn(self.ADMIN, json.dumps(result))
+            self.assertNotIn(self.ROLE, json.dumps(result))
+            for change in (
+                {}, {"MEDIA_BINDING": "unreviewed"}, {"MEDIA_BINDING": binding, "GITHUB_SHA": "c" * 40},
+                {"MEDIA_BINDING": binding, "MEDIA_APPROVAL": json.dumps({**self.approval, "value": "other"})},
+            ):
+                with self.subTest(change=change), self.assertRaises(MODULE.Refused):
+                    self.release(self.cloud, **{**self.env, **change})
+            self.assertEqual(self.cloud.writes, [])
+            applied = self.release(self.cloud, MEDIA_BINDING=binding, **{**self.env, "GITHUB_RUN_ID": "457"})
+        self.assertEqual(applied["media"], result["media"])
+        self.assertEqual(len(self.cloud.writes), 2)
+        new = self.cloud.revisions[applied["revision"]]["properties"]["template"]
+        before, after = MODULE.env_rows(self.base), MODULE.env_rows(new)
+        for name in before.keys() - MODULE.LEGACY_ENV:
+            self.assertEqual(before[name], after[name])
+        self.assertEqual(after["AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS"]["value"], f"{self.TENANT}/{self.ADMIN}")
+        self.assertEqual(after["AI4IA_APPS_VIDEO_JOBS_PAID_MODELS"]["value"].split(","), self.models)
+        window = json.loads(after["AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW"]["value"])
+        self.assertEqual(window["release"], after["AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE"]["value"])
+        self.assertEqual(window["domains"]["models"]["mappings"][0]["allow"], ["video"])
+        self.assertEqual(window["domains"]["videoModels"]["mappings"][0]["allow"], self.models)
+        self.assertEqual(window["expiresAt"], self.approval["expiresAt"])
+        self.assertNotIn(self.ROLE, json.dumps(applied))
+        self.assertNotIn(self.ADMIN, json.dumps(applied))
+        self.assertNotIn("AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES", after)
+        for action in ("retire", "rollout"):
+            with self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, action)
+        self.assertEqual(self.release(self.cloud, "rollback")["revision"], SERVING)
+        with self.assertRaises(MODULE.Refused):
+            self.release(self.cloud, "rollback")  # rollback cannot reactivate a pilot
+        with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+            self.release(self.cloud, dry_run=True)
+        self.release(self.cloud, "retire")
+        self.assertTrue(self.release(self.cloud, dry_run=True)["dryRun"])
+        for template in (self.cloud.app["properties"]["template"], new):
+            template["scale"]["maxReplicas"] = 6
+        with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+            self.release(self.cloud, dry_run=True)
+
+    def test_rejected_inputs_leave_ordinary_rollout_unaffected(self):
+        with patch.object(MODULE, "video_grant_bytes", return_value=self.grant):
+            for override in (
+                {"MEDIA_APPROVAL": ""}, {"MEDIA_PROFILE": ""}, {"MEDIA_PROFILE": "other"},
+                {"AI4IA_PRIVATE_STEP": "blob"}, {"AI4IA_RELEASE_PROVISION": "true"},
+                {"AI4IA_DEPLOYMENT_ENABLED": "true"}, {"MEDIA_EXTRA_RELEASE_INPUTS": "true"},
+                {"AI4IA_RELEASE_SOURCE_SHA": "b" * 40}, {"MEDIA_BINDING": "without-preview"},
+                *({"MEDIA_APPROVAL": json.dumps({**self.approval, **bad})} for bad in (
+                    {"claim": "subject"}, {"value": "*"}, {"claim": "groups"},
+                    {"receiptSha256": "a" * 64}, {"grantSha256": "a" * 64}, {"pilotSha256": "a" * 64},
+                    {"expiresAt": "2026-12-29T01:30:01Z"}, {"startsAt": "2026-12-29T00:59:59Z"},
+                    {"extra": True},
+                )),
+            ):
+                with self.subTest(override=override), self.assertRaises(MODULE.Refused):
+                    self.release(self.cloud, dry_run=True, **{**self.env, **override})
+            with self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, "stage", dry_run=True, AI4IA_APPS_PROOF_OWNER_OID=self.ADMIN, **self.env)
+            binding = self.release(self.cloud, dry_run=True, **self.env)["media"]["previewBinding"]
+            self.head.return_value = json.dumps({"object": {"sha": "d" * 40}}).encode()
+            with self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, MEDIA_BINDING=binding, **self.env)
+            self.assertEqual(self.cloud.writes, [])
+        ordinary = self.release(self.cloud)
+        self.assertNotIn("media", ordinary)
+        self.assertFalse(any(k.startswith("AI4IA_APPS_VIDEO") for k in MODULE.env_rows(
+            self.cloud.revisions[NEW]["properties"]["template"])))
+
+    def test_baseline_and_preapproval_drift_never_dispatch(self):
+        with patch.object(MODULE, "video_grant_bytes", return_value=self.grant):
+            binding = self.release(self.cloud, dry_run=True, **self.env)["media"]["previewBinding"]
+            for key, value in (
+                ("AI4IA_GROUP_POLICY_ENABLED", "false"), ("AI4IA_ALLOW_DEV_AUTH", "true"),
+                ("AI4IA_ADMIN_SUBJECTS", f"{self.ADMIN},{self.ADMIN}"), ("AI4IA_USAGE_METERING_ENABLED", "false"),
+                ("AI4IA_APPS_VIDEO_JOBS_MODE", "off"), ("ai4ia_apps_video_jobs_mode", "paid"),
+                ("AI4IA_APPS_GATEWAY_CONFIG_PATH", "untrusted"),
+            ):
+                cloud = deepcopy(self.cloud)
+                for template in (cloud.app["properties"]["template"], cloud.revisions[SERVING]["properties"]["template"]):
+                    env = template["containers"][0]["env"]
+                    env[:] = [row for row in env if row["name"] != key] + [{"name": key, "value": value}]
+                with self.subTest(key=key), self.assertRaises(MODULE.Refused):
+                    self.release(cloud, dry_run=True, **self.env)
+                self.assertEqual(cloud.writes, [])
+            self.cloud.app["tags"]["owner"] = "changed"
+            with self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, MEDIA_BINDING=binding, **self.env)
+            self.assertEqual(self.cloud.writes, [])
 
 
 class RolloutTests(Base):

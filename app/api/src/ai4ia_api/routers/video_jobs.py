@@ -10,7 +10,7 @@ against the authenticated owner on every read.
 from __future__ import annotations
 
 import re
-from typing import Any, AsyncIterator
+from typing import Annotated, Any, AsyncIterator
 
 from azure.core.exceptions import AzureError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -24,7 +24,9 @@ from ..usage.models import APPS_VIDEO_PROVIDER, TokenUsage, UsageTarget
 from ..usage.service import UsageService
 from ..video_jobs.contract import MAX_PROMPT_UNITS
 from ..video_jobs.profiles import VideoOverrides
+from ..video_jobs.qualification import usage_id
 from ..video_jobs.service import SubmitConsent, VideoJobError, VideoJobsService
+from ..video_jobs.store import RequestId
 
 
 async def _private_response(response: Response) -> AsyncIterator[None]:
@@ -56,6 +58,34 @@ class SubmitRequest(VideoOverrides):
     # Character bound here; the exact UTF-16 bound and text rules run in the service.
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_UNITS)
     consent: ConsentBody
+
+
+Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class QualificationRequest(SubmitRequest):
+    release: Digest | None = None
+
+
+class StartQualification(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    release: Digest
+    open: StrictBool
+
+
+class RequestIds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    submit: RequestId
+    status: RequestId
+    content: RequestId
+
+
+class PlaybackConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    release: Digest
+    played: StrictBool
+    sha256: Digest
+    requestIds: RequestIds
 
 
 def _service(request: Request) -> VideoJobsService:
@@ -107,14 +137,45 @@ async def submit(
 
 @router.post("/qualify", status_code=status.HTTP_202_ACCEPTED)
 async def qualify(
-    body: SubmitRequest, request: Request, user: AuthenticatedUser = Depends(get_current_user),
+    body: QualificationRequest, request: Request, user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One gated qualification attempt; refused unless the sole admin pilot holds an open gate."""
-    return await _submit(body, request, user, qualification=True)
+    return await _submit(body, request, user, qualification=True, release=body.release)
+
+
+@router.post("/qualification/start", status_code=status.HTTP_204_NO_CONTENT)
+async def start_qualification(
+    body: StartQualification, request: Request, user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    if not body.open:
+        raise HTTPException(422, "Explicit approval is required.")
+    try:
+        await _service(request).start_qualification(user, body.release)
+    except VideoJobError as exc:
+        raise _http(exc) from exc
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/{handle}/accept-playback", status_code=status.HTTP_204_NO_CONTENT)
+async def accept_playback(
+    handle: str, body: PlaybackConfirmation, request: Request, user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    if not body.played:
+        raise HTTPException(422, "Playback confirmation is required.")
+    ids = body.requestIds
+    try:
+        await _service(request).accept_playback(
+            user, _handle(handle), release=body.release, sha256=body.sha256,
+            request_ids=(ids.submit, ids.status, ids.content), usage=request.app.state.usage,
+        )
+    except VideoJobError as exc:
+        raise _http(exc) from exc
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
 
 async def _submit(
     body: SubmitRequest, request: Request, user: AuthenticatedUser, *, qualification: bool,
+    release: str | None = None,
 ) -> dict[str, Any]:
     service = _service(request)
     entitlements: EntitlementService = request.app.state.entitlements
@@ -134,7 +195,7 @@ async def _submit(
     try:
         record = await service.submit(
             user, model_id=body.model, option_id=body.optionId, prompt=body.prompt,
-            overrides=body, consent=consent, qualification=qualification,
+            overrides=body, consent=consent, qualification=qualification, release=release,
         )
     except VideoJobError as exc:
         raise _http(exc) from exc
@@ -142,13 +203,22 @@ async def _submit(
         return service.public(record)
     metering: UsageService = request.app.state.usage
     # One submission whose provider charge is unknown: never zero, never a cap.
-    await metering.record_completion(
-        user_id=user.internal_user_id, session_id="video-generation", model_id=record.model,
-        target=UsageTarget(provider=APPS_VIDEO_PROVIDER, deployment=record.model, target=record.model),
-        usage=TokenUsage(known=False, complete=False, calls=1),
-        status="complete" if record.gatewayJobId else "error", provider_completed=False,
-        correlation_id=get_correlation_id(), resource_ref=record.handle[:8],
-    )
+    target = UsageTarget(provider=APPS_VIDEO_PROVIDER, deployment=record.model, target=record.model)
+    usage = TokenUsage(known=False, complete=False, calls=1)
+    if record.qualificationRelease:
+        recorded = await metering.record_operation_once(
+            record_id=usage_id(record.handle), user_id=user.internal_user_id, session_id="video-generation",
+            model_id=record.model, target=target, usage=usage, status="complete" if record.gatewayJobId else "error",
+            provider_completed=False, correlation_id=get_correlation_id(), resource_ref=record.handle[:8],
+        )
+        if not recorded:
+            raise HTTPException(503, "Video accounting was not confirmed. Do not resubmit.")
+    else:
+        await metering.record_completion(
+            user_id=user.internal_user_id, session_id="video-generation", model_id=record.model,
+            target=target, usage=usage, status="complete" if record.gatewayJobId else "error",
+            provider_completed=False, correlation_id=get_correlation_id(), resource_ref=record.handle[:8],
+        )
     return service.public(record)
 
 

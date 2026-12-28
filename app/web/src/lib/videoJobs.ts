@@ -73,6 +73,7 @@ export interface VideoCapability {
   reason?: string;
   qualificationModel?: string | null;
   qualificationExpiresAt?: string | null;
+  qualificationPilot?: VideoQualification;
   submitAvailable: boolean;
   callerMaySubmit: boolean;
   readAvailable: boolean;
@@ -82,9 +83,21 @@ export interface VideoCapability {
   profiles: VideoProfile[];
 }
 
+export interface VideoQualification {
+  phase: "start" | "submit" | "review" | "complete";
+  release: string;
+  model: string;
+  step: number;
+  total: number;
+  prompt: string;
+  expiresAt: string;
+  job?: VideoJob;
+}
+
 export interface VideoJob {
   handle: string;
   qualification?: boolean;
+  requestIds?: { submit: string | null; status: string | null; content: string | null };
   failure?: string | null;
   model: string;
   settings?: VideoSettings | null;
@@ -99,7 +112,7 @@ export interface VideoJob {
 }
 
 export function canGenerate(catalog: VideoCapability, profile: VideoProfile) {
-  return catalog.qualificationModel == null && catalog.qualificationExpiresAt == null &&
+  return catalog.qualificationPilot == null && catalog.qualificationModel == null && catalog.qualificationExpiresAt == null &&
     catalog.mode === "paid" && catalog.readAvailable === true &&
     catalog.callerMaySubmit === true && catalog.submitAvailable === true &&
     profile.status === "available" && profile.submissionAllowed === true && Boolean(profile.dataBoundary?.trim());
@@ -184,6 +197,24 @@ export function validVideoPrompt(text: string, limit: number) {
 const root = "/api/video-jobs";
 const options = { cache: "no-store", redirect: "error" } as const;
 
+export function qualificationProfile(catalog: VideoCapability, pilot: VideoQualification) {
+  const profile = catalog.profiles.find((item) => item.id === pilot.model);
+  if (catalog.mode !== "paid" || !catalog.readAvailable || !catalog.callerMaySubmit || catalog.submitAvailable !== false ||
+    !profile?.dataBoundary || profile.status !== "held" || profile.submissionAllowed !== false ||
+    catalog.profiles.some((p) => p.submissionAllowed || p.status === "available") ||
+    !["start", "submit", "review", "complete"].includes(pilot.phase) ||
+    typeof pilot.release !== "string" || !/^[a-f0-9]{64}$/.test(pilot.release) ||
+    pilot.total !== 5 || !Number.isInteger(pilot.step) || pilot.step < 1 || pilot.step > pilot.total ||
+    typeof pilot.prompt !== "string" || !validVideoPrompt(pilot.prompt, catalog.maxPromptLength) ||
+    !Number.isFinite(Date.parse(pilot.expiresAt)) ||
+    (pilot.phase === "submit" ? catalog.qualificationModel !== pilot.model || catalog.qualificationExpiresAt !== pilot.expiresAt
+      : catalog.qualificationModel != null || catalog.qualificationExpiresAt != null) ||
+    (pilot.phase === "review" ? pilot.job?.qualification !== true || pilot.job.model !== pilot.model : !!pilot.job)) {
+    return null;
+  }
+  return profile;
+}
+
 export async function videoCapability(signal: AbortSignal): Promise<VideoCapability | null> {
   const response = await apiFetch(`${root}/capability`, { ...options, signal });
   if (response.status === 404) return null;
@@ -203,6 +234,11 @@ export async function videoCapability(signal: AbortSignal): Promise<VideoCapabil
       (p.dataBoundary !== null && typeof p.dataBoundary !== "string"))) {
     throw new Error("Invalid video options");
   }
+  if (result.qualificationPilot !== undefined) {
+    const pilot = result.qualificationPilot;
+    if (!pilot || !qualificationProfile(result, pilot)) throw new Error("Invalid video check");
+    if (pilot.job) pilot.job = checkedJob(pilot.job, response);
+  }
   return result;
 }
 
@@ -213,7 +249,12 @@ function checkedJob(job: VideoJob, response: Response, handle?: string): VideoJo
       "timed_out"].includes(job.status) ||
     !Number.isFinite(Date.parse(job.expiresAt)) ||
     !Number.isFinite(Date.parse(job.deadlineAt)) ||
-    (["queued", "in_progress"].includes(job.status) && !Number.isFinite(job.nextPollSeconds))) {
+    (["queued", "in_progress"].includes(job.status) && !Number.isFinite(job.nextPollSeconds)) ||
+    (job.qualification === true && (!job.requestIds ||
+      Object.keys(job.requestIds).length !== 3 ||
+      [job.requestIds.submit, job.requestIds.status, job.requestIds.content].some(
+        (id) => id !== null && (typeof id !== "string" || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id)),
+      )))) {
     throw new Error("Invalid video job");
   }
   const retry = Number(response.headers.get("Retry-After"));
@@ -235,6 +276,43 @@ export async function linkedVideoJob(handle: string, signal: AbortSignal) {
 }
 
 export class VideoRejected extends Error {}
+
+export async function qualificationAction(catalog: VideoCapability, signal: AbortSignal, played?: {
+  job: VideoJob; sha256: string;
+}) {
+  const pilot = catalog.qualificationPilot;
+  if (!pilot || !qualificationProfile(catalog, pilot) || Date.now() >= Date.parse(pilot.expiresAt)) {
+    throw new Error("Video check unavailable");
+  }
+  const { release, model, prompt, phase } = pilot;
+  let path: string;
+  let body: object;
+  if (phase === "start") {
+    path = "qualification/start";
+    body = { release, open: true };
+  } else if (phase === "submit") {
+    path = "qualify";
+    body = { release, model, prompt, consent: {
+      version: catalog.consentVersion, nonSensitiveText: true, externalProcessing: true,
+    } };
+  } else if (phase === "review" && played && played.job.handle === pilot.job?.handle &&
+      played.job.qualification === true && played.job.model === model && played.job.status === "succeeded" &&
+      played.job.clipAvailable && played.job.requestIds?.submit && played.job.requestIds.status &&
+      played.job.requestIds.content && /^[a-f0-9]{64}$/.test(played.sha256)) {
+    path = `${played.job.handle}/accept-playback`;
+    body = { release, played: true, sha256: played.sha256, requestIds: played.job.requestIds };
+  } else {
+    throw new Error("Video playback unconfirmed");
+  }
+  const response = await apiFetch(`${root}/${path}`, {
+    ...options, signal, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (phase === "submit" && response.status === 202) {
+    const job = checkedJob(await response.json(), response);
+    if (job.model === model && job.qualification === true) return;
+  } else if (phase !== "submit" && response.status === 204) return;
+  throw new Error("Video check not confirmed");
+}
 
 export async function submitVideo(model: string, prompt: string, version: string, signal: AbortSignal,
   optionId = "default", overrides: VideoOverrides = {}) {
@@ -274,8 +352,8 @@ export async function readVideoJob(job: VideoJob, stop: boolean, signal: AbortSi
   return next;
 }
 
-export async function videoClip(job: VideoJob, signal: AbortSignal) {
+export async function videoClipBytes(job: VideoJob, signal: AbortSignal) {
   if (job.status !== "succeeded" || job.clipAvailable !== true) throw new Error("Video held");
   const response = await apiFetch(`${root}/${job.handle}/content`, { ...options, signal });
-  return new Blob([await privateVideoBytes(response, "proxy")], { type: "video/mp4" });
+  return privateVideoBytes(response, "proxy");
 }

@@ -20,7 +20,7 @@ import secrets
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 from uuid import UUID
 
 from azure.core.exceptions import AzureError
@@ -33,6 +33,7 @@ from ..policy.context import current_binding
 from ..policy.dispatch import authorize_dispatch
 from ..policy.models import ADMIN_OPERATIONS, PolicyError, PolicyRequest
 from ..policy.service import PolicyService
+from ..usage.models import APPS_VIDEO_PROVIDER
 from . import contract, qualification as gates
 from .allowance import PaidAllowance, PaidAllowanceExhausted, parse_paid_models
 from .idempotency import mint_idempotency_key
@@ -45,6 +46,9 @@ from .profiles import (
 )
 from .store import ACTIVE, VideoJobRecord, VideoJobStore
 from .transport import VideoGatewayError, VideoJobsTransport, encode_submit_body
+
+if TYPE_CHECKING:
+    from ..usage.service import UsageService
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +180,16 @@ class VideoJobsService:
     def caller_may_submit(self, user: AuthenticatedUser) -> bool:
         if user.provider != "entra":
             return False
+        window = self.settings.video_qualification
+        if window is not None and (
+            not window.active(self.clock()) or not admin_pending_admitted()
+            or not self.settings.group_policy_enabled or not self.settings.usage_metering_enabled
+            or not self.settings.entitlements_enabled or user.subject not in self.settings.admin_subject_set
+            or window.raw != self.settings.apps_video_qualification_window
+            or window.release != self.settings.apps_video_qualification_release
+            or self._principal(user) != window.principal
+        ):
+            return False
         pair = (_guid(user.tid), _guid(user.oid))
         return pair[0] is not None and pair[1] is not None and pair in self.pilot_principals
 
@@ -237,6 +251,33 @@ class VideoJobsService:
         assert release is not None
         return gates.principal_digest(release, pair[0], pair[1])
 
+    async def _read_gates(self, release: str, principal: str) -> dict[str, tuple[gates.Gate, str]] | None:
+        present: dict[str, tuple[gates.Gate, str]] = {}
+        for item in PROFILES:
+            found = await self.store.read_gate(item.id)
+            if found == gates.MALFORMED:
+                return None
+            if found is not None:
+                gate, _ = found
+                if gate.release != release or not hmac.compare_digest(gate.principal, principal):
+                    return None
+                present[item.id] = found
+        window = self.settings.video_qualification
+        if window is not None and present:
+            order = gates.PILOT_ORDER[:len(present)]
+            if set(order) != set(present) or await self.store.window_marker() != window.marker():
+                return None
+            for model in order:
+                gate, _ = present[model]
+                if (
+                    not window.active(gate.issuedAt) or gate.expiresAt != window.end
+                    or gate.windowEndsAt != window.end
+                    or (model != order[-1] and gate.state != "accepted")
+                    or (gate.acceptedAt is not None and not window.active(gate.acceptedAt))
+                ):
+                    return None
+        return present
+
     async def _gate_history(
         self, user: AuthenticatedUser, *, handle: str | None = None,
     ) -> gates.OpenGate | gates.Busy | None:
@@ -252,17 +293,8 @@ class VideoJobsService:
         release, principal = self.settings.apps_video_qualification_release, self._principal(user)
         if release is None or principal is None or self.allowance is None:
             return None
-        present: dict[str, tuple[gates.Gate, str]] = {}
-        for item in PROFILES:
-            found = await self.store.read_gate(item.id)
-            if found == gates.MALFORMED:
-                return None
-            if found is not None:
-                present[item.id] = found
-        if any(
-            gate.release != release or not hmac.compare_digest(gate.principal, principal)
-            for gate, _ in present.values()
-        ):
+        present = await self._read_gates(release, principal)
+        if present is None:
             return None
         pending = [mid for mid, (gate, _) in present.items() if gate.state in {"open", "consumed"}]
         if len(pending) != 1:
@@ -298,9 +330,11 @@ class VideoJobsService:
 
     async def _delivered(self, owner: str, gate: gates.Gate) -> bool:
         found = await self.store.read(owner, gate.handle) if gate.handle else None
+        window = self.settings.video_qualification
         return found is not None and found[0].qualification and found[0].model == gate.model and (
             found[0].status == "succeeded" and found[0].clipDigest is not None
             and found[0].qualificationWindowEndsAt == gate.windowEndsAt
+            and (window is None or found[0].qualificationRelease == window.release)
         )
 
     async def _qualification_active(self, owner: str) -> bool:
@@ -358,6 +392,136 @@ class VideoJobsService:
             and found.gate.windowEndsAt == record.qualificationWindowEndsAt
             and found.gate.live(self.clock())
         )
+
+    # --- Signed, admin-operated qualification (not ordinary generation) -------
+
+    def _window(self, user: AuthenticatedUser, release: str) -> gates.PilotWindow:
+        window = self.settings.video_qualification
+        if (
+            window is None or window.release != release or self.mode != "paid"
+            or not self.caller_may_submit(user) or self.allowance is None
+            or any(not self.allowance.configured(model) or not estimate(self.prices.get(model), self.clock()).known
+                   for model in gates.PILOT_ORDER)
+        ):
+            raise VideoJobError(403, "policy_held", "Video qualification is not approved for this request.")
+        return window
+
+    async def _can_start(self, window: gates.PilotWindow, owner: str) -> bool:
+        return (
+            await self.store.window_marker() is None
+            and await self._read_gates(window.release, window.principal) == {}
+            and self.allowance is not None and not await self.allowance.claimed_models()
+            and await self.allowance.claimed_total() == 0 and not await self._qualification_active(owner)
+        )
+
+    async def _pilot_view(self, user: AuthenticatedUser, release: str) -> dict[str, Any] | None:
+        window = self._window(user, release)
+        await self._authorize(user, gates.FIRST_MODEL, qualification=True)
+        present = await self._read_gates(release, window.principal)
+        if present is None:
+            return None
+        step = max(1, len(present))
+        model = gates.PILOT_ORDER[step - 1]
+        result: dict[str, Any] = {
+            "release": release, "model": model, "step": step, "total": gates.MAX_ATTEMPTS,
+            "prompt": gates.PROMPT, "expiresAt": window.end.isoformat(),
+        }
+        if not present:
+            if not await self._can_start(window, user.internal_user_id):
+                return None
+            result["phase"] = "start"
+        else:
+            gate, _ = present[model]
+            if gate.state == "open" and await self._qualification_offer(user) == gate:
+                result["phase"] = "submit"
+            elif gate.state == "consumed" and gate.handle:
+                job = await self.status(user, gate.handle, poll=False)
+                if not await self._gate_confirmed(user, job):
+                    return None
+                result.update(phase="review", job=self.public(job))
+            elif (
+                len(present) == gates.MAX_ATTEMPTS and gate.state == "accepted"
+                and self.allowance is not None and await self.allowance.claimed_models() == set(present)
+                and await self.allowance.claimed_total() == gates.MAX_ATTEMPTS
+                and all([await self._delivered(user.internal_user_id, g) for g, _ in present.values()])
+            ):
+                result["phase"] = "complete"
+            else:
+                return None
+        await self._authorize(user, model, qualification=True)
+        self._window(user, release)
+        return result
+
+    async def _open_next(self, user: AuthenticatedUser, release: str, index: int) -> None:
+        model = gates.PILOT_ORDER[index]
+        window = self._window(user, release)
+        await self._authorize(user, model, qualification=True)
+        history = await self._read_gates(release, window.principal)
+        if (
+            history is None or set(history) != set(gates.PILOT_ORDER[:index])
+            or any(g.state != "accepted" for g, _ in history.values())
+            or await self.store.window_marker() != window.marker()
+        ):
+            raise VideoJobError(409, "qualification_busy", "The qualification history changed.")
+        self._window(user, release)
+        gate = gates.Gate(
+            schema=gates.GATE_SCHEMA, app="ai4ia", release=release, model=model, principal=window.principal,
+            issuedAt=self.clock(), expiresAt=window.end, windowEndsAt=window.end, state="open",
+        )
+        if not gate.live(self.clock()) or not await self.store.open_gate(gate):
+            raise VideoJobError(409, "qualification_busy", "The qualification step was not opened.")
+
+    async def start_qualification(self, user: AuthenticatedUser, release: str) -> None:
+        window = self._window(user, release)
+        await self._authorize(user, gates.FIRST_MODEL, qualification=True)
+        if not await self._can_start(window, user.internal_user_id):
+            raise VideoJobError(409, "qualification_busy", "The qualification window cannot be reopened.")
+        await self._authorize(user, gates.FIRST_MODEL, qualification=True, final=True)
+        self._window(user, release)
+        if not await self.store.start_window(window):
+            raise VideoJobError(409, "qualification_busy", "The qualification window was already claimed.")
+        await self._open_next(user, release, 0)
+
+    async def accept_playback(
+        self, user: AuthenticatedUser, handle: str, *, release: str, sha256: str,
+        request_ids: tuple[str, str, str], usage: UsageService,
+    ) -> None:
+        window = self._window(user, release)
+        owner = user.internal_user_id
+        job, version = await self._live(owner, handle)
+        refused = VideoJobError(409, "qualification_held", "Playback or usage could not be confirmed.")
+        if (
+            not job.qualification or job.qualificationRelease != release or job.status != "succeeded"
+            or job.qualificationWindowEndsAt != window.end or job.clipDigest != sha256
+            or request_ids != (job.submitRequestId, job.statusRequestId, job.contentRequestId)
+        ):
+            raise refused
+        await self.clip(user, handle)
+        # Only one attempt can be awaiting review. Match the full operation ID,
+        # not the short display reference or an estimated charge.
+        row = (await usage.summarize_session(owner, "video-generation", limit=1)).latest
+        if (
+            row is None or row.id != gates.usage_id(handle) or row.userId != owner
+            or row.sessionId != "video-generation" or row.deployment != job.model or row.target != job.model
+            or row.provider != APPS_VIDEO_PROVIDER or row.model != job.model or row.status != "complete"
+            or row.calls != 1 or row.resourceRef != handle[:8] or row.costKnown
+        ):
+            raise refused
+        found = await self._gate_history(user, handle=handle)
+        if not isinstance(found, gates.OpenGate) or found.gate.model != job.model:
+            raise refused
+        await self._authorize(user, job.model, qualification=True, final=True)
+        _, current = await self._live(owner, handle)
+        self._window(user, release)
+        now = self.clock()
+        if current != version or not found.gate.live(now):
+            raise refused
+        accepted = found.gate.model_copy(update={"state": "accepted", "acceptedAt": now})
+        if not await self.store.close_gate(accepted, etag=found.etag):
+            raise refused
+        following = gates.PILOT_ORDER.index(job.model) + 1
+        if following < gates.MAX_ATTEMPTS:
+            await self._open_next(user, release, following)
 
     def _quote(
         self, model: VideoProfile, option: VideoOption, seconds: VideoDuration, now: datetime,
@@ -421,8 +585,16 @@ class VideoJobsService:
             })
         mode = self.mode
         offer = None
+        pilot = None
         if qualifying and mode == "paid" and entitled and may_submit:
-            offer = await self._qualification_offer(user)
+            if self.settings.video_qualification is None:
+                offer = await self._qualification_offer(user)
+            else:
+                try:
+                    pilot = await self._pilot_view(user, self.settings.video_qualification.release)
+                except VideoJobError:
+                    pilot = None
+        submitting = pilot is not None and pilot["phase"] == "submit"
         submit_available = mode == "paid" and any_available and may_submit
         if self.settings.apps_video_jobs_mode != "off" and mode == "off":
             reason = "lane_unavailable"
@@ -442,8 +614,10 @@ class VideoJobsService:
             reason = "available" if any_available else "held"
         return {
             "mode": mode,
-            "qualificationModel": offer.model if offer else None,
-            "qualificationExpiresAt": offer.expiresAt.astimezone(timezone.utc).isoformat() if offer else None,
+            "qualificationModel": offer.model if offer else pilot["model"] if pilot and submitting else None,
+            "qualificationExpiresAt": offer.expiresAt.astimezone(timezone.utc).isoformat()
+            if offer else pilot["expiresAt"] if pilot and submitting else None,
+            **({"qualificationPilot": pilot} if pilot else {}),
             "submitAvailable": submit_available,
             "readAvailable": mode != "off",
             "callerMaySubmit": may_submit,
@@ -466,11 +640,16 @@ class VideoJobsService:
     async def submit(
         self, user: AuthenticatedUser, *, model_id: str, prompt: str, consent: SubmitConsent,
         qualification: bool = False, option_id: str = "default", overrides: VideoOverrides = VideoOverrides(),
+        release: str | None = None,
     ) -> VideoJobRecord:
         if self.mode != "paid" or self.transport is None:
             raise VideoJobError(404, "unavailable", "Video generation is unavailable.")
         if not self.caller_may_submit(user):
             raise VideoJobError(403, "not_pilot", "Video generation is limited to pilot participants.")
+        if self.settings.video_qualification is not None or release is not None:
+            if not qualification or not release:
+                raise VideoJobError(403, "policy_held", "An approved qualification window is required.")
+            self._window(user, release)
         item = profile(model_id)
         issued = self._issued(model_id)
         if item is None or issued is None:
@@ -530,6 +709,7 @@ class VideoJobsService:
                 handle=handle, owner=owner, model=item.id, family=item.family, settings=settings,
                 status="unknown", acceptedAt=now, deadlineAt=now + MAX_WAIT,
                 qualification=qualification, qualificationWindowEndsAt=window, claimUntil=now + CLAIM_WINDOW,
+                qualificationRelease=release,
                 expiresAt=now + JOB_LIFETIME, nextPollAt=now + timedelta(seconds=MIN_POLL_SECONDS),
                 estimateUsd=price.usd, estimateValidFrom=price.valid_from,
                 estimateValidUntil=price.valid_until, priceId=price.price_id,
@@ -546,7 +726,7 @@ class VideoJobsService:
                 await self._guard_send(user, record, version)
                 if self.mode != "paid" or not self._current(record):
                     raise VideoGatewayError("not_sent")
-                if qualification and not await self._gate_confirmed(user, record):
+                if qualification and release is None and not await self._gate_confirmed(user, record):
                     raise VideoGatewayError("not_sent")
                 return {} if qualification else media_headers(self.settings, "video-create", owner, record.handle)
 
@@ -584,9 +764,15 @@ class VideoJobsService:
 
     # --- Reads -----------------------------------------------------------
 
+    def _visible(self, record: VideoJobRecord) -> bool:
+        window = self.settings.video_qualification
+        return not record.qualification or (
+            admin_pending_admitted() and record.qualificationRelease == (window.release if window else None)
+        )
+
     async def _live(self, owner: str, handle: str) -> tuple[VideoJobRecord, str]:
         found = await self.store.read(owner, handle)
-        if found is None or (found[0].qualification and not admin_pending_admitted()):
+        if found is None or not self._visible(found[0]):
             raise VideoJobError(404, "not_found", "Not found.")
         if self._expired(found[0]):
             raise VideoJobError(410, "expired", "This video job has expired.")
@@ -602,8 +788,12 @@ class VideoJobsService:
 
     async def _guard_send(self, user: AuthenticatedUser, record: VideoJobRecord, version: str) -> None:
         policy = self.settings.group_policy_json
+        if record.qualificationRelease and not await self._gate_confirmed(user, record):
+            raise VideoGatewayError("not_sent")
         await self._authorize(user, record.model, qualification=record.qualification, final=True)
         current, etag = await self._live(record.owner, record.handle)
+        if record.qualificationRelease:
+            self._window(user, record.qualificationRelease)
         if (
             version != etag or not self._current(current) or policy != self.settings.group_policy_json
             or (self.settings.group_policy_enabled and (
@@ -631,7 +821,7 @@ class VideoJobsService:
         records: list[VideoJobRecord] = []
         for handle in await self.store.handles(owner):
             found = await self.store.read(owner, handle)
-            if found is None or self._expired(found[0]):
+            if found is None or not self._visible(found[0]) or self._expired(found[0]):
                 continue
             record, _ = found
             if record.qualification or record.status == "succeeded":
@@ -745,7 +935,7 @@ class VideoJobsService:
             record.status, record.failure = "failed", "unknown_job"
         elif exc.kind == "expired":
             record.status = "expired"
-        elif exc.kind in {"invalid_response", "redirect"}:
+        elif record.qualificationRelease or exc.kind in {"invalid_response", "redirect"}:
             # Unknown shape/status: stop, show unknown, never resubmit.
             record.status, record.failure = "unknown", "unknown_status"
         else:
