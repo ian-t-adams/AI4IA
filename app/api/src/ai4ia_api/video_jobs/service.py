@@ -713,7 +713,10 @@ class VideoJobsService:
             if record.qualification and not (record.submitRequestId and record.statusRequestId):
                 record.failure = "missing_request_id"
                 return
-            clip = await self.transport.content(record.gatewayJobId, before_send=before_content)
+            clip = await self.transport.content(
+                record.gatewayJobId, before_send=before_content,
+                allow_audio=record.audio_requested,
+            )
             record.contentRequestId = clip.request_id
             await guard()
         except VideoGatewayError as exc:
@@ -784,7 +787,7 @@ class VideoJobsService:
             if data is None:
                 raise VideoJobError(409, "content_held", "The video is not available.")
             try:
-                validate_mp4(data)
+                validate_mp4(data, allow_audio=record.audio_requested)
             except ValueError as exc:
                 raise VideoJobError(409, "content_held", "The video is not available.") from exc
             _, latest = await self._live(user.internal_user_id, handle)

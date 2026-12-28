@@ -659,8 +659,10 @@ The operator sequence for one release window is:
 A qualification job fetches content once from `<apps base>/video/jobs/<id>/content`
 with the same identity: no redirect or compression, one canonical
 `Content-Length` from 1 to 33,554,432 bytes, `video/mp4` only, a 45-second
-limit and structural MP4 validation of a narrow nonfragmented AVC subset
-(anything else stays held). The clip is stored create-only in the owner's
+limit and structural MP4 validation of a narrow nonfragmented AVC subset.
+Only a job with generated audio selected may include a single self-contained
+AAC-LC track. Interleaved chunks must cover the media bytes exactly once.
+Unsupported formats stay held. The clip is stored create-only in the owner's
 private Blob prefix, read back and hash-checked before the job shows
 `succeeded`. A gateway `502 video_content_unverified`, framing or storage
 failure is terminal and never requested again. Playback and download recheck
