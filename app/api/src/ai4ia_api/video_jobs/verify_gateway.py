@@ -24,6 +24,10 @@ a stale key is never sent or replaced. Every response must carry a UUID
 ``x-gw-request-id``. Only ``{}`` is ever sent:
 no model, prompt or media, so nothing billable or paid can be requested and no
 model is issued. No redirect is followed and nothing is retried or re-keyed.
+A step whose final outcome is ``mismatch`` adds ``gatewayErrorCode`` only when the
+reply is an exact gateway error whose (status, code) is one of
+``contract.PROOF_REPORTABLE_ERRORS``. Step 1 also requires a valid gateway
+request ID before either diagnostic can name an error.
 When durable create-only image storage is already configured, the run-ref is
 claimed before any request and a used one is refused; otherwise the operator
 runs each run-ref once. Output is metadata only: never the key, proof ID,
@@ -115,6 +119,7 @@ class StepResult:
     gateway_request_id: str | None = None
     local_missing_key_refused: bool | None = None
     refusal_category: RefusalCategory | None = None
+    gateway_error_code: str | None = None
 
     def public(self, run_ref: str) -> dict[str, Any]:
         return {
@@ -128,6 +133,7 @@ class StepResult:
             "gatewayRequestId": self.gateway_request_id,
             "localMissingKeyRefused": self.local_missing_key_refused,
             **({"refusalCategory": self.refusal_category} if self.refusal_category else {}),
+            **({"gatewayErrorCode": self.gateway_error_code} if self.gateway_error_code else {}),
             "startedAt": self.started_at.isoformat(),
             "completedAt": self.completed_at.isoformat(),
         }
@@ -233,15 +239,19 @@ async def run_proof(
         request_id = _request_id(reply.headers)
         # A missing or non-UUID gateway request ID fails the step.
         outcome: Outcome = result.outcome if request_id is not None else "mismatch"
+        code = None
+        if outcome == "mismatch" and (number != 1 or request_id is not None):
+            code = _error_code(reply)
         category: RefusalCategory | None = None
         if number == 1 and reply.status == 400:
-            code = _error_code(reply) if request_id else None
             category = code if code in ("unsupported_video_headers", "state_proof_body_required") else "unknown"
+        reportable = code is not None and (reply.status, code) in contract.PROOF_REPORTABLE_ERRORS
         results.append(StepResult(
             number, outcome, started, clock(), http_status=reply.status,
             verified_header=result.verified_header, proof_id_match=result.proof_id_match,
             request_id_valid=request_id is not None, gateway_request_id=request_id,
             local_missing_key_refused=local_refusal, refusal_category=category,
+            gateway_error_code=code if reportable else None,
         ))
         return outcome == "pass"
 
