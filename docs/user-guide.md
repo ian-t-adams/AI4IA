@@ -550,15 +550,22 @@ On versions with the video pilot, choose **Create video** in a new chat or
 **Video** in the composer. **Find a model** > **Video** also shows all five
 options: MiniMax H3 Max, MiniMax H3 Max Turbo, LTX 2.5 Fast, LTX 2.5 Pro
 and Kling v3 Pro (US Data Zone). The first four use Global Standard.
-Selecting a model shows its settings, processing scope and requested-duration
-estimate. When a model offers more than one combination, choose **Video settings**
-to change it and see the corresponding estimate. A price does not enable
-generation and is not an invoice or spending limit.
-Missing or expired pricing appears as **Unknown**. Pending and held models
-are visible but cannot be run. In read-only mode you can check recent jobs.
+Choose a model to see its processing scope, duration, aspect ratio, audio
+and other supported settings. MiniMax offers prompt expansion and an optional
+seed. LTX offers frame rate and camera motion; higher resolutions or frame
+rates can limit the duration. If a change rules out your duration, select a new
+one. Kling offers prompt adherence (CFG) and an optional negative prompt for
+things to leave out.
+
+The requested estimate updates with your choices. **Auto** lets LTX choose the
+duration, so the total is **Unknown**. Missing or expired pricing also appears
+as **Unknown**. The estimate is not an invoice or spending limit. Pending and
+held models are visible but cannot be run. In read-only mode you can check
+recent jobs.
 
 Generation is off by default. If you have pilot access and an available model,
 enter a new, non-sensitive, single-line prompt (up to 1,000 UTF-16 units).
+The same rules apply to a negative prompt.
 Do not include links, files, references or personal or confidential information.
 No conversation, memory, documents or tools are sent. Fal processes your prompt
 outside Microsoft under [its own terms](https://fal.ai/legal). Microsoft customer

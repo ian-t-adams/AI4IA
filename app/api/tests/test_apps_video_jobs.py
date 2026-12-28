@@ -320,7 +320,7 @@ def test_reviewed_setting_selects_one_wire_tuple_and_its_own_price_before_claim(
 
     original = PROFILES[0]
     alternate = profiles.VideoOption("long", {**EXPECTED_BODIES[original.id], "duration": 8})
-    model = replace(original, options=(*original.options, alternate))
+    model = replace(original, options=(original.option("default"), alternate))
     monkeypatch.setitem(profiles._BY_ID, model.id, model)
     monkeypatch.setattr(service, "PROFILES", (model,))
     env.service.issued = (model,)
@@ -343,6 +343,85 @@ def test_reviewed_setting_selects_one_wire_tuple_and_its_own_price_before_claim(
     assert result.json()["settings"] == offered["options"][1]["settings"]
     [stored] = env.get().json()["jobs"]
     assert stored["settings"] == result.json()["settings"]
+
+
+@pytest.mark.parametrize(("model", "choice", "settings", "expected", "total"), [
+    ("fal-minimax-h3-max", "default", {"durationSeconds": 0.92, "seed": 0},
+     {"duration": 0.92, "seed": 0}, 0.046),
+    ("fal-minimax-h3-max-turbo", "1080p",
+     {"durationSeconds": 15, "audio": False, "aspectRatio": "21:9", "promptExpansion": "quality", "seed": 2147483647},
+     {"duration": 15, "generate_audio": False, "aspect_ratio": "21:9", "prompt_expansion_mode": "quality",
+      "seed": 2147483647, "resolution": "1080P"}, 1.2),
+    ("fal-ltx-2-5-fast", "1080p-24",
+     {"durationSeconds": 20, "cameraMotion": "focus_shift", "audio": True, "aspectRatio": "9:16"},
+     {"duration": 20, "resolution": "1080p", "fps": 24, "camera_motion": "focus_shift",
+      "generate_audio": True, "aspect_ratio": "9:16"}, 2.6),
+    ("fal-ltx-2-5-fast", "2160p-50", {"durationSeconds": 10},
+     {"duration": 10, "resolution": "2160p", "fps": 50}, 3.0),
+    ("fal-ltx-2-5-pro", "720p-50", {"durationSeconds": "auto", "cameraMotion": "static"},
+     {"duration": "auto", "fps": 50, "camera_motion": "static"}, None),
+    ("fal-kling-v3-pro-dz", "audio-on",
+     {"durationSeconds": 15, "aspectRatio": "1:1", "cfgScale": 0, "negativePrompt": "Private exclusions"},
+     {"duration": "15", "generate_audio": True, "aspect_ratio": "1:1", "cfg_scale": 0,
+      "negative_prompt": "Private exclusions"}, 2.772),
+])
+def test_selected_settings_bind_wire_and_frozen_requested_estimate(
+    env, caplog, model, choice, settings, expected, total,
+):
+    env.service.prices = load_video_prices()
+    env.clock.now = next(iter(env.service.prices.values())).valid_from
+    row = next(p for p in env.get("/capability").json()["profiles"] if p["id"] == model)
+    option = next(o for o in row["options"] if o["id"] == choice)
+    assert option["rate"]["known"]
+    body = {"model": model, "optionId": choice, "prompt": PROMPT, "consent": CONSENT, **settings}
+    response = env.client.post("/api/video-jobs", json=body)
+    assert response.status_code == 202
+    [request] = env.gateway.requests
+    wire = json.loads(request.content)
+    assert wire == {"model": model, "prompt": PROMPT, **EXPECTED_BODIES[model], **expected}
+    assert type(wire["duration"]) is type(expected["duration"])
+    value = response.json()
+    assert value["settings"]["durationSeconds"] == settings["durationSeconds"]
+    assert value["estimate"]["known"] is (total is not None) and value["estimate"]["usd"] == total
+    assert value["costKnown"] is False
+    if "negativePrompt" in settings:
+        assert value["settings"]["negativePromptProvided"] and value["settings"]["cfgScale"] == 0
+        assert "Private exclusions" not in response.text + caplog.text
+        assert all(b"Private exclusions" not in data for data in env.service.store._blob._data.values())
+    env.service.prices = {}
+    stored = env.get(f"/{value['handle']}?poll=false").json()
+    assert stored["settings"] == value["settings"] and stored["estimate"] == value["estimate"]
+
+
+@pytest.mark.parametrize(("model", "bad", "good"), [
+    ("fal-minimax-h3-max",
+     [{"durationSeconds": v} for v in (0.91, 0.921, 15.01, "5", "auto", True, None)]
+     + [{"seed": v} for v in (-1, 2147483648, True, 0.1, "42", None)]
+     + [{"cameraMotion": "static"}, {"promptExpansion": "on"}, {"aspectRatio": "2:1"}, {"audio": 1}],
+     {"durationSeconds": 1.15, "promptExpansion": "balanced", "seed": 42}),
+    ("fal-ltx-2-5-fast",
+     [{"optionId": option, "durationSeconds": 12} for option in ("720p-48", "1080p-50", "1440p-24", "2160p-25")]
+     + [{"durationSeconds": 7}, {"durationSeconds": "8"}, {"aspectRatio": "1:1"}, {"cameraMotion": "pan"}],
+     {"optionId": "1080p-25", "durationSeconds": 12}),
+    ("fal-ltx-2-5-pro",
+     [{"optionId": "720p-48"}, {"optionId": "1440p-25"}, {"durationSeconds": 12}, {"seed": 0}],
+     {"optionId": "1080p-50", "durationSeconds": 10}),
+    ("fal-kling-v3-pro-dz",
+     [{"durationSeconds": v} for v in (2, 3.5, 15.0, 16, "3", "auto")]
+     + [{"cfgScale": v} for v in (-0.1, 1.01, False, "0.5")]
+     + [{"negativePrompt": v} for v in (" ", "line\nbreak", "https://example.invalid", "\U0001f600" * 501)]
+     + [{"audio": True}, {"promptExpansion": "balanced"}, {"cameraMotion": "static"}],
+     {"cfgScale": 1, "negativePrompt": "No lettering", "durationSeconds": 4}),
+])
+def test_invalid_or_cross_model_settings_cost_no_claim(env, model, bad, good):
+    body = {"model": model, "prompt": PROMPT, "consent": CONSENT}
+    for change in [*bad, {"enable_safety_checker": False}, {"sync_mode": True}, {"target_audio_url": "ignored"}]:
+        assert env.client.post("/api/video-jobs", json={**body, **change}).status_code == 422, change
+    assert not env.gateway.requests
+    accepted = env.client.post("/api/video-jobs", json={**body, **good})
+    assert accepted.status_code == 202 and env.gateway.calls("POST") == 1
+    assert accepted.json()["estimate"]["known"] is False  # a legacy fixed-tuple quote must not be reused
+    assert env.submit(model=model).status_code == 403 and env.gateway.calls("POST") == 1
 
 
 @pytest.mark.parametrize(("when", "known"), [
@@ -380,7 +459,7 @@ def test_grant_is_exactly_ids_and_never_carries_prices(entry):
 
 def test_packaged_price_package_matches_its_pin_and_other_bytes_are_refused(tmp_path):
     packaged = load_video_prices()
-    assert set(packaged) == set(ALL_IDS)
+    assert set(packaged) == {option.price_key(item.id) for item in PROFILES for option in item.options}
     assert PRICES_PATH.read_bytes().count(b"\r") == 0
     assert PRICES_PATH.name == "apps_video_prices.json"
     other = tmp_path / "apps_video_prices.json"
@@ -388,6 +467,28 @@ def test_packaged_price_package_matches_its_pin_and_other_bytes_are_refused(tmp_
     with pytest.raises(ValueError, match="pin"):
         load_video_prices(other)
     assert set(load_video_prices(other, pin=__import__("hashlib").sha256(PRICES_JSON).hexdigest())) == set(PRICES)
+
+
+def test_seconds_prices_are_not_issuance_and_remain_unknown_without_matching_current_rates(env):
+    assert load_issued_profiles() == ()
+    data = {"schemaVersion": 2, **WINDOW, "priceId": "a" * 64, "models": [
+        {"id": "fal-ltx-2-5-fast", "rateBy": "resolution", "usdPerSecond": {"720p": 0.09}},
+    ]}
+    env.service.prices = parse_video_prices(json.dumps(data).encode())
+    for when, expected in ((FROM, 0.54), (UNTIL, None)):
+        env.clock.now = when
+        rows = env.get("/capability").json()["profiles"]
+        fast = next(row for row in rows if row["id"] == "fal-ltx-2-5-fast")
+        assert fast["estimate"]["usd"] == expected
+        for opt in fast["options"]:
+            assert opt["estimate"]["usd"] == (expected if opt["settings"]["resolution"] == "720p" else None)
+    [entry] = data["models"]
+    for bad in ({"rateBy": "generate_audio"}, {"usdPerSecond": {"720P": 0.09}},
+                {"usdPerSecond": {"720p": True}}, {"usdPerSecond": {"720p": 0}}, {"grant": True}):
+        with pytest.raises(ValueError):
+            parse_video_prices(json.dumps({**data, "models": [{**entry, **bad}]}).encode())
+    with pytest.raises(ValueError):
+        parse_issued_profiles(json.dumps(data).encode())
 
 
 def test_estimates_show_in_off_mode_without_any_issuance():

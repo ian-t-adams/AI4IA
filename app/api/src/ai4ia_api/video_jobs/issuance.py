@@ -5,14 +5,12 @@ Two separately packaged files:
 * ``data/apps_video_models.json`` is the grant: ``{"schemaVersion": 1,
   "models": [{"id": <profile id>}, ...]}``. It is empty, so no profile is
   issued and nothing can be submitted.
-* ``data/apps_video_prices.json`` is price data only, in the same envelope with
-  entries ``{"id": <profile id>, "price": null | {"usd", "validFrom",
-  "validUntil", "priceId"}}``. Its exact bytes are pinned by SHA-256; any other
-  bytes give no estimates. Prices never grant anything.
+* ``data/apps_video_prices.json`` is SHA-256-pinned display data only. Version 2
+  binds per-second rates by resolution or generated audio. Version 1 quotes
+  only the original fixed option, never a variation on it.
 
-Prices are never computed or kept in source. An estimate exists only while
-price data is inside its window (start inclusive, end exclusive); otherwise it
-is unknown, never zero. ``usd`` is a requested-job estimate, not an actual charge.
+An estimate exists only inside its window (start inclusive, end exclusive).
+Unknown and automatic durations never imply zero cost or actual charges.
 """
 from __future__ import annotations
 
@@ -20,18 +18,19 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
 
-from .profiles import VideoProfile, profile
+from .profiles import VideoDuration, VideoProfile, profile
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PACKAGED_PATH = DATA_DIR / "apps_video_models.json"
 PRICES_PATH = DATA_DIR / "apps_video_prices.json"
 # Pin of the reviewed price package bytes; updated only with those bytes.
-PRICES_SHA256 = "9f099d686e857c635e0563a520e153e68eb2cef8e10269a3ce2ea005a31b6721"
+PRICES_SHA256 = "de63606f7805fb09dbf13038164cd49b682e7293f2cb72ce0ba9a71ac3db10f7"
 
 _PRICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MAX_TIMESTAMP = 40
@@ -43,6 +42,7 @@ class PriceBinding:
     valid_from: datetime
     valid_until: datetime
     price_id: str
+    per_second: bool = False
 
     def current(self, now: datetime) -> bool:
         return self.valid_from <= now < self.valid_until
@@ -77,6 +77,12 @@ def estimate(price: PriceBinding | None, now: datetime) -> Estimate:
     return Estimate(price.usd, price.valid_from, price.valid_until, price.price_id)
 
 
+def requested_estimate(rate: Estimate, seconds: VideoDuration) -> Estimate:
+    if rate.usd is None or seconds == "auto":
+        return UNKNOWN_ESTIMATE
+    return replace(rate, usd=float(Decimal(str(rate.usd)) * Decimal(str(seconds))))
+
+
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     if len({key for key, _ in pairs}) != len(pairs):
         raise ValueError("duplicate member")
@@ -95,14 +101,18 @@ def _timestamp(value: Any, label: str) -> datetime:
     return when
 
 
+def _usd(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 100 or not math.isfinite(value):
+        raise ValueError("price usd must be a positive bounded number")
+    return float(value)
+
+
 def _price(raw: Any) -> PriceBinding | None:
     if raw is None:
         return None
     if not isinstance(raw, dict) or set(raw) != {"usd", "validFrom", "validUntil", "priceId"}:
         raise ValueError("price must be null or exactly usd, validFrom, validUntil and priceId")
-    usd = raw["usd"]
-    if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd) or not 0 < usd <= 100:
-        raise ValueError("price usd must be a positive bounded number")
+    usd = _usd(raw["usd"])
     start = _timestamp(raw["validFrom"], "validFrom")
     end = _timestamp(raw["validUntil"], "validUntil")
     if not start < end:
@@ -110,21 +120,24 @@ def _price(raw: Any) -> PriceBinding | None:
     price_id = raw["priceId"]
     if not isinstance(price_id, str) or not _PRICE_ID_RE.fullmatch(price_id):
         raise ValueError("priceId is malformed")
-    return PriceBinding(float(usd), start, end, price_id)
+    return PriceBinding(usd, start, end, price_id)
 
 
-def _entries(data: bytes, label: str) -> list[Any]:
+def _document(data: bytes, label: str, *, prices: bool = False) -> dict[str, Any]:
     try:
         raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
     except (UnicodeDecodeError, ValueError) as exc:
         raise ValueError(f"{label} is not valid JSON") from exc
-    if (
-        not isinstance(raw, dict) or set(raw) != {"schemaVersion", "models"}
-        or type(raw["schemaVersion"]) is not int or raw["schemaVersion"] != 1
-        or not isinstance(raw["models"], list)
-    ):
-        raise ValueError(f"{label} must be schemaVersion 1 with a models array")
-    return raw["models"]
+    if (not isinstance(raw, dict) or type(raw.get("schemaVersion")) is not int
+            or not isinstance(raw.get("models"), list)):
+        raise ValueError(f"{label} needs a schema version and a models array")
+    if raw["schemaVersion"] == 1 and set(raw) == {"schemaVersion", "models"}:
+        return raw
+    if prices and raw["schemaVersion"] == 2 and set(raw) == {
+        "schemaVersion", "models", "priceId", "validFrom", "validUntil",
+    }:
+        return raw
+    raise ValueError(f"{label} has an unsupported schema")
 
 
 def _known(entry: dict[str, Any], label: str) -> VideoProfile:
@@ -137,7 +150,7 @@ def _known(entry: dict[str, Any], label: str) -> VideoProfile:
 def parse_issued_profiles(data: bytes) -> tuple[VideoProfile, ...]:
     """The grant: exactly ``{"id"}`` per issued profile, unique."""
     issued: list[VideoProfile] = []
-    for entry in _entries(data, "issued video-profile list"):
+    for entry in _document(data, "issued video-profile list")["models"]:
         if not isinstance(entry, dict) or set(entry) != {"id"}:
             raise ValueError("each issued profile is exactly id")
         issued.append(_known(entry, "issued profile"))
@@ -146,11 +159,46 @@ def parse_issued_profiles(data: bytes) -> tuple[VideoProfile, ...]:
     return tuple(issued)
 
 
+def _second_rates(document: dict[str, Any]) -> Mapping[str, PriceBinding]:
+    price_id = document["priceId"]
+    if not isinstance(price_id, str) or not re.fullmatch("[0-9a-f]{64}", price_id):
+        raise ValueError("The retail response digest is malformed")
+    start = _timestamp(document["validFrom"], "validFrom")
+    end = _timestamp(document["validUntil"], "validUntil")
+    if not (document["validFrom"].endswith("Z") and document["validUntil"].endswith("Z") and start < end):
+        raise ValueError("Expected a positive UTC price window")
+    prices: dict[str, PriceBinding] = {}
+    previous = ""
+    for entry in document["models"]:
+        if not isinstance(entry, dict) or set(entry) != {"id", "rateBy", "usdPerSecond"}:
+            raise ValueError("Expected id, rateBy and usdPerSecond")
+        model = _known(entry, "video rate")
+        rates = entry["usdPerSecond"]
+        if model.id <= previous or entry["rateBy"] != model.rate_by or not isinstance(rates, dict):
+            raise ValueError("Expected unique ordered models with matching rate selectors")
+        previous = model.id
+        selectors = set()
+        for option in model.options:
+            value = option.fields[model.rate_by]
+            selector = json.dumps(value) if isinstance(value, bool) else value
+            selectors.add(selector)
+            if selector in rates:
+                prices[option.price_key(model.id)] = PriceBinding(
+                    _usd(rates[selector]), start, end, price_id, per_second=True,
+                )
+        if not rates.keys() <= selectors:
+            raise ValueError("Unknown rate selector")
+    return prices
+
+
 def parse_video_prices(data: bytes) -> Mapping[str, PriceBinding]:
     """Only the default option uses the historical model-only price key."""
+    document = _document(data, "video price list", prices=True)
+    if document["schemaVersion"] == 2:
+        return _second_rates(document)
     prices: dict[str, PriceBinding] = {}
     seen: set[str] = set()
-    for entry in _entries(data, "video price list"):
+    for entry in document["models"]:
         if not isinstance(entry, dict) or set(entry) not in ({"id", "price"}, {"id", "optionId", "price"}):
             raise ValueError("each video price requires id, price and optionally optionId")
         item = _known(entry, "video price")

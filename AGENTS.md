@@ -1137,6 +1137,10 @@ notice with no serve route or Blob configuration. Do not delete retained clips,
 records or cloud resources without separate approval. The separate apps-lane
 Fal jobs path uses owner-private media, reviewed model/option tuples and one
 consented submit. Keep grants and ordinary playback permits empty until issued.
+The pinned v2 display rates are per requested second, keyed by exact resolution
+or Kling audio; unknown rates and automatic durations never imply zero. Keep
+the five original default wire bodies and qualification fixed. Never store a
+prompt or negative prompt in a job or accept raw provider settings.
 The signed provider-free CLI is separate: only an exact verified first-step
 400 may identify a fixed refusal; status or response size alone never does.
 Platform metrics use single-resource ARM GETs and Monitoring Reader on the app

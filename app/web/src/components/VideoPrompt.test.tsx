@@ -170,6 +170,168 @@ it("uses the selected model's priced options, resets consent, and submits only t
   });
 });
 
+it("prices decimal requested seconds without submitting or granting access to a pending model", async () => {
+  const options = ["480P", "768P", "1080P"].map((resolution, index) => ({
+    id: index === 0 ? "default" : `size-${index}`,
+    settings: { ...profile.settings, resolution },
+    durations: { min: 0.92, max: 15, step: 0.01 },
+    rate: { ...estimate, usd: [0.05, 0.08, 0.16][index] },
+    estimate: { ...estimate, usd: [0.25, 0.4, 0.8][index] },
+  }));
+  render(prompt({ ...catalog, mode: "off", readAvailable: false, submitAvailable: false,
+    profiles: [{ ...profile, submissionAllowed: false, status: "not_issued", options }] }),
+  { wrapper: MemoryPreferenceProvider });
+  const seconds = screen.getByRole("spinbutton", { name: "Duration (seconds)" });
+  expect(seconds).toHaveValue(5);
+  fireEvent.change(seconds, { target: { value: "0.92" } });
+  expect(screen.getByText(/Requested estimate: \$0\.046 /)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Resolution"), { target: { value: "1080P" } });
+  expect(screen.getByText(/Requested estimate: \$0\.1472 /)).toBeVisible();
+  fireEvent.change(seconds, { target: { value: "1.151" } });
+  expect(seconds).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(seconds, { target: { value: "1.15" } });
+  expect(screen.getByText(/Requested estimate: \$0\.184 /)).toBeVisible();
+  fireEvent.change(seconds, { target: { value: "15.01" } });
+  expect(seconds).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByText(/Requested estimate: Unknown/)).toBeVisible();
+  expect(screen.queryByLabelText("Audio")).toBeNull();
+  expect(screen.queryByLabelText("Frame rate")).toBeNull();
+  expect(generate()).toBeDisabled();
+  expect(fetchVideo).not.toHaveBeenCalled();
+});
+
+it("uses only offered MiniMax settings, with random or explicit seed and fresh consent", async () => {
+  const settings = { ...profile.settings, aspectRatio: "16:9", audio: true };
+  const controls = {
+    seed: { min: 0, max: 2147483647 }, aspectRatio: ["16:9", "3:4"], audio: [false, true],
+    promptExpansion: ["disabled", "balanced", "quality"],
+  };
+  const options = [{ id: "default", settings, durations: { min: 0.92, max: 15, step: 0.01 },
+    rate: { ...estimate, usd: 0.05 }, estimate }];
+  fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [] }))
+    .mockResolvedValueOnce(Response.json({ ...job, settings: { ...settings, seed: 0 } }, { status: 202 }));
+  render(prompt({ ...catalog, profiles: [{ ...profile, settings, controls, options }] }),
+    { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  expect(screen.getByLabelText("Audio")).toHaveValue("true");
+  expect(screen.queryByLabelText("Camera motion")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Video prompt"), { target: { value: "A kite" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.change(screen.getByLabelText("Prompt expansion"), { target: { value: "quality" } });
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText("Aspect ratio"), { target: { value: "3:4" } });
+  fireEvent.change(screen.getByLabelText("Audio"), { target: { value: "false" } });
+  const seed = screen.getByLabelText("Seed");
+  fireEvent.change(seed, { target: { value: "2147483648" } });
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  fireEvent.change(seed, { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(generate());
+  await tick(0);
+  expect(JSON.parse(String(fetchVideo.mock.calls[1][1]?.body))).toEqual({
+    model: profile.id, prompt: "A kite", seed: 0, aspectRatio: "3:4", audio: false, promptExpansion: "quality",
+    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
+  });
+  expect(screen.getByText(/Seed 0/)).toBeVisible();
+});
+
+it("filters duration by resolution and FPS, never silently changes the request, and keeps Auto unknown", async () => {
+  const options = ["720p", "2160p"].flatMap((resolution) => [24, 50].flatMap((fps) => [false, true].map((audio) => ({
+    id: resolution === "720p" && fps === 24 && !audio ? "default" : `${resolution}-${fps}-${Number(audio)}`,
+    settings: { durationSeconds: 6, resolution, fps, aspectRatio: "16:9", audio, promptExpansion: null },
+    durations: { values: [...(resolution === "720p" && fps === 24 ? [6, 8, 10, 12, 14, 16, 18, 20] : [6, 8, 10]), "auto" as const] },
+    rate: { ...estimate, usd: resolution === "720p" ? 0.09 : 0.3 }, estimate,
+  }))));
+  fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [] })).mockResolvedValueOnce(Response.json(job, { status: 202 }));
+  const controls = { cameraMotion: ["static", "dolly_in", "focus_shift"] };
+  render(prompt({ ...catalog, profiles: [{ ...profile, settings: options[0].settings, options, controls }] }),
+    { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  const seconds = screen.getByRole("combobox", { name: "Duration (seconds)" });
+  fireEvent.change(seconds, { target: { value: "20" } });
+  expect(screen.getByText(/Requested estimate: \$1\.80/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Video prompt"), { target: { value: "A kite" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(generate()).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Frame rate"), { target: { value: "50" } });
+  expect(screen.queryByRole("option", { name: "20" })).toBeNull();
+  expect(seconds).toHaveValue("");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(generate()).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Resolution"), { target: { value: "2160p" } });
+  fireEvent.change(screen.getByLabelText("Frame rate"), { target: { value: "24" } });
+  expect(screen.queryByRole("option", { name: "20" })).toBeNull();
+  fireEvent.change(seconds, { target: { value: "auto" } });
+  expect(screen.getByText(/Requested estimate: Unknown/)).toHaveTextContent(/Auto/);
+  fireEvent.change(screen.getByLabelText("Camera motion"), { target: { value: "dolly_in" } });
+  fireEvent.change(screen.getByLabelText("Audio"), { target: { value: "true" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(generate());
+  await tick(0);
+  expect(JSON.parse(String(fetchVideo.mock.calls[1][1]?.body))).toEqual({
+    model: profile.id, optionId: "2160p-24-1", durationSeconds: "auto", cameraMotion: "dolly_in", prompt: "A kite",
+    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
+  });
+});
+
+it("bounds Kling guidance and negative text without copying it to a different model or history", async () => {
+  const settings = { ...profile.settings, durationSeconds: 3, audio: false, cfgScale: 0.5 };
+  const controls = { cfgScale: { min: 0, max: 1 }, negativePrompt: { maxLength: 1000 } };
+  const options = [{ id: "default", settings, durations: { values: [3, 4] }, rate: estimate, estimate }];
+  const kling = { ...catalog, profiles: [{ ...profile, settings, controls, options }] };
+  fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [] }))
+    .mockResolvedValueOnce(Response.json({ ...job, settings: { ...settings, negativePromptProvided: true } },
+      { status: 202 }));
+  const { rerender } = render(prompt(kling), { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  fireEvent.change(screen.getByLabelText("Negative prompt"), { target: { value: "Discard this" } });
+  rerender(prompt({ ...catalog, profiles: [{ ...profile, id: "other" }] }));
+  expect(screen.queryByLabelText("Negative prompt")).toBeNull();
+  rerender(prompt(kling));
+  const negative = screen.getByLabelText("Negative prompt");
+  expect(negative).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Video prompt"), { target: { value: "A kite" } });
+  fireEvent.change(negative, { target: { value: "https://example.invalid" } });
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  fireEvent.change(negative, { target: { value: "No lettering" } });
+  const scale = screen.getByLabelText("Prompt adherence (CFG)");
+  expect(scale).toHaveValue(0.5);
+  fireEvent.change(scale, { target: { value: "1.01" } });
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  fireEvent.change(scale, { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(generate());
+  await tick(0);
+  expect(JSON.parse(String(fetchVideo.mock.calls[1][1]?.body))).toEqual({
+    model: profile.id, prompt: "A kite", negativePrompt: "No lettering", cfgScale: 0,
+    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
+  });
+  expect(negative).toHaveValue("");
+  expect(screen.queryByText("No lettering")).toBeNull();
+});
+
+it("preserves the requested duration across aspect and audio changes, and expires the audio rate", async () => {
+  const options = ["16:9", "9:16", "1:1"].flatMap((aspectRatio, index) => [false, true].map((audio) => ({
+    id: !index && !audio ? "default" : `${index}-${Number(audio)}`,
+    settings: { durationSeconds: 3, resolution: null, aspectRatio, audio, promptExpansion: null },
+    durations: { values: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+    rate: { ...estimate, usd: audio ? 0.1848 : 0.1232 }, estimate,
+  })));
+  render(prompt({ ...catalog, profiles: [{ ...profile, settings: options[0].settings, options }] }),
+    { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  fireEvent.change(screen.getByLabelText("Duration (seconds)"), { target: { value: "15" } });
+  expect(screen.getByText(/Requested estimate: \$1\.848 /)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Aspect ratio"), { target: { value: "9:16" } });
+  fireEvent.change(screen.getByLabelText("Audio"), { target: { value: "true" } });
+  expect(screen.getByLabelText("Duration (seconds)")).toHaveValue("15");
+  expect(screen.getByText(/Requested estimate: \$2\.772 /)).toBeVisible();
+  expect(screen.queryByLabelText("Resolution")).toBeNull();
+  await tick(9000);
+  expect(screen.getByText(/Requested estimate: Unknown/)).toBeVisible();
+  expect(fetchVideo.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
 it.each(["found", "foreign", "expired", "mismatched"])("opens only the linked owner's job: %s", async (kind) => {
   const result = { ...job, handle: kind === "mismatched" ? "b".repeat(32) : job.handle };
   fetchVideo.mockResolvedValueOnce(kind === "foreign" || kind === "expired"
