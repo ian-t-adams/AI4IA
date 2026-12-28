@@ -367,13 +367,14 @@ class VideoQualificationReleaseTests(Base):
     def setUp(self):
         prices = json.loads((ROOT / "app" / "api" / "src" / "ai4ia_api" / "data" / "apps_video_prices.json").read_bytes())
         self.models = [item["id"] for item in prices["models"]]
-        self.grant = json.dumps({"schemaVersion": 1, "models": [{"id": model} for model in self.models]}).encode()
+        self.grant = (json.dumps({"schemaVersion": 1, "models": [{"id": model} for model in self.models]},
+                                 indent=2) + "\n").encode()
         self.approval = {
             "profile": "video-qualification-v1", "receiptSha256": MODULE.digest(RECEIPT),
             "grantSha256": hashlib.sha256(self.grant).hexdigest(),
             "pilotSha256": hashlib.sha256(f"ai4ia.video-pilot/v1\n{self.TENANT}\n{self.ADMIN}".encode()).hexdigest(),
             "claim": "roles", "value": self.ROLE,
-            "startsAt": "2026-12-29T01:00:00Z", "expiresAt": "2026-12-29T01:30:00Z",
+            "startsAt": "2026-12-29T01:00:00.321Z", "expiresAt": "2026-12-29T01:30:00.321Z",
         }
         self.env = {
             "GITHUB_SHA": RECEIPT["sourceCommit"], "AI4IA_RELEASE_SOURCE_SHA": RECEIPT["sourceCommit"],
@@ -400,6 +401,10 @@ class VideoQualificationReleaseTests(Base):
     def test_only_the_reviewed_current_main_can_publish_the_approved_window(self):
         with self.assertRaises(MODULE.Refused):
             self.release(self.cloud, dry_run=True, **self.env)  # unissued shipping package
+        other_bytes = self.grant.rstrip()
+        altered = {**self.approval, "grantSha256": hashlib.sha256(other_bytes).hexdigest()}
+        with patch.object(MODULE, "video_grant_bytes", return_value=other_bytes), self.assertRaises(MODULE.Refused):
+            self.release(self.cloud, dry_run=True, **{**self.env, "MEDIA_APPROVAL": json.dumps(altered)})
         with patch.object(MODULE, "video_grant_bytes", return_value=self.grant):
             result = self.release(self.cloud, dry_run=True, **self.env)
             self.assertEqual(self.cloud.writes, [])
@@ -456,7 +461,7 @@ class VideoQualificationReleaseTests(Base):
                 *({"MEDIA_APPROVAL": json.dumps({**self.approval, **bad})} for bad in (
                     {"claim": "subject"}, {"value": "*"}, {"claim": "groups"},
                     {"receiptSha256": "a" * 64}, {"grantSha256": "a" * 64}, {"pilotSha256": "a" * 64},
-                    {"expiresAt": "2026-12-29T01:30:01Z"}, {"startsAt": "2026-12-29T00:59:59Z"},
+                    {"expiresAt": "2026-12-29T01:30:00.322Z"}, {"startsAt": "2026-12-29T00:59:59Z"},
                     {"extra": True},
                 )),
             ):

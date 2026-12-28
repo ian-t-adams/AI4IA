@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -29,6 +29,8 @@ IDENTITY_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/M
 ENVIRONMENT_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Microsoft.App/managedEnvironments/cae-ai4ia-slurmfactory-api-private"
 FLAG = "AI4IA_APPS_GATEWAY_ENABLED"
 VIDEO_PROFILE = "video-qualification-v1"
+# Candidate fingerprint only. The independently issued package must actually match.
+VIDEO_CANDIDATE_SHA256 = "e847781f6be12a91e636f547ba85701b97da387cb5946e1051fc4218d5904560"
 VIDEO_WINDOW = "AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW"
 VIDEO_ENV = frozenset({
     "AI4IA_APPS_VIDEO_JOBS_MODE", "AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS",
@@ -632,10 +634,10 @@ def media_main(env: dict) -> None:
             and head["object"].get("sha") == env["GITHUB_SHA"], "media-main-drift")
 
 
-def media_time(value: object) -> int:
-    require(isinstance(value, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value)),
+def media_time(value: str) -> datetime:
+    require(isinstance(value, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", value)),
             "media-time")
-    return int(datetime.fromisoformat(value).timestamp())
+    return datetime.fromisoformat(value)
 
 
 def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
@@ -645,14 +647,16 @@ def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
             and approval["profile"] == VIDEO_PROFILE and approval["receiptSha256"] == digest(receipt),
             "video-approval")
     start, end = map(media_time, (approval["startsAt"], approval["expiresAt"]))
-    now = int(time.time())
-    require(0 < end - start <= 1800 and now < end and start <= now + 1800, "video-window")
+    now = datetime.fromtimestamp(time.time(), timezone.utc)
+    require(timedelta(0) < end - start <= timedelta(minutes=30)
+            and now < end and start <= now + timedelta(minutes=30), "video-window")
     claim, selector = approval["claim"], approval["value"]
     require(isinstance(selector, str) and 0 < len(selector) <= 256 and selector == selector.strip()
             and selector.isprintable() and "*" not in selector
             and (claim == "roles" or claim == "groups" and re.fullmatch(GUID, selector)), "video-selector")
     grant_bytes = video_grant_bytes()
-    require(hashlib.sha256(grant_bytes).hexdigest() == approval["grantSha256"], "video-grant-digest")
+    require(len(grant_bytes) == 275 and hashlib.sha256(grant_bytes).hexdigest()
+            == approval["grantSha256"] == VIDEO_CANDIDATE_SHA256, "video-grant-digest")
     grant = PROVENANCE.strict_json(grant_bytes)
     prices = PROVENANCE.strict_json((VIDEO_DATA / "apps_video_prices.json").read_bytes())
     models = [row["id"] for row in prices["models"]]
@@ -802,7 +806,8 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
         return result
     fresh_etag = confirm_unchanged(azure, app, etag)
     if "media" in result:
-        require(time.time() < media_time(result["media"]["expiresAt"]), "media-window-expired")
+        require(datetime.fromtimestamp(time.time(), timezone.utc) < media_time(result["media"]["expiresAt"]),
+                "media-window-expired")
     result["dispatched"] = True
     record(output, result)
     # Multiple mode with traffic pinned: the new revision starts at 0%.
@@ -814,7 +819,8 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
             and same_template(after["properties"]["template"], template), "rollout-protected-state-changed")
     if "media" in result:
         media_main(env)
-        require(time.time() < media_time(result["media"]["expiresAt"]), "media-window-expired")
+        require(datetime.fromtimestamp(time.time(), timezone.utc) < media_time(result["media"]["expiresAt"]),
+                "media-window-expired")
     azure.patch({"properties": {"configuration": {"ingress": {"traffic": target}}}}, traffic_etag)
     final = wait_traffic(azure, target, "rollout-traffic-unconfirmed")
     require(digest(protected_state(final)) == with_traffic(app, target), "rollout-protected-state-changed")

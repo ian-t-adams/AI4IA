@@ -2650,7 +2650,10 @@ infrastructure deployment. The checked-in grant is empty. Do not dispatch
 until the provider-free check on the empty-grant build succeeds, the gateway
 owner issues the five exact routes and trusted delivery contract, and a
 separately reviewed package change lists exactly those five IDs in
-`apps_video_models.json`, in the order of `apps_video_prices.json`. Never
+`apps_video_models.json`, in the order of `apps_video_prices.json`. The
+candidate v1 document uses two-space indentation, UTF-8/LF and a final newline.
+The release refuses anything except the 275-byte `VIDEO_CANDIDATE_SHA256`
+fingerprint in the script. This fingerprint does not populate the grant. Never
 derive issuance from prices, enable the retired video switch, change Defender,
 or use a client-supplied URL. The controls neither create gateway quota nor
 approve a provider call. See the [full activation and playback contract](../configuration-reference.md).
@@ -2684,7 +2687,9 @@ approve a provider call. See the [full activation and playback contract](../conf
    `ai4ia.video-pilot/v1\n<tenant>\n<subject>` (actual newlines, canonical
    lowercase GUIDs); `claim` = `roles` or `groups`; `value` = the reviewed
    exact role or group GUID; `startsAt` and `expiresAt` = UTC
-   `YYYY-MM-DDTHH:MM:SSZ`. Use lowercase hex digests. The start may be at most
+   `YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS.sssZ`. Match the gateway's
+   absolute cutoff without rounding or extension. Use lowercase hex digests.
+   The start may be at most
    30 minutes ahead; the fixed deadline is exclusive, at most 30 minutes after
    start, within the price window. Leave time for signed rollout. The API
    receives only the matching pilot pair, exact model IDs, paid mode,

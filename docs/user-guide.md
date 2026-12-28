@@ -587,7 +587,9 @@ the signed-in app. **Check availability** refreshes the offer. **Start video
 checks** opens the first check without generating anything. Review the model,
 fixed paper-boat prompt, settings and estimated cost. Confirm Fal processing
 for this request, then choose **Generate test video** once. **Check status**
-retrieves the finished clip when ready. Choose **Load private clip**, play it
+retrieves the finished clip when ready. Validation can take another check;
+wait until the button is available. **Clip verification failed** is final,
+not a free attempt. Choose **Load private clip** for a verified clip, play it
 to the end and choose **Confirm playback** only if it worked. This offers the
 next model; it never generates it. You can inspect the gateway request IDs
 in the result. Stop on an uncertain outcome; do not repeat the request.

@@ -96,7 +96,7 @@ class PilotWindow:
             or type(value["version"]) is not int or value["version"] != 1
             or any(not isinstance(value[k], str) or not re.fullmatch("[a-f0-9]{64}", value[k])
                    for k in ("release", "principal"))
-            or any(not isinstance(value[k], str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value[k])
+            or any(not isinstance(value[k], str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", value[k])
                    for k in ("startsAt", "expiresAt"))
         ):
             raise ValueError("Invalid qualification window.")

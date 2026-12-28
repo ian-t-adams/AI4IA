@@ -213,7 +213,7 @@
       "marker": "azure.patch(plan, fresh_etag)",
       "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; an explicit reviewed video qualification profile can add five bounded API settings only. Stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision, never into the pilot. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 809
+      "line": 814
     },
     {
       "name": "AI4IA retired API revision deactivation",
@@ -221,7 +221,7 @@
       "marker": "azure.deactivate(name, current)",
       "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration.",
       "status": "app-owned",
-      "line": 1101
+      "line": 1107
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -1355,7 +1355,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "f679afe61d51dd5c4300d89d5dca573d5590e622539bd1705e408beccae87a4a"
+      "sha256": "ccb621d8580ab49faf2b7595442d5c786616b639697b9e2a55ba237bab0e2b7a"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",

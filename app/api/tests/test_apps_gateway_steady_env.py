@@ -204,7 +204,8 @@ def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(mo
     rows = [{"name": key, "value": value} for key, value in initial.items()]
     template = {"containers": [{"env": rows}]}
     prices = json.loads(issuance.PRICES_PATH.read_bytes())
-    data = json.dumps({"schemaVersion": 1, "models": [{"id": row["id"]} for row in prices["models"]]}).encode()
+    data = (json.dumps({"schemaVersion": 1, "models": [{"id": row["id"]} for row in prices["models"]]},
+                       indent=2) + "\n").encode()
     monkeypatch.setattr(release, "video_grant_bytes", lambda: data)
     monkeypatch.setattr(issuance, "load_issued_profiles", lambda: issuance.parse_issued_profiles(data))
     tenant, subject = initial["AI4IA_ENTRA_TENANT_ID"], initial["AI4IA_ADMIN_SUBJECTS"]
@@ -213,7 +214,7 @@ def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(mo
         "grantSha256": hashlib.sha256(data).hexdigest(),
         "pilotSha256": hashlib.sha256(f"ai4ia.video-pilot/v1\n{tenant}\n{subject}".encode()).hexdigest(),
         "claim": "groups", "value": "11111111-2222-4333-8444-555555555555",
-        "startsAt": "2026-12-29T01:00:00Z", "expiresAt": "2026-12-29T01:30:00Z",
+        "startsAt": "2026-12-29T01:00:00.123Z", "expiresAt": "2026-12-29T01:30:00.123Z",
     }
     with monkeypatch.context() as scoped:
         scoped.setattr(release.time, "time", lambda: datetime.fromisoformat(approval["startsAt"]).timestamp())
@@ -221,6 +222,7 @@ def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(mo
     settings = _settings(monkeypatch, {row["name"]: row["value"] for row in rows})
     settings.validate_runtime()
     assert settings.video_qualification.release == projection["release"]
+    assert settings.video_qualification.start.microsecond == settings.video_qualification.end.microsecond == 123000
     assert settings.group_policy_json == initial["AI4IA_GROUP_POLICY_JSON"]
     assert settings.apps_video_jobs_pilot_principals == f"{tenant}/{subject}"
     assert not settings.media_attribution_features

@@ -259,6 +259,31 @@ it("refuses expired or ambiguous offers and never resubmits after a lost acknowl
   expect(fetchVideo).toHaveBeenCalledOnce();
 });
 
+it("waits for another manual status check during verification and stops on an unverified clip", async () => {
+  const current = { ...approved, expiresAt: iso(60) };
+  fetchVideo.mockResolvedValueOnce(Response.json({ ...reviewJob, status: "in_progress", nextPollSeconds: 7 }))
+    .mockResolvedValueOnce(Response.json({ ...reviewJob, status: "content_held", failure: "video_content_unverified" }));
+  render(prompt({
+    ...approvedCatalog, profiles: [{ ...approvedCatalog.profiles[0], estimate: { ...estimate, validUntil: iso(60) } }],
+    qualificationPilot: { ...current, phase: "review", job: reviewJob },
+  }), { wrapper: MemoryPreferenceProvider });
+  const check = screen.getByRole("button", { name: "Check status" });
+  await tick(5000);
+  fireEvent.click(check);
+  await tick(0);
+  expect(screen.getByText(/Generating/)).toBeVisible();
+  await tick(6999);
+  expect(check).toBeDisabled();
+  await tick(1);
+  expect(fetchVideo).toHaveBeenCalledOnce();
+  fireEvent.click(check);
+  await tick(10_000);
+  expect(screen.getByText(/Clip verification failed.*may still be charged.*Nothing was retried/)).toBeVisible();
+  expect(screen.getByText(/Actual cost unknown/)).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(fetchVideo.mock.calls.map(([url]) => url)).toEqual([path, path]);
+});
+
 it("uses the selected model's priced options, resets consent, and submits only the option ID", async () => {
   const settings = { ...profile.settings, durationSeconds: 8 };
   const options = [{ id: "default", settings: profile.settings, estimate },

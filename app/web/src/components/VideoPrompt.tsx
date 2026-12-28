@@ -156,6 +156,16 @@ const statusLabels = {
   timed_out: "Wait timed out. Generation and billing may continue.",
 };
 
+function jobStatusLabel(job: VideoJob) {
+  if (job.failure === "video_content_unverified") {
+    return "Clip verification failed. You may still be charged. Nothing was retried.";
+  }
+  if (job.qualification && job.status === "content_held") {
+    return "Clip unavailable. You may still be charged. This check has stopped.";
+  }
+  return statusLabels[job.status] ?? statusLabels.unknown;
+}
+
 function PrivateClip({ job, confirm, disabled }: {
   job: VideoJob; confirm?: (sha256: string) => void; disabled?: boolean;
 }) {
@@ -245,8 +255,7 @@ function JobStatus({ initial, linked = false }: { initial: VideoJob; linked?: bo
   return <div className="video-job">
     <strong>{job.fullName}</strong>
     {job.settings && <span>{settingLabel(job.settings)}</span>}
-    <span role="status">{job.failure === "video_content_unverified"
-      ? "Clip verification failed. Nothing was retried." : statusLabels[job.status] ?? statusLabels.unknown}</span>
+    <span role="status">{jobStatusLabel(job)}</span>
     <RequestedEstimate estimate={job.estimate} />
     {waiting && <div className="task-actions">
       <button type="button" className="btn" disabled={stopping} onClick={() => setStopping(true)}>Stop waiting</button>
@@ -372,7 +381,7 @@ function Qualification({ catalog, pilot, busy, refresh }: PromptProps & { pilot:
       </div>
     </div>}
     {job && <div className="video-job">
-      <span role="status">{statusLabels[job.status]}</span>
+      <span role="status">{jobStatusLabel(job)}</span>
       {waiting && <>
         <span>Checking status retrieves the finished clip once for private playback.</span>
         <button className="btn" type="button" disabled={locked || !canCheck} onClick={() => act("check")}>
