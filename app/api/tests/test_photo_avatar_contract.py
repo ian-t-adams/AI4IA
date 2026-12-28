@@ -49,7 +49,7 @@ AVATAR_KEYS = {
     "readyAt",
 }
 CONFIG_KEYS = {
-    "enabled", "available", "useAvailable", "reason", "canCreate", "limits", "attributes",
+    "enabled", "available", "useAvailable", "creationEnabled", "canDelete", "reason", "canCreate", "limits", "attributes",
     "attestation", "disclosure", "pricing", "feedback",
 }
 

@@ -19,6 +19,25 @@ APPS_BASE = "https://synthetic-apps.example.invalid/ai4ia/v1"
 AVATAR_ID = "ai4ia-" + "a" * 20
 
 
+def avatar_policy(*allowed):
+    return json.dumps({"version": 1, "domains": {"avatars": {
+        "default": {"allow": []},
+        "mappings": [{"claim": "roles", "value": "avatar-tester", "allow": list(allowed)}],
+    }}})
+
+
+def avatar_settings(tmp_path, **overrides):
+    from tests.test_video_policy import TENANT
+
+    return apps_settings(tmp_path, **{
+        "photo_avatars_enabled": True, "entra_tenant_id": TENANT, "session_store": "cosmos",
+        "cosmos_endpoint": "https://synthetic.documents.azure.com:443/",
+        "photo_avatar_blob_account_url": "https://synthetic.blob.core.windows.net",
+        "group_policy_enabled": True, "group_policy_json": avatar_policy("use"),
+        **overrides,
+    })
+
+
 def apps_settings(tmp_path, **overrides):
     manifest = _manifest(
         baseUrl=APPS_BASE, models={"gpt-5.4": "synthetic-chat"},
@@ -45,6 +64,27 @@ def test_speech_is_off_unless_transport_is_selected():
         PhotoAvatarGateway(settings)
     with pytest.raises(RuntimeError, match="requires the existing apps gateway lane"):
         make_settings(speech_transport="apps_gateway").validate_runtime()
+
+
+@pytest.mark.parametrize("change", [
+    {"group_policy_enabled": False}, {"group_policy_json": '{"version":1}'},
+    {"group_policy_json": '{"domains":{"avatars":{"default":{"allow":["use"]}}}}'},
+    {"group_policy_json": avatar_policy("create")},
+    {"group_policy_json": avatar_policy("use").replace("avatar-tester", "*")},
+    {"apps_avatar_text_create_enabled": True},
+    {"apps_avatar_live_max_seconds": 0}, {"apps_avatar_live_max_seconds": 3601},
+])
+def test_managed_avatars_require_explicit_policy_and_bounded_live_time(tmp_path, change):
+    avatar_settings(tmp_path).validate_runtime()
+    with pytest.raises(RuntimeError, match="Apps avatar"):
+        avatar_settings(tmp_path, **change).validate_runtime()
+
+
+@pytest.mark.parametrize("key", ["apps_avatar_text_create_enabled", "apps_avatar_delete_enabled"])
+def test_explicit_writes_cannot_be_configured_without_apps_avatars(tmp_path, key):
+    with pytest.raises(RuntimeError, match="Apps avatar"):
+        apps_settings(tmp_path, **{key: True}).validate_runtime()
+    avatar_settings(tmp_path, group_policy_json=avatar_policy("use", "create"), **{key: True}).validate_runtime()
 
 
 VOICE_ORIGIN = "wss://synthetic-voice.azure-api.net"
@@ -213,6 +253,11 @@ async def test_real_websocket_connector_allows_one_apps_attempt(apps, failure):
 
 @pytest.mark.parametrize("failure", [None, "missing-project", "redirect", "provider", "credential"])
 async def test_apps_avatar_scoped_routes_and_one_attempt(tmp_path, failure):
+    from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
+    from ai4ia_api.policy.models import PolicyError
+    from tests.test_photo_avatar_live import Rig
+    from tests.test_video_policy import pilot
+
     tokens = []
     requests = []
 
@@ -238,8 +283,15 @@ async def test_apps_avatar_scoped_routes_and_one_attempt(tmp_path, failure):
             return httpx.Response(204)
         return httpx.Response(200, json={"state": "Succeeded"})
 
-    settings = apps_settings(tmp_path, photo_avatars_enabled=True, speech_voice_live_gateway_api_key="not-used")
-    assert settings.photo_avatars_enabled
+    settings = avatar_settings(
+        tmp_path, speech_voice_live_gateway_api_key="not-used", group_policy_json=avatar_policy("use", "create"),
+        apps_avatar_text_create_enabled=True, apps_avatar_delete_enabled=True,
+    )
+    rig = Rig()
+    rig.policy.settings = settings
+    user = pilot(roles=["avatar-tester"])
+    owner = user.internal_user_id
+    bind_authenticated(rig.policy, user)
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle), follow_redirects=True) as client:
         gateway = ModelGatewayClient(settings, client, shared_gateway_token_provider=token)
         avatars = PhotoAvatarGateway(settings, http_client=client, apps_token_provider=gateway.apps_speech_token_provider())
@@ -253,11 +305,16 @@ async def test_apps_avatar_scoped_routes_and_one_attempt(tmp_path, failure):
             body = build_create_body("A synthetic description", {"gender": "Female"})
             if failure is None:
                 assert await probe.status() == "entitled"
-                assert (await avatars.create_avatar(AVATAR_ID, body)).kind == "accepted"
-                assert (await avatars.get_avatar(AVATAR_ID)).kind == "found"
-                assert await avatars.delete_avatar(AVATAR_ID) == "deleted"
+                assert (await avatars.create_avatar(AVATAR_ID, body, owner=owner)).kind == "accepted"
+                assert (await avatars.get_avatar(AVATAR_ID, owner=owner)).kind == "found"
+                assert await avatars.delete_avatar(AVATAR_ID, owner=owner) == "deleted"
                 invalid = {"properties": {"prompt": "Synthetic", "photoUrl": "https://example.invalid"}}
-                assert (await avatars.create_avatar(AVATAR_ID, invalid)).kind == "rejected"
+                assert (await avatars.create_avatar(AVATAR_ID, invalid, owner=owner)).kind == "rejected"
+                with pytest.raises(PolicyError):
+                    await avatars.create_avatar(AVATAR_ID, body, owner="another-owner")
+                settings.apps_avatar_text_create_enabled = settings.apps_avatar_delete_enabled = False
+                assert (await avatars.create_avatar(AVATAR_ID, body, owner=owner)).kind == "not_sent"
+                assert await avatars.delete_avatar(AVATAR_ID, owner=owner) == "rejected"
                 assert [(req.method, str(req.url)) for req in requests] == [
                     ("GET", f"{APPS_BASE}/photo-avatars/features"),
                     ("GET", f"{APPS_BASE}/photo-avatars/project"),
@@ -279,6 +336,8 @@ async def test_apps_avatar_scoped_routes_and_one_attempt(tmp_path, failure):
                 assert "S7PTTL" not in request.headers
                 assert PRIORITY_HEADER not in request.headers
         finally:
+            clear_policy_context()
+            await rig.service.close()
             set_request_priority(None)
             await avatars.close()
             await gateway.close()
@@ -350,13 +409,12 @@ def test_owner_avatar_tags_follow_the_record_not_the_provider_or_inbound_headers
 
     from tests.test_photo_avatar_api import BODY, Harness
     from tests.test_video_gateway_proof import REQUEST_ID
-    from tests.test_video_policy import TENANT, pilot
+    from tests.test_video_policy import pilot
 
-    owner = pilot()
-    settings = apps_settings(
-        tmp_path, photo_avatars_enabled=True, entra_tenant_id=TENANT, session_store="cosmos",
-        cosmos_endpoint="https://synthetic.documents.azure.com",
-        photo_avatar_blob_account_url="https://synthetic.blob.core.windows.net",
+    owner = pilot(roles=["avatar-tester"])
+    settings = avatar_settings(
+        tmp_path, apps_avatar_text_create_enabled=True, apps_avatar_delete_enabled=True,
+        group_policy_json=avatar_policy("use", "create"),
         apps_media_attribution_features="avatar-create,avatar-read,avatar-delete" if tagged else "",
     )
     settings.validate_runtime()
@@ -383,6 +441,8 @@ def test_owner_avatar_tags_follow_the_record_not_the_provider_or_inbound_headers
     logging.getLogger().addHandler(caplog.handler)
     try:
         harness.app.state.auth_provider = Auth()
+        harness.app.state.policy.settings = settings
+        harness.app.state.settings = settings
         service = harness.service
         service._settings = settings
         service._gateway = PhotoAvatarGateway(settings, http_client=http, apps_token_provider=token)
@@ -416,3 +476,97 @@ def test_owner_avatar_tags_follow_the_record_not_the_provider_or_inbound_headers
         logging.getLogger().removeHandler(caplog.handler)
         client.portal.call(http.aclose)
         harness.close()
+
+
+@pytest.mark.parametrize("create", [False, True])
+def test_apps_owned_library_needs_no_provider_writes_and_text_is_separate(tmp_path, create):
+    from tests.test_photo_avatar_api import BODY, HOST, TOKEN, Harness, png
+    from tests.test_photo_avatar_live import Rig
+    from tests.test_video_policy import pilot
+
+    owner = pilot(roles=["avatar-tester"])
+    settings = avatar_settings(
+        tmp_path, apps_avatar_text_create_enabled=create, group_policy_json=avatar_policy("use", "create"),
+    )
+    settings.validate_runtime()
+    requests = []
+
+    class Auth:
+        async def authenticate(self, credentials):
+            return owner
+
+    async def token():
+        return "synthetic-token"
+
+    def handle(request):
+        requests.append(request)
+        if request.url.path.endswith("/features"):
+            return httpx.Response(200, json=["CustomAvatar"])
+        if request.url.path.endswith("/project"):
+            return httpx.Response(200, json={"kind": "PhotoAvatar"})
+        if request.method == "PUT":
+            return httpx.Response(202, json={"state": "Running"})
+        return httpx.Response(200, json={
+            "state": "Succeeded", "promptImageUri": f"https://{HOST}/avatars/x/y/z?sv=2025&sp=r&sig={TOKEN}",
+        })
+
+    h = Harness()
+    client = h.client
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    try:
+        state = h.app.state
+        state.settings = state.policy.settings = settings
+        state.auth_provider = Auth()
+        service = h.service
+        service._settings = settings
+        service._gateway = PhotoAvatarGateway(settings, http_client=http, apps_token_provider=token)
+        service._capability = CapabilityProbe(service._gateway, "CustomAvatar")
+        rig = Rig()
+        rig.store = service._store
+        try:
+            record = client.portal.call(rig.seed, owner.internal_user_id)
+            pending = client.portal.call(lambda: rig.seed(
+                owner.internal_user_id, "f" * 32, status="generating", preview=None, readyAt=None, metered=True,
+            ))
+        finally:
+            client.portal.call(rig.service.close)
+        client.portal.call(service._artifacts.put, owner.internal_user_id, record.id, png())
+        path = f"/api/photo-avatars/{record.id}"
+        config = h.call("GET", "/config").json()
+        assert config["creationEnabled"] is create and config["canCreate"] is create
+        assert config["useAvailable"] and config["canDelete"] is False
+        assert {row["id"] for row in h.call("GET").json()["avatars"]} == {record.id, pending.id}
+        assert client.get(path).json()["usable"]
+        preview = client.get(path + "/preview")
+        assert preview.content == png() and "no-store" in preview.headers["cache-control"]
+        assert client.delete(path).status_code == 403
+        assert client.get(path).json()["status"] == "ready"
+        assert client.get(path + "/preview").content == png()
+        reply = client.post("/api/photo-avatars", json=BODY)
+        assert reply.status_code == (202 if create else 403)
+        assert [r.method for r in requests if r.method != "GET"] == (["PUT"] if create else [])
+        assert len(h.usage_rows()) == int(create)
+        assert not h.blob.requests
+        # A pre-existing unfinished record may be checked but must never
+        # trigger the temporary preview-fetch exception in use-only mode.
+        polled = client.get(f"/api/photo-avatars/{pending.id}")
+        assert polled.json()["status"] == ("ready" if create else "generating")
+        assert requests[-1].method == "GET" and requests[-1].url.path.endswith("/" + pending.providerAvatarId)
+        assert len(h.blob.requests) == int(create)
+        assert TOKEN not in h.stored_bodies() and TOKEN not in polled.text
+        before = len(requests)
+        owner = pilot(roles=[])
+        assert not h.call("GET", "/config").json()["enabled"]
+        assert h.call("GET").status_code == 403
+        assert client.get(path).status_code == 403
+        assert client.get(path + "/preview").status_code == 403
+        assert client.post("/api/photo-avatars", json=BODY).status_code == 403
+        owner = pilot(roles=["avatar-tester"])
+        settings.group_policy_json = '{"version":1}'
+        assert client.get(path).status_code == 503
+        settings.group_policy_enabled = False
+        assert client.get(path).status_code == 503
+        assert len(requests) == before
+    finally:
+        client.portal.call(http.aclose)
+        h.close()

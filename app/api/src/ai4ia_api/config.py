@@ -632,6 +632,10 @@ class Settings(BaseSettings):
     # of the voice catalog (docs/photo-avatars.md). While off, every route
     # except ``GET /api/photo-avatars/config`` answers 404 and nothing is built.
     photo_avatars_enabled: bool = False
+    apps_avatar_text_create_enabled: bool = False
+    apps_avatar_delete_enabled: bool = False
+    apps_speech_avatar_only: bool = False
+    apps_avatar_live_max_seconds: int = 600
     # Durable preview images under ``{userId}/avatars/{recordId}.png``, reached
     # only through the authenticated preview route. Required outside local.
     photo_avatar_blob_account_url: str | None = None
@@ -1257,6 +1261,10 @@ class Settings(BaseSettings):
         return self._apps_speech_base if self.apps_gateway_enabled else None
 
     @property
+    def apps_avatars_enabled(self) -> bool:
+        return self.photo_avatars_enabled and self.speech_transport == SpeechTransport.apps_gateway
+
+    @property
     def apps_content_understanding_enabled(self) -> bool:
         """Content Understanding goes only through the issued apps gateway route."""
         return self.apps_gateway_enabled and self._apps_content_understanding
@@ -1702,6 +1710,10 @@ class Settings(BaseSettings):
             )
 
     def validate_speech_transport(self) -> None:
+        if (self.apps_avatar_text_create_enabled or self.apps_avatar_delete_enabled) and not self.apps_avatars_enabled:
+            raise RuntimeError("Apps avatar writes require the enabled apps avatar transport.")
+        if self.apps_speech_avatar_only and not (self.apps_avatars_enabled and self.speech_voice_live_enabled):
+            raise RuntimeError("Apps avatar-only Speech requires apps avatars and Speech Voice Live.")
         if self.speech_transport == SpeechTransport.apps_gateway:
             if not self.apps_speech_base:
                 raise RuntimeError(
@@ -1730,6 +1742,11 @@ class Settings(BaseSettings):
         """
         if not self.photo_avatars_enabled:
             return
+        if self.apps_avatars_enabled:
+            if not 1 <= self.apps_avatar_live_max_seconds <= 3600:
+                raise RuntimeError("Apps avatar live sessions require a 1-3600 second wall-clock limit.")
+            if not self.group_policy_enabled or self.auth_provider != AuthProviderKind.entra:
+                raise RuntimeError("Apps avatars require Entra and explicit group policy.")
         for name, value in (
             ("AI4IA_PHOTO_AVATAR_MAX_PER_USER", self.photo_avatar_max_per_user),
             ("AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY", self.photo_avatar_max_creations_per_day),
@@ -1986,7 +2003,14 @@ class Settings(BaseSettings):
         if self.group_policy_enabled or self.asset_publishing_enabled or self.group_policy_json:
             from .policy.models import parse_policy_config
 
-            policy = parse_policy_config(self.group_policy_json or "")
+            try:
+                policy = parse_policy_config(self.group_policy_json or "")
+                if self.apps_avatars_enabled:
+                    policy.require_avatar_mapping(create=self.apps_avatar_text_create_enabled)
+            except ValueError:
+                if not self.apps_avatars_enabled:
+                    raise
+                raise RuntimeError("Apps avatars require an exact default-deny role or group mapping.") from None
             if self.group_policy_enabled and self.env != Environment.local:
                 if self.auth_provider != AuthProviderKind.entra:
                     raise RuntimeError("AI4IA_GROUP_POLICY_ENABLED requires Entra outside local.")

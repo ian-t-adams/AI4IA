@@ -474,6 +474,7 @@ class VoiceLiveRuntimeConfig(BaseModel):
     enabledProviderIds: list[str]
     providers: list[VoiceProviderPublic]
     toolsAvailable: bool = False
+    avatarRequired: bool = False
     openaiRealtimeProtocol: Literal["preview", "ga"] = "preview"
 
 

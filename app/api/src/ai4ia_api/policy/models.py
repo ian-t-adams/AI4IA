@@ -39,7 +39,7 @@ DOCUMENT_TOOL_FEATURES = {
 PUBLICATION_ACTIONS = frozenset({"submit", "review", "consume"})
 # Custom photo avatars: ``create`` spends (one metered provider creation);
 # ``use`` covers viewing an owned preview and, in later phases, live sessions.
-# Listing, status, deletion and reports never need a grant.
+# The apps transport also requires use for the owner's library and management.
 AVATAR_ACTIONS = frozenset({"create", "use"})
 ADMIN_OPERATIONS: frozenset[PolicyOperation] = frozenset({
     "admin.usage.read", "admin.directory.read", "admin.entitlements.read",
@@ -164,6 +164,19 @@ class PolicyConfig(StrictRecord):
     canaryActor: CanaryActor | None = None
     evaluationActor: CanaryActor | None = None
     realtimeCanaryActor: CanaryActor | None = None
+
+    def require_avatar_mapping(self, *, create: bool) -> None:
+        domain = self.domains.get("avatars")
+        if domain is None or domain.default.allow or len(domain.mappings) != 1:
+            raise ValueError("Apps avatars require one explicit mapping.")
+        rule = domain.mappings[0]
+        required = {"use", "create"} if create else {"use"}
+        if "*" in rule.value or not required.issubset(rule.allow) or any(
+            required.intersection(item.deny)
+            or (item.restrict is not None and not required.issubset(item.restrict))
+            for item in (domain.default, rule)
+        ):
+            raise ValueError("Missing or ambiguous apps avatar grant.")
 
     def actor_for(self, profile: RestrictedProfile) -> CanaryActor | None:
         return {

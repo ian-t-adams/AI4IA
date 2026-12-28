@@ -152,6 +152,8 @@ class PolicyService:
         if raw != self._raw or self._config is None:
             try:
                 parsed = parse_policy_config(raw)
+                if self.settings.apps_avatars_enabled:
+                    parsed.require_avatar_mapping(create=self.settings.apps_avatar_text_create_enabled)
                 domain = parsed.domains.get("models")
                 known = {model.category for model in self.catalog.models}
                 if domain is not None:
@@ -403,6 +405,19 @@ class PolicyService:
             if not result.allowed:
                 return result
         if operation.startswith("avatar."):
+            if self.settings.apps_avatars_enabled:
+                user = policy.user
+                if (
+                    user is None or user.provider != "entra" or not user.oid or user.subject != user.oid
+                    or user.tid != user.tenant_id or user.policy_claims is None
+                    or not user.policy_claims.roles_complete or not user.policy_claims.groups_complete
+                    or internal_user_id(
+                        provider=user.provider, issuer=user.issuer, subject=user.subject, tenant_id=user.tenant_id,
+                    ) != policy.owner_id
+                    or "avatars" not in policy.domains
+                    or (operation == "avatar.create" and not self.settings.apps_avatar_text_create_enabled)
+                ):
+                    return PolicyDecision("deny", "policy_denied")
             result = self._domain(policy, "avatars", operation.split(".", 1)[1])
             if not result.allowed:
                 return result
