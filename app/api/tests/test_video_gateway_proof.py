@@ -157,6 +157,43 @@ def test_step1_mismatch_stops_without_retry_or_redirect(capsys, response):
     assert "cdn.example" not in out and proof_id(KEY) not in out
 
 
+@pytest.mark.parametrize("category", ["unsupported_video_headers", "state_proof_body_required"])
+def test_step1_classifies_only_a_verified_fixed_refusal(capsys, category):
+    gateway = Gateway(lambda _: _error(400, category))
+    code, lines, out = _run(gateway, capsys)
+    assert code == 1 and len(gateway.requests) == 1
+    assert _steps(lines)[0]["refusalCategory"] == category
+    assert lines[-1]["result"] == "fail" and _steps(lines)[0]["outcome"] == "mismatch"
+    assert all(value not in out for value in (TOKEN, BASE, KEY, proof_id(KEY), "x-gw-error"))
+
+
+@pytest.mark.parametrize("response", [
+    _error(400, "private_upstream_text"),
+    _error(400, "unsupported_video_headers", header="state_proof_body_required"),
+    _error(400, "unsupported_video_headers", request_id=None),
+    _error(400, "unsupported_video_headers", content_type="text/plain"),
+    _error(400, "unsupported_video_headers", body=b'{"error":{"code":"unsupported_video_headers","extra":1}}'),
+    _error(400, "unsupported_video_headers", body=b"[" * 1500 + b"]" * 1500),
+    _error(400, "unsupported_video_headers", body=b" " * 4097),
+])
+def test_step1_untrusted_or_unrecognized_refusal_never_echoes_values(capsys, response):
+    gateway = Gateway(lambda _: response)
+    code, lines, out = _run(gateway, capsys)
+    assert code == 1 and len(gateway.requests) == 1
+    assert _steps(lines)[0]["refusalCategory"] == "unknown"
+    assert all(value not in out for value in ("private_upstream_text", "unsupported_video_headers",
+                                               "state_proof_body_required", "extra"))
+
+
+def test_no_first_step_classification_for_other_status_or_later_steps(capsys):
+    for handlers in (
+        (lambda _: _error(403, "unsupported_video_headers"),),
+        (_ok_step1, lambda _: _error(400, "state_proof_body_required")),
+    ):
+        code, lines, _ = _run(Gateway(*handlers), capsys)
+        assert code == 1 and all("refusalCategory" not in step for step in _steps(lines))
+
+
 @pytest.mark.parametrize("request_id", [None, "", "req-0001", REQUEST_ID + "0", "{" + REQUEST_ID + "}"])
 @pytest.mark.parametrize("step", [0, 1, 2])
 def test_a_missing_or_non_uuid_request_id_fails_that_step(capsys, request_id, step):

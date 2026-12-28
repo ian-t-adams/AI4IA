@@ -504,7 +504,12 @@ packaged, SHA-256-pinned `apps_video_prices.json` gateway price data, shown in
 every mode (even before issuance) while inside their window and otherwise
 unknown, never zero; they are requested-job estimates, not actual charges.
 Price data grants nothing and does not affect the provider-free proof CLI, which
-requires only the grant to be empty. A caller limited by entitlements sees the
+requires only the grant to be empty. On a first-step HTTP 400 the CLI adds
+`refusalCategory`: `unsupported_video_headers` or `state_proof_body_required`
+only for an exact matching JSON error and header with a valid gateway request
+ID, otherwise `unknown`. No response text or header dump is retained. The
+failure still ends that run; it does not authorize another attempt.
+A caller limited by entitlements sees the
 profiles but none as available.
 
 `AI4IA_GROUP_POLICY_ENABLED` is required for video in production. Each of the

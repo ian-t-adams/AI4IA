@@ -114,7 +114,7 @@ def gateway_error_code(content_type: str | None, body: bytes | None, error_heade
         return None
     try:
         payload = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or set(payload) != {"error"}:
         return None

@@ -59,6 +59,7 @@ ISSUED_VIDEO_MODELS_PATH = DATA_DIR / "apps_video_models.json"
 _EMPTY_ISSUANCE = {"schemaVersion": 1, "models": []}
 
 Outcome = Literal["pass", "mismatch", "error", "not_sent"]
+RefusalCategory = Literal["unsupported_video_headers", "state_proof_body_required", "unknown"]
 TokenProvider = Callable[[], Awaitable[str]]
 
 
@@ -113,6 +114,7 @@ class StepResult:
     request_id_valid: bool | None = None
     gateway_request_id: str | None = None
     local_missing_key_refused: bool | None = None
+    refusal_category: RefusalCategory | None = None
 
     def public(self, run_ref: str) -> dict[str, Any]:
         return {
@@ -125,6 +127,7 @@ class StepResult:
             "requestIdValid": self.request_id_valid,
             "gatewayRequestId": self.gateway_request_id,
             "localMissingKeyRefused": self.local_missing_key_refused,
+            **({"refusalCategory": self.refusal_category} if self.refusal_category else {}),
             "startedAt": self.started_at.isoformat(),
             "completedAt": self.completed_at.isoformat(),
         }
@@ -230,11 +233,15 @@ async def run_proof(
         request_id = _request_id(reply.headers)
         # A missing or non-UUID gateway request ID fails the step.
         outcome: Outcome = result.outcome if request_id is not None else "mismatch"
+        category: RefusalCategory | None = None
+        if number == 1 and reply.status == 400:
+            code = _error_code(reply) if request_id else None
+            category = code if code in ("unsupported_video_headers", "state_proof_body_required") else "unknown"
         results.append(StepResult(
             number, outcome, started, clock(), http_status=reply.status,
             verified_header=result.verified_header, proof_id_match=result.proof_id_match,
             request_id_valid=request_id is not None, gateway_request_id=request_id,
-            local_missing_key_refused=local_refusal,
+            local_missing_key_refused=local_refusal, refusal_category=category,
         ))
         return outcome == "pass"
 
