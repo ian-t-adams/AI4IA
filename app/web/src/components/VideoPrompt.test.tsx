@@ -5,7 +5,7 @@ import { apiFetch } from "@/lib/auth";
 import { deferred } from "@/lib/publishingTestFixtures";
 import { validVideoPrompt, type VideoCapability, type VideoJob } from "@/lib/videoJobs";
 import { MemoryPreferenceProvider, useCurrentOwner } from "./MemoryPreferenceProvider";
-import { useVideoCatalog, VideoPrompt } from "./VideoPrompt";
+import { LinkedVideo, useVideoCatalog, VideoPrompt } from "./VideoPrompt";
 
 vi.mock("@/lib/auth", () => ({ apiFetch: vi.fn() }));
 const fetchVideo = vi.mocked(apiFetch);
@@ -132,12 +132,70 @@ it.each(["timeout", "stop", "error", "wrong handle"] as const)("ends waiting on 
   expect(fetchVideo).toHaveBeenCalledTimes(reason === "stop" ? 3 : 2);
 });
 
-it.each([true, false])("only loads private bytes on demand, retiring the object URL at expiry (valid=%s)", async (valid) => {
+it("keeps operator-only offers out of the composer even if mixed with an ordinary grant", async () => {
+  const { rerender } = render(prompt(catalog), { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  expect(screen.getByLabelText("Video prompt")).toBeEnabled();
+  for (const fields of [{ qualificationModel: profile.id }, { qualificationExpiresAt: iso(60) },
+    { qualificationModel: profile.id, qualificationExpiresAt: iso(60), submitAvailable: false,
+      reason: "policy_held", profiles: [{ ...profile, status: "held" as const, submissionAllowed: false }] }]) {
+    rerender(prompt({ ...catalog, ...fields }));
+    expect(screen.getByLabelText("Video prompt")).toBeDisabled();
+    expect(screen.getByLabelText("Video prompt")).toHaveValue("");
+    expect(generate()).toBeDisabled();
+  }
+  expect(fetchVideo.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});
+
+it("uses the selected model's priced options, resets consent, and submits only the option ID", async () => {
+  const settings = { ...profile.settings, durationSeconds: 8 };
+  const options = [{ id: "default", settings: profile.settings, estimate },
+    { id: "long", settings, estimate: { ...estimate, usd: 0.7 } }];
+  fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [] }))
+    .mockResolvedValueOnce(Response.json({ ...job, settings }, { status: 202 }));
+  render(prompt({ ...catalog, profiles: [{ ...profile, options }] }), { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  fireEvent.change(screen.getByLabelText("Video prompt"), { target: { value: "A kite" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(generate()).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Video settings"), { target: { value: "long" } });
+  expect(screen.getByText(/Requested estimate: \$0.70/)).toBeVisible();
+  expect(generate()).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(generate());
+  await tick(0);
+  expect(JSON.parse(String(fetchVideo.mock.calls[1][1]?.body))).toEqual({
+    model: profile.id, optionId: "long", prompt: "A kite",
+    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
+  });
+});
+
+it.each(["found", "foreign", "expired", "mismatched"])("opens only the linked owner's job: %s", async (kind) => {
+  const result = { ...job, handle: kind === "mismatched" ? "b".repeat(32) : job.handle };
+  fetchVideo.mockResolvedValueOnce(kind === "foreign" || kind === "expired"
+    ? new Response("private error", { status: kind === "foreign" ? 404 : 410 }) : Response.json(result));
+  render(<LinkedVideo handle={job.handle} />, { wrapper: MemoryPreferenceProvider });
+  await tick(10_000);
+  expect(fetchVideo.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"]))
+    .toEqual([[`${path}?poll=false`, "GET"]]);
+  expect(Boolean(screen.queryByText(job.fullName))).toBe(kind === "found");
+  expect(screen.queryByText(/private error/)).toBeNull();
+  if (kind !== "found") expect(screen.getByRole("alert")).toHaveTextContent(/unavailable/i);
+});
+
+it.each(["valid", "chunked", "missing", "conflict", "html", "truncated", "overlong", "duplicate", "unverified"] as const)(
+  "only loads complete private bytes once and retires the object URL at expiry (%s)", async (kind) => {
+  const valid = kind === "valid" || kind === "chunked";
+  const length = kind === "truncated" ? "4" : kind === "overlong" ? "2" : kind === "duplicate" ? "3, 3" : "3";
   const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:synthetic");
   const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [{ ...job, status: "succeeded", clipAvailable: true }] }))
     .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), {
-      headers: { "Content-Type": valid ? "video/mp4" : "text/html", "Cache-Control": "no-store" },
+      status: kind === "unverified" ? 502 : 200,
+      headers: { "Content-Type": kind === "html" ? "text/html" : "video/mp4",
+        "Cache-Control": "no-store",
+        ...(kind === "missing" ? {} : { "X-AI4IA-Video-Bytes": length }),
+        ...(kind === "chunked" ? { "Transfer-Encoding": "chunked" } : { "Content-Length": kind === "conflict" ? "9" : length }) },
     }));
   const { container } = render(prompt({ ...catalog, mode: "read_only" }), { wrapper: MemoryPreferenceProvider });
   await tick(0);

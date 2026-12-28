@@ -550,8 +550,10 @@ On versions with the video pilot, choose **Create video** in a new chat or
 **Video** in the composer. **Find a model** > **Video** also shows all five
 options: MiniMax H3 Max, MiniMax H3 Max Turbo, LTX 2.5 Fast, LTX 2.5 Pro
 and Kling v3 Pro (US Data Zone). The first four use Global Standard.
-Selecting a model shows its fixed settings, processing scope and requested-duration
-estimate. A price does not enable generation and is not an invoice or spending limit.
+Selecting a model shows its settings, processing scope and requested-duration
+estimate. When a model offers more than one combination, choose **Video settings**
+to change it and see the corresponding estimate. A price does not enable
+generation and is not an invoice or spending limit.
 Missing or expired pricing appears as **Unknown**. Pending and held models
 are visible but cannot be run. In read-only mode you can check recent jobs.
 
@@ -562,13 +564,16 @@ No conversation, memory, documents or tools are sent. Fal processes your prompt
 outside Microsoft under [its own terms](https://fal.ai/legal). Microsoft customer
 agreements, the DPA and Microsoft certifications do not cover this processing.
 Confirm consent for this request and choose **Generate video**. This may incur
-charges. Editing the prompt or changing the model clears consent.
+charges. Editing the prompt, model or settings clears consent.
 
 **Stop waiting** stops status checks, not generation or billing. Waiting ends
 after ten minutes. If the outcome is unknown, check recent jobs before creating
 another request. AI4IA does not resubmit automatically. A completed job does
 not guarantee playback: only independently verified clips can be loaded and
-downloaded privately, for a limited time. No provider link is returned.
+downloaded privately, for a limited time. Choose **Load private clip** to play
+the clip, then **Download MP4** to save a copy. No provider link is returned.
+**Open private job** links to that result in AI4IA. Opening the link requires
+the original account, does not start or poll a job, and never extends its expiry.
 
 Old conversations still show where an earlier clip was, marked
 "Video unavailable", but it can no longer be played; no saved clips or

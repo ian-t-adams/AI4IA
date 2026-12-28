@@ -89,7 +89,7 @@ import { Composer, type UploadItem } from "./Composer";
 import { UnifiedComposer } from "./UnifiedComposer";
 import { voiceChoices } from "./ModelFinder";
 import { useComposerDraft } from "./useComposerDraft";
-import { useVideoCatalog } from "./VideoPrompt";
+import { LinkedVideo, useVideoCatalog } from "./VideoPrompt";
 import { useComposerRun } from "./useComposerRun";
 import { runClock, type RunClock } from "./RunSummary";
 import { directModels, replayableMessages } from "@/lib/composer";
@@ -294,6 +294,7 @@ export function ChatApp({
   } = usePersistedVoicePreferences();
   const {
     view,
+    mediaId,
     navigate,
     phone,
     compact,
@@ -4114,6 +4115,12 @@ export function ChatApp({
                 />
               ) : (
                 <p className="inspector-empty">The document library isn&apos;t enabled in this deployment.</p>
+              )
+            ) : view === "video" ? (
+              mediaId && owner.key !== null ? (
+                <LinkedVideo key={`${owner.key}:${mediaId}`} handle={mediaId} />
+              ) : (
+                <p className="inspector-empty" role="alert">This video is unavailable.</p>
               )
             ) : view === "avatars" ? (
               photoAvatarsEnabled && owner.key !== null ? (

@@ -98,7 +98,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    every other field is refused before egress. `tts-hd` is retired and a saved
    tts-hd choice is served by gpt-4o-mini-tts.
    Activation still requires the resolved owner manifest, synthetic hub proof,
-   reviewed canary plan and operator approval. Review capture and user
+   reviewed canary plan and operator approval. Review capture and general user
    attribution remain unavailable; never reuse memory/tool consent, invent
    headers or add a speculative sink. See the configuration reference's
    shared-gateway canary boundary before changing it.
@@ -531,7 +531,11 @@ controls and existing offline no-export controls must stay non-vacuous.
 The request-local `TraceSummarySource` projection is independent of export sampling.
 Keep `gwtrace.summary/v1` bounded and content-free; save it only inside existing
 owner records, never in a new store. Extend its wire shape additively and do not
-enable gateway identity headers or raw gateway response enrichment.
+enable gateway identity headers or raw gateway response enrichment in tracing.
+The separate default-empty `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` is for
+gateway-approved, owner-bound media operations only. Generate correlation at
+dispatch, never from browser headers or for probes. Never put app item links,
+user labels, provider IDs or content on spans.
 
 Request spans instrument the actual `create_app` instance through the public
 FastAPI instrumentor, not the distro's replacement of a prebound constructor.
@@ -1124,10 +1128,14 @@ Its behavioral tests must record stub calls even while preview mode is on.
 
 Runtime media gates must be explicit Booleans, not inferred from artifact-store
 construction or Blob URLs. Enabled image generation outside local requires
-durable storage. Video generation, clip playback and the Sora desired deployments
+durable storage. Legacy video generation, clip playback and the Sora desired deployments
 are removed; stored `kind: "video"` attachments render as an inert unavailable
 notice with no serve route or Blob configuration. Do not delete retained clips,
-records or cloud resources without separate approval.
+records or cloud resources without separate approval. The separate apps-lane
+Fal jobs path uses owner-private media, reviewed model/option tuples and one
+consented submit. Keep grants and ordinary playback permits empty until issued.
+The signed provider-free CLI is separate: only an exact verified first-step
+400 may identify a fixed refusal; status or response size alone never does.
 Platform metrics use single-resource ARM GETs and Monitoring Reader on the app
 resource group, not the subscription batch API. Regional metrics endpoint settings
 are retained for compatibility but ignored. Preprovision naming validation

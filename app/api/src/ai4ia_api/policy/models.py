@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 MAX_POLICY_BYTES = 64 * 1024
 MAX_MAPPINGS = 128
-PolicyDomain = Literal["models", "zones", "tools", "documents", "publication", "admin", "avatars"]
+PolicyDomain = Literal["models", "zones", "tools", "documents", "publication", "admin", "avatars", "videoModels"]
 PolicyOutcome = Literal["allow", "deny", "unavailable"]
 ChatRestrictedProfile = Literal["monitor-canary", "authored-synthetic-evaluation"]
 RestrictedProfile = Literal["monitor-canary", "authored-synthetic-evaluation", "realtime-setup-canary"]
@@ -158,7 +158,7 @@ class CanaryActor(StrictRecord):
 
 class PolicyConfig(StrictRecord):
     version: Literal[1] = 1
-    domains: dict[PolicyDomain, DomainPolicy] = Field(default_factory=dict, max_length=7)
+    domains: dict[PolicyDomain, DomainPolicy] = Field(default_factory=dict, max_length=8)
     spend: SpendPolicy | None = None
     adminCeiling: ValueSet = ()
     canaryActor: CanaryActor | None = None
@@ -196,6 +196,10 @@ class PolicyConfig(StrictRecord):
             "avatars": AVATAR_ACTIONS,
         }
         for name, domain in self.domains.items():
+            if name == "videoModels" and (
+                domain.default.allow or any("*" in rule.value for rule in domain.mappings)
+            ):
+                raise ValueError("Video grants require an exact claim mapping.")
             identities = [(item.claim, item.value) for item in domain.mappings]
             if len(set(identities)) != len(identities):
                 raise ValueError("Duplicate claim mapping in a policy domain.")

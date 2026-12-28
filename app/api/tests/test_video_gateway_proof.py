@@ -10,6 +10,7 @@ import pathlib
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -112,7 +113,9 @@ def _steps(lines):
 
 def test_three_serial_steps_pass_with_metadata_only(capsys):
     gateway = Gateway()
-    code, lines, out = _run(gateway, capsys)
+    code, lines, out = _run(gateway, capsys, settings=lambda: _apps_settings(
+        apps_media_attribution_features="video-create,video-status,video-content",
+    ))
     assert code == 0
     assert lines[0] == {"runRef": "proof-1", "result": "started"}
     steps = _steps(lines)
@@ -127,6 +130,7 @@ def test_three_serial_steps_pass_with_metadata_only(capsys):
         assert request.content == b"{}" and request.headers["Content-Length"] == "2"
         assert request.headers["Content-Type"] == "application/json"
         assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+        assert not set(request.headers).intersection({"traceparent", "x-gw-end-user", "x-gw-session", "x-gw-feature"})
     keys = [request.headers.get("Idempotency-Key") for request in gateway.requests]
     assert keys == [KEY, KEY, None] and is_canonical_uuid7(KEY)
     for secret in (KEY, proof_id(KEY), TOKEN, BASE, "{}", "https://"):
@@ -154,6 +158,43 @@ def test_step1_mismatch_stops_without_retry_or_redirect(capsys, response):
     assert code == 1 and len(gateway.requests) == 1
     assert _steps(lines)[0]["outcome"] == "mismatch" and lines[-1]["result"] == "fail" and lines[-1]["steps"] == 1
     assert "cdn.example" not in out and proof_id(KEY) not in out
+
+
+@pytest.mark.parametrize("category", ["unsupported_video_headers", "state_proof_body_required"])
+def test_step1_classifies_only_a_verified_fixed_refusal(capsys, category):
+    gateway = Gateway(lambda _: _error(400, category))
+    code, lines, out = _run(gateway, capsys)
+    assert code == 1 and len(gateway.requests) == 1
+    assert _steps(lines)[0]["refusalCategory"] == category
+    assert lines[-1]["result"] == "fail" and _steps(lines)[0]["outcome"] == "mismatch"
+    assert all(value not in out for value in (TOKEN, BASE, KEY, proof_id(KEY), "x-gw-error"))
+
+
+@pytest.mark.parametrize("response", [
+    _error(400, "private_upstream_text"),
+    _error(400, "unsupported_video_headers", header="state_proof_body_required"),
+    _error(400, "unsupported_video_headers", request_id=None),
+    _error(400, "unsupported_video_headers", content_type="text/plain"),
+    _error(400, "unsupported_video_headers", body=b'{"error":{"code":"unsupported_video_headers","extra":1}}'),
+    _error(400, "unsupported_video_headers", body=b"[" * 1500 + b"]" * 1500),
+    _error(400, "unsupported_video_headers", body=b" " * 4097),
+])
+def test_step1_untrusted_or_unrecognized_refusal_never_echoes_values(capsys, response):
+    gateway = Gateway(lambda _: response)
+    code, lines, out = _run(gateway, capsys)
+    assert code == 1 and len(gateway.requests) == 1
+    assert _steps(lines)[0]["refusalCategory"] == "unknown"
+    assert all(value not in out for value in ("private_upstream_text", "unsupported_video_headers",
+                                               "state_proof_body_required", "extra"))
+
+
+def test_no_first_step_classification_for_other_status_or_later_steps(capsys):
+    for handlers in (
+        (lambda _: _error(403, "unsupported_video_headers"),),
+        (_ok_step1, lambda _: _error(400, "state_proof_body_required")),
+    ):
+        code, lines, _ = _run(Gateway(*handlers), capsys)
+        assert code == 1 and all("refusalCategory" not in step for step in _steps(lines))
 
 
 @pytest.mark.parametrize("request_id", [None, "", "req-0001", REQUEST_ID + "0", "{" + REQUEST_ID + "}"])
@@ -494,6 +535,52 @@ def test_default_ledger_uses_only_existing_durable_image_storage():
     ledger = verify_gateway._default_ledger(_apps_settings())
     assert isinstance(ledger, GatewayProofRunLedger)
     asyncio.run(ledger.close())
+
+
+@pytest.mark.parametrize(("outcome", "reason"), [
+    ("created", None), ("duplicate", "run_ref_used"), ("denied", "run_ref_ledger_denied"),
+    ("identity", "run_ref_ledger_authentication"), ("transport", "run_ref_ledger_transport"),
+])
+def test_cli_default_binding_and_ledger_refuse_before_send(capsys, monkeypatch, outcome, reason):
+    from azure.core.exceptions import ClientAuthenticationError, HttpResponseError, ResourceExistsError, ServiceRequestError
+    from azure.storage.blob.aio import BlobClient
+
+    calls = []
+    gateway = Gateway()
+
+    async def upload(self, data, **kwargs):
+        calls.append((kwargs["overwrite"], kwargs["retry_total"], len(gateway.requests)))
+        if outcome == "duplicate":
+            raise ResourceExistsError(TOKEN)
+        if outcome == "denied":
+            error = HttpResponseError(TOKEN)
+            error.status_code = 403
+            raise error
+        if outcome == "identity":
+            raise ClientAuthenticationError(TOKEN)
+        if outcome == "transport":
+            raise ServiceRequestError(TOKEN)
+
+    monkeypatch.setattr(BlobClient, "upload_blob", upload)
+    monkeypatch.setattr("azure.identity.aio.get_bearer_token_provider", lambda *_: _token)
+    with patch.dict(os.environ, {
+        "AI4IA_ENV": "prod", "AI4IA_AUTH_PROVIDER": "entra", "AI4IA_GROUP_POLICY_ENABLED": "true",
+        "AI4IA_APPS_GATEWAY_ENABLED": "true", "AZURE_CLIENT_ID": CALLER,
+        "AI4IA_IMAGE_BLOB_ACCOUNT_URL": "https://synthetic.blob.core.windows.net",
+        "AI4IA_IMAGE_BLOB_CONTAINER": "images",
+    }, clear=True):
+        code = main(["--run-ref", "synthetic", "--confirm"],
+                    http_client=httpx.AsyncClient(transport=httpx.MockTransport(gateway)))
+    captured = capsys.readouterr()
+    assert not captured.err and TOKEN not in captured.out and CALLER not in captured.out
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    assert calls == [(False, 0, 0)]
+    assert lines[0] == {"runRef": "synthetic", "result": "started"}
+    if reason:
+        assert code == 2 and not gateway.requests
+        assert lines[1:] == [{"runRef": "synthetic", "result": "refused", "reason": reason}]
+    else:
+        assert code == 0 and lines[-1]["runRefLedger"] == "claimed" and len(gateway.requests) == 3
 
 
 def test_cli_has_no_http_route():

@@ -335,12 +335,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             enabled=settings.entitlements_enabled,
             cache_ttl_seconds=settings.entitlement_cache_ttl_seconds,
         )
+        from .video_jobs.profiles import video_catalog
+
+        video_jobs = _build_video_jobs(settings, gateway)
+        app.state.video_jobs = video_jobs
         app.state.policy = PolicyService(
             settings, catalog=app.state.catalog, entitlements=app.state.entitlements,
+            video_catalog=video_catalog(app.state.catalog.residencyPolicy, video_jobs.issued),
+            video_pilot=video_jobs.caller_may_submit,
             canary_guard_provider=lambda: getattr(app.state, "canary_dispatch_guard", None),
             evaluation_guard_provider=lambda: getattr(app.state, "evaluation_dispatch_guard", None),
             realtime_guard_provider=lambda: getattr(app.state, "realtime_canary_dispatch_guard", None),
         )
+        video_jobs.policy = app.state.policy
         app.state.canary_policy_probe = app.state.policy.canary_probe
         app.state.evaluation_policy_probe = app.state.policy.evaluation_probe
         app.state.realtime_canary_policy_probe = app.state.policy.realtime_canary_probe
@@ -423,7 +430,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # image_blob_account_url is set; an in-memory store locally/in tests.
         # Independent of the document library (image generation ships live).
         app.state.image_artifacts = ImageArtifactStore(build_image_blob_store(settings))
-        app.state.video_jobs = _build_video_jobs(settings, gateway)
         # Custom photo avatars (default OFF). None while the flag is off, so every
         # route except /config answers 404 and no provider client, store or Blob
         # container is constructed.
