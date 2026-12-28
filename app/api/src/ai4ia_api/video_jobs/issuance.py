@@ -147,19 +147,20 @@ def parse_issued_profiles(data: bytes) -> tuple[VideoProfile, ...]:
 
 
 def parse_video_prices(data: bytes) -> Mapping[str, PriceBinding]:
-    """Price data only, keyed by confirmed profile id; null means unknown."""
+    """Only the default option uses the historical model-only price key."""
     prices: dict[str, PriceBinding] = {}
     seen: set[str] = set()
     for entry in _entries(data, "video price list"):
-        if not isinstance(entry, dict) or set(entry) != {"id", "price"}:
-            raise ValueError("each video price is exactly id and price")
+        if not isinstance(entry, dict) or set(entry) not in ({"id", "price"}, {"id", "optionId", "price"}):
+            raise ValueError("each video price requires id, price and optionally optionId")
         item = _known(entry, "video price")
-        if item.id in seen:
-            raise ValueError("video price ids must be unique")
-        seen.add(item.id)
+        key = item.option(entry.get("optionId", "default")).price_key(item.id)
+        if key in seen:
+            raise ValueError("video prices must be unique per model and option")
+        seen.add(key)
         price = _price(entry["price"])
         if price is not None:
-            prices[item.id] = price
+            prices[key] = price
     return prices
 
 

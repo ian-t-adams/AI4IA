@@ -20,7 +20,7 @@ from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
 from ..entitlements.service import EntitlementService
 from ..logging_setup import get_correlation_id
-from ..usage.models import TokenUsage, UsageTarget
+from ..usage.models import APPS_VIDEO_PROVIDER, TokenUsage, UsageTarget
 from ..usage.service import UsageService
 from ..video_jobs.contract import MAX_PROMPT_UNITS
 from ..video_jobs.service import SubmitConsent, VideoJobError, VideoJobsService
@@ -53,6 +53,7 @@ class SubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model: str = Field(min_length=1, max_length=64)
+    optionId: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
     # Character bound here; the exact UTF-16 bound and text rules run in the service.
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_UNITS)
     consent: ConsentBody
@@ -132,17 +133,22 @@ async def _submit(
         external_processing=body.consent.externalProcessing,
     )
     try:
-        record = await service.submit(user, model_id=body.model, prompt=body.prompt, consent=consent,
-                                      qualification=qualification)
+        record = await service.submit(
+            user, model_id=body.model, option_id=body.optionId, prompt=body.prompt,
+            consent=consent, qualification=qualification,
+        )
     except VideoJobError as exc:
         raise _http(exc) from exc
+    if record.failure == "not_sent":
+        return service.public(record)
     metering: UsageService = request.app.state.usage
     # One submission whose provider charge is unknown: never zero, never a cap.
     await metering.record_completion(
         user_id=user.internal_user_id, session_id="video-generation", model_id=record.model,
-        target=UsageTarget(provider="apps_gateway_video", deployment=record.model, target=record.model),
-        usage=TokenUsage(), status="complete" if record.gatewayJobId else "error", provider_completed=False,
-        correlation_id=get_correlation_id(), billable_units=1, billing_unit="video",
+        target=UsageTarget(provider=APPS_VIDEO_PROVIDER, deployment=record.model, target=record.model),
+        usage=TokenUsage(known=False, complete=False, calls=1),
+        status="complete" if record.gatewayJobId else "error", provider_completed=False,
+        correlation_id=get_correlation_id(), resource_ref=record.handle[:8],
     )
     return service.public(record)
 
@@ -159,11 +165,13 @@ async def list_jobs(request: Request, user: AuthenticatedUser = Depends(get_curr
 
 
 @router.get("/{handle}")
-async def job_status(handle: str, request: Request, user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, Any]:
+async def job_status(
+    handle: str, request: Request, user: AuthenticatedUser = Depends(get_current_user), *, poll: bool = True,
+) -> dict[str, Any]:
     service = _service(request)
     await _block_disabled(request, user.internal_user_id)
     try:
-        record = await service.status(user, _handle(handle))
+        record = await service.status(user, _handle(handle), poll=poll)
     except VideoJobError as exc:
         raise _http(exc) from exc
     return service.public(record)

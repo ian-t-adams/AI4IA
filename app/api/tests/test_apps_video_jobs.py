@@ -313,6 +313,38 @@ def test_capability_lists_all_five_with_boundaries_and_gateway_estimates_only(en
     assert body["submitAvailable"] is True and body["reason"] == "available"
 
 
+def test_reviewed_setting_selects_one_wire_tuple_and_its_own_price_before_claim(env, monkeypatch):
+    from dataclasses import replace
+
+    from ai4ia_api.video_jobs import profiles, service
+
+    original = PROFILES[0]
+    alternate = profiles.VideoOption("long", {**EXPECTED_BODIES[original.id], "duration": 8})
+    model = replace(original, options=(*original.options, alternate))
+    monkeypatch.setitem(profiles._BY_ID, model.id, model)
+    monkeypatch.setattr(service, "PROFILES", (model,))
+    env.service.issued = (model,)
+    env.service.prices = parse_video_prices(json.dumps({"schemaVersion": 1, "models": [
+        {"id": model.id, "price": {"usd": 0.1, **WINDOW, "priceId": "short"}},
+        {"id": model.id, "optionId": "long", "price": {"usd": 0.3, **WINDOW, "priceId": "long"}},
+    ]}).encode())
+    [offered] = env.get("/capability").json()["profiles"]
+    assert [(x["id"], x["settings"]["durationSeconds"], x["estimate"]["usd"])
+            for x in offered["options"]] == [("default", 5, 0.1), ("long", 8, 0.3)]
+    body = {"model": model.id, "prompt": PROMPT, "consent": CONSENT}
+    for invalid in ({"optionId": "unknown"}, {"optionId": "long", "duration": 15}):
+        assert env.client.post("/api/video-jobs", json={**body, **invalid}).status_code == 422
+    assert not env.gateway.requests
+    result = env.client.post("/api/video-jobs", json={**body, "optionId": "long"})
+    assert result.status_code == 202
+    [sent] = env.gateway.requests
+    assert json.loads(sent.content) == {"model": model.id, "prompt": PROMPT, **alternate.fields}
+    assert result.json()["estimate"]["usd"] == 0.3
+    assert result.json()["settings"] == offered["options"][1]["settings"]
+    [stored] = env.get().json()["jobs"]
+    assert stored["settings"] == result.json()["settings"]
+
+
 @pytest.mark.parametrize(("when", "known"), [
     (FROM - timedelta(seconds=1), False), (FROM, True), (UNTIL - timedelta(seconds=1), True), (UNTIL, False),
 ])
@@ -704,6 +736,18 @@ def test_not_ready_or_transient_status_keeps_waiting_with_no_immediate_retry(env
     assert env.get(f"/{handle}").json()["status"] == "queued"
     assert env.get(f"/{handle}").json()["status"] == "queued"
     assert env.gateway.calls("GET", f"/{GATEWAY_ID}") == 1
+
+
+def test_linked_job_read_is_owner_only_and_never_polls_the_gateway(env):
+    handle = _accept(env)
+    env.clock.advance(5)
+    env.gateway.statuses.append(_job("in_progress"))
+    path = f"/{handle}?poll=false"
+    assert env.get(path, user="owner-b").status_code == 404
+    assert env.get(path).json()["status"] == "queued"
+    assert len(env.gateway.requests) == 1
+    assert env.get(f"/{handle}").json()["status"] == "in_progress"
+    assert len(env.gateway.requests) == 2
 
 
 def test_stop_waiting_is_local_only(env):

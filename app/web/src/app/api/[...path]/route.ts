@@ -132,7 +132,9 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   const headers = new Headers();
   req.headers.forEach((value, key) => {
     const lk = key.toLowerCase();
-    if (HOP_BY_HOP.has(lk) || reqDynamicHop.includes(lk)) return;
+    if (HOP_BY_HOP.has(lk) || reqDynamicHop.includes(lk) || lk.startsWith("x-gw-")) return;
+    if ((video || path[0] === "photo-avatars") &&
+        ["traceparent", "tracestate", "baggage", "x-correlation-id"].includes(lk)) return;
     headers.set(key, value);
   });
   // Dev-auth identity: the proxy is the sole authority for X-Dev-User so the

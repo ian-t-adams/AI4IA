@@ -8,6 +8,20 @@ interface Estimate {
   validUntil: string | null;
 }
 
+export interface VideoSettings {
+  durationSeconds: number;
+  resolution: string | null;
+  aspectRatio: string | null;
+  audio: boolean | null;
+  promptExpansion: string | null;
+}
+
+interface VideoOption {
+  id: string;
+  settings: VideoSettings;
+  estimate: Estimate;
+}
+
 export interface VideoProfile {
   id: string;
   family: string;
@@ -15,13 +29,8 @@ export interface VideoProfile {
   dataBoundary: string | null;
   status: "available" | "held" | "not_issued";
   submissionAllowed: boolean;
-  settings: {
-    durationSeconds: number;
-    resolution: string | null;
-    aspectRatio: string | null;
-    audio: false | null;
-    promptExpansion: "disabled" | null;
-  };
+  settings: VideoSettings;
+  options?: VideoOption[];
   estimate: Estimate;
 }
 
@@ -44,6 +53,7 @@ export interface VideoJob {
   qualification?: boolean;
   failure?: string | null;
   model: string;
+  settings?: VideoSettings | null;
   fullName: string;
   status: "queued" | "in_progress" | "succeeded" | "content_held" | "failed" | "expired" |
     "unknown" | "stopped" | "timed_out";
@@ -61,30 +71,20 @@ export function canGenerate(catalog: VideoCapability, profile: VideoProfile) {
     profile.status === "available" && profile.submissionAllowed === true && Boolean(profile.dataBoundary?.trim());
 }
 
-export const qualificationPrompt = "A red paper boat floats across a calm pond in daylight.";
-
-export function qualificationDeadline(catalog: VideoCapability, profile: VideoProfile) {
-  const expiry = catalog.qualificationExpiresAt;
-  if (catalog.mode !== "paid" || catalog.readAvailable !== true || catalog.callerMaySubmit !== true ||
-    catalog.submitAvailable !== false || catalog.reason !== "policy_held" || profile.status !== "held" ||
-    !profile.dataBoundary?.trim() || catalog.qualificationModel !== profile.id ||
-    !catalog.profiles.every((p) => p.submissionAllowed === false && p.status !== "available") ||
-    typeof expiry !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(expiry)) return 0;
-  return Date.parse(expiry) || 0;
-}
-
 export function videoStatus(catalog: VideoCapability, profile: VideoProfile) {
-  if (qualificationDeadline(catalog, profile) > Date.now()) return "Qualification only";
-  if (canGenerate(catalog, profile)) return "Available for pilot";
+  if (canGenerate(catalog, profile)) return "Available";
   if (catalog.mode === "read_only") return "Read only";
   return profile.status === "not_issued" ? "Pending" : "On hold";
 }
 
-export function videoSettings(profile: VideoProfile) {
-  const s = profile.settings;
-  return [`${s.durationSeconds}s`, s.resolution, s.aspectRatio, s.audio === false && "Audio off",
-    s.promptExpansion === "disabled" && "Prompt expansion off", profile.dataBoundary ?? "Scope not confirmed"]
+export function settingLabel(s: VideoSettings) {
+  return [`${s.durationSeconds}s`, s.resolution, s.aspectRatio, s.audio != null && (s.audio ? "Audio on" : "Audio off"),
+    s.promptExpansion && `Prompt expansion ${s.promptExpansion === "disabled" ? "off" : s.promptExpansion}`]
     .filter(Boolean).join(" · ");
+}
+
+export function videoSettings(profile: VideoProfile) {
+  return `${settingLabel(profile.settings)} · ${profile.dataBoundary ?? "Scope not confirmed"}`;
 }
 
 export function videoEstimate(estimate: Estimate, now: number) {
@@ -116,6 +116,11 @@ export async function videoCapability(signal: AbortSignal): Promise<VideoCapabil
     new Set(result.profiles.map((p) => p.id)).size !== result.profiles.length ||
     result.profiles.some((p) => typeof p.id !== "string" || !p.id || typeof p.fullName !== "string" ||
       !p.fullName || !Number.isInteger(p.settings?.durationSeconds) || !p.estimate ||
+      (p.options !== undefined && (!Array.isArray(p.options) ||
+        !p.options.some((option) => option.id === "default") ||
+        new Set(p.options.map((option) => option.id)).size !== p.options.length ||
+        p.options.some((option) => typeof option.id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(option.id) ||
+          !Number.isInteger(option.settings?.durationSeconds) || !option.estimate))) ||
       (p.dataBoundary !== null && typeof p.dataBoundary !== "string"))) {
     throw new Error("Invalid video options");
   }
@@ -143,13 +148,21 @@ export async function videoJobs(signal: AbortSignal): Promise<VideoJob[]> {
   return jobs.map((job) => checkedJob(job, response));
 }
 
+export async function linkedVideoJob(handle: string, signal: AbortSignal) {
+  if (!/^[a-f0-9]{32}$/.test(handle)) throw new Error("Invalid video handle");
+  const response = await apiFetch(`${root}/${handle}?poll=false`, { ...options, signal });
+  if (response.status !== 200) throw new Error("Private video unavailable");
+  return checkedJob(await response.json(), response, handle);
+}
+
 export class VideoRejected extends Error {}
 
 export async function submitVideo(model: string, prompt: string, version: string, signal: AbortSignal,
-  qualification = false) {
-  const response = await apiFetch(qualification ? `${root}/qualify` : root, {
+  optionId = "default") {
+  const response = await apiFetch(root, {
     ...options, signal, method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, prompt, consent: { version, nonSensitiveText: true, externalProcessing: true } }),
+    body: JSON.stringify({ model, prompt, ...(optionId === "default" ? {} : { optionId }),
+      consent: { version, nonSensitiveText: true, externalProcessing: true } }),
   });
   if ([400, 403, 404, 409, 422, 429].includes(response.status)) {
     const error = await response.json();
@@ -157,18 +170,18 @@ export async function submitVideo(model: string, prompt: string, version: string
       consent_required: "Review the updated terms and confirm consent.",
       invalid_prompt: "Use plain, non-sensitive text without links or references.",
       unavailable: "This video model is unavailable.",
-      not_pilot: "Generation is limited to pilot participants.",
+      not_pilot: "Video generation is not enabled for your account.",
       profile_held: "Generation is on hold for this model.",
-      allowance_exhausted: "The pilot allowance for this model has been used.",
+      allowance_exhausted: "The generation allowance for this model has been used.",
       policy_held: "This model is no longer authorized for this request.",
-      qualification_busy: "Another qualification is in progress. Check recent jobs.",
+      invalid_settings: "The settings for this model have changed. Review the new options.",
     };
     const code = error?.detail?.code;
     if (Object.hasOwn(reasons, code)) throw new VideoRejected(reasons[code]);
   }
   if (response.status !== 202) throw new Error("Video submission not confirmed");
   const job = checkedJob(await response.json(), response);
-  if (job.model !== model || (job.qualification === true) !== qualification) throw new Error("Unexpected video job");
+  if (job.model !== model || job.qualification === true) throw new Error("Unexpected video job");
   return job;
 }
 

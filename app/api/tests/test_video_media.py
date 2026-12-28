@@ -3,6 +3,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 from dataclasses import replace
 from datetime import timedelta
 
@@ -109,11 +110,12 @@ def attempt(env, model):
     return accepted.json()["handle"]
 
 
-def _media_env(model=MODEL, *, qualifying=True, grants=None, models=None, gate=True):
+def _media_env(model=MODEL, *, qualifying=True, grants=None, models=None, gate=True, features=""):
     history = qualifying and gate and model != gates.FIRST_MODEL
     chosen = grants or ((gates.FIRST_MODEL, model) if history else (model,))
     env = governed(policy_for(*chosen), principals=PILOT, models=models or ",".join(chosen),
-                   apps_video_qualification_release=RELEASE if qualifying else None)
+                   apps_video_qualification_release=RELEASE if qualifying else None,
+                   apps_media_attribution_features=features)
     env.media = media_response()
     env.on_content = None
 
@@ -286,6 +288,40 @@ def test_unqualified_pilot_cannot_use_admin_method_or_another_models_permit(monk
             assert env.get(path + "/download").status_code == 409
         finally:
             env.close()
+
+
+@pytest.mark.parametrize("features", ["", "video-create,video-status,video-content", "video-status"])
+def test_media_tags_are_per_operation_and_use_only_the_authenticated_app_record(monkeypatch, features):
+    monkeypatch.setattr(contract, "QUALIFIED_MODELS", frozenset({MODEL}))
+    env = _media_env(qualifying=False, features=features)
+    try:
+        injected = {"x-gw-session": f"vid.{GATEWAY_ID}", "x-gw-end-user": "untrusted", "x-gw-feature": "other",
+                    "traceparent": "00-" + "1" * 32 + "-" + "2" * 16 + "-01"}
+        handle = env.submit(model=MODEL, headers=injected).json()["handle"]
+        env.clock.advance(5)
+        assert env.get(f"/{handle}").json()["clipAvailable"]
+        assert env.get(f"/{handle}/content").content == FRAME
+        assert len(env.gateway.requests) == 3
+        pseudo = hashlib.sha256(f"ai4ia:user:{env.user.internal_user_id}".encode()).hexdigest()[:24]
+        for request, feature in zip(env.gateway.requests, ("video-create", "video-status", "video-content"), strict=True):
+            if feature in features.split(","):
+                assert request.headers["x-gw-session"] == f"vid.{handle}" and handle != GATEWAY_ID
+                assert request.headers["x-gw-end-user"] == pseudo
+                assert request.headers["x-gw-feature"] == feature
+                assert re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]", request.headers["traceparent"])
+            else:
+                assert not set(injected).intersection(request.headers)
+            assert all(request.headers.get(k) != v for k, v in injected.items())
+        stored, _ = asyncio.run(env.service.store.read(env.user.internal_user_id, handle))
+        assert [stored.submitRequestId, stored.statusRequestId, stored.contentRequestId] == REQUESTS
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("features", ["video", "video-create,video-create", "video-create,", "*"])
+def test_unknown_or_ambiguous_media_feature_refuses_at_startup(features):
+    with pytest.raises(RuntimeError, match="APPS_MEDIA_ATTRIBUTION_FEATURES"):
+        _apps_settings(apps_media_attribution_features=features).validate_runtime()
 
 
 def test_qualification_requires_admin_even_with_exact_claim_grant():

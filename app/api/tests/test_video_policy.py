@@ -84,6 +84,20 @@ def test_only_explicit_video_choice_is_callable_not_chat_or_agent(model):
         env.close()
 
 
+def test_video_attempt_is_linked_once_and_never_reported_as_free():
+    env = governed(policy_for(ALL_IDS[0]), usage_metering_enabled=True)
+    try:
+        handle = env.submit().json()["handle"]
+        assert env.get(f"/{handle}?poll=false").status_code == 200
+        usage = env.app.state.usage
+        [row] = usage._repo._by_user[env.user.internal_user_id]
+        assert row.resourceRef == handle[:8] and row.calls == 1 and not row.usageComplete
+        assert not row.providerCompleted and not row.costKnown and row.estCostMicroUsd is None
+        assert asyncio.run(usage.summarize(env.user.internal_user_id)).costUnknownRequests == 1
+    finally:
+        env.close()
+
+
 @pytest.mark.parametrize("reason", [
     "missing", "category", "denied", "restricted", "role", "overage", "expired", "owner", "spend",
     "canaryActor", "evaluationActor", "realtimeCanaryActor", "zone", "residency",

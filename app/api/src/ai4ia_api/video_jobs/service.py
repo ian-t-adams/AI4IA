@@ -28,6 +28,7 @@ from azure.core.exceptions import AzureError
 from ..auth.base import AuthenticatedUser
 from ..admin_pending import admin_pending_admitted
 from ..config import Settings
+from ..gateway.media_attribution import media_headers
 from ..policy.context import current_binding
 from ..policy.dispatch import authorize_dispatch
 from ..policy.models import ADMIN_OPERATIONS, PolicyError, PolicyRequest
@@ -376,15 +377,22 @@ class VideoJobsService:
                         status = "available"
             open_ = status == "available"
             any_available = any_available or open_
+            options = [{
+                "id": option.id,
+                "settings": option.settings().model_dump(),
+                "estimate": estimate(self.prices.get(option.price_key(item.id)), now).public(),
+            } for option in item.options]
+            default = next(row for row in options if row["id"] == "default")
             profiles.append({
                 "id": item.id,
                 "family": item.family,
                 "fullName": item.full_name,
                 "dataBoundary": item.data_boundary,
-                "settings": item.display_settings(),
+                "options": options,
+                "settings": default["settings"],
                 "status": status,
                 "submissionAllowed": open_ and may_submit,
-                "estimate": estimate(self.prices.get(item.id), now).public(),
+                "estimate": default["estimate"],
             })
         mode = self.mode
         offer = None
@@ -432,7 +440,7 @@ class VideoJobsService:
 
     async def submit(
         self, user: AuthenticatedUser, *, model_id: str, prompt: str, consent: SubmitConsent,
-        qualification: bool = False,
+        qualification: bool = False, option_id: str = "default",
     ) -> VideoJobRecord:
         if self.mode != "paid" or self.transport is None:
             raise VideoJobError(404, "unavailable", "Video generation is unavailable.")
@@ -454,7 +462,13 @@ class VideoJobsService:
         validate_prompt(prompt)
         if qualification and prompt != gates.PROMPT:
             raise VideoJobError(422, "invalid_prompt", "Qualification accepts only the approved synthetic prompt.")
-        body = item.body(prompt)
+        if qualification and option_id != "default":
+            raise VideoJobError(422, "invalid_settings", "Qualification uses only the default video settings.")
+        try:
+            option = item.option(option_id)
+        except ValueError as exc:
+            raise VideoJobError(422, "invalid_settings", "Those settings are not available for this model.") from exc
+        body = item.body(prompt, option_id)
         if len(encode_submit_body(body)) > contract.MAX_REQUEST_BYTES:
             raise VideoJobError(422, "invalid_prompt", "The request is too large to send.")
         owner = user.internal_user_id
@@ -483,9 +497,9 @@ class VideoJobsService:
                 admission.outcome = "error"
                 raise
             now = self.clock()
-            price = estimate(self.prices.get(item.id), now)
+            price = estimate(self.prices.get(option.price_key(item.id)), now)
             record = VideoJobRecord(
-                handle=handle, owner=owner, model=item.id, family=item.family,
+                handle=handle, owner=owner, model=item.id, family=item.family, settings=option.settings(),
                 status="unknown", acceptedAt=now, deadlineAt=now + MAX_WAIT,
                 qualification=qualification, qualificationWindowEndsAt=window, claimUntil=now + CLAIM_WINDOW,
                 expiresAt=now + JOB_LIFETIME, nextPollAt=now + timedelta(seconds=MIN_POLL_SECONDS),
@@ -500,12 +514,13 @@ class VideoJobsService:
             await self.store.add_handle(owner, record.handle)
             key = self.mint_key()
 
-            async def before_submit() -> None:
+            async def before_submit() -> dict[str, str]:
                 await self._guard_send(user, record, version)
                 if self.mode != "paid" or not self._current(record):
                     raise VideoGatewayError("not_sent")
                 if qualification and not await self._gate_confirmed(user, record):
                     raise VideoGatewayError("not_sent")
+                return {} if qualification else media_headers(self.settings, "video-create", owner, record.handle)
 
             try:
                 job = await self.transport.submit(admission.payload, idempotency_key=key, before_send=before_submit)
@@ -599,19 +614,19 @@ class VideoJobsService:
             records.append(record)
         return records
 
-    async def status(self, user: AuthenticatedUser, handle: str) -> VideoJobRecord:
-        record = await self._status(user, handle)
+    async def status(self, user: AuthenticatedUser, handle: str, *, poll: bool = True) -> VideoJobRecord:
+        record = await self._status(user, handle, poll=poll)
         if self._expired(record):
             raise VideoJobError(410, "expired", "This video job has expired.")
         return record
 
-    async def _status(self, user: AuthenticatedUser, handle: str) -> VideoJobRecord:
+    async def _status(self, user: AuthenticatedUser, handle: str, *, poll: bool) -> VideoJobRecord:
         self.require_reads()
         owner = user.internal_user_id
         record, etag = await self._live(owner, handle)
         if record.qualification or record.status in ACTIVE or record.status == "succeeded":
             await self._authorize(user, record.model, qualification=record.qualification)
-        if record.status not in ACTIVE or record.gatewayJobId is None or self.transport is None:
+        if not poll or record.status not in ACTIVE or record.gatewayJobId is None or self.transport is None:
             return record
         now = self.clock()
         if now >= record.deadlineAt or (record.claimUntil is not None and not self._current(record)):
@@ -623,8 +638,9 @@ class VideoJobsService:
         if version is None:
             return (await self._live(owner, handle))[0]
 
-        async def before_poll() -> None:
+        async def before_poll() -> dict[str, str]:
             await self._guard_send(user, record, version)
+            return {} if record.qualification else media_headers(self.settings, "video-status", owner, record.handle)
 
         try:
             job = await self.transport.status(
@@ -658,12 +674,18 @@ class VideoJobsService:
             if not self._current(record) or not self._content_permitted(record):
                 raise VideoJobError(409, "content_held", "The video is not available.")
 
+        async def before_content() -> dict[str, str]:
+            await guard()
+            return {} if record.qualification else media_headers(
+                self.settings, "video-content", record.owner, record.handle,
+            )
+
         try:
             await guard()
             if record.qualification and not (record.submitRequestId and record.statusRequestId):
                 record.failure = "missing_request_id"
                 return
-            clip = await self.transport.content(record.gatewayJobId, before_send=guard)
+            clip = await self.transport.content(record.gatewayJobId, before_send=before_content)
             record.contentRequestId = clip.request_id
             await guard()
         except VideoGatewayError as exc:
@@ -753,6 +775,7 @@ class VideoJobsService:
             "handle": record.handle,
             "model": record.model,
             "family": record.family,
+            "settings": record.settings.model_dump() if record.settings else None,
             "fullName": item.full_name if item else record.model,
             "status": record.status,
             "acceptedAt": record.acceptedAt.isoformat(),

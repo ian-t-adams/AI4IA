@@ -344,6 +344,24 @@ const videoCapability = {
   maxPromptLength: 1000, minPollSeconds: 5, maxWaitSeconds: 600, profiles: videoProfiles,
 };
 
+it("opens a private video hash as a read-only owner view, not a new conversation or generation", async () => {
+  const handle = "a1".repeat(16);
+  const link = `/api/video-jobs/${handle}?poll=false`;
+  window.history.replaceState(null, "", `/#/video/${handle}`);
+  vi.mocked(apiFetch).mockImplementation(async (url) => url === link ? Response.json({
+    handle, model: "fixture-0", fullName: "Private result", status: "succeeded", clipAvailable: true,
+    expiresAt: new Date(Date.now() + 900_000).toISOString(),
+    deadlineAt: new Date(Date.now() + 600_000).toISOString(), estimate: videoProfiles[0].estimate,
+  }) : new Response(null, { status: 404 }));
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  expect(await screen.findByRole("heading", { name: "Private video" })).toBeVisible();
+  expect(await screen.findByText("Private result")).toBeVisible();
+  expect(button("Load private clip")).toBeEnabled();
+  expect(vi.mocked(apiFetch).mock.calls.filter(([url]) => String(url).includes(handle))
+    .map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([[link, "GET"]]);
+  expect(mocks.createSession).not.toHaveBeenCalled();
+});
+
 it("lets people inspect all five pending video models in Create and Find without submitting or using chat", async () => {
   const user = userEvent.setup();
   vi.mocked(apiFetch).mockImplementation(async (path) =>

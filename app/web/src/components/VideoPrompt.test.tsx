@@ -5,7 +5,7 @@ import { apiFetch } from "@/lib/auth";
 import { deferred } from "@/lib/publishingTestFixtures";
 import { validVideoPrompt, type VideoCapability, type VideoJob } from "@/lib/videoJobs";
 import { MemoryPreferenceProvider, useCurrentOwner } from "./MemoryPreferenceProvider";
-import { useVideoCatalog, VideoPrompt } from "./VideoPrompt";
+import { LinkedVideo, useVideoCatalog, VideoPrompt } from "./VideoPrompt";
 
 vi.mock("@/lib/auth", () => ({ apiFetch: vi.fn() }));
 const fetchVideo = vi.mocked(apiFetch);
@@ -132,75 +132,56 @@ it.each(["timeout", "stop", "error", "wrong handle"] as const)("ends waiting on 
   expect(fetchVideo).toHaveBeenCalledTimes(reason === "stop" ? 3 : 2);
 });
 
-const offer: VideoCapability = {
-  ...catalog, qualificationModel: profile.id, qualificationExpiresAt: iso(60), submitAvailable: false, reason: "policy_held",
-  profiles: [{ ...profile, status: "held", submissionAllowed: false }],
-};
-
-it("qualifies only the offered model, once, with a fixed prompt and fresh consent", async () => {
-  const approved = "A red paper boat floats across a calm pond in daylight.";
-  fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [] })).mockRejectedValueOnce(new Error("lost response"));
-  const { rerender } = render(prompt(offer), { wrapper: MemoryPreferenceProvider });
+it("keeps operator-only offers out of the composer even if mixed with an ordinary grant", async () => {
+  const { rerender } = render(prompt(catalog), { wrapper: MemoryPreferenceProvider });
   await tick(0);
-  const submit = screen.getByRole("button", { name: "Run one qualification" });
-  expect(screen.getByLabelText("Video prompt")).toHaveValue(approved);
-  expect(screen.getByLabelText("Video prompt")).toHaveAttribute("readonly");
-  expect(submit).toBeDisabled();
-  fireEvent.click(screen.getByRole("checkbox"));
-  fireEvent.click(submit);
-  fireEvent.click(submit);
-  await tick(0);
-  expect(screen.getByText(/Outcome unknown/)).toBeVisible();
-  rerender(prompt({ ...offer }));
-  expect(screen.getByRole("checkbox")).toBeDisabled();
-  expect(fetchVideo).toHaveBeenCalledTimes(2);
-  const [url, init] = fetchVideo.mock.calls[1];
-  expect(url).toBe("/api/video-jobs/qualify");
-  expect(init?.method).toBe("POST");
-  expect(JSON.parse(String(init?.body))).toEqual({
-    model: profile.id, prompt: approved,
-    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
-  });
-});
-
-it("closes qualification on expiry and refuses stale, mismatched or mixed offers", async () => {
-  const { rerender } = render(prompt(offer), { wrapper: MemoryPreferenceProvider });
-  await tick(0);
-  fireEvent.click(screen.getByRole("checkbox"));
-  expect(screen.getByRole("button", { name: "Run one qualification" })).toBeEnabled();
-  await tick(60_001);
-  expect(screen.getByRole("checkbox")).toBeDisabled();
-  for (const change of [{ qualificationModel: "other" }, { callerMaySubmit: false },
-    { qualificationExpiresAt: null }, { readAvailable: false }, { ...catalog }]) {
-    rerender(prompt({ ...offer, qualificationExpiresAt: iso(90), ...change }));
-    expect(screen.getByRole("checkbox")).toBeDisabled();
+  expect(screen.getByLabelText("Video prompt")).toBeEnabled();
+  for (const fields of [{ qualificationModel: profile.id }, { qualificationExpiresAt: iso(60) },
+    { qualificationModel: profile.id, qualificationExpiresAt: iso(60), submitAvailable: false,
+      reason: "policy_held", profiles: [{ ...profile, status: "held" as const, submissionAllowed: false }] }]) {
+    rerender(prompt({ ...catalog, ...fields }));
     expect(screen.getByLabelText("Video prompt")).toBeDisabled();
+    expect(screen.getByLabelText("Video prompt")).toHaveValue("");
+    expect(generate()).toBeDisabled();
   }
   expect(fetchVideo.mock.calls.every(([, init]) => !init?.method)).toBe(true);
 });
 
-it.each(["success", "unmarked", "wrong model", "denied", "busy", "expired before click"])(
-  "never falls back to ordinary generation on qualification: %s", async (kind) => {
-    const result = { ...job, model: kind === "wrong model" ? "other" : job.model, qualification: kind !== "unmarked" };
-    const response = kind === "denied" || kind === "busy"
-      ? Response.json({ detail: { code: kind === "busy" ? "qualification_busy" : "policy_held" } },
-        { status: kind === "busy" ? 409 : 403 })
-      : Response.json(result, { status: 202 });
-    fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [] })).mockResolvedValueOnce(response);
-    render(prompt(offer), { wrapper: MemoryPreferenceProvider });
-    await tick(0);
-    fireEvent.click(screen.getByRole("checkbox"));
-    if (kind === "expired before click") vi.setSystemTime(start + 60_000);
-    fireEvent.click(screen.getByRole("button", { name: "Run one qualification" }));
-    await tick(0);
-    const posts = fetchVideo.mock.calls.filter(([, init]) => init?.method === "POST");
-    expect(posts.map(([url]) => url)).toEqual(kind === "expired before click" ? [] : ["/api/video-jobs/qualify"]);
-    expect(screen.queryByText("Queued") !== null).toBe(kind === "success");
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
-    if (kind === "unmarked" || kind === "wrong model") expect(screen.getByRole("alert")).toHaveTextContent("Do not retry");
-    if (kind === "denied") expect(screen.getByRole("alert")).toHaveTextContent("no longer authorized");
-    if (kind === "busy") expect(screen.getByRole("alert")).toHaveTextContent("in progress");
+it("uses the selected model's priced options, resets consent, and submits only the option ID", async () => {
+  const settings = { ...profile.settings, durationSeconds: 8 };
+  const options = [{ id: "default", settings: profile.settings, estimate },
+    { id: "long", settings, estimate: { ...estimate, usd: 0.7 } }];
+  fetchVideo.mockResolvedValueOnce(Response.json({ jobs: [] }))
+    .mockResolvedValueOnce(Response.json({ ...job, settings }, { status: 202 }));
+  render(prompt({ ...catalog, profiles: [{ ...profile, options }] }), { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  fireEvent.change(screen.getByLabelText("Video prompt"), { target: { value: "A kite" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(generate()).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Video settings"), { target: { value: "long" } });
+  expect(screen.getByText(/Requested estimate: \$0.70/)).toBeVisible();
+  expect(generate()).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(generate());
+  await tick(0);
+  expect(JSON.parse(String(fetchVideo.mock.calls[1][1]?.body))).toEqual({
+    model: profile.id, optionId: "long", prompt: "A kite",
+    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
   });
+});
+
+it.each(["found", "foreign", "expired", "mismatched"])("opens only the linked owner's job: %s", async (kind) => {
+  const result = { ...job, handle: kind === "mismatched" ? "b".repeat(32) : job.handle };
+  fetchVideo.mockResolvedValueOnce(kind === "foreign" || kind === "expired"
+    ? new Response("private error", { status: kind === "foreign" ? 404 : 410 }) : Response.json(result));
+  render(<LinkedVideo handle={job.handle} />, { wrapper: MemoryPreferenceProvider });
+  await tick(10_000);
+  expect(fetchVideo.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"]))
+    .toEqual([[`${path}?poll=false`, "GET"]]);
+  expect(Boolean(screen.queryByText(job.fullName))).toBe(kind === "found");
+  expect(screen.queryByText(/private error/)).toBeNull();
+  if (kind !== "found") expect(screen.getByRole("alert")).toHaveTextContent(/unavailable/i);
+});
 
 it.each(["valid", "chunked", "missing", "conflict", "html", "truncated", "overlong", "duplicate", "unverified"] as const)(
   "only loads complete private bytes once and retires the object URL at expiry (%s)", async (kind) => {

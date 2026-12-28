@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from ..library.blob_store import BlobNotFoundError, BlobStore
 from .contract import GATEWAY_REQUEST_ID_RE, MAX_CONTENT_BYTES
+from .profiles import VideoSettings
 from .qualification import MALFORMED, Gate, Malformed, gate_path, parse_gate
 
 RequestId = Annotated[str, Field(pattern=GATEWAY_REQUEST_ID_RE)]
@@ -45,6 +46,7 @@ class VideoJobRecord(BaseModel):
     gatewayJobId: Handle | None = None
     model: str
     family: str
+    settings: VideoSettings | None = None
     status: LocalStatus
     acceptedAt: datetime
     deadlineAt: datetime

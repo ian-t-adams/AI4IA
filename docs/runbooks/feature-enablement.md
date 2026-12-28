@@ -661,6 +661,16 @@ evidence. Review/study capture and user attribution remain unavailable pending
 separate verified identity, global-deny, consent, reviewer and retention
 controls.
 
+### Apps media correlation
+
+Keep `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` unset until each named media
+operation has gateway support and separate release approval. It is an API
+setting, not an azd variable. The [configuration reference](../configuration-reference.md)
+lists the exact operations and header shapes. Verify a joined request using
+only an opaque request ID, expected feature and owner-only item link. Never
+copy a provider URL, user identity or prompt into a trace. Clear the setting
+to stop labeling; that neither disables authorization nor retries any work.
+
 ### Group policy and reviewed publishing
 
 These are source capabilities, not an approved live identity configuration.

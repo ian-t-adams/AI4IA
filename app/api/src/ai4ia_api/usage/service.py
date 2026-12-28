@@ -42,7 +42,7 @@ DEFAULT_SUMMARY_DAYS = 30
 MAX_SUMMARY_DAYS = 90
 
 
-def _telemetry_identifier(kind: str, value: str) -> str:
+def telemetry_identifier(kind: str, value: str) -> str:
     """Stable one-way identifier for logs/events; never emit ledger keys raw."""
     material = f"ai4ia:{kind}:{value}".encode("utf-8")
     return hashlib.sha256(material).hexdigest()[:24]
@@ -362,8 +362,8 @@ class UsageService:
         alongside the stdout signal. No-op unless telemetry is configured (i.e.
         an Application Insights connection string is set); best-effort."""
         attributes: dict[str, object] = {
-            "userHash": _telemetry_identifier("user", rec.userId),
-            "sessionHash": _telemetry_identifier("session", rec.sessionId),
+            "userHash": telemetry_identifier("user", rec.userId),
+            "sessionHash": telemetry_identifier("session", rec.sessionId),
             "provider": rec.provider,
             "model": rec.model,
             "deployment": rec.deployment,

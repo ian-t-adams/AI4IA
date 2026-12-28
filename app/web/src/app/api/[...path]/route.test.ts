@@ -337,6 +337,9 @@ describe("same-origin API proxy", () => {
           connection: "x-client-hop",
           "x-client-hop": "secret",
           "x-dev-user": "attacker",
+          "X-Gw-End-User": "untrusted",
+          "x-gw-session": "untrusted",
+          "x-gw-feature": "untrusted",
           "x-kept": "browser",
         },
       },
@@ -350,6 +353,9 @@ describe("same-origin API proxy", () => {
     const headers = init.headers as Headers;
     expect(headers.get("x-client-hop")).toBeNull();
     expect(headers.get("x-dev-user")).toBeNull();
+    expect(headers.has("x-gw-end-user")).toBe(false);
+    expect(headers.has("x-gw-session")).toBe(false);
+    expect(headers.has("x-gw-feature")).toBe(false);
     expect(headers.get("x-kept")).toBe("browser");
     expect(response.headers.get("x-upstream-hop")).toBeNull();
     expect(response.headers.get("x-kept")).toBe("upstream");

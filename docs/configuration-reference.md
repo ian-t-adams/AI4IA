@@ -509,8 +509,28 @@ requires only the grant to be empty. On a first-step HTTP 400 the CLI adds
 only for an exact matching JSON error and header with a valid gateway request
 ID, otherwise `unknown`. No response text or header dump is retained. The
 failure still ends that run; it does not authorize another attempt.
-A caller limited by entitlements sees the
-profiles but none as available.
+A caller limited by entitlements sees the profiles but none as available.
+
+Each profile advertises complete `options` with settings and per-option estimates.
+`optionId` on submit selects a reviewed tuple for that model; omission selects
+`default`. Only the server constructs provider fields. An unknown option is
+refused before claiming an allowance. A price entry without `optionId` prices
+only the default, never another duration or resolution. The job retains the
+selected settings and estimate; usage records one dispatched attempt with
+unknown actual cost. `/#/video/<handle>` opens only the authenticated owner's
+job snapshot (`poll=false`), without fetching media or advancing a pending job.
+
+The API-only `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` is an empty-by-default
+comma-separated list of supported operations. Enable a name only after gateway
+acceptance of that operation's metadata. `video-create`, `video-status` and
+`video-content` send `x-gw-session: vid.<app handle>`, the selected
+`x-gw-feature`, the existing 24-hex app-scoped owner pseudonym in
+`x-gw-end-user` and a generated W3C `traceparent`. The gateway owns any further
+aliasing. Only an authenticated, matching Entra owner qualifies. The web proxy
+discards browser-supplied gateway headers. These labels never grant access,
+contain a provider ID, or select a destination. No probe or qualification
+traffic gets them. The private job keeps validated gateway request IDs; the
+ordinary UI gets neither those IDs nor raw gateway data.
 
 `AI4IA_GROUP_POLICY_ENABLED` is required for video in production. Each of the
 five profile IDs is then a video-only catalog entry (category `video`, one
@@ -535,7 +555,7 @@ list.
 
 Ordinary media stays held: the source per-model media permit list is empty, so
 a succeeded ordinary job shows content held and its clip routes refuse. A
-separate qualification method exists for the sole pilot. Unset
+separate operator-only API method (not a composer action) exists for the sole pilot. Unset
 `AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE` (default) disables it. Setting it to an
 opaque release label (7–64 characters from letters, digits, `.`, `_` and `-`)
 requires `paid` mode, group policy, Entra auth, exactly one pilot principal and

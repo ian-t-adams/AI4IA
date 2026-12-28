@@ -2,11 +2,10 @@
 
 The separately authorized content GET is bounded, identity-encoded and never retried.
 
-Relative to the issued apps base on the lane's existing workload identity. No
-end-user header, HMAC, user export or attribution override is sent, and no
-redirect is followed. Every path, header and response shape comes from
-``contract``. Raw gateway job IDs never leave the service layer, and no gateway
-or provider text (including upstream URLs) is ever surfaced.
+Relative to the issued apps base on the lane's existing workload identity.
+Only the final authorization guard can add optional app-owned correlation.
+No redirects. Raw gateway job IDs never leave the service layer, and no
+gateway or provider text (including upstream URLs) is ever surfaced.
 """
 from __future__ import annotations
 
@@ -85,7 +84,7 @@ def _request_id(response: httpx.Response) -> str | None:
     return value if value and contract.GATEWAY_REQUEST_ID_RE.fullmatch(value) else None
 
 
-BeforeSend = Callable[[], Awaitable[None]]
+BeforeSend = Callable[[], Awaitable[dict[str, str] | None]]
 
 
 class VideoJobsTransport(Protocol):
@@ -213,14 +212,15 @@ class HttpVideoJobsTransport:
         self._http = http_client
         self._clock = clock
 
-    async def _headers(self, accept: str) -> dict[str, str]:
+    async def _headers(self, accept: str, before_send: BeforeSend) -> dict[str, str]:
         try:
             token = await self._token_provider()
         except Exception as exc:  # noqa: BLE001 - credential detail is never surfaced
             raise VideoGatewayError("unavailable") from exc
         if not token or "\r" in token or "\n" in token:
             raise VideoGatewayError("unavailable")
-        return {"Authorization": f"Bearer {token}", "Accept": accept}
+        correlation = await before_send()
+        return {**(correlation or {}), "Authorization": f"Bearer {token}", "Accept": accept}
 
     def _client(self, timeout: float) -> httpx.AsyncClient:
         return self._http or httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False)
@@ -236,8 +236,8 @@ class HttpVideoJobsTransport:
             raise VideoGatewayError("not_sent") from exc
         if not 0 < len(content) <= contract.MAX_REQUEST_BYTES:
             raise VideoGatewayError("not_sent")
-        headers = {**await self._headers(contract.JOB_MEDIA_TYPE), "Content-Type": contract.REQUEST_MEDIA_TYPE}
-        await before_send()
+        headers = await self._headers(contract.JOB_MEDIA_TYPE, before_send)
+        headers["Content-Type"] = contract.REQUEST_MEDIA_TYPE
         # Checked after the token await, immediately before the one POST; a stale
         # key is refused locally and never replaced.
         try:
@@ -280,8 +280,7 @@ class HttpVideoJobsTransport:
     async def status(self, job_id: str, *, expected_model: str, before_send: BeforeSend) -> GatewayJob:
         if not contract.JOB_ID_RE.fullmatch(job_id):
             raise VideoGatewayError("invalid_response")
-        headers = await self._headers(contract.JOB_MEDIA_TYPE)
-        await before_send()
+        headers = await self._headers(contract.JOB_MEDIA_TYPE, before_send)
         client = self._client(_STATUS_TIMEOUT)
         try:
             with suppress_http_instrumentation():
@@ -307,9 +306,8 @@ class HttpVideoJobsTransport:
         client = self._client(timeout)
         try:
             async with asyncio.timeout(timeout):
-                headers = await self._headers(contract.CONTENT_MEDIA_TYPE)
+                headers = await self._headers(contract.CONTENT_MEDIA_TYPE, before_send)
                 headers["Accept-Encoding"] = "identity"
-                await before_send()
                 with suppress_http_instrumentation():
                     async with client.stream(
                         "GET", f"{self._base}{contract.status_path(job_id)}/content",

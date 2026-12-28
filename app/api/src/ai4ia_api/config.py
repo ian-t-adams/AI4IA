@@ -213,12 +213,14 @@ class Settings(BaseSettings):
     apps_gateway_claude_max_tokens: int = Field(default=1024, ge=1, le=2**31 - 1)
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
+    apps_media_attribution_features: str = ""
+    _media_attribution_features: frozenset[str] = PrivateAttr(default=frozenset())
     # Default-off apps-lane text-to-video pilot, separate from the retired legacy
     # video generation and from the provider-free proof CLI. ``read_only`` serves
     # only the owner's existing jobs; ``paid`` also admits submissions, but only
     # for verified pilot principals, issued profiles and an explicit per-model
-    # allowance (empty = zero; three in total). Media is always held: no setting
-    # fetches content.
+    # allowance (empty = zero; three in total). Ordinary playback also requires
+    # a separate per-model permit.
     apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
     apps_video_jobs_pilot_principals: str | None = None
     apps_video_jobs_paid_models: str | None = None
@@ -1859,6 +1861,10 @@ class Settings(BaseSettings):
                 + ". No pilot side effects were started."
             )
 
+    @property
+    def media_attribution_features(self) -> frozenset[str]:
+        return self._media_attribution_features
+
     def validate_apps_video_jobs(self) -> None:
         """The text-to-video pilot needs the strict apps lane and durable private storage."""
         from .video_jobs.allowance import parse_paid_models
@@ -1901,6 +1907,9 @@ class Settings(BaseSettings):
 
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""
+        from .gateway.media_attribution import selected_features
+
+        self._media_attribution_features = selected_features(self)
         if self.activity_enabled and self.session_store == SessionStoreKind.cosmos and not self.cosmos_endpoint:
             raise RuntimeError("AI4IA_ACTIVITY_ENABLED requires AI4IA_COSMOS_ENDPOINT for the Cosmos store.")
         self.validate_chat_pilot_isolation()

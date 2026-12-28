@@ -113,7 +113,9 @@ def _steps(lines):
 
 def test_three_serial_steps_pass_with_metadata_only(capsys):
     gateway = Gateway()
-    code, lines, out = _run(gateway, capsys)
+    code, lines, out = _run(gateway, capsys, settings=lambda: _apps_settings(
+        apps_media_attribution_features="video-create,video-status,video-content",
+    ))
     assert code == 0
     assert lines[0] == {"runRef": "proof-1", "result": "started"}
     steps = _steps(lines)
@@ -128,6 +130,7 @@ def test_three_serial_steps_pass_with_metadata_only(capsys):
         assert request.content == b"{}" and request.headers["Content-Length"] == "2"
         assert request.headers["Content-Type"] == "application/json"
         assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+        assert not set(request.headers).intersection({"traceparent", "x-gw-end-user", "x-gw-session", "x-gw-feature"})
     keys = [request.headers.get("Idempotency-Key") for request in gateway.requests]
     assert keys == [KEY, KEY, None] and is_canonical_uuid7(KEY)
     for secret in (KEY, proof_id(KEY), TOKEN, BASE, "{}", "https://"):
