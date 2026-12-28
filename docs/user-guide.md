@@ -613,10 +613,13 @@ avatars; until then the sidebar shows no **Photo avatars** entry. See
 
 When they are on, **Photo avatars** in the sidebar opens your gallery. Describe a
 fictional adult and give the avatar a name. Style, age, gender, and ethnicity are
-optional and start unspecified. Before creating, you confirm that the character is
+optional and start unspecified. One checkbox confirms that the character is
 fictional, an adult, and not modeled on a real or identifiable person. Each
 creation is billed and counts toward your avatar and 24-hour limits, which the form
-shows along with the estimated cost.
+shows along with the estimated cost. Changing the description or attributes
+clears the confirmation. Select a name to open a private link to that avatar.
+Only the signed-in owner can open it. Creation and live use are separate:
+you may be able to use an existing avatar even when creation is unavailable.
 
 Generation typically takes under a minute, and the gallery shows its progress while
 it is open. Every preview is labelled **AI-generated**. An avatar marked
@@ -657,7 +660,8 @@ pick a ready avatar from the **Avatar** list with Azure Speech selected.
 Unavailable avatars and failed availability checks are explained explicitly;
 they never silently start an audio-only session.
 
-Avatar time is billed per second while the session is connected, even when nobody
+The gallery shows the estimated per-minute avatar rate separately from voice
+usage. Avatar time is billed per second while the session is connected, even when nobody
 is talking, so a session ends on its own after a stretch of silence (a countdown
 warns you first) or at its time limit. **End session** stops it at once. If your
 browser can't play the avatar video, live avatar use is disabled with an

@@ -1,9 +1,8 @@
 # Custom photo avatars: design and phased plan
 
-> **Not served (refused under apps-lane strict mode).** The photo-avatar and
-> Speech Voice Live APIM APIs this design depends on are removed from AI4IA
-> source. Existing records and previews are retained, not deleted. The design
-> below is historical.
+> The APIM design below is historical. The optional apps Speech transport is
+> default off; see the [current source and enablement boundary](runbooks/feature-enablement.md#custom-photo-avatars).
+> Existing records and previews are retained, not deleted.
 
 > **Status (2026-09-26): enabled in production.** Phase 1 (create from a description,
 > then status, preview, list, delete and report) and Phase 2 (real-time conversation on
@@ -624,11 +623,14 @@ variable or Bicep change is involved. This is visibility only: every route re-ch
 the gate, and enabling the flag outside local development still waits for the
 Limited Access approval.
 
+- **Your avatar.** `/#/avatars/<record id>` opens an authenticated item read;
+  it never creates an avatar or starts a conversation. A use-only owner can
+  still select their ready avatar when creation is unavailable.
 - **Create.** A name and a description, counted against `promptMaxChars`. Style, age,
   gender and ethnicity are optional and start unspecified. The three attestation
-  statements appear as `/config` words them, and Create stays disabled until each is
-  confirmed. The ticks belong to the attestation `version` they were given for, so a
-  refresh that brings new wording clears them. The request sends that `version`. The
+  statements appear as `/config` words them under one explicit checkbox. Editing
+  the description or details or receiving new wording or a new version clears
+  the confirmation. The request sends all three statements and that `version`. The
   form shows the per-avatar estimate, or "unknown" when there is no price, and the
   current limits. An unrestricted admin sees **Unlimited (admin)** with their current
   counts instead, and is stopped only at the gallery's listing bound.

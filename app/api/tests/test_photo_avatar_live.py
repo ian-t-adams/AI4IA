@@ -85,7 +85,10 @@ class Provider:
 
 class Rig:
     def __init__(self, *, policy: PolicyService | None = None, **settings) -> None:
-        values = dict(photo_avatars_enabled=True, model_gateway_url="https://proxy.test/openai")
+        values = dict(
+            photo_avatars_enabled=True, speech_transport="legacy_gateway",
+            model_gateway_url="https://proxy.test/openai",
+        )
         values.update(settings)
         self.settings = make_settings(**values)
         self.provider, self.clock, self.records = Provider(), Clock(), InMemoryRecordStore()

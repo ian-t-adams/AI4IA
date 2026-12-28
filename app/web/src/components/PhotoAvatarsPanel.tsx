@@ -134,7 +134,7 @@ function draftHint(issues: PhotoAvatarDraftIssue[], limits: PhotoAvatarLimits | 
     parts.push(`shorten the description to ${limits?.promptMaxChars.toLocaleString() ?? "the limit"} characters`);
   }
   if (issues.includes("attribute")) parts.push("choose the optional details again");
-  if (issues.includes("attestation")) parts.push("confirm each statement");
+  if (issues.includes("attestation")) parts.push("confirm the character");
   return parts.length ? `To create an avatar, ${joinList(parts)}.` : null;
 }
 
@@ -253,6 +253,7 @@ function statusTone(avatar: PhotoAvatar): { tone: string; glyph: string | null }
 
 function AvatarItem({
   avatar,
+  linkToItem,
   notice,
   disclosureText,
   reportable,
@@ -266,6 +267,7 @@ function AvatarItem({
   useDisabledReason,
 }: {
   avatar: PhotoAvatar;
+  linkToItem: boolean;
   notice: ItemNotice | undefined;
   disclosureText: string | null;
   reportable: boolean;
@@ -354,7 +356,7 @@ function AvatarItem({
         )}
       </div>
       <h4 ref={headingRef} tabIndex={-1} className="photo-avatar-name">
-        {avatar.displayName}
+        {linkToItem ? <a href={`#/avatars/${avatar.id}`}>{avatar.displayName}</a> : avatar.displayName}
       </h4>
       <p className="photo-avatar-status" data-tone={tone}>
         {glyph ? (
@@ -506,11 +508,7 @@ function CreateAvatarForm({
   const [displayName, setDisplayName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [attributes, setAttributes] = useState<Partial<Record<PhotoAvatarAttributeKey, string>>>({});
-  // Ticks belong to the attestation version they were given against.
-  const [attested, setAttested] = useState<{ version: string | null; ids: Record<string, boolean> }>({
-    version: null,
-    ids: {},
-  });
+  const [confirmed, setConfirmed] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -539,17 +537,15 @@ function CreateAvatarForm({
   const limits = config.limits;
   const options = config.attributes;
   const attestation = config.attestation;
-  const attestationVersion = attestation?.version ?? null;
-  // A config refresh can bring new wording under an open form; ticks given for
-  // an older version never count for the new one.
-  const ticks = attested.version === attestationVersion ? attested.ids : {};
-  const clearTicks = () => setAttested({ version: attestationVersion, ids: {} });
+  const confirmation = attestationRecognized(attestation) ? JSON.stringify(attestation) : null;
+  const accepted = confirmation !== null && confirmation === confirmed;
+  const clearTicks = () => setConfirmed(null);
   const { request, issues } = validatePhotoAvatarDraft(config, {
     displayName,
     prompt,
     attributes,
-    attested: ticks,
-    attestedVersion: attested.version ?? undefined,
+    attested: accepted && attestation ? Object.fromEntries(attestation.statements.map(({ id }) => [id, true])) : {},
+    attestedVersion: accepted ? attestation?.version : undefined,
   });
   const canSubmit = config.canCreate && request !== null && !submitting;
   const promptLength = prompt.trim().length;
@@ -575,7 +571,7 @@ function CreateAvatarForm({
         // form can't simply be sent a second time.
         clearTicks();
         setError(
-          "The request didn't complete, so it isn't known whether the avatar was created. The gallery is refreshing to check. If it isn't there, confirm the statements again to retry.",
+          "The request didn't complete, so it isn't known whether the avatar was created. Check your gallery before starting another creation.",
         );
         onOutcomeUncertain();
       } else {
@@ -624,7 +620,7 @@ function CreateAvatarForm({
           disabled={submitting}
           aria-invalid={promptOver > 0 || undefined}
           aria-describedby={`${ids.promptHint} ${ids.counter}`}
-          onChange={(event) => setPrompt(event.target.value)}
+          onChange={(event) => { setPrompt(event.target.value); clearTicks(); }}
         />
         <span id={ids.promptHint} className="photo-avatar-hint">
           Describe a fictional adult: appearance, clothing and setting. A head-and-shoulders
@@ -645,9 +641,11 @@ function CreateAvatarForm({
               <select
                 id={`${baseId}-${key}`}
                 value={attributes[key] ?? ""}
-                onChange={(event) =>
-                  setAttributes((current) => ({ ...current, [key]: event.target.value }))
-                }
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setAttributes((current) => ({ ...current, [key]: value }));
+                  clearTicks();
+                }}
               >
                 <option value="">Unspecified</option>
                 {(options?.[key] ?? []).map((value) => (
@@ -662,28 +660,13 @@ function CreateAvatarForm({
       </fieldset>
       <fieldset className="photo-avatar-fieldset" disabled={submitting}>
         <legend>Confirm the character</legend>
-        <p className="photo-avatar-hint">Required for every avatar you create.</p>
-        {attestationRecognized(attestation)
-          ? attestation.statements.map((statement) => (
-              <label key={statement.id} className="photo-avatar-check">
-                <input
-                  type="checkbox"
-                  checked={ticks[statement.id] === true}
-                  onChange={(event) => {
-                    const checked = event.target.checked;
-                    setAttested((current) => ({
-                      version: attestationVersion,
-                      ids: {
-                        ...(current.version === attestationVersion ? current.ids : {}),
-                        [statement.id]: checked,
-                      },
-                    }));
-                  }}
-                />
-                <span>{statement.text}</span>
-              </label>
-            ))
-          : null}
+        {confirmation && attestation ? (
+          <label className="photo-avatar-check">
+            <input type="checkbox" checked={accepted}
+              onChange={(event) => setConfirmed(event.target.checked ? confirmation : null)} />
+            <span>I confirm: {attestation.statements.map(({ text }) => text).join(" ")}</span>
+          </label>
+        ) : null}
       </fieldset>
       <p className="photo-avatar-cost">
         Each creation is billed.{" "}
@@ -854,11 +837,13 @@ function ReportDialog({
 export function PhotoAvatarsPanel({
   onClose,
   onUse,
+  linkedId = null,
   useDisabledReason = null,
   variant = "dialog",
 }: {
   onClose: () => void;
   onUse?: (avatar: PhotoAvatar) => void;
+  linkedId?: string | null;
   useDisabledReason?: string | null;
   /** "page" renders the gallery as a destination page inside the shell. */
   variant?: SurfaceVariant;
@@ -902,7 +887,9 @@ export function PhotoAvatarsPanel({
     void (async () => {
       const [configResult, listResult] = await Promise.allSettled([
         getPhotoAvatarConfig(controller.signal),
-        listPhotoAvatars(controller.signal),
+        linkedId
+          ? getPhotoAvatar(linkedId, controller.signal).then((avatar) => [avatar])
+          : listPhotoAvatars(controller.signal),
       ]);
       if (controller.signal.aborted) return;
       if (request === configRequestRef.current) {
@@ -919,7 +906,8 @@ export function PhotoAvatarsPanel({
         return;
       }
       if (listResult.status === "rejected") {
-        setList({ phase: "error", message: photoAvatarErrorMessage(listResult.reason) });
+        setList({ phase: "error", message: linkedId
+          ? "This avatar is unavailable for this account." : photoAvatarErrorMessage(listResult.reason) });
         return;
       }
       setAvatars(listResult.value);
@@ -936,7 +924,7 @@ export function PhotoAvatarsPanel({
       }
     })();
     return () => controller.abort();
-  }, [loadAttempt]);
+  }, [loadAttempt, linkedId]);
 
   const reload = () => {
     setList({ phase: "loading" });
@@ -1076,12 +1064,14 @@ export function PhotoAvatarsPanel({
   const canOpenForm = config !== null && list.phase === "ready" && blockedReason === null;
   const usage = usageText(config?.limits ?? null);
   const label = config?.disclosure?.label?.trim() || "AI-generated";
+  const rate = config?.pricing?.estimatedUsdPerLiveMinute;
+  const livePrice = formatPhotoAvatarPrice(rate, config?.pricing?.currency, rate != null);
   const liveUseDisabledReason = configError
     ? "Avatar availability couldn't be checked. Close and reopen the gallery to try again."
     : !config
       ? "Checking avatar availability..."
-      : !config.enabled || !config.available
-        ? photoAvatarUnavailableText(config.reason)
+      : !config.enabled || !(config.useAvailable ?? config.available)
+        ? config.available ? "Live use is unavailable for this account." : photoAvatarUnavailableText(config.reason)
         : useDisabledReason;
 
   return (
@@ -1098,17 +1088,17 @@ export function PhotoAvatarsPanel({
         headerGap={0}
       >
         <div className="photo-avatar-panel">
-          <p className="photo-avatar-intro">
-            Describe a fictional adult and AI generates a portrait of them. Every preview stays
-            labelled <strong>{label}</strong>.
-          </p>
+          {linkedId ? <a href="#/avatars">All my avatars</a> : (
+            <p className="photo-avatar-intro">
+              Describe a fictional adult. Each portrait is labelled <strong>{label}</strong>.
+            </p>
+          )}
           {onUse ? (
             <>
               <p className="photo-avatar-intro">
-                Choose Use in Voice Live to put an avatar on your conversation&apos;s stage, then
-                choose Start talking. Your avatar speaks the replies through Azure Speech, and you
-                can speak or type to it. Avatar time is billed while the session is connected, even
-                when nobody is talking.
+                Select Use in Voice Live, then choose Start talking. Avatar time is billed while connected,
+                even during silence. {livePrice ? `Estimated ${livePrice} per minute, plus voice usage.` :
+                  "Live avatar cost is unknown."}
               </p>
               {liveUseDisabledReason && liveUseDisabledReason !== blockedReason ? (
                 <p role="status" className="photo-avatar-note">{liveUseDisabledReason}</p>
@@ -1142,7 +1132,7 @@ export function PhotoAvatarsPanel({
                     </h3>
                     {usage ? <p className="photo-avatar-meta">{usage}</p> : null}
                   </div>
-                  {list.phase === "ready" ? (
+                  {!linkedId && list.phase === "ready" ? (
                     <button
                       ref={toggleRef}
                       type="button"
@@ -1170,7 +1160,7 @@ export function PhotoAvatarsPanel({
                     ) : null}
                   </p>
                 ) : null}
-                {config ? (
+                {config && !linkedId ? (
                   <CreateAvatarForm
                     key={formKey}
                     formId={formId}
@@ -1205,6 +1195,7 @@ export function PhotoAvatarsPanel({
                       <AvatarItem
                         key={avatar.id}
                         avatar={avatar}
+                        linkToItem={variant === "page" && !linkedId}
                         notice={notices[avatar.id]}
                         disclosureText={config?.disclosure?.text ?? null}
                         reportable={Boolean(config?.feedback)}

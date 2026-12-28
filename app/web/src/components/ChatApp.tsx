@@ -2210,6 +2210,8 @@ export function ChatApp({
           realtimeModelList.length > 0,
       ),
   );
+  const voiceToolsAvailable = voiceLiveEnabled && voiceLiveConfig.toolsAvailable &&
+    voiceProviderConfig?.toolsAvailable !== false;
   const voicePrefsResolved = useMemo(
     () => {
       if (!authorizedVoiceProviders.defaultProviderId) {
@@ -2223,7 +2225,7 @@ export function ChatApp({
         voiceProviders,
         new Set(realtimeModelList.map((model) => model.id)),
         realtimeModelList[0]?.id ?? null,
-        voiceLiveConfig.toolsAvailable,
+        voiceToolsAvailable,
         authorizedVoiceProviders.defaultProviderId,
         hasSavedVoicePrefs || Boolean(draft.voice),
       );
@@ -2233,7 +2235,7 @@ export function ChatApp({
       hasSavedVoicePrefs,
       draft.voice,
       realtimeModelList,
-      voiceLiveConfig.toolsAvailable,
+      voiceToolsAvailable,
       voicePrefs,
       voiceProviders,
     ],
@@ -2277,7 +2279,6 @@ export function ChatApp({
     voicePrefsResolved.provider === "azure_openai"
       ? providerModelRegion(realtimeModelList, effectiveVoiceModel)
       : null;
-  const voiceToolsAvailable = voiceLiveEnabled && voiceLiveConfig.toolsAvailable;
   const activeVoiceProvider =
     voiceProviders.find((provider) => provider.id === voicePrefsResolved.provider) ??
     voiceProviders[0];
@@ -2320,8 +2321,8 @@ export function ChatApp({
   );
 
   const authorizedVoiceLiveConfig = useMemo(
-    () => ({ ...voiceLiveConfig, enabled: voiceLiveEnabled }),
-    [voiceLiveConfig, voiceLiveEnabled],
+    () => ({ ...voiceLiveConfig, enabled: voiceLiveEnabled, toolsAvailable: voiceToolsAvailable }),
+    [voiceLiveConfig, voiceLiveEnabled, voiceToolsAvailable],
   );
   const inlineVoice = useInlineVoiceLive({
     config: authorizedVoiceLiveConfig,
@@ -4126,7 +4127,8 @@ export function ChatApp({
               photoAvatarsEnabled && owner.key !== null ? (
                 // Keyed by owner so an account switch never shows another owner's avatars.
                 <PhotoAvatarsPanel
-                  key={owner.key}
+                  key={`${owner.key}:${mediaId ?? ""}`}
+                  linkedId={mediaId}
                   variant="page"
                   onClose={closePhotoAvatarGallery}
                   onUse={usePhotoAvatarInVoice}

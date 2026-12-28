@@ -3,15 +3,38 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Mapping
 from typing import Literal, get_args
+from uuid import UUID
 
 from .._vendor.gwtrace import new_traceparent
 from ..auth.userid import internal_user_id
 from ..config import Settings
+from ..logging_setup import emit_custom_event
 from ..policy.context import current_binding
 from ..usage.service import telemetry_identifier
 
-MediaFeature = Literal["video-create", "video-status", "video-content"]
+MediaFeature = Literal[
+    "video-create", "video-status", "video-content", "avatar-create", "avatar-read", "avatar-delete", "avatar-live",
+]
+
+
+def media_request_id(headers: Mapping[str, str]) -> str | None:
+    value = headers.get("x-gw-request-id")
+    if not value or len(value) != 36:
+        return None
+    try:
+        return value if str(UUID(value)) == value.lower() else None
+    except ValueError:
+        return None
+
+
+def observe_media_response(feature: MediaFeature, status: int, headers: Mapping[str, str]) -> None:
+    request_id = media_request_id(headers)
+    if request_id:
+        emit_custom_event("media_gateway_response", {
+            "feature": feature, "httpStatus": status, "gatewayRequestId": request_id,
+        })
 
 
 def selected_features(settings: Settings) -> frozenset[str]:
@@ -46,9 +69,10 @@ def media_headers(settings: Settings, feature: MediaFeature, owner: str, item_id
         or not re.fullmatch(r"[0-9a-f]{32}", item_id)
     ):
         return {}
+    prefix = "av" if feature.startswith("avatar-") else "vid"
     return {
         "x-gw-end-user": telemetry_identifier("user", owner),
-        "x-gw-session": f"vid.{item_id}",
+        "x-gw-session": f"{prefix}.{item_id}",
         "x-gw-feature": feature,
         "traceparent": new_traceparent(),
     }
