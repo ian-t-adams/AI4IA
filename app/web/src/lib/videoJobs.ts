@@ -1,25 +1,58 @@
 import { apiFetch } from "./auth";
 import { privateVideoBytes } from "./privateVideo";
 
-interface Estimate {
+export interface Estimate {
   known: boolean;
   usd: number | null;
   validFrom: string | null;
   validUntil: string | null;
 }
 
+export type VideoDuration = number | "auto";
+type NumberBounds = { min: number; max: number };
+export type DurationChoices = (NumberBounds & { step: number }) | { values: VideoDuration[] };
+
+export interface VideoControls {
+  aspectRatio?: string[];
+  audio?: boolean[];
+  promptExpansion?: string[];
+  cameraMotion?: string[];
+  seed?: NumberBounds;
+  cfgScale?: NumberBounds;
+  negativePrompt?: { maxLength: number };
+}
+
+export interface VideoOverrides {
+  durationSeconds?: VideoDuration;
+  aspectRatio?: string;
+  audio?: boolean;
+  promptExpansion?: string;
+  cameraMotion?: string;
+  seed?: number;
+  cfgScale?: number;
+  negativePrompt?: string;
+}
+
 export interface VideoSettings {
-  durationSeconds: number;
+  durationSeconds: VideoDuration;
   resolution: string | null;
+  fps?: number | null;
   aspectRatio: string | null;
   audio: boolean | null;
   promptExpansion: string | null;
+  seed?: number | null;
+  cameraMotion?: string | null;
+  cfgScale?: number | null;
+  negativePromptProvided?: boolean;
 }
 
-interface VideoOption {
+export interface VideoOption {
   id: string;
   settings: VideoSettings;
   estimate: Estimate;
+  durations?: DurationChoices;
+  rate?: Estimate;
+  submissionAllowed?: boolean;
 }
 
 export interface VideoProfile {
@@ -31,6 +64,7 @@ export interface VideoProfile {
   submissionAllowed: boolean;
   settings: VideoSettings;
   options?: VideoOption[];
+  controls?: VideoControls;
   estimate: Estimate;
 }
 
@@ -78,9 +112,54 @@ export function videoStatus(catalog: VideoCapability, profile: VideoProfile) {
 }
 
 export function settingLabel(s: VideoSettings) {
-  return [`${s.durationSeconds}s`, s.resolution, s.aspectRatio, s.audio != null && (s.audio ? "Audio on" : "Audio off"),
-    s.promptExpansion && `Prompt expansion ${s.promptExpansion === "disabled" ? "off" : s.promptExpansion}`]
+  return [s.durationSeconds === "auto" ? "Auto duration" : `${s.durationSeconds}s`,
+    s.resolution, s.fps && `${s.fps} fps`, s.aspectRatio, s.audio != null && (s.audio ? "Audio on" : "Audio off"),
+    s.promptExpansion && `Prompt expansion ${s.promptExpansion === "disabled" ? "off" : s.promptExpansion}`,
+    s.seed != null && `Seed ${s.seed}`, s.cameraMotion?.replaceAll("_", " "),
+    s.cfgScale != null && `CFG ${s.cfgScale}`, s.negativePromptProvided && "Negative prompt used"]
     .filter(Boolean).join(" · ");
+}
+
+export function requestedDuration(text: string, choices: DurationChoices): VideoDuration | null {
+  if ("values" in choices) return choices.values.find((value) => String(value) === text) ?? null;
+  const seconds = Number(text);
+  return text.trim() && Number.isFinite(seconds) && seconds >= choices.min && seconds <= choices.max &&
+    choices.step === 0.01 && Number(seconds.toFixed(2)) === seconds ? seconds : null;
+}
+
+function validControls(controls: VideoControls, settings: VideoSettings) {
+  if (!controls || typeof controls !== "object" || Array.isArray(controls)) return false;
+  for (const key of ["aspectRatio", "audio", "promptExpansion", "cameraMotion"] as const) {
+    const choices: (string | boolean)[] | undefined = controls[key];
+    if (!choices) continue;
+    const current = settings[key];
+    if (!Array.isArray(choices) || !choices.length || new Set(choices).size !== choices.length ||
+      choices.some((value) => key === "audio" ? typeof value !== "boolean" : typeof value !== "string" || !value) ||
+      (key !== "cameraMotion" && (current == null || !choices.includes(current)))) return false;
+  }
+  const { seed, cfgScale, negativePrompt } = controls;
+  return (seed === undefined || (seed.min === 0 && seed.max === 2147483647)) &&
+    (cfgScale === undefined || (cfgScale.min === 0 && cfgScale.max === 1 && settings.cfgScale != null &&
+      Number.isFinite(settings.cfgScale) && settings.cfgScale >= cfgScale.min && settings.cfgScale <= cfgScale.max)) &&
+    (negativePrompt === undefined || (Number.isInteger(negativePrompt.maxLength) &&
+      negativePrompt.maxLength > 0 && negativePrompt.maxLength <= 1000));
+}
+
+function validOption(option: VideoOption): boolean {
+  const fixed = option.settings?.durationSeconds;
+  if (typeof option.id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(option.id) || !option.estimate ||
+    (option.submissionAllowed !== undefined && typeof option.submissionAllowed !== "boolean") ||
+    (option.settings?.fps != null && (!Number.isInteger(option.settings.fps) || option.settings.fps <= 0))) return false;
+  const choices = option.durations;
+  if (choices === undefined) return Number.isInteger(fixed);
+  if (!choices || typeof choices !== "object" || !option.rate) return false;
+  if ("values" in choices) {
+    return Array.isArray(choices.values) && choices.values.includes(fixed) &&
+      new Set(choices.values).size === choices.values.length &&
+      choices.values.every((n) => n === "auto" || (Number.isInteger(n) && n > 0));
+  }
+  return Number.isFinite(choices.min) && Number.isFinite(choices.max) && choices.min > 0 &&
+    typeof fixed === "number" && requestedDuration(String(fixed), choices) !== null;
 }
 
 export function videoSettings(profile: VideoProfile) {
@@ -116,11 +195,11 @@ export async function videoCapability(signal: AbortSignal): Promise<VideoCapabil
     new Set(result.profiles.map((p) => p.id)).size !== result.profiles.length ||
     result.profiles.some((p) => typeof p.id !== "string" || !p.id || typeof p.fullName !== "string" ||
       !p.fullName || !Number.isInteger(p.settings?.durationSeconds) || !p.estimate ||
+      (p.controls !== undefined && (!p.options?.length || !validControls(p.controls, p.settings))) ||
       (p.options !== undefined && (!Array.isArray(p.options) ||
         !p.options.some((option) => option.id === "default") ||
         new Set(p.options.map((option) => option.id)).size !== p.options.length ||
-        p.options.some((option) => typeof option.id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(option.id) ||
-          !Number.isInteger(option.settings?.durationSeconds) || !option.estimate))) ||
+        p.options.some((option) => !validOption(option)))) ||
       (p.dataBoundary !== null && typeof p.dataBoundary !== "string"))) {
     throw new Error("Invalid video options");
   }
@@ -158,10 +237,10 @@ export async function linkedVideoJob(handle: string, signal: AbortSignal) {
 export class VideoRejected extends Error {}
 
 export async function submitVideo(model: string, prompt: string, version: string, signal: AbortSignal,
-  optionId = "default") {
+  optionId = "default", overrides: VideoOverrides = {}) {
   const response = await apiFetch(root, {
     ...options, signal, method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, prompt, ...(optionId === "default" ? {} : { optionId }),
+    body: JSON.stringify({ model, prompt, ...overrides, ...(optionId === "default" ? {} : { optionId }),
       consent: { version, nonSensitiveText: true, externalProcessing: true } }),
   });
   if ([400, 403, 404, 409, 422, 429].includes(response.status)) {

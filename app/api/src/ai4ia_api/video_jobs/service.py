@@ -36,9 +36,13 @@ from ..policy.service import PolicyService
 from . import contract, qualification as gates
 from .allowance import PaidAllowance, PaidAllowanceExhausted, parse_paid_models
 from .idempotency import mint_idempotency_key
-from .issuance import PriceBinding, estimate, load_issued_profiles, load_video_prices
+from .issuance import (
+    UNKNOWN_ESTIMATE, Estimate, PriceBinding, estimate, load_issued_profiles, load_video_prices, requested_estimate,
+)
 from .media import validate_mp4
-from .profiles import PROFILES, VideoProfile, profile, video_catalog
+from .profiles import (
+    PROFILES, DurationRange, VideoDuration, VideoOption, VideoOverrides, VideoProfile, profile, video_catalog,
+)
 from .store import ACTIVE, VideoJobRecord, VideoJobStore
 from .transport import VideoGatewayError, VideoJobsTransport, encode_submit_body
 
@@ -355,6 +359,30 @@ class VideoJobsService:
             and found.gate.live(self.clock())
         )
 
+    def _quote(
+        self, model: VideoProfile, option: VideoOption, seconds: VideoDuration, now: datetime,
+    ) -> tuple[Estimate, Estimate]:
+        binding = self.prices.get(option.price_key(model.id))
+        price = estimate(binding, now)
+        if binding and binding.per_second:
+            return requested_estimate(price, seconds), price
+        if option != model.option(option.id):
+            return UNKNOWN_ESTIMATE, UNKNOWN_ESTIMATE
+        return price, UNKNOWN_ESTIMATE
+
+    def _option_view(self, model: VideoProfile, option: VideoOption, now: datetime) -> dict[str, Any]:
+        settings = option.settings()
+        price, rate = self._quote(model, option, settings.durationSeconds, now)
+        result: dict[str, Any] = {"id": option.id, "settings": settings.model_dump(), "estimate": price.public()}
+        if option.durations is not None:
+            durations = option.durations
+            result["durations"] = (
+                {"min": durations.min, "max": durations.max, "step": durations.step}
+                if isinstance(durations, DurationRange) else {"values": durations}
+            )
+            result["rate"] = rate.public()
+        return result
+
     async def capability(self, user: AuthenticatedUser, *, entitled: bool = True) -> dict[str, Any]:
         now = self.clock()
         may_submit = self.caller_may_submit(user)
@@ -377,11 +405,7 @@ class VideoJobsService:
                         status = "available"
             open_ = status == "available"
             any_available = any_available or open_
-            options = [{
-                "id": option.id,
-                "settings": option.settings().model_dump(),
-                "estimate": estimate(self.prices.get(option.price_key(item.id)), now).public(),
-            } for option in item.options]
+            options = [self._option_view(item, option, now) for option in item.options]
             default = next(row for row in options if row["id"] == "default")
             profiles.append({
                 "id": item.id,
@@ -389,6 +413,7 @@ class VideoJobsService:
                 "fullName": item.full_name,
                 "dataBoundary": item.data_boundary,
                 "options": options,
+                "controls": dict(item.controls),
                 "settings": default["settings"],
                 "status": status,
                 "submissionAllowed": open_ and may_submit,
@@ -440,7 +465,7 @@ class VideoJobsService:
 
     async def submit(
         self, user: AuthenticatedUser, *, model_id: str, prompt: str, consent: SubmitConsent,
-        qualification: bool = False, option_id: str = "default",
+        qualification: bool = False, option_id: str = "default", overrides: VideoOverrides = VideoOverrides(),
     ) -> VideoJobRecord:
         if self.mode != "paid" or self.transport is None:
             raise VideoJobError(404, "unavailable", "Video generation is unavailable.")
@@ -462,13 +487,15 @@ class VideoJobsService:
         validate_prompt(prompt)
         if qualification and prompt != gates.PROMPT:
             raise VideoJobError(422, "invalid_prompt", "Qualification accepts only the approved synthetic prompt.")
-        if qualification and option_id != "default":
+        if qualification and (option_id != "default" or overrides.model_fields_set & VideoOverrides.model_fields.keys()):
             raise VideoJobError(422, "invalid_settings", "Qualification uses only the default video settings.")
         try:
-            option = item.option(option_id)
+            option = item.select(option_id, overrides)
         except ValueError as exc:
             raise VideoJobError(422, "invalid_settings", "Those settings are not available for this model.") from exc
-        body = item.body(prompt, option_id)
+        if overrides.negativePrompt is not None:
+            validate_prompt(overrides.negativePrompt)
+        body = option.body(item.id, prompt)
         if len(encode_submit_body(body)) > contract.MAX_REQUEST_BYTES:
             raise VideoJobError(422, "invalid_prompt", "The request is too large to send.")
         owner = user.internal_user_id
@@ -497,9 +524,10 @@ class VideoJobsService:
                 admission.outcome = "error"
                 raise
             now = self.clock()
-            price = estimate(self.prices.get(option.price_key(item.id)), now)
+            settings = option.settings()
+            price, _ = self._quote(item, option, settings.durationSeconds, now)
             record = VideoJobRecord(
-                handle=handle, owner=owner, model=item.id, family=item.family, settings=option.settings(),
+                handle=handle, owner=owner, model=item.id, family=item.family, settings=settings,
                 status="unknown", acceptedAt=now, deadlineAt=now + MAX_WAIT,
                 qualification=qualification, qualificationWindowEndsAt=window, claimUntil=now + CLAIM_WINDOW,
                 expiresAt=now + JOB_LIFETIME, nextPollAt=now + timedelta(seconds=MIN_POLL_SECONDS),

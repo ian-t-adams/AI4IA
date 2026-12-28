@@ -512,14 +512,37 @@ ID, otherwise `unknown`. No response text or header dump is retained. The
 failure still ends that run; it does not authorize another attempt.
 A caller limited by entitlements sees the profiles but none as available.
 
-Each profile advertises complete `options` with settings and per-option estimates.
-`optionId` on submit selects a reviewed tuple for that model; omission selects
-`default`. Only the server constructs provider fields. An unknown option is
-refused before claiming an allowance. A price entry without `optionId` prices
-only the default, never another duration or resolution. The job retains the
-selected settings and estimate; usage records one dispatched attempt with
-unknown actual cost. `/#/video/<handle>` opens only the authenticated owner's
-job snapshot (`poll=false`), without fetching media or advancing a pending job.
+Each profile advertises `options` with effective settings, `durations`, a
+per-second `rate` and a requested `estimate`. The model's `controls` lists the
+independent settings. `optionId` selects a resolution (MiniMax), resolution and
+frame rate (LTX), or audio choice (Kling). Omission selects `default`.
+The original five default bodies and the operator-only qualification defaults
+are unchanged. No override is accepted by qualification.
+
+| Profile | `durationSeconds` | Other controls |
+|---|---|---|
+| MiniMax H3 Max / Turbo | 0.92–15 in 0.01-second increments | 480P, 768P or 1080P; six aspect ratios; audio; disabled, balanced or quality prompt expansion; optional integer seed 0–2147483647 |
+| LTX 2.5 Fast | Even 6–20 at 720p or 1080p and 24 or 25 fps; even 6–10 otherwise; or `auto` | 720p–2160p; 24, 25, 48 or 50 fps; landscape or portrait; audio; optional camera motion |
+| LTX 2.5 Pro | 6, 8, 10 or `auto` | 720p or 1080p; 24, 25 or 50 fps; landscape or portrait; audio; optional camera motion |
+| Kling v3 Pro | Integer 3–15, sent as a string by the server | Audio, landscape, portrait or square; prompt adherence 0–1; optional negative prompt |
+
+The API accepts only the offered `aspectRatio`, `audio`, `promptExpansion`,
+`seed`, `cameraMotion`, `cfgScale` and `negativePrompt` overrides for that
+profile. Both text fields independently follow the same 1,000 UTF-16-unit
+limit and plain-text rules. The server constructs the bounded 8,192-byte
+provider request and rejects unsupported combinations before claiming an
+allowance. The job retains effective settings and the estimate, never either
+prompt (only whether a negative prompt was supplied). `/#/video/<handle>`
+opens only the authenticated owner's job snapshot (`poll=false`), without
+fetching media or advancing a pending job.
+
+The version 2 price package has one UTC validity window and retail response
+digest. `rateBy` selects an exact, case-sensitive resolution in `usdPerSecond`
+or the string `false`/`true` for Kling's `generate_audio`. A missing rate,
+expired price or automatic duration yields **Unknown**, not a free job.
+Version 1 fixed prices never extend to a different tuple. Actual usage remains
+one dispatched attempt with unknown cost. Price evidence does not change the
+separate version 1 grant or media permit.
 
 The API-only `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` is an empty-by-default
 comma-separated list of supported operations. Enable a name only after gateway

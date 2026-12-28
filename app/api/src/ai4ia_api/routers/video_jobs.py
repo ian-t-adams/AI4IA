@@ -23,6 +23,7 @@ from ..logging_setup import get_correlation_id
 from ..usage.models import APPS_VIDEO_PROVIDER, TokenUsage, UsageTarget
 from ..usage.service import UsageService
 from ..video_jobs.contract import MAX_PROMPT_UNITS
+from ..video_jobs.profiles import VideoOverrides
 from ..video_jobs.service import SubmitConsent, VideoJobError, VideoJobsService
 
 
@@ -49,9 +50,7 @@ class ConsentBody(BaseModel):
     externalProcessing: StrictBool
 
 
-class SubmitRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class SubmitRequest(VideoOverrides):
     model: str = Field(min_length=1, max_length=64)
     optionId: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
     # Character bound here; the exact UTF-16 bound and text rules run in the service.
@@ -135,7 +134,7 @@ async def _submit(
     try:
         record = await service.submit(
             user, model_id=body.model, option_id=body.optionId, prompt=body.prompt,
-            consent=consent, qualification=qualification,
+            overrides=body, consent=consent, qualification=qualification,
         )
     except VideoJobError as exc:
         raise _http(exc) from exc

@@ -171,6 +171,11 @@ def test_one_admin_owner_attempt_per_model_with_private_playback_after_handoff(m
         assert qualify(env, model, {**CONSENT, "externalProcessing": False}).status_code == 400
         for prompt in (PROMPT, gates.PROMPT[:-1], gates.PROMPT + " ", gates.PROMPT.lower()):
             assert qualify(env, model, prompt=prompt).json()["detail"]["code"] == "invalid_prompt"
+        for override in ({"durationSeconds": 8}, {"aspectRatio": "9:16"}):
+            response = env.client.post("/api/video-jobs/qualify", json={
+                "model": model, "prompt": gates.PROMPT, "consent": CONSENT, **override,
+            })
+            assert response.status_code == 422 and response.json()["detail"]["code"] == "invalid_settings"
         assert not env.gateway.requests and gate_state(env, model)["state"] == "open"
         assert ledger(env) == expected_ledger(prior)
         accepted = qualify(env, model)
