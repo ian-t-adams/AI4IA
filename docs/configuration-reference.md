@@ -686,6 +686,16 @@ LTX Pro, Kling. Each manual status check respects the poll floor; a transport
 error ends waiting rather than retrying. No qualification request carries
 Companion attribution headers.
 
+Only a signed qualification submit can add `gatewayErrorCode` to the admin's
+job and existing outcome log. The gateway must return HTTP 400, a valid request
+UUID and matching `x-gw-error` and exact JSON error (at most 4,096 bytes).
+The only codes are `unexpected_query_parameter`, `unsupported_framing`,
+`length_required`, `length_mismatch`, `invalid_idempotency_key`,
+`invalid_json_body`, `invalid_video_profile` and `unsupported_video_headers`.
+The job remains `failed` / `rejected`, with its original receipt, consumed
+allowance and unknown cost. No other response detail is retained. A status
+or byte count alone never identifies a refusal.
+
 After private playback, `POST /api/video-jobs/{handle}/accept-playback`
 requires `played: true`, the matching release, the SHA-256 of the received
 bytes and the three matching gateway request IDs. This is the operator's

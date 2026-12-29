@@ -3,6 +3,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import re
 from dataclasses import replace
 from datetime import timedelta
@@ -484,6 +485,89 @@ def test_approved_pilot_does_not_retry_or_send_after_revocation(claim, change):
         env.clock.advance(10)
         env.get(path)
         assert len(env.gateway.requests) == count
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("code", [
+    "unexpected_query_parameter", "unsupported_framing", "length_required", "length_mismatch",
+    "invalid_idempotency_key", "invalid_json_body", "invalid_video_profile", "unsupported_video_headers",
+])
+def test_signed_submit_refusal_preserves_the_consumed_attempt_and_receipt(code, caplog, monkeypatch):
+    env = browser_env()
+    try:
+        logger = logging.getLogger("ai4ia_api.video_jobs.service")
+        monkeypatch.setattr(logger, "handlers", [caplog.handler])
+        caplog.set_level(logging.INFO, logger.name)
+        assert env.client.post(START, json=OPEN).status_code == 204
+        raw = json.dumps({"error": {"code": code}}).encode()
+        env.gateway.submit = lambda _: httpx.Response(400, headers={
+            "Content-Type": "application/json; charset=utf-8", "x-gw-error": code, "x-other": "private-value",
+        }, content=raw.ljust(contract.MAX_ERROR_JSON_BYTES))
+        result = pilot_submit(env)
+        assert result.status_code == 202
+        job = result.json()
+        assert job["status"] == "failed" and job["failure"] == "rejected"
+        assert job["gatewayErrorCode"] == code
+        assert job["requestIds"] == {"submit": REQUESTS[0], "status": None, "content": None}
+        assert not job["costKnown"] and not job["clipAvailable"] and job["nextPollSeconds"] == 0
+        assert env.get("/capability").json()["qualificationPilot"]["job"] == job
+        assert env.get("/" + job["handle"]).json() == job
+        assert pilot_submit(env).status_code == 409
+        assert gate_state(env, MODEL)["state"] == "consumed" and ledger(env) == expected_ledger([MODEL])
+        assert [r.method for r in env.gateway.requests] == ["POST"]
+        [usage] = env.app.state.usage._repo._by_user[env.user.internal_user_id]
+        assert usage.calls == 1 and usage.status == "error" and not usage.costKnown
+        assert f"kind=rejected status=400 gatewayErrorCode={code}" in caplog.text
+        assert all(value not in caplog.text for value in (REQUESTS[0], TOKEN, gates.PROMPT, "private-value"))
+        assert "private-value" not in result.text
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("case", [
+    "ordinary", "unsigned", "wrong_status", "proof_only", "other_code", "wrong_header", "duplicate_header",
+    "duplicate_code", "extra_field", "wrong_type", "bad_id", "oversized", "link",
+])
+def test_other_submit_refusals_stay_generic(case, caplog, monkeypatch):
+    env = _media_env(qualifying=case == "unsigned") if case in {"ordinary", "unsigned"} else browser_env()
+    try:
+        logger = logging.getLogger("ai4ia_api.video_jobs.service")
+        monkeypatch.setattr(logger, "handlers", [caplog.handler])
+        caplog.set_level(logging.INFO, logger.name)
+        code = {"proof_only": "state_proof_body_required", "other_code": "private_value"}.get(
+            case, "unsupported_video_headers",
+        )
+        raw = json.dumps({"error": {"code": code}}).encode()
+        if case == "duplicate_code":
+            raw = b'{"error":{"code":"private_value","code":"unsupported_video_headers"}}'
+        if case == "extra_field":
+            raw = json.dumps({"error": {"code": code, "message": "private_value"}}).encode()
+        if case == "oversized":
+            raw = raw.ljust(contract.MAX_ERROR_JSON_BYTES + 1)
+        headers = [
+            ("Content-Type", "text/plain" if case == "wrong_type" else "application/json"),
+            ("x-gw-error", "private_value" if case == "wrong_header" else code),
+            ("x-gw-request-id", "private_value" if case == "bad_id" else REQUESTS[0]),
+        ]
+        if case == "duplicate_header":
+            headers.append(("x-gw-error", code))
+        if case == "link":
+            headers.append(("Link", "private_value"))
+        env.gateway.submit = lambda _: httpx.Response(422 if case == "wrong_status" else 400,
+                                                      headers=headers, content=raw)
+        if case == "ordinary":
+            result = env.submit(model=MODEL)
+        elif case == "unsigned":
+            result = qualify(env)
+        else:
+            assert env.client.post(START, json=OPEN).status_code == 204
+            result = pilot_submit(env)
+        job = result.json()
+        assert job["status"] == "failed" and job["failure"] == "rejected"
+        assert "kind=rejected status=" in caplog.text
+        assert all(value not in result.text + caplog.text for value in ("gatewayErrorCode", code, "private_value"))
+        assert len(env.gateway.requests) == 1 and ledger(env) == expected_ledger([MODEL])
     finally:
         env.close()
 

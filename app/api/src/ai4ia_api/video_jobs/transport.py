@@ -13,6 +13,8 @@ import asyncio
 import email.utils
 import json
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Literal, Protocol
@@ -49,6 +51,7 @@ class VideoGatewayError(Exception):
         self.status = status
         self.retry_after = retry_after
         self.request_id = request_id
+        self.gateway_error_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +78,10 @@ BeforeSend = Callable[[], Awaitable[dict[str, str] | None]]
 
 
 class VideoJobsTransport(Protocol):
-    async def submit(self, body: dict[str, Any], *, idempotency_key: str, before_send: BeforeSend) -> GatewayJob: ...
+    async def submit(
+        self, body: dict[str, Any], *, idempotency_key: str, before_send: BeforeSend,
+        signed_qualification: bool = False,
+    ) -> GatewayJob: ...
     async def status(self, job_id: str, *, expected_model: str, before_send: BeforeSend) -> GatewayJob: ...
     async def content(self, job_id: str, *, before_send: BeforeSend, allow_audio: bool = False) -> GatewayClip: ...
 
@@ -139,6 +145,22 @@ def _content_unverified(response: httpx.Response, raw: bytes) -> bool:
     return response.status_code == 502 and contract.gateway_error_code(
         response.headers.get("Content-Type"), raw, response.headers.get(contract.ERROR_HEADER),
     ) == "video_content_unverified"
+
+
+async def bounded_submit_reply(response: httpx.Response, limit: int) -> bytes | None:
+    headers = response.headers
+    if any(name in headers for name in _UNSAFE_CONTENT_HEADERS):
+        return None
+    data = bytearray()
+    async for chunk in response.aiter_bytes():
+        if len(data) + len(chunk) > limit:
+            return None
+        data.extend(chunk)
+    if "Content-Length" in headers and (
+        "Transfer-Encoding" in headers or headers.get_list("Content-Length") != [str(len(data))]
+    ):
+        return None
+    return bytes(data)
 
 
 def _status_error(response: httpx.Response) -> VideoGatewayError:
@@ -222,11 +244,10 @@ class HttpVideoJobsTransport:
         if client is not self._http:
             await client.aclose()
 
-    async def submit(self, body: dict[str, Any], *, idempotency_key: str, before_send: BeforeSend) -> GatewayJob:
-        try:
-            content = encode_submit_body(body)
-        except (TypeError, ValueError) as exc:
-            raise VideoGatewayError("not_sent") from exc
+    @asynccontextmanager
+    async def submit_response(
+        self, content: bytes, *, idempotency_key: str, before_send: BeforeSend,
+    ) -> AsyncIterator[httpx.Response]:
         if not 0 < len(content) <= contract.MAX_REQUEST_BYTES:
             raise VideoGatewayError("not_sent")
         headers = await self._headers(contract.JOB_MEDIA_TYPE, before_send)
@@ -240,20 +261,40 @@ class HttpVideoJobsTransport:
         headers[contract.IDEMPOTENCY_HEADER] = idempotency_key
         client = self._client(_SUBMIT_TIMEOUT)
         try:
-            try:
-                with suppress_http_instrumentation():
-                    response = await client.post(
-                        f"{self._base}{contract.OPERATION_PATH}", headers=headers, content=content,
-                        follow_redirects=False, timeout=_SUBMIT_TIMEOUT,
-                    )
-            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                # Nothing reached the gateway; still never replayed automatically.
-                raise VideoGatewayError("not_sent") from exc
-            except httpx.HTTPError as exc:
-                # Timeout/reset after sending: the job may exist.
-                raise VideoGatewayError("unknown_outcome") from exc
+            with suppress_http_instrumentation():
+                async with client.stream(
+                    "POST", f"{self._base}{contract.OPERATION_PATH}", headers=headers, content=content,
+                    follow_redirects=False, timeout=_SUBMIT_TIMEOUT,
+                ) as response:
+                    yield response
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            raise VideoGatewayError("not_sent") from exc
+        except httpx.HTTPError as exc:
+            raise VideoGatewayError("unknown_outcome") from exc
         finally:
             await self._close(client)
+
+    async def submit(
+        self, body: dict[str, Any], *, idempotency_key: str, before_send: BeforeSend,
+        signed_qualification: bool = False,
+    ) -> GatewayJob:
+        try:
+            content = encode_submit_body(body)
+        except (TypeError, ValueError) as exc:
+            raise VideoGatewayError("not_sent") from exc
+        async with self.submit_response(content, idempotency_key=idempotency_key, before_send=before_send) as response:
+            if signed_qualification and response.status_code == 400:
+                error = VideoGatewayError("rejected", status=400, request_id=_request_id(response))
+                if error.request_id:
+                    code = contract.gateway_error_code(
+                        response.headers.get("Content-Type"),
+                        await bounded_submit_reply(response, contract.MAX_ERROR_JSON_BYTES),
+                        response.headers.get(contract.ERROR_HEADER),
+                    )
+                    if code in contract.QUALIFICATION_SUBMIT_ERRORS:
+                        error.gateway_error_code = code
+                raise error
+            await response.aread()
         if response.status_code == contract.SUBMIT_ACCEPTED:
             try:
                 return _job(response, expected_model=body["model"])

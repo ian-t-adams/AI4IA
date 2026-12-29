@@ -44,6 +44,11 @@ MAX_PROMPT_UNITS = 1000  # UTF-16 code units
 
 # Job responses: exactly {id, model, status} as JSON, with Retry-After.
 SUBMIT_ACCEPTED = 202
+# Only a signed qualification POST can report these exact HTTP 400 refusals.
+QUALIFICATION_SUBMIT_ERRORS = frozenset({
+    "unexpected_query_parameter", "unsupported_framing", "length_required", "length_mismatch",
+    "invalid_idempotency_key", "invalid_json_body", "invalid_video_profile", "unsupported_video_headers",
+})
 STATUS_OK = 200
 JOB_FIELDS = frozenset({"id", "model", "status"})
 JOB_MEDIA_TYPE = "application/json"

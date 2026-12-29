@@ -2643,6 +2643,33 @@ leftover candidate by treating it as a rollback. Inspect the dispatch records,
 traffic and exact active revisions first; stop for operator disposition.
 Failures never trigger an automatic traffic change or cleanup.
 
+### One-shot video submit header observation
+
+This is **not** generation, a retry or the earlier gateway state proof. Neither
+a source merge nor an image signature authorizes execution. Before a separate
+approval, identify the exact new signed API digest and producer receipt, an
+isolated non-pilot workload using the reviewed apps identity and private
+`images` store, the one marker write, and an owner-controlled gateway window.
+The gateway owner must independently verify that the exact submit operation
+can only observe headers in that window, with generation, job creation and
+provider dispatch closed. Agree the cutoff, one invocation, closure and
+metadata-only readback first. This does not authorize a new workload,
+identity, role, traffic change, fallback retirement or pilot rollback.
+
+Only in that approved workload, the standalone command is
+`python -m ai4ia_api.video_jobs.observe_headers --confirm`. The strict
+production apps binding must be packaged, with no video or media configuration
+rows, including expired ones. The command claims a singleton private Blob
+in its own `header-observation` namespace before requesting a gateway token.
+It does not read or modify the earlier proof, qualification or paid markers.
+It uses the signed submit transport once, with a fresh UUIDv7 key, no attribution
+and exactly `{}` (two bytes). There is no model, prompt, job, status or content
+request. Only HTTP 200, `application/json`, exactly `{"result":"observed"}`,
+`Cache-Control: no-store` and a valid gateway request UUID can yield `observed`
+and that UUID. Header categories stay at the gateway. Any other result, lost
+output or timeout stops the operation; never reset the marker or repeat the
+command. The gateway owner must confirm closure even on failure.
+
 ### Signed video qualification
 
 This is a **separate opt-in** to the signed apps API rollout, not an
