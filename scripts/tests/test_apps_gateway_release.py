@@ -451,6 +451,30 @@ class VideoQualificationReleaseTests(Base):
         with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
             self.release(self.cloud, dry_run=True)
 
+    def test_subject_approval_requires_a_separate_release_bound_digest(self):
+        approval = {**self.approval, "claim": "subject"}
+        del approval["value"]
+        release = MODULE.digest(approval)
+        approval["value"] = hashlib.sha256(
+            f"ai4ia.video-subject/v1\n{release}\n{self.TENANT}\n{self.ADMIN}".encode()
+        ).hexdigest()
+        env = {**self.env, "MEDIA_APPROVAL": json.dumps(approval)}
+        with patch.object(MODULE, "video_grant_bytes", return_value=self.grant):
+            preview = self.release(self.cloud, dry_run=True, **env)
+            binding = preview["media"]["previewBinding"]
+            for change in ({"value": self.ADMIN}, {"value": approval["pilotSha256"]},
+                           {"expiresAt": "2026-12-29T01:29:00Z"}):
+                with self.subTest(change=change), self.assertRaises(MODULE.Refused):
+                    self.release(self.cloud, dry_run=True, **{**env, "MEDIA_APPROVAL": json.dumps({**approval, **change})})
+            with self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, MEDIA_BINDING=binding, **self.env)
+            self.assertEqual(self.cloud.writes, [])
+            applied = self.release(self.cloud, MEDIA_BINDING=binding, **env)
+        self.assertEqual(preview["media"], applied["media"])
+        self.assertEqual(applied["media"]["release"], release)
+        for sensitive in (self.TENANT, self.ADMIN, approval["pilotSha256"], approval["value"]):
+            self.assertNotIn(sensitive, json.dumps([preview, applied]))
+
     def test_rejected_inputs_leave_ordinary_rollout_unaffected(self):
         with patch.object(MODULE, "video_grant_bytes", return_value=self.grant):
             for override in (

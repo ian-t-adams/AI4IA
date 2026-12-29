@@ -2714,11 +2714,13 @@ approve a provider call. See the [full activation and playback contract](../conf
 
 1. Keep ordinary deployment disabled, the private phase and apps lane on.
    Verify one existing subject from `AI4IA_ADMIN_SUBJECTS` in the configured
-   tenant, its current app admin authorization and one **existing** exact
-   Entra role or group claim. Subject membership alone is not a role claim.
-   Missing or incomplete claims, a required extra admin secret, incompatible
-   policy, disabled metering/entitlements or inaccessible private `images`
-   storage block the browser pilot. Do not change any of them as part of
+   tenant and its current app admin authorization. Separately approve one
+   **existing** exact Entra role or group claim, or the release-bound
+   `subject` selector below for that exact admin. An admin login alone
+   grants no pilot access. Do not create a directory role for this path.
+   A missing selected claim, incomplete claim evidence, a required extra
+   admin secret, incompatible policy, disabled metering/entitlements or
+   inaccessible private `images` storage block the browser pilot. Do not change any of them as part of
    release. Verify the prior revision is safe to retain for rollback. A
    second active revision requires separate idle evidence and retirement
    approval, never automatic retirement.
@@ -2739,8 +2741,8 @@ approve a provider call. See the [full activation and playback contract](../conf
    `digest` of the original private API receipt; `grantSha256` = SHA-256 of
    the grant file bytes; `pilotSha256` = SHA-256 of UTF-8
    `ai4ia.video-pilot/v1\n<tenant>\n<subject>` (actual newlines, canonical
-   lowercase GUIDs); `claim` = `roles` or `groups`; `value` = the reviewed
-   exact role or group GUID; `startsAt` and `expiresAt` = UTC
+   lowercase GUIDs); `claim` = `roles`, `groups` or `subject`; `value` = the
+   exact role value, group GUID or subject digest below; `startsAt` and `expiresAt` = UTC
    `YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS.sssZ`. Match the gateway's
    absolute cutoff without rounding or extension. Use lowercase hex digests.
    The start may be at most
@@ -2749,6 +2751,17 @@ approve a provider call. See the [full activation and playback contract](../conf
    receives only the matching pilot pair, exact model IDs, paid mode,
    release digest and qualification window. It retains the original group
    policy. Keep the existing private container and workload identity.
+
+   For `subject` only, compute the release locally with the release script's
+   `digest` on the seven approval fields **excluding `value`** (including
+   `claim: "subject"`, the receipt, grant, pilot and both exact times). Set
+   the required `value` to the lowercase SHA-256 of UTF-8
+   `ai4ia.video-subject/v1\n<release>\n<tenant>\n<subject>` using actual
+   newlines, no trailing newline, and the same lowercase tenant and object
+   GUIDs. Neither the raw object ID nor `pilotSha256` is this proof. Use
+   trusted private records, not a pasted access token. The API rechecks the
+   selector at startup and against the verified user at dispatch. Role and
+   group approvals still hash all eight fields. No selector falls back to another.
 4. Follow the [apps release lane](#steady-apps-gateway-release-lane) using
    `operation=apps-preview`, `media_profile=video-qualification-v1`, the
    original `api_image_receipt`, exact `image_source_sha`, `provision=false`,

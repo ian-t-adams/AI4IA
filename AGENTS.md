@@ -496,8 +496,11 @@ exception to image-only rollout. It requires separate masked approval, exact
 main and signed receipt, the full issued package and one retired lane. It
 adds only five API rows. Never inherit or roll forward into a pilot or retire
 its rollback. See [signed video qualification](docs/runbooks/deployment.md#signed-video-qualification).
-The scoped model and videoModels claim mappings intersect existing policy only
-for that admin pilot. A single create-only window, five serial default-only
+The scoped model and videoModels grants intersect existing policy only for
+that admin pilot. Both require the same verified role, group or explicit
+release-bound Entra tenant/OID selector. `subject` belongs only to the signed
+video window, never to group policy or an implicit admin grant. A single
+create-only window, five serial default-only
 paper-boat attempts and playback/usage-bound operator acceptance do not grant
 ordinary generation, change gateway quotas or authorize another attempt.
 Keep qualification free of user and item headers; preserve the empty shipping

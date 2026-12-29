@@ -461,27 +461,30 @@ class PolicyService:
                     return PolicyDecision("deny", "canary_policy_incompatible")
                 user = policy.user
                 window = self.settings.video_qualification
-                if window is not None:
-                    # Scope both positive grants to this video decision. Never install a
-                    # global models domain or loosen a restriction already in force.
-                    scoped = dict(policy.domains)
-                    for name, domain in window.policy.domains.items():
-                        existing = self._domain(policy, name, "video" if name == "models" else model_id)
-                        if not existing.allowed:
-                            return existing
-                        scoped[name] = _compose(name, domain, user)
-                    policy = replace(policy, domains=MappingProxyType(scoped))
                 if (
-                    user is None or user.provider != "entra" or not user.oid or user.subject != user.oid
+                    user is None or user.provider != "entra" or not user.tid or not user.oid or user.subject != user.oid
                     or self._video_pilot is None or not self._video_pilot(user)
                     or user.tenant_id != user.tid or user.policy_claims is None
                     or not user.policy_claims.roles_complete or not user.policy_claims.groups_complete
                     or internal_user_id(
                         provider=user.provider, issuer=user.issuer, subject=user.subject, tenant_id=user.tenant_id,
                     ) != policy.owner_id
-                    or "models" not in policy.domains or "videoModels" not in policy.domains
                 ):
                     return PolicyDecision("deny", "policy_denied")
+                if window is None:
+                    if "models" not in policy.domains or "videoModels" not in policy.domains:
+                        return PolicyDecision("deny", "policy_denied")
+                else:
+                    # The two positive window grants share one exact selector. Apply
+                    # them in addition to, never instead of, the original domains below.
+                    rule = window.video_grant
+                    matched = _matched(rule, user) if isinstance(rule, ClaimRule) else (
+                        user.tid == self.settings.entra_tenant_id
+                        and user.issuer == f"https://login.microsoftonline.com/{user.tid}/v2.0"
+                        and rule.matches(window.release, user.tid, user.oid)
+                    )
+                    if not matched or entry.category != "video" or model_id not in rule.allow:
+                        return PolicyDecision("deny", "policy_denied")
                 grant = self._domain(policy, "videoModels", model_id)
                 if not grant.allowed:
                     return grant

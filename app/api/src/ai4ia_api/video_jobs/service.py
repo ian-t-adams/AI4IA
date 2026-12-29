@@ -185,6 +185,7 @@ class VideoJobsService:
             not window.active(self.clock()) or not admin_pending_admitted()
             or not self.settings.group_policy_enabled or not self.settings.usage_metering_enabled
             or not self.settings.entitlements_enabled or user.subject not in self.settings.admin_subject_set
+            or self.settings.apps_video_jobs_pilot_principals != f"{user.tid}/{user.oid}"
             or window.raw != self.settings.apps_video_qualification_window
             or window.release != self.settings.apps_video_qualification_release
             or self._principal(user) != window.principal
@@ -935,6 +936,8 @@ class VideoJobsService:
             record.status, record.failure = "failed", "unknown_job"
         elif exc.kind == "expired":
             record.status = "expired"
+        elif exc.kind == "video_content_unverified":
+            record.status, record.failure = "content_held", exc.kind
         elif record.qualificationRelease or exc.kind in {"invalid_response", "redirect"}:
             # Unknown shape/status: stop, show unknown, never resubmit.
             record.status, record.failure = "unknown", "unknown_status"
