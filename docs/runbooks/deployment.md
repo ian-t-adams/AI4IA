@@ -2549,6 +2549,60 @@ It proves neither runtime compatibility nor readiness. The producer changes
 no revisions, configuration or traffic; it uses the existing deploy job's
 Azure/registry identity.
 
+### Signed avatar profiles
+
+These are optional app-only profiles, not provisioning or gateway changes.
+Keep them absent for ordinary rollouts. Do not combine with a video window,
+proof stage, custom key or an unrelated configuration edit. The gateway
+owner must first confirm the [REST and private Speech WebSocket contracts](feature-enablement.md#custom-photo-avatars)
+on the **original** avatar home, including private DNS and authorization.
+The two eligibility GETs alone cannot prove live use, creation, or preview
+delivery. Do not rerun a spent check or use credential-bearing links as evidence.
+
+1. Verify the existing Entra, Cosmos and private `avatars` container, the
+   matching image account, usage, restrictions, and current web custom domain.
+   Supply one approved existing claim, never a user identifier or new role.
+   Check that the intended caller can use the managed Speech model and existing
+   policy; the profile does not relax any other domain. Use-only needs no
+   provider write. Text creation requires separate Limited Access and cost
+   approval, the gateway's exact PUT, attestation, and explicit approval of
+   the temporary preview-copy exception. Neither profile enables deletion.
+2. Use `private-image` and `private-pair` from the same current main SHA,
+   `provision=false`, private phase, ordinary deployment off. Keep the original
+   API and pair receipts separate. Retire a previous rollback only after
+   explicit approval and idle evidence. Do not infer idle from traffic weight.
+3. For the API use `media_profile=avatar-use-v1` or `avatar-text-v1` with
+   the [apps release lane](#steady-apps-gateway-release-lane). The masked
+   `AI4IA_APPS_MEDIA_APPROVAL` contains exactly `profile`, `receiptSha256`
+   (release-script digest of the verified API receipt), `claim` (`roles` or
+   `groups`), `value` (exact existing selector), `voiceOrigin` (issued
+   `wss://<service>.azure-api.net`), `model` (issued managed Speech model),
+   `liveMaxSeconds` (integer 1–3,600), `previewCopy` (Boolean, false for use,
+   true only for text). Keep actual selectors and endpoints out of source,
+   artifacts and workflow inputs. An existing `avatars` domain must match;
+   an absent one gets only this default-deny mapping.
+4. Use `apps-preview`, exact `image_source_sha`, `api_image_receipt`,
+   `provision=false` and default `private_step`. Review the revision and
+   redacted delta; repeat as `apps-rollout` with exactly the resulting
+   `media.previewBinding` in `preview_binding` within 30 minutes. Clear
+   temporary approval metadata after use. The relay accepts one owned avatar
+   on Speech only. It never enables the legacy realtime route or changes
+   ordinary voice time limits.
+5. If `VOICE_LIVE_ENABLED` and a matching `API_PUBLIC_URL` already work,
+   use the ordinary signed web image release. Otherwise use
+   `media_profile=avatar-web-v1` with `web-preview` and `web-rollout` and the
+   exact pair receipt. Bind the latter to the web preview's own fresh
+   `media.previewBinding`. The only addition is `AVATAR_LIVE_API_PUBLIC_URL`
+   equal to the existing app API origin. The browser still requires the
+   matching API avatar-only signal and owner gallery; the upstream origin,
+   credential and policy are never sent to it.
+6. Verify the intended owner's saved gallery and controls only with
+   authorization. A live start or paid creation requires its own consent.
+   To back out, use `web-rollback` first if needed, then `apps-rollback` to
+   the sole healthy prior revision without profile or approval inputs.
+   Do not roll forward into a profile by repeating rollback. Leave records,
+   private previews and gateway resources untouched.
+
 ### Signed web release
 
 `scripts/web_release.py` targets only the production web Container App in

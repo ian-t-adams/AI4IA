@@ -1859,6 +1859,31 @@ def test_apps_avatar_only_bounds_admin_wall_clock_including_token_and_relay(tmp_
         c.__exit__(None, None, None)
 
 
+def test_avatar_only_open_needs_one_owned_selection_and_the_current_claim(tmp_path):
+    from tests.test_speech_apps_transport import avatar_policy
+
+    c, rig = _avatar_client()
+    try:
+        _apps_avatar(c, rig, tmp_path)
+        state = c.app.state
+        auth = [realtime_module.BEARER_SUBPROTOCOL, "synthetic"]
+        url = f"/api/voice/live{AVATAR_QUERY}"
+        with pytest.raises(WebSocketDisconnect), c.websocket_connect(
+            f"{url}&avatar={AVATAR_RECORD_ID}", subprotocols=auth, headers=_origin(),
+        ):
+            pytest.fail("A repeated avatar must not select an upstream.")
+        state.settings.group_policy_json = avatar_policy("use").replace("avatar-tester", "other-role")
+        with c.websocket_connect(url, subprotocols=auth, headers=_origin()) as ws:
+            assert json.loads(ws.receive_text())["error"]["reason"] == "policy_denied"
+        assert not state.speech_apps_connector.connects
+        state.settings.group_policy_json = avatar_policy("use")
+        with c.websocket_connect(url, subprotocols=auth, headers=_origin()) as ws:
+            assert json.loads(ws.receive_text())["type"] == "ai4ia.avatar.session"
+        assert len(state.speech_apps_connector.connects) == 1
+    finally:
+        c.__exit__(None, None, None)
+
+
 @pytest.mark.parametrize("apps", [False, True])
 def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(apps, tmp_path):
     hostile = {"type": "session.update", "session": {

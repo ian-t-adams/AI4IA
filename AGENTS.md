@@ -1883,11 +1883,19 @@ with no runtime project creation, alternate host, redirect, retry or fallback.
 Only the signed workload's explicitly invoked `photo_avatars.verify_gateway`
 checks the two eligibility GETs without a user or feature activation. Never
 mix it with the video proof. The relay uses a separately issued APIM WSS
-origin; voice-only does not need an avatar, but a requested avatar must pass
-the owner grant. Policy checks the managed Speech model at open and on each
+origin. The signed avatar-only profile requires one owned avatar; separately
+configured ordinary Speech can still run voice-only. Policy checks the managed Speech model at open and on each
 frame, never by looking up a same-named OpenAI deployment.
 Keep runtime configuration separate from rollout authority; see the
 [feature runbook](docs/runbooks/feature-enablement.md#custom-photo-avatars).
+
+Apps avatar access needs one exact verified role or group mapping with no
+default allow. Require `use` for private gallery and live use, and a separate
+`create` mapping action plus the default-off text control for a fictional
+adult description. Neither profile grants deletion. Never follow a provider
+preview link in use-only mode. The temporary text-mode preview exception
+retains pinned public DNS, the single catalog host, no bearer or redirects,
+byte and PNG checks and no signed URI disclosure.
 
 Live avatars reuse the selected Speech Voice Live WebSocket path. `output_protocol: websocket` is mandatory: never enable
 WebRTC, forward ICE/TURN credentials or SDP, or open a browser media plane without
@@ -1922,9 +1930,10 @@ a new owner-approved exception.
   - Avatar sessions bill while idle, so every one ends at the idle timeout and is
     capped by the smaller of `realtime_max_session_seconds` and the live minutes
     setting. An unrestricted admin (`admin_is_unrestricted`) skips the live
-    minutes setting: only a positive `realtime_max_session_seconds` caps theirs
-    (`max_seconds` 0 means none), and the idle timeout and its watchdog still
-    apply. Microphone audio, video and the guard-exempt output stop
+    minutes setting. `AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS` is a hard apps
+    deadline including token, admission, handshake and relay for everyone,
+    even admins. Idle timeout and its watchdog still apply. Microphone
+    audio, video and the guard-exempt output stop
     events (`OUTPUT_STOP_EVENT_TYPES`) are not activity.
   - The countdown holds while the avatar speaks (`switch_to_speaking` until
     `switch_to_idle`), for at most five minutes.
@@ -1937,8 +1946,8 @@ a new owner-approved exception.
   auto-reconnect around the re-verification cooldown.
 - **Web.** Avatar mode plays no PCM, because the speech is inside the video. The
   MediaSource player appends strictly in order through its bounded queue, and
-  fails the avatar rather than dropping a fragment. An unsupported browser stays
-  voice only before connecting. The `AI-generated` disclosure label stays visible
+  fails the avatar rather than dropping a fragment. An unsupported browser
+  cannot start an avatar-only session. The `AI-generated` disclosure label stays visible
   for the whole session at every stage size: nothing (the state badge, the unmute
   overlay, captions) may cover it. **Full screen** enlarges the whole stage, label
   included; the video element itself never enters full screen or
@@ -1947,7 +1956,8 @@ a new owner-approved exception.
   record and Azure Speech; only **Start talking** or the microphone starts the
   session. Invalidate cached choices while a gallery refresh is pending. Failed
   reads and unavailable saved avatars must not silently start voice-only; keep an
-  explicit **Voice only** recovery and never block Stop for a live connection.
+  explicit **Voice only** recovery where supported, **Clear avatar** otherwise,
+  and never block Stop for a live connection.
   Gallery use and settings edits stay locked during a connection or transcript
   save. This is UI posture, not a second grant or a reason to weaken the relay.
 - **Model cleanup.** An HTTP model addition is not a Speech managed-model

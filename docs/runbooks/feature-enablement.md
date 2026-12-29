@@ -906,7 +906,10 @@ artifact store.
 
 ### Voice Live
 
-**Not served (refused under apps-lane strict mode).** Voice Live (both providers) has no apps-gateway route; the relay's APIM WebSocket APIs and base URL/key wiring are removed from source.
+Azure OpenAI realtime is **not served (refused under apps-lane strict mode)**.
+The default-off [Speech transport](#speech-voice-live-second-voice-provider)
+uses a separately issued, gateway-owned WebSocket route, not the removed
+app-local APIM APIs or keys.
 
 ### Staged GA Realtime
 
