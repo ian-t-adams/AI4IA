@@ -1,12 +1,15 @@
 """Drive the actual single-send release path with offline ARM state."""
 from __future__ import annotations
 
+import contextlib
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -207,6 +210,29 @@ class Base(unittest.TestCase):
                 Path(directory) / "execution.json", dry_run=dry_run,
                 verifier=lambda value, _: {"receipt": value}, health_read=lambda _: HEALTH,
             )
+
+    def printed(self, cloud, action="rollout", *, dry_run=False, **env):
+        """Run the real entry point: its console text and the retained execution.json."""
+        real = MODULE.execute
+
+        def offline(*args, **kwargs):
+            return real(*args, **kwargs, verifier=lambda value, _: {"receipt": value}, health_read=lambda _: HEALTH)
+
+        with tempfile.TemporaryDirectory() as directory:
+            output, producer = Path(directory) / "execution.json", Path(directory) / "producer.json"
+            producer.write_text(json.dumps(RECEIPT), encoding="utf-8")
+            argv = ["apps_gateway_release.py", "--output", str(output)]
+            argv += ["--receipt", str(producer)] if action in ("rollout", "stage") else []
+            argv += ["--dry-run"] if dry_run else []
+            console = io.StringIO()
+            with (mock.patch.dict(MODULE.os.environ, {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}),
+                  mock.patch.object(MODULE.sys, "argv", argv),
+                  mock.patch.object(MODULE, "Azure", return_value=cloud),
+                  mock.patch.object(MODULE, "execute", side_effect=offline),
+                  mock.patch.object(MODULE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+                  contextlib.redirect_stdout(console)):
+                self.assertEqual(MODULE.main(), 0)
+            return console.getvalue(), json.loads(output.read_bytes())
 
 
 class InventoryTests(unittest.TestCase):
@@ -1640,6 +1666,28 @@ class AvatarReleaseTests(Base):
             "mappings": [{"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS", "allow": ["use", "create"]}]})
         self.assertFalse({tenant, first} & set(json.dumps(applied).replace('"', " ").split()))
         self.assertEqual(len(cloud.writes), 2)
+
+    def test_console_output_withholds_only_the_media_preview_binding(self):
+        tenant, first = (f"00000000-0000-4000-8000-00000000000{n}" for n in ("a", "b"))
+        cloud = self.with_rows(deepcopy(self.cloud), AI4IA_ENTRA_TENANT_ID=tenant, AI4IA_ADMIN_SUBJECTS=first)
+        target = self.options(profile="avatar-text-v1", previewCopy=True, claim="admins",
+                              value="AI4IA_ADMIN_SUBJECTS", liveMaxSeconds=60)
+        console, kept = self.printed(cloud, dry_run=True, **target)
+        binding = kept["media"]["previewBinding"]
+        self.assertRegex(binding, r"\A[0-9]{10}:[a-f0-9]{64}\Z")
+        self.assertNotIn(binding, console)
+        shown = json.loads(console)
+        self.assertEqual(shown["media"]["previewBinding"], MODULE.CONSOLE_REDACTED)
+        self.assertEqual(shown, {**kept, "media": {**kept["media"], "previewBinding": MODULE.CONSOLE_REDACTED}})
+        # The artifact's binding is still the one the rollout must name.
+        console, kept = self.printed(cloud, MEDIA_BINDING=binding, **target)
+        self.assertEqual(kept["media"]["previewBinding"], binding)
+        self.assertNotIn(binding, console)
+        self.assertEqual(len(cloud.writes), 2)
+        # Control: output without a media receipt is printed exactly as retained.
+        console, kept = self.printed(deepcopy(self.cloud), dry_run=True)
+        self.assertNotIn("media", kept)
+        self.assertEqual(console, json.dumps(kept, sort_keys=True) + "\n")
 
     def test_ordinary_releases_carry_only_a_still_valid_avatar_projection(self):
         settled = self.committed(deepcopy(self.cloud), profile="avatar-text-v1", previewCopy=True)

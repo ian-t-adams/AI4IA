@@ -2594,7 +2594,9 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
 4. Use `apps-preview`, exact `image_source_sha`, `api_image_receipt`,
    `provision=false` and default `private_step`. Review the revision and
    redacted delta; repeat as `apps-rollout` with exactly the resulting
-   `media.previewBinding` in `preview_binding` within 30 minutes. Clear
+   `media.previewBinding` in `preview_binding` within 30 minutes. The public
+   job log prints that binding redacted; read it from `execution.json` in
+   the retained `apps-gateway-release-<run>-<attempt>` artifact. Clear
    temporary approval metadata after use. The relay accepts one owned avatar
    on Speech only. It never enables the legacy realtime route or changes
    ordinary voice time limits.
@@ -2602,7 +2604,9 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    use the ordinary signed web image release. Otherwise use
    `media_profile=avatar-web-v1` with `web-preview` and `web-rollout` and the
    exact pair receipt. Bind the latter to the web preview's own fresh
-   `media.previewBinding`. The only addition is `AVATAR_LIVE_API_PUBLIC_URL`
+   `media.previewBinding`, read from `execution.json` in its retained
+   `web-release-<run>-<attempt>` artifact (the job log prints it redacted).
+   The only addition is `AVATAR_LIVE_API_PUBLIC_URL`
    equal to the existing app API origin. The browser still requires the
    matching API avatar-only signal and owner gallery; the upstream origin,
    credential and policy are never sent to it.
@@ -2821,7 +2825,9 @@ approve a provider call. See the [full activation and playback contract](../conf
    default `private_step` and no other inputs. Review the current revision,
    release, models, five added names and times. For `operation=apps-rollout`
    repeat those inputs plus the exact `media.previewBinding` in
-   `preview_binding` within 30 minutes. Drift refuses; the run-specific
+   `preview_binding` within 30 minutes, read from the retained release
+   artifact's `execution.json` because the job log prints it redacted.
+   Drift refuses; the run-specific
    suffix is the only unbound candidate field. The head is rechecked before
    traffic. Remove the temporary approval after use. No stage/proof, gateway
    mutation, app grant edit or automatic model invocation occurs. Roll out

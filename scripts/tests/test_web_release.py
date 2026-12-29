@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
@@ -222,6 +224,49 @@ class ReleaseTests(unittest.TestCase):
             for private in ("private-env", "private-cert", "private-secret-ref", "private-body", DOMAIN):
                 self.assertNotIn(private, contents)
         return result
+
+    def printed(self, cloud, operation, **overrides):
+        """Run the real entry point: its console text and the retained execution.json."""
+        self.run_count += 1
+        cloud.dispatch_count = 0
+        cloud.output = output = self.root / f"printed-{self.run_count}"
+        environ = {**ENV, "AI4IA_RELEASE_OPERATION": operation, **overrides}
+        if operation in ("web-preview", "web-rollout"):
+            environ["PAIR_IMAGE_RECEIPT"] = json.dumps(RECEIPT)
+        azure = web.WebAzure.__new__(web.WebAzure)
+        azure.token = "offline"
+        console = io.StringIO()
+        with (patch.dict(web.os.environ, environ),
+              patch.object(web.sys, "argv", ["web_release.py", "--output", str(output)]),
+              patch.object(web, "WebAzure", return_value=azure),
+              patch.object(ARM, "http_request", side_effect=cloud.http),
+              patch.object(P.shutil, "which", return_value="gh"),
+              patch.object(P, "run_bounded", side_effect=cloud.gh),
+              patch("time.sleep", return_value=None),
+              patch.object(web.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+              redirect_stdout(console)):
+            self.assertEqual(web.main(), 0)
+        return console.getvalue(), json.loads((output / "execution.json").read_bytes())
+
+    def test_console_output_withholds_only_the_media_preview_binding(self):
+        cloud = Cloud()
+        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false",
+                "MEDIA_EXTRA_RELEASE_INPUTS": "false"}
+        console, kept = self.printed(cloud, "web-preview", **args)
+        binding = kept["media"]["previewBinding"]
+        self.assertRegex(binding, r"\A[0-9]{10}:[a-f0-9]{64}\Z")
+        self.assertNotIn(binding, console)
+        redacted = web.shared.CONSOLE_REDACTED
+        self.assertEqual(json.loads(console), {**kept, "media": {**kept["media"], "previewBinding": redacted}})
+        # The artifact's binding is still the one the rollout must name.
+        console, kept = self.printed(cloud, "web-rollout", MEDIA_BINDING=binding, **args)
+        self.assertEqual(kept["media"]["previewBinding"], binding)
+        self.assertNotIn(binding, console)
+        self.assertEqual(json.loads(console)["media"]["previewBinding"], redacted)
+        # Control: output without a media receipt is printed exactly as retained.
+        console, kept = self.printed(Cloud(), "web-preview")
+        self.assertNotIn("media", kept)
+        self.assertEqual(console, json.dumps(kept, sort_keys=True) + "\n")
 
     def test_preview_and_rollout_verify_both_exact_subjects_and_copy_the_serving_template(self):
         cloud = Cloud()

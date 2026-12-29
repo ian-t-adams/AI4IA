@@ -398,7 +398,7 @@ def main() -> int:
                 "web-receipt-scope")
         receipt = PROVENANCE.strict_json(raw) if raw else None
         result = execute(env, WebAzure(), receipt, args.output)
-        print(json.dumps(result, sort_keys=True))
+        print(json.dumps(shared.console_result(result), sort_keys=True))
         return 0
     except (transport.Refused, OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,
             HTTPException, shared.ROLLOUT.AzError, subprocess.SubprocessError) as exc:

@@ -574,6 +574,17 @@ def record(output: Path, result: dict) -> None:
         json.dump(result, stream, sort_keys=True)
 
 
+CONSOLE_REDACTED = "[redacted: read execution.json from the release artifact]"
+
+
+def console_result(result: dict) -> dict:
+    """Workflow logs are public, so only the retained receipt carries a media preview binding."""
+    media = result.get("media")
+    if not isinstance(media, dict) or "previewBinding" not in media:
+        return result
+    return {**result, "media": {**media, "previewBinding": CONSOLE_REDACTED}}
+
+
 def confirm_unchanged(azure, app: dict, etag) -> str:
     again, fresh_etag = azure.get(APP_ID)
     require(digest(again) == digest(app) and etag == fresh_etag, "app-changed-before-dispatch")
@@ -1393,7 +1404,7 @@ def main() -> int:
         else:
             require(args.receipt is None, "receipt-not-applicable")
         result = execute(env, Azure(), receipt, args.output, dry_run=args.dry_run)
-        print(json.dumps(result, sort_keys=True))
+        print(json.dumps(console_result(result), sort_keys=True))
         return 0
     except (Refused, PROVENANCE.ProvenanceError, transport.Refused,
             OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
