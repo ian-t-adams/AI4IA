@@ -2610,9 +2610,21 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    authorization. A live start or paid creation requires its own consent.
    To back out, use `web-rollback` first if needed, then `apps-rollback` to
    the sole healthy prior revision without profile or approval inputs.
-   While a profile serves, preserve its prior revision: ordinary rollout
-   and retirement on that service refuse. Rollback cannot select a profile.
-   After separately approved retirement of the rolled-back profile, a new
+   Rollback may keep identical avatar settings or turn them off; it refuses
+   (`rollback-cannot-enable-avatar`) a target that would enable avatars or
+   change their rows, live limit, selector, voice provider or admin
+   designation. An ordinary `apps-rollout` without `media_profile` copies the
+   serving avatar rows only while they still equal an exact re-projection
+   under the current checks: same selector (an `admins` selector needs a
+   still-valid designation), live limit, text setting, model, origin and
+   deletion off, with the configured `AI4IA_WEB_CUSTOM_DOMAIN`. Otherwise it
+   refuses `avatar-carry-unverified`. Its receipt has no `media` object.
+   Retiring while a profile serves needs the same validation, otherwise
+   `keep-avatar-rollback`. Retirement commits the profile: no avatar-off
+   revision remains, so turning avatars off afterwards needs a separately
+   reviewed change. The approval and idle evidence in step 2 still apply.
+   A new media profile still starts from an avatar-off serving revision.
+   After separately approved retirement of a rolled-back profile, a new
    release copies the ordinary serving template, not the inactive profile.
    Leave records, private previews and gateway resources untouched.
 

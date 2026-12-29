@@ -211,9 +211,9 @@
       "name": "AI4IA steady apps-lane API revision and traffic",
       "file": "scripts/apps_gateway_release.py",
       "marker": "azure.patch(plan, fresh_etag)",
-      "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows. An explicit reviewed media profile can add five video qualification settings or select avatar-only Speech, a bounded live limit, one avatars-only claim and optional text creation without deletion. Stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision, never into a media profile. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
+      "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows. An explicit reviewed media profile can add five video qualification settings or select avatar-only Speech, a bounded live limit, one avatars-only claim and optional text creation without deletion. Stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision, never enabling or changing a media profile; an ordinary rollout or retirement keeps a serving avatar profile only while it re-projects exactly. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 960
+      "line": 1020
     },
     {
       "name": "AI4IA retired API revision deactivation",
@@ -221,7 +221,7 @@
       "marker": "azure.deactivate(name, current)",
       "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration.",
       "status": "app-owned",
-      "line": 1256
+      "line": 1326
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -1355,7 +1355,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "ff39f2184e5d0a212399fe657aad3b4fa020cc3e8c4e256662f91fd3c50cb606"
+      "sha256": "66acf4e810d740257661c7b9e119405641bdc037467a2a483dd9a3dbddb9c872"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",

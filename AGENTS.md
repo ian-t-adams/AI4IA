@@ -515,8 +515,12 @@ in the home tenant through `designated_admin_subject`, never admin emails or
 the `admin` role. It creates no grant or directory object.
 `avatar-use-v1` permits owner reads and live use only; `avatar-text-v1` also
 requires separately approved preview copying and text creation. Neither
-permits provider deletion. Preserve unrelated domains and require rollback
-before an ordinary rollout or retirement. Never pair either with a video window:
+permits provider deletion. Preserve unrelated domains. Ordinary rollouts and
+retirement accept a serving profile only while its rows equal an exact
+re-projection under current checks and the configured web domain; rollback may
+keep identical avatar settings or turn them off, never enable or change them.
+Retirement commits the profile, so later disabling needs a reviewed change.
+Never pair either with a video window:
 the script refuses any `AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or
 `AI4IA_APPS_GATEWAY_CONFIG_PATH` row and pins the live model to `gpt-realtime`.
 

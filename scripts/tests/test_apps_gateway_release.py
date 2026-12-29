@@ -1479,11 +1479,13 @@ class AvatarReleaseTests(Base):
             self.assertEqual(domain["mappings"], [{
                 "claim": "roles", "value": self.approval["value"], "allow": ["use", "create"] if create else ["use"],
             }])
-            for action in ("retire", "rollout"):
-                with self.assertRaisesRegex(MODULE.Refused, "avatar"):
-                    self.release(cloud, action, GITHUB_RUN_ID="457")
+            domain = {"AI4IA_WEB_CUSTOM_DOMAIN": self.env["AI4IA_WEB_CUSTOM_DOMAIN"]}
+            # An ordinary release would carry the validated rows without a media receipt;
+            # retiring would commit them. Rollback is the avatar-off path until then.
+            self.assertNotIn("media", self.release(cloud, dry_run=True, GITHUB_RUN_ID="457", **domain))
+            self.assertEqual(self.release(cloud, "retire", dry_run=True, **domain)["retired"], [SERVING])
             self.assertEqual(self.release(cloud, "rollback")["revision"], SERVING)
-            with self.assertRaises(MODULE.Refused):
+            with self.assertRaisesRegex(MODULE.Refused, "rollback-cannot-enable-avatar"):
                 self.release(cloud, "rollback")
             with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
                 self.release(cloud, dry_run=True, GITHUB_RUN_ID="457")
@@ -1539,8 +1541,8 @@ class AvatarReleaseTests(Base):
                      "AI4IA_APPS_GATEWAY_CONFIG_PATH"):
             self.assertFalse(MODULE.video_isolated({name: {}}))
 
-    def with_rows(self, cloud, **values):
-        for source in (cloud.app["properties"]["template"], cloud.revisions[SERVING]["properties"]["template"]):
+    def with_rows(self, cloud, revision=SERVING, **values):
+        for source in (cloud.app["properties"]["template"], cloud.revisions[revision]["properties"]["template"]):
             settings = source["containers"][0]["env"]
             settings[:] = [r for r in settings if r["name"] not in values] + [
                 {"name": k, "value": v} for k, v in values.items() if v is not None]
@@ -1572,6 +1574,100 @@ class AvatarReleaseTests(Base):
             with self.subTest(changes=changes, values=values), self.assertRaises(MODULE.Refused):
                 self.release(cloud, dry_run=True, **self.options(**{**admins, **changes}))
             self.assertEqual(cloud.writes, [])
+
+    def applied(self, cloud, **changes):
+        args = self.options(**changes)
+        binding = self.release(cloud, dry_run=True, **args)["media"]["previewBinding"]
+        self.release(cloud, MEDIA_BINDING=binding, **args)
+        return cloud
+
+    def committed(self, cloud, **changes):
+        """An applied profile whose avatar-off revision has been retired."""
+        self.applied(cloud, **changes)
+        self.assertEqual(self.release(cloud, "retire", **self.domain)["retired"], [SERVING])
+        return cloud
+
+    @property
+    def domain(self):
+        return {"AI4IA_WEB_CUSTOM_DOMAIN": self.env["AI4IA_WEB_CUSTOM_DOMAIN"]}
+
+    def test_ordinary_releases_carry_only_a_still_valid_avatar_projection(self):
+        settled = self.committed(deepcopy(self.cloud), profile="avatar-text-v1", previewCopy=True)
+        cloud = deepcopy(settled)
+        later = MODULE.APP + "--gwon-aaaaaaa-457"
+        receipt = {**RECEIPT, "image": IMAGE[:-64] + "f" * 64}
+        carried = self.release(cloud, GITHUB_RUN_ID="457", receipt=receipt, **self.domain)
+        self.assertNotIn("media", carried)
+        self.assertEqual((carried["revision"], carried["removedEnv"]), (later, []))
+        rows = MODULE.env_rows(cloud.revisions[later]["properties"]["template"])
+        self.assertEqual(rows, MODULE.env_rows(cloud.revisions[NEW]["properties"]["template"]))
+        self.assertTrue(MODULE.video_isolated(rows) and MODULE.AVATAR_ROWS <= rows.keys())
+        # Rollback between identical avatar settings works in both directions.
+        self.assertEqual(self.release(cloud, "rollback")["revision"], NEW)
+        self.assertEqual(self.release(cloud, "rollback")["revision"], later)
+        # As after any ordinary rollback, retiring the newer revision leaves its template as drift.
+        self.assertEqual(self.release(cloud, "rollback")["revision"], NEW)
+        self.assertEqual(self.release(cloud, "retire", **self.domain)["retired"], [later])
+        with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+            self.release(cloud, dry_run=True, GITHUB_RUN_ID="458", **self.domain)
+        policy = json.loads(MODULE.env_rows(settled.app["properties"]["template"])["AI4IA_GROUP_POLICY_JSON"]["value"])
+
+        def avatars(**mapping):
+            changed = deepcopy(policy)
+            changed["domains"]["avatars"]["mappings"][0].update(mapping)
+            return json.dumps(changed, separators=(",", ":"))
+
+        for values in (
+            {"AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS": "3601"}, {"AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS": "090"},
+            {"AI4IA_APPS_AVATAR_DELETE_ENABLED": "true"}, {"AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED": "false"},
+            {"AI4IA_SPEECH_APPS_MODEL": "gpt-realtime-mini"}, {"AI4IA_PHOTO_AVATARS_ENABLED": None},
+            {"AI4IA_SPEECH_APPS_REALTIME_ORIGIN": "wss://speech.services.ai.azure.com"},
+            {"AI4IA_REALTIME_ALLOWED_ORIGINS": "https://other.example.test"},
+            {"AI4IA_SPEECH_TRANSPORT": "legacy_gateway"}, {"AI4IA_VOICE_DEFAULT_PROVIDER": "azure_openai"},
+            {"AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES": ""}, {"AI4IA_GROUP_POLICY_ENABLED": "False"},
+            {"AI4IA_GROUP_POLICY_JSON": avatars(allow=["use", "create", "delete"])},
+            {"AI4IA_GROUP_POLICY_JSON": avatars(value="*")},
+        ):
+            tampered = self.with_rows(deepcopy(settled), NEW, **values)
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(MODULE.Refused, "avatar-carry-unverified"):
+                    self.release(tampered, dry_run=True, GITHUB_RUN_ID="457", **self.domain)
+                with self.assertRaisesRegex(MODULE.Refused, "keep-avatar-rollback"):
+                    self.release(tampered, "retire", dry_run=True, **self.domain)
+                self.assertEqual(tampered.writes, settled.writes)
+        # The same rows no longer match once the configured web origin moves.
+        for action, reason in (("rollout", "avatar-carry-unverified"), ("retire", "keep-avatar-rollback")):
+            with self.assertRaisesRegex(MODULE.Refused, reason):
+                self.release(deepcopy(settled), action, dry_run=True, GITHUB_RUN_ID="457",
+                             AI4IA_WEB_CUSTOM_DOMAIN="other.example.test")
+            self.assertTrue(self.release(deepcopy(settled), action, dry_run=True, GITHUB_RUN_ID="457",
+                                         **self.domain)["dryRun"])
+
+    def test_carried_admins_rows_need_the_designation_to_still_validate(self):
+        tenant, first = (f"00000000-0000-4000-8000-00000000000{n}" for n in ("a", "b"))
+        designated = {"AI4IA_ENTRA_TENANT_ID": tenant, "AI4IA_ADMIN_SUBJECTS": first}
+        settled = self.committed(self.with_rows(deepcopy(self.cloud), **designated),
+                                 claim="admins", value="AI4IA_ADMIN_SUBJECTS")
+        self.assertTrue(self.release(deepcopy(settled), dry_run=True, GITHUB_RUN_ID="457", **self.domain)["dryRun"])
+        for values in ({"AI4IA_ADMIN_SUBJECTS": "synthetic-admin@example.invalid"},
+                       {"AI4IA_ADMIN_SUBJECTS": None}, {"AI4IA_ENTRA_TENANT_ID": "common"}):
+            tampered = self.with_rows(deepcopy(settled), NEW, **values)
+            with self.subTest(values=values), self.assertRaisesRegex(MODULE.Refused, "avatar-carry-unverified"):
+                self.release(tampered, dry_run=True, GITHUB_RUN_ID="457", **self.domain)
+
+    def test_rollback_never_enables_or_changes_avatar_settings(self):
+        settled = self.committed(deepcopy(self.cloud))
+        self.release(settled, GITHUB_RUN_ID="457", **self.domain)
+        self.assertEqual(self.release(deepcopy(settled), "rollback")["revision"], NEW)
+        for name, value in (("AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS", "91"), ("AI4IA_ADMIN_SUBJECTS", ""),
+                            ("AI4IA_VOICE_PROVIDER_ALLOWLIST", "azure_openai,speech_voice_live"),
+                            ("AI4IA_GROUP_POLICY_JSON", "{}")):
+            cloud = deepcopy(settled)
+            settings = cloud.revisions[NEW]["properties"]["template"]["containers"][0]["env"]
+            settings[:] = [r for r in settings if r["name"] != name] + [{"name": name, "value": value}]
+            with self.subTest(name=name), self.assertRaisesRegex(MODULE.Refused, "rollback-cannot-enable-avatar"):
+                self.release(cloud, "rollback")
+            self.assertEqual(cloud.writes, settled.writes)
 
     def test_no_widening_legacy_endpoints_or_conflicting_policy(self):
         for change in (

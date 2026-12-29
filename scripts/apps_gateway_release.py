@@ -32,6 +32,15 @@ AVATAR_PROFILES = ("avatar-use-v1", "avatar-text-v1")
 AVATAR_ONLY = "AI4IA_APPS_SPEECH_AVATAR_ONLY"
 # The one Voice Live model issued on the private apps avatar WSS path.
 AVATAR_MODEL = "gpt-realtime"
+# Exactly the rows project_avatar adds; carry_avatar re-derives them on every ordinary release.
+AVATAR_ROWS = frozenset({
+    "AI4IA_SPEECH_TRANSPORT", "AI4IA_SPEECH_APPS_REALTIME_ORIGIN", "AI4IA_SPEECH_APPS_MODEL",
+    "AI4IA_SPEECH_VOICE_LIVE_ENABLED", "AI4IA_REALTIME_ALLOWED_ORIGINS", "AI4IA_PHOTO_AVATARS_ENABLED",
+    AVATAR_ONLY, "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS", "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED",
+    "AI4IA_APPS_AVATAR_DELETE_ENABLED",
+})
+AVATAR_CONTEXT = AVATAR_ROWS | {"AI4IA_VOICE_PROVIDER_ALLOWLIST", "AI4IA_VOICE_DEFAULT_PROVIDER",
+                                "AI4IA_ADMIN_SUBJECTS", "AI4IA_ENTRA_TENANT_ID"}
 # Names the standalone video header observation refuses (observe_headers._require_isolation).
 VIDEO_ISOLATION_PREFIXES = ("AI4IA_APPS_VIDEO_", "AI4IA_APPS_MEDIA_")
 WEB_DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
@@ -374,7 +383,6 @@ def rollout_template(serving_template: dict, image: str, suffix: str) -> dict:
             "immutable-api-image")
     rows = env_rows(serving_template)
     require(VIDEO_WINDOW not in rows, "rollback-video-pilot-before-another-rollout")
-    require(AVATAR_ONLY not in rows, "rollback-avatar-profile-before-another-rollout")
     require(rows.get(FLAG) == {"name": FLAG, "value": "true"}, "serving-switch-not-on")
     require(rows.get("AI4IA_PRIVATE_RECOVERY_CANDIDATE", {}).get("value") == "false",
             "private-api-not-activated")
@@ -382,7 +390,9 @@ def rollout_template(serving_template: dict, image: str, suffix: str) -> dict:
     result["revisionSuffix"] = suffix
     container = result["containers"][0]
     container["image"] = image
-    container["env"] = [row for row in container["env"] if row["name"] not in LEGACY_ENV]
+    # A serving avatar profile re-enabled three of these rows; rollout validates what it keeps.
+    dropped = LEGACY_ENV - AVATAR_ROWS if AVATAR_ONLY in rows else LEGACY_ENV
+    container["env"] = [row for row in container["env"] if row["name"] not in dropped]
     for collection in ("containers", "initContainers"):
         for item in result.get(collection) or []:
             resources = item.get("resources")
@@ -831,11 +841,59 @@ def avatar_profile(receipt: dict, template: dict, approval: dict, domain: str) -
     return {"profile": approval["profile"], **details}
 
 
+def carry_avatar(template: dict, domain: str) -> None:
+    """Ordinary releases copy serving avatar rows only while they are exactly a valid projection.
+
+    The rows are removed and re-projected from their own selector, limits, model and
+    origin against today's checks (including the admins designation) and the
+    configured web domain; any difference refuses rather than carrying unverified rows.
+    """
+    rows = env_rows(template)
+    if AVATAR_ONLY not in rows:
+        return
+    try:
+        values = {name: env_literal(rows, name) for name in AVATAR_ROWS}
+        mappings = PROVENANCE.strict_json(
+            env_literal(rows, "AI4IA_GROUP_POLICY_JSON").encode())["domains"]["avatars"]["mappings"]
+        require(isinstance(mappings, list) and len(mappings) == 1 and isinstance(mappings[0], dict)
+                and re.fullmatch(r"[1-9][0-9]{0,3}", values["AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS"]) is not None,
+                "avatar-carry-shape")
+        base = deepcopy(template)
+        container = base["containers"][0]
+        container["env"] = [row for row in container["env"] if row["name"] not in AVATAR_ROWS]
+        for name in ("AI4IA_VOICE_PROVIDER_ALLOWLIST", "AI4IA_VOICE_DEFAULT_PROVIDER"):
+            require(env_literal(rows, name) == "speech_voice_live", "avatar-carry-shape")
+            env_rows(base)[name]["value"] = "azure_openai"
+        project_avatar(
+            base, claim=mappings[0].get("claim"), selector=mappings[0].get("value"),
+            create=values["AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED"] == "true",
+            voice_origin=values["AI4IA_SPEECH_APPS_REALTIME_ORIGIN"], model=values["AI4IA_SPEECH_APPS_MODEL"],
+            seconds=int(values["AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS"]), domain=domain,
+        )
+        require(env_rows(base) == rows, "avatar-carry-drift")
+    except Refused as exc:
+        raise Refused(f"avatar-carry-unverified ({exc})") from None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise Refused("avatar-carry-unverified") from None
+
+
+def avatar_settings(rows: dict) -> dict | None:
+    """Everything an avatar rollback target must share with the serving revision."""
+    if AVATAR_ONLY not in rows:
+        return None
+    try:
+        domain = PROVENANCE.strict_json(env_literal(rows, "AI4IA_GROUP_POLICY_JSON").encode())["domains"]["avatars"]
+    except (KeyError, TypeError, ValueError):
+        domain = None
+    return {"avatars": domain, **{name: rows.get(name) for name in sorted(AVATAR_CONTEXT)}}
+
+
 def retired_avatar_template(app: dict, rows: list, serving_template: dict) -> bool:
     """Compare an inactive desired template only; never use its settings to roll forward."""
     desired = app["properties"]["template"]
     values = env_rows(desired)
-    if AVATAR_ONLY not in values or not discarded_proof(app, rows):
+    # From an avatar revision this is an ordinary rollback: the desired template is drift.
+    if AVATAR_ONLY not in values or AVATAR_ONLY in env_rows(serving_template) or not discarded_proof(app, rows):
         return False
     expected = rollout_template(serving_template, container_image({"properties": {"template": desired}}),
                                 desired["revisionSuffix"])
@@ -916,6 +974,8 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
     suffix = "gwon-" + receipt["sourceCommit"][:7] + "-" + run_id
     name = APP + "--" + suffix
     template = rollout_template(props["template"], receipt["image"], suffix)
+    if not env.get("MEDIA_PROFILE"):
+        carry_avatar(template, env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
     require(not [row for row in rows if row["name"] == name], "revision-already-exists-no-replay")
     before = [{"revisionName": previous, "weight": 100}]
     if stage:
@@ -935,7 +995,7 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
         "previousRevision": previous, "revision": name,
         "image": receipt["image"], "sourceCommit": receipt["sourceCommit"],
         "producerRunId": receipt["runId"], "producerRunAttempt": receipt["runAttempt"],
-        "removedEnv": sorted(set(env_rows(props["template"])) & LEGACY_ENV),
+        "removedEnv": sorted((set(env_rows(props["template"])) & LEGACY_ENV) - env_rows(template).keys()),
         "payloadSha256": digest(plan), "dryRun": dry_run, "trafficBefore": before,
         "asOf": datetime.now(timezone.utc).isoformat(), "dispatched": False,
     }
@@ -1199,7 +1259,13 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     fresh, _ = azure.get(APP_ID + "/revisions/" + name)
     serving(fresh, name, "rollback-target-unavailable")
     require(VIDEO_WINDOW not in env_rows(fresh["properties"]["template"]), "rollback-cannot-enable-video-pilot")
-    require(AVATAR_ONLY not in env_rows(fresh["properties"]["template"]), "rollback-cannot-enable-avatar")
+    wanted = avatar_settings(env_rows(fresh["properties"]["template"]))
+    if wanted is not None:
+        # Rolling back may keep identical avatar settings or turn them off, never enable or change them.
+        live, _ = azure.get(APP_ID + "/revisions/" + current)
+        serving(live, current, "serving-revision-not-healthy")
+        require(wanted["avatars"] is not None and wanted == avatar_settings(env_rows(live["properties"]["template"])),
+                "rollback-cannot-enable-avatar")
     pin_exception(azure, app, name)
     before = [{"revisionName": current, "weight": 100}]
     target = [{"revisionName": name, "weight": 100}]
@@ -1229,14 +1295,18 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     return result
 
 
-def retire(azure, output: Path, *, dry_run: bool) -> dict:
+def retire(azure, output: Path, *, dry_run: bool, domain: str = "") -> dict:
     app, etag = azure.get(APP_ID)
     current = serving_name(app)
     pin_exception(azure, app, current)
     revision, _ = azure.get(APP_ID + "/revisions/" + current)
     serving(revision, current, "serving-revision-not-healthy")
     require(VIDEO_WINDOW not in env_rows(revision["properties"]["template"]), "keep-video-pilot-rollback")
-    require(AVATAR_ONLY not in env_rows(revision["properties"]["template"]), "keep-avatar-rollback")
+    try:
+        # Retirement commits a serving avatar profile: afterwards no avatar-off revision remains.
+        carry_avatar(deepcopy(revision["properties"]["template"]), domain)
+    except Refused:
+        raise Refused("keep-avatar-rollback") from None
     targets = sorted(row["name"] for row in inventory(azure)
                      if row["name"] != current and row["properties"].get("active") is not False)
     require(all(re.fullmatch(RETIRABLE, name) is not None for name in targets), "retire-target-out-of-scope")
@@ -1294,7 +1364,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=Fal
         return discard(env, azure, output, dry_run=dry_run)
     if action == "rollback":
         return rollback(azure, output, dry_run=dry_run)
-    return retire(azure, output, dry_run=dry_run)
+    return retire(azure, output, dry_run=dry_run, domain=env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
 
 
 def main() -> int:
