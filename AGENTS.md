@@ -503,8 +503,9 @@ video window, never to group policy or an implicit admin grant. A single
 create-only window, five serial default-only
 paper-boat attempts and playback/usage-bound operator acceptance do not grant
 ordinary generation, change gateway quotas or authorize another attempt.
-Keep qualification free of user and item headers; preserve the empty shipping
-grant until separately issued. Never expose provider URLs or media credentials.
+Keep qualification free of user and item headers. The pinned five-entry
+grant leaves generation off and the provider-free CLI refused before any
+claim or egress. Never expose provider URLs or media credentials.
 
 The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
 `web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact
@@ -1151,7 +1152,8 @@ are removed; stored `kind: "video"` attachments render as an inert unavailable
 notice with no serve route or Blob configuration. Do not delete retained clips,
 records or cloud resources without separate approval. The separate apps-lane
 Fal jobs path uses owner-private media, reviewed model/option tuples and one
-consented submit. Keep grants and ordinary playback permits empty until issued.
+consented submit. The packaged five-ID grant does not activate any caller;
+keep ordinary playback permits empty until separately issued.
 The pinned v2 display rates are per requested second, keyed by exact resolution
 or Kling audio; unknown rates and automatic durations never imply zero. Keep
 the five original default wire bodies and qualification fixed. Never store a

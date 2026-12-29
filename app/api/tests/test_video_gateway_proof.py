@@ -32,6 +32,15 @@ CALLER = json.loads((verify_gateway.DATA_DIR / "apps_gateway.json").read_text(en
 SLICE = pathlib.Path(verify_gateway.__file__).resolve().parent
 
 
+@pytest.fixture(scope="module", autouse=True)
+def empty_proof_package(tmp_path_factory):
+    """Exercise the pre-issuance protocol; the shipping refusal is in test_apps_video_jobs."""
+    path = tmp_path_factory.mktemp("proof-package") / "apps_video_models.json"
+    path.write_bytes(b'{"schemaVersion":1,"models":[]}')
+    with patch.object(verify_gateway, "ISSUED_VIDEO_MODELS_PATH", path):
+        yield
+
+
 def _apps_settings(**changes) -> Settings:
     return _thin_settings(**{
         "apps_gateway_enabled": True, "AZURE_CLIENT_ID": CALLER,
@@ -760,10 +769,7 @@ def test_cli_has_no_http_route():
 # --- Inert, default-off and unpaid ----------------------------------------
 
 
-def test_packaged_issued_video_model_list_is_empty():
-    path = verify_gateway.ISSUED_VIDEO_MODELS_PATH
-    assert json.loads(path.read_text(encoding="utf-8")) == {"schemaVersion": 1, "models": []}
-    assert verify_gateway.video_issuance_state() == "empty"
+def test_video_is_not_an_ordinary_model_manifest_route():
     manifest = (verify_gateway.DATA_DIR / "apps_gateway.json").read_text(encoding="utf-8")
     assert "video" not in manifest.lower()
 

@@ -216,17 +216,13 @@ def approved_window(*, claim="roles", **changes):
 
 
 def browser_env(**changes):
-    from unittest.mock import patch
-
     from ai4ia_api.video_jobs.issuance import parse_video_prices
-    from ai4ia_api.video_jobs.profiles import PROFILES
 
-    with patch("ai4ia_api.video_jobs.issuance.load_issued_profiles", return_value=PROFILES):
-        env = _media_env(gate=False, grants=ALL_IDS, **{
-            "release": PILOT_RELEASE, "apps_video_qualification_window": approved_window(),
-            "admin_subjects": OIDS["owner-a"], "base_policy": {"version": 1},
-            "usage_metering_enabled": True, **changes,
-        })
+    env = _media_env(gate=False, grants=ALL_IDS, **{
+        "release": PILOT_RELEASE, "apps_video_qualification_window": approved_window(),
+        "admin_subjects": OIDS["owner-a"], "base_policy": {"version": 1},
+        "usage_metering_enabled": True, **changes,
+    })
     env.service.prices = parse_video_prices(json.dumps({"schemaVersion": 1, "models": [
         {"id": model, "price": {"usd": 0.12, "priceId": "fixture", "validFrom": NOW.isoformat(),
                                  "validUntil": (CUTOFF + timedelta(minutes=1)).isoformat()}}

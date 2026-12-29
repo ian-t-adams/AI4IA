@@ -2,9 +2,8 @@
 
 Two separately packaged files:
 
-* ``data/apps_video_models.json`` is the grant: ``{"schemaVersion": 1,
-  "models": [{"id": <profile id>}, ...]}``. It is empty, so no profile is
-  issued and nothing can be submitted.
+* ``data/apps_video_models.json`` is the exact ID-only grant. The five entries
+  are held by default; they are not a pilot identity, allowance or activation.
 * ``data/apps_video_prices.json`` is SHA-256-pinned display data only. Version 2
   binds per-second rates by resolution or generated audio. Version 1 quotes
   only the original fixed option, never a variation on it.

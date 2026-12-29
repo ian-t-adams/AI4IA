@@ -399,8 +399,11 @@ class VideoQualificationReleaseTests(Base):
         self.cloud.revisions[SERVING]["properties"]["template"] = deepcopy(self.base)
 
     def test_only_the_reviewed_current_main_can_publish_the_approved_window(self):
-        with self.assertRaises(MODULE.Refused):
-            self.release(self.cloud, dry_run=True, **self.env)  # unissued shipping package
+        self.assertEqual(MODULE.video_grant_bytes(), self.grant)
+        self.assertEqual(hashlib.sha256(self.grant).hexdigest(), MODULE.VIDEO_CANDIDATE_SHA256)
+        with patch.object(MODULE, "video_grant_bytes", return_value=b'{"schemaVersion":1,"models":[]}'), \
+                self.assertRaises(MODULE.Refused):
+            self.release(self.cloud, dry_run=True, **self.env)
         other_bytes = self.grant.rstrip()
         altered = {**self.approval, "grantSha256": hashlib.sha256(other_bytes).hexdigest()}
         with patch.object(MODULE, "video_grant_bytes", return_value=other_bytes), self.assertRaises(MODULE.Refused):
