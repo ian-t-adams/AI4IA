@@ -1420,6 +1420,127 @@ class SecretEnvProjectionTests(Base):
         self.assertEqual(cloud.writes, [])
 
 
+class AvatarReleaseTests(Base):
+    def setUp(self):
+        self.cloud = Cloud()
+        self.base = self.cloud.app["properties"]["template"]
+        self.approval = {
+            "profile": "avatar-use-v1", "receiptSha256": MODULE.digest(RECEIPT),
+            "claim": "roles", "value": "synthetic-gallery-member",
+            "voiceOrigin": "wss://synthetic-private.azure-api.net",
+            "model": "gpt-realtime", "liveMaxSeconds": 90, "previewCopy": False,
+        }
+        self.env = {
+            "GITHUB_SHA": RECEIPT["sourceCommit"], "AI4IA_RELEASE_SOURCE_SHA": RECEIPT["sourceCommit"],
+            "AI4IA_RELEASE_PROVISION": "false", "AI4IA_PRIVATE_STEP": "foundation", "AI4IA_DEPLOYMENT_ENABLED": "false",
+            "MEDIA_EXTRA_RELEASE_INPUTS": "false", "AI4IA_WEB_CUSTOM_DOMAIN": "synthetic.example.test",
+        }
+        self.original_policy = {"version": 1, "domains": {"tools": {"default": {"allow": ["unscoped_service"]}}}}
+        config = {
+            "AI4IA_ENV": "prod", "AI4IA_AUTH_PROVIDER": "entra", "AI4IA_ALLOW_DEV_AUTH": "False",
+            "AI4IA_SESSION_STORE": "cosmos", "AI4IA_GROUP_POLICY_ENABLED": "True",
+            "AI4IA_GROUP_POLICY_JSON": json.dumps(self.original_policy), "AI4IA_HARD_QUOTA_ENABLED": "False",
+            "AI4IA_IMAGE_BLOB_ACCOUNT_URL": "https://synthetic.blob.core.windows.net/",
+            "AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL": "https://synthetic.blob.core.windows.net/",
+            "AI4IA_PHOTO_AVATAR_BLOB_CONTAINER": "avatars", "AI4IA_VOICE_DEFAULT_PROVIDER": "azure_openai",
+        }
+        self.base["containers"][0]["env"].extend({"name": k, "value": v} for k, v in config.items())
+        self.cloud.revisions[SERVING]["properties"]["template"] = deepcopy(self.base)
+        self.enterContext(patch.object(MODULE.PROVENANCE, "run_bounded",
+                                       return_value=json.dumps({"object": {"sha": "a" * 40}}).encode()))
+
+    def options(self, **changes):
+        packet = {**self.approval, **changes}
+        return {**self.env, "MEDIA_PROFILE": packet["profile"], "MEDIA_APPROVAL": json.dumps(packet)}
+
+    def test_signed_owner_modes_are_separate_and_rollback_never_reactivates(self):
+        for create in (False, True):
+            cloud = deepcopy(self.cloud)
+            args = self.options(profile="avatar-text-v1" if create else "avatar-use-v1", previewCopy=create)
+            result = self.release(cloud, dry_run=True, **args)
+            self.assertEqual(cloud.writes, [])
+            self.assertNotIn(self.approval["value"], json.dumps(result))
+            self.assertNotIn(self.approval["voiceOrigin"], json.dumps(result))
+            applied = self.release(cloud, MEDIA_BINDING=result["media"]["previewBinding"], **args)
+            self.assertEqual(applied["media"], result["media"])
+            rows = MODULE.env_rows(cloud.revisions[NEW]["properties"]["template"])
+            self.assertEqual(rows["AI4IA_SPEECH_TRANSPORT"]["value"], "apps_gateway")
+            self.assertEqual(rows["AI4IA_VOICE_PROVIDER_ALLOWLIST"]["value"], "speech_voice_live")
+            self.assertEqual(rows["AI4IA_REALTIME_ALLOWED_ORIGINS"]["value"], "https://synthetic.example.test")
+            self.assertEqual(rows["AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS"]["value"], "90")
+            self.assertEqual(rows["AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED"]["value"], str(create).lower())
+            self.assertEqual(rows["AI4IA_APPS_AVATAR_DELETE_ENABLED"]["value"], "false")
+            self.assertEqual(rows["AI4IA_APPS_SPEECH_AVATAR_ONLY"]["value"], "true")
+            self.assertFalse(any(k.startswith("AI4IA_APPS_VIDEO_") for k in rows))
+            policy = json.loads(rows["AI4IA_GROUP_POLICY_JSON"]["value"])
+            domain = policy["domains"].pop("avatars")
+            self.assertEqual(policy, self.original_policy)
+            self.assertEqual(domain["default"], {"allow": []})
+            self.assertEqual(domain["mappings"], [{
+                "claim": "roles", "value": self.approval["value"], "allow": ["use", "create"] if create else ["use"],
+            }])
+            for action in ("retire", "rollout"):
+                with self.assertRaisesRegex(MODULE.Refused, "avatar"):
+                    self.release(cloud, action, GITHUB_RUN_ID="457")
+            self.assertEqual(self.release(cloud, "rollback")["revision"], SERVING)
+            with self.assertRaises(MODULE.Refused):
+                self.release(cloud, "rollback")
+            with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+                self.release(cloud, dry_run=True, GITHUB_RUN_ID="457")
+            self.release(cloud, "retire")
+            self.assertTrue(self.release(cloud, dry_run=True, GITHUB_RUN_ID="457")["dryRun"])
+            for template in (cloud.app["properties"]["template"], cloud.revisions[NEW]["properties"]["template"]):
+                row = MODULE.env_rows(template)["AI4IA_GROUP_POLICY_JSON"]
+                changed = json.loads(row["value"])
+                del changed["domains"]["tools"]
+                row["value"] = json.dumps(changed, separators=(",", ":"))
+            with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+                self.release(cloud, dry_run=True, GITHUB_RUN_ID="457")
+
+    def test_avatar_approval_cannot_float_between_profiles_or_previewed_settings(self):
+        base = self.options()
+        binding = self.release(self.cloud, dry_run=True, **base)["media"]["previewBinding"]
+        for overrides in (
+            {"MEDIA_PROFILE": "avatar-text-v1"}, {"MEDIA_PROFILE": MODULE.VIDEO_PROFILE},
+            self.options(profile="avatar-text-v1", previewCopy=True), self.options(liveMaxSeconds=91),
+            self.options(value="other"), self.options(receiptSha256="f" * 64),
+            {"AI4IA_WEB_CUSTOM_DOMAIN": "different.example.test"},
+        ):
+            with self.subTest(change=overrides), self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, MEDIA_BINDING=binding, **{**base, **overrides})
+        self.assertEqual(self.cloud.writes, [])
+        self.release(self.cloud, MEDIA_BINDING=binding, **base)
+        self.assertEqual(len(self.cloud.writes), 2)
+
+    def test_no_widening_legacy_endpoints_or_conflicting_policy(self):
+        for change in (
+            {"claim": "subject", "value": "a" * 64}, {"value": "*"}, {"claim": "groups"}, {"model": "unoffered"},
+            {"voiceOrigin": "wss://speech.services.ai.azure.com"}, {"voiceOrigin": "wss://other.azure-api.net/path"},
+            {"previewCopy": True}, {"profile": "avatar-text-v1"}, {"delete": True},
+            {"liveMaxSeconds": False}, {"liveMaxSeconds": 3601}, {"liveMaxSeconds": 0},
+        ):
+            with self.subTest(change=change), self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, dry_run=True, **self.options(**change))
+        for key, value in (
+            ("AI4IA_GROUP_POLICY_ENABLED", "False"),
+            ("AI4IA_GROUP_POLICY_JSON", '{"domains":{"avatars":{"default":{"allow":["use"]}}}}'),
+            ("AI4IA_GROUP_POLICY_JSON", '{"domains":{"zones":{"default":{"allow":["us"]}}}}'),
+            ("AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL", "https://other.blob.core.windows.net/"),
+            ("AI4IA_PHOTO_AVATAR_BLOB_CONTAINER", "other"),
+            ("AI4IA_APPS_AVATAR_DELETE_ENABLED", "true"),
+            ("AI4IA_APPS_VIDEO_JOBS_MODE", "paid"),
+            ("AI4IA_SPEECH_TRANSPORT", "legacy_gateway"),
+        ):
+            cloud = deepcopy(self.cloud)
+            for source in (cloud.app["properties"]["template"], cloud.revisions[SERVING]["properties"]["template"]):
+                settings = source["containers"][0]["env"]
+                settings[:] = [r for r in settings if r["name"] != key] + [{"name": key, "value": value}]
+            with self.subTest(key=key), self.assertRaises(MODULE.Refused):
+                self.release(cloud, dry_run=True, **self.options())
+            self.assertEqual(cloud.writes, [])
+        self.assertEqual(self.cloud.writes, [])
+
+
 class LegacyEnvTests(unittest.TestCase):
     def test_legacy_env_names_left_api_bicep(self):
         bicep = (ROOT / "infra" / "modules" / "api.bicep").read_text(encoding="utf-8")

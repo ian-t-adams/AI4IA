@@ -907,7 +907,10 @@ artifact store.
 
 ### Voice Live
 
-**Not served (refused under apps-lane strict mode).** Voice Live (both providers) has no apps-gateway route; the relay's APIM WebSocket APIs and base URL/key wiring are removed from source.
+Azure OpenAI realtime is **not served (refused under apps-lane strict mode)**.
+The default-off [Speech transport](#speech-voice-live-second-voice-provider)
+uses a separately issued, gateway-owned WebSocket route, not the removed
+app-local APIM APIs or keys.
 
 ### Staged GA Realtime
 
@@ -966,7 +969,8 @@ executes this command against a live service.
 **Source only, default off.** Strict mode admits Speech Voice Live only with
 `AI4IA_SPEECH_TRANSPORT=apps_gateway`; Azure OpenAI realtime stays refused. The
 relay retains browser authentication, Origin validation, policy and metering.
-Voice-only works independently. An avatar session additionally requires an
+Ordinary voice-only works independently, except on an explicit avatar-only
+release where it is refused. An avatar session additionally requires an
 active owner-scoped avatar grant. Both use the
 existing apps bearer in the server WebSocket handshake, never a browser
 credential or gateway key. The handshake goes to the separately configured
@@ -1193,12 +1197,49 @@ operation, status and request IDs. No name, avatar inventory, owner ledger,
 management write, WebSocket, retry, or billable call belongs in this check.
 It does not verify the live model, preview copying or permission to create.
 The gateway must bind both REST and WSS to the original owning account,
-not just a different account in the same region. The signed API release
-removes legacy environment rows, so it is **not** a Speech activation packet.
-Never restore retired keys or weaken strict mode to enable the feature.
+not just a different account in the same region. An ordinary signed API
+rollout is **not** an activation packet. Never restore retired keys or weaken
+strict mode. See the [signed avatar profiles](deployment.md#signed-avatar-profiles).
 
-**Degradation and rollback.** Existing avatars stay visible and deletable with
-`usable: false`. ARM Incremental mode does not delete what an earlier provision
+**Existing gallery.** The signed `avatar-use-v1` profile needs only the
+existing project, `GET /photo-avatars/features`, `GET /photo-avatars/project`
+and `GET /photo-avatars/{providerId}` on the apps base plus the separately
+issued private APIM Voice Live handshake. No query, project write or
+provider inventory. Resolve only the owner's Cosmos records and existing
+private Blob previews. A pending status read may check state but cannot
+follow a provider link. Live use checks readiness and home before opening
+the governed relay. A browser without playable avatar video must not
+start a stand-alone audio session. The server applies a hard deadline to
+admins too. The $0.60 standard and $0.80 HD per-minute retail references
+do not identify a confirmed VASA rate. At ten minutes they illustrate $6
+or $8 respectively, **plus** Speech/model use, not a price promise or cap.
+Actual billing remains unverified.
+
+**Text creation only by separate approval.** `avatar-text-v1` adds `create`
+to the same verified mapping and the exact single-attempt
+`PUT /photo-avatars/{providerId}`. The API mints the ID. Only `properties`
+with `prompt` and optional catalog `gender`, `age`, `ethnicity` and `style`
+can leave. The app keeps the name private, checks the current fictional-adult
+attestation and meters creation (estimated $2 per character). No upload,
+enrollment, project creation, delete or replay of a possibly accepted write.
+
+**Proposed temporary exception, not an issued content route.** The AI4IA
+media owner must approve `previewCopy` for text creation. Only a successful
+owned status response can supply the short-lived preview link in memory.
+`app/api/src/ai4ia_api/photo_avatars/preview.py` accepts HTTPS port 443 at the exact packaged
+preview host, no userinfo or fragment; bounded DNS (5 seconds), public IP
+pinning, direct bare transport with 20-second HTTP timeouts, no redirects,
+retries, cookies, ambient credentials, proxy, bearer or content encoding.
+Only PNG or octet-stream responses up to 8 MiB and a validated PNG up to
+4,096 pixels per dimension are copied into the owner's existing `avatars`
+container. Never persist, return or log the signed URL. Use-only does not
+perform this copy. Remove the exception when the gateway owner issues and
+qualifies a fixed private institutional preview-delivery route; no direct
+provider generation or media fallback is authorized.
+
+**Degradation and rollback.** Enrolled owners can still see existing private
+records when provider capability fails, with `usable: false`. Neither
+signed profile permits deletion. ARM Incremental mode does not delete what an earlier provision
 created: the `photoAvatars` Cosmos container, the `avatars` Blob container, their
 data, any provider avatars in the home account, and any retained photo-avatar
 APIM API, named value and API-scoped subscription stay until a separate change.

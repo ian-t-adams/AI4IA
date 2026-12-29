@@ -1386,6 +1386,10 @@ API-only settings; no azd/IaC propagation is provided:
 | `AI4IA_SPEECH_TRANSPORT` | `off` (default), `legacy_gateway` (existing routing and credentials where already configured; not admitted on strict lanes), or `apps_gateway` (requires the existing apps lane; the only Speech transport admitted on strict lanes). Chosen at startup; no fallback. |
 | `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`; no code default. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. Recommended value: `gpt-realtime`. The browser cannot select a different one. |
 | `AI4IA_SPEECH_APPS_REALTIME_ORIGIN` | Required when enabling Speech Voice Live in `apps_gateway`; no default. The separately issued private APIM origin `wss://<service>.azure-api.net`, optional `:443` and trailing slash only. Never derived from the apps REST base; no fallback. |
+| `AI4IA_APPS_SPEECH_AVATAR_ONLY` | Default `false`. The signed avatar profiles require this on. Refuse a missing, repeated, unowned or unusable avatar before opening Speech. |
+| `AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED` | Default `false`. Separately permits the text-only create path and temporary preview copy, subject to the verified owner, `use` and `create`, consent, capability, billing and storage checks. No uploaded likeness. |
+| `AI4IA_APPS_AVATAR_DELETE_ENABLED` | Default `false` and explicitly off in both signed profiles. Enabling deletion needs a separate decision, provider route and explicit owner request. No local removal or provider DELETE while off. |
+| `AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS` | 1–3,600 seconds; default 600. Transport deadline from before the upstream token through admission, handshake and relay, including admins. Smaller applicable session limits still win. No change to non-avatar sessions. |
 
 The apps transport uses the existing apps bearer and audience, never a
 subscription key. REST uses the apps base. Both voice-only and live avatar sessions connect to
@@ -1403,6 +1407,20 @@ category if `models` is present, and `unscoped_service` if `tools` is present.
 This is separate from `video` and `videoModels`. A `zones` restriction remains
 unsupported for managed Speech. Avatar `create` and `use` grants are independent;
 only the latter is needed to use an existing ready avatar.
+On the apps lane the `avatars` domain must have an explicit empty default
+allow and a single exact verified `roles` or `groups` mapping allowing `use`;
+text creation additionally requires `create` on that mapping. No membership,
+admin identity or owner record alone replaces these checks. Each active
+gallery record still belongs to exactly one authenticated subject. The API
+returns `creationEnabled`, `canCreate`, `canDelete`, `useAvailable` and the
+effective `liveMaxSeconds` for display, not authority.
+
+If the ordinary web voice settings are absent, the separate signed web
+profile may supply `AVATAR_LIVE_API_PUBLIC_URL`, the exact existing public
+HTTPS origin of the app API. Web exposes only the app relay, with voice
+tools off, and requires both the API's `avatarRequired` signal and the
+authenticated owner's enabled gallery. A mismatched or noncanonical origin
+does not fall back. This is not an APIM or provider URL.
 See the [Speech enablement boundary](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Conversation and request chat restrictions

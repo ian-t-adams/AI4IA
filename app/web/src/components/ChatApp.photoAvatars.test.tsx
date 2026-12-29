@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   getVoiceLiveConfig: vi.fn(),
   voiceEnabled: false,
+  avatarRequired: false,
   libraryEnabled: false,
   voiceSupported: false,
   voiceActive: false,
@@ -88,7 +89,7 @@ vi.mock("@/lib/inspector", () => ({
   deleteMemory: mocks.deleteMemory,
 }));
 vi.mock("./VoiceLiveProvider", () => ({
-  useVoiceLiveConfig: () => ({ enabled: mocks.voiceEnabled, toolsAvailable: true }),
+  useVoiceLiveConfig: () => ({ enabled: mocks.voiceEnabled, toolsAvailable: true, avatarRequired: mocks.avatarRequired }),
 }));
 vi.mock("@/lib/avatarVideo", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/avatarVideo")>()),
@@ -212,6 +213,7 @@ beforeEach(() => {
   resetChatAppMocks(mocks);
   mocks.apiFetch.mockReset();
   mocks.voiceEnabled = false;
+  mocks.avatarRequired = false;
   mocks.libraryEnabled = false;
   mocks.voiceSupported = false;
   mocks.voiceActive = false;
@@ -391,6 +393,47 @@ describe("photo avatars in the workspace", () => {
 });
 
 describe("gallery-to-voice integration", () => {
+  it("keeps the dedicated avatar relay inactive without matching API posture", async () => {
+    enableVoice();
+    mocks.avatarRequired = true;
+    render(<ChatApp />);
+    await screen.findByRole("button", { name: "Photo avatars" });
+    await waitFor(() => expect(mocks.getVoiceLiveConfig).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Start live voice conversation" })).toBeNull();
+    expect(mocks.useInlineVoiceLive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ config: expect.objectContaining({ enabled: false }) }),
+    );
+  });
+
+  it("offers only an owned avatar start when Speech is restricted to avatars", async () => {
+    enableVoice();
+    mocks.avatarRequired = true;
+    mocks.getVoiceLiveConfig.mockResolvedValue({
+      defaultProviderId: "speech_voice_live", enabledProviderIds: ["speech_voice_live"],
+      providers: [...voiceProviderCatalog.providers], avatarRequired: true, toolsAvailable: false,
+    });
+    serve({ ...ENABLED, useAvailable: true, creationEnabled: false, canDelete: false }, [READY]);
+    const user = userEvent.setup();
+    render(<ChatApp />);
+    const microphone = await screen.findByRole("button", { name: "Start live voice conversation" });
+    expect(microphone).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Talk live" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Photo avatars" }));
+    await user.click(await screen.findByRole("button", { name: "Use Office guide in Voice Live" }));
+    const start = await screen.findByRole("button", { name: "Start talking" });
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(mocks.startVoice).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Voice only" })).toBeNull();
+    await user.click(start);
+    expect(mocks.startVoice).toHaveBeenCalledOnce();
+    expect(mocks.useInlineVoiceLive).toHaveBeenLastCalledWith(expect.objectContaining({
+      config: expect.objectContaining({ avatarRequired: true }),
+      avatar: { id: READY.id, label: "AI-generated" },
+    }));
+    await user.click(screen.getByRole("button", { name: "Clear avatar" }));
+    expect(screen.getByRole("button", { name: "Start live voice conversation" })).toBeDisabled();
+  });
+
   it("uses a newly ready avatar that was absent from the initial live-voice snapshot", async () => {
     enableVoice();
     serve({ ...ENABLED, available: true, reason: "available" }, []);

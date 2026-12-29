@@ -106,7 +106,10 @@ async def get_photo_avatar_preview(
 ) -> Response:
     service = _enabled_service(request)
     data = await service.preview(user, _record_id(avatar_id))
-    return Response(content=data, media_type="image/png", headers=PREVIEW_HEADERS)
+    headers = PREVIEW_HEADERS
+    if request.app.state.settings.apps_avatars_enabled:
+        headers = {**headers, "Cache-Control": "private, no-store"}
+    return Response(content=data, media_type="image/png", headers=headers)
 
 
 @router.delete("/{avatar_id}", status_code=status.HTTP_204_NO_CONTENT)

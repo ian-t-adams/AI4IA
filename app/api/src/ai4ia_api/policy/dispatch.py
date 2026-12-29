@@ -7,9 +7,21 @@ from .context import current_binding, current_tool, require_policy
 from .models import PolicyDecision, PolicyError, PolicyRequest
 
 if TYPE_CHECKING:
+    from ..config import Settings
     from ..hard_quota.models import Surface
     from .models import EffectivePolicy
     from .service import PolicyService
+
+
+async def require_apps_avatar_owner(settings: Settings, owner: str) -> None:
+    """No unbound, unattended or paused-policy access to the apps gallery."""
+    binding = current_binding()
+    if (
+        not settings.apps_avatars_enabled or not settings.group_policy_enabled
+        or binding is None or binding.service.settings is not settings or binding.user is None
+    ):
+        raise PolicyError(PolicyDecision("unavailable", "reauthentication_required"))
+    await require_policy(PolicyRequest("avatar.use"), owner_id=owner)
 
 
 def avatar_creation_zone_scoped(actor: EffectivePolicy) -> bool:
@@ -39,6 +51,8 @@ async def authorize_dispatch(
     if expected_owner is not None and binding.owner_id != expected_owner:
         raise PolicyError(PolicyDecision("deny", "owner_mismatch"))
     if not binding.service.enabled:
+        if binding.service.settings.apps_avatars_enabled and surface in {"avatar", "avatar_live"}:
+            raise PolicyError(PolicyDecision("unavailable", "policy_unavailable"))
         if binding.restricted_profile is not None:
             raise PolicyError(PolicyDecision("unavailable", "canary_policy_unconfigured"))
         # An active publication still has its own version/access check.

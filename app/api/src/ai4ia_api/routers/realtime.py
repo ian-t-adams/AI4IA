@@ -1033,7 +1033,7 @@ class AiohttpRealtimeConnector:
             timeout=client_timeout, middlewares=(one_handshake,) if self._single_attempt else (),
         ) as session:
             async with AsyncExitStack() as stack:
-                # The apps handshake has a wall-clock bound; the relay does not.
+                # Independent of the avatar session's overall deadline.
                 with anyio.fail_after(timeout if self._single_attempt else None):
                     ws = await stack.enter_async_context(session.ws_connect(url, headers=headers))
                 yield _AiohttpUpstream(ws)
@@ -1771,6 +1771,8 @@ async def _check_voice_frame_policy(
             deployment=resolution.deployment,
         ))
     elif resolution.apps_speech_url is not None:
+        if avatar and (policy_service is None or not policy_service.enabled):
+            raise PolicyError(PolicyDecision("unavailable", "policy_unavailable"))
         requests.append(PolicyRequest("speech.invoke", model_id=resolution.model_id))
     else:
         requests.append(PolicyRequest("tool.invoke", tool_name="unscoped_service"))
@@ -2119,8 +2121,7 @@ async def relay(
     if current_realtime_setup() is not None:
         max_seconds = min(max_seconds or SETUP_MAX_SECONDS, SETUP_MAX_SECONDS)
     if avatar is not None:
-        # Avatar time bills while idle, so an avatar session is capped (an
-        # unrestricted admin's only by a positive max_seconds) and idle-limited.
+        # Avatar time bills while idle; the idle watchdog is independent.
         max_seconds = (
             min(max_seconds, avatar.max_seconds)
             if max_seconds and max_seconds > 0 else avatar.max_seconds
@@ -2747,6 +2748,9 @@ async def voice_live(websocket: WebSocket) -> None:
     # own record ids; a wrong provider or a malformed id never reaches a store.
     avatar_param = websocket.query_params.get(_avatar.AVATAR_QUERY_PARAM)
     avatar_record_id: str | None = None
+    if settings.apps_speech_avatar_only and len(websocket.query_params.getlist(_avatar.AVATAR_QUERY_PARAM)) != 1:
+        await _deny(websocket, WS_POLICY_VIOLATION, security_reason="avatar_required")
+        return
     if avatar_param is not None:
         if provider_resolution.provider.id != SPEECH_VOICE_LIVE_PROVIDER_ID:
             await _deny(
@@ -2977,6 +2981,19 @@ async def voice_live(websocket: WebSocket) -> None:
                     avatar.finish()
 
     async def run_relay() -> RelayOutcome:
+        if avatar is not None and provider_resolution.apps_speech_url is not None:
+            # Token, admission, handshake and all relay frames share one budget.
+            # Retain partial frame evidence and leave final accounting shielded.
+            partial = None
+            with anyio.move_on_after(avatar.max_seconds):
+                try:
+                    return await dispatch_relay()
+                except anyio.get_cancelled_exc_class() as exc:
+                    partial = getattr(exc, "_ai4ia_relay_outcome", None)
+                    raise
+            avatar.end_reason = "session_limit"
+            outcome = _cancelled_relay_outcome(partial if isinstance(partial, RelayOutcome) else None)
+            return replace(outcome, metadata=replace(outcome.metadata, source_event="max_duration_timeout"))
         if setup is None:
             return await dispatch_relay()
         remaining = setup.deadline - setup.clock()

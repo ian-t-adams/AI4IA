@@ -29,6 +29,8 @@ const previewPath = (id: string) => `/api/photo-avatars/${id}/preview`;
 const CONFIG: PhotoAvatarConfig = {
   enabled: true,
   available: true,
+  creationEnabled: true,
+  canDelete: true,
   reason: "available",
   canCreate: true,
   limits: {
@@ -200,6 +202,21 @@ afterEach(() => {
 });
 
 describe("availability", () => {
+  it.each([false, true])("keeps owned previews and voice independent from creation (%s) and delete", async (create) => {
+    on("GET", CONFIG_PATH, () => json({
+      ...CONFIG, creationEnabled: create, available: create, canCreate: create, canDelete: false,
+      useAvailable: true, liveMaxSeconds: 90,
+    }));
+    render(<PhotoAvatarsPanel onClose={vi.fn()} onUse={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Use Host A in Voice Live" })).toBeEnabled();
+    expect(screen.getByText(/90 seconds/)).toBeVisible();
+    expect(screen.queryByText("Creating avatars is unavailable")).toBeNull();
+    expect(Boolean(screen.queryByRole("button", { name: "New avatar" }))).toBe(create);
+    expect(screen.queryByRole("button", { name: "Delete Host A" })).toBeNull();
+    expect(calls("POST", LIST)).toHaveLength(0);
+    expect(calls("DELETE", `${LIST}/${ID_A}`)).toHaveLength(0);
+  });
+
   it("shows an owner's live choice and its rate independently of creation permission", async () => {
     on("GET", CONFIG_PATH, () => json({
       ...CONFIG, available: false, reason: "policy_denied", canCreate: false, useAvailable: true,

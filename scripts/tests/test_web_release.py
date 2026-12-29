@@ -114,6 +114,8 @@ class Cloud:
         }
 
     def gh(self, command, **kwargs):
+        if command == ["gh", "api", f"repos/{ARM.REPOSITORY}/git/ref/heads/main"]:
+            return json.dumps({"object": {"sha": COMMIT}}).encode()
         if command == ["gh", "--version"]:
             return f"gh version {P.GH_VERSION} (test)\n".encode()
         assert command[1:3] == ["attestation", "verify"] and "--bundle-from-oci" in command
@@ -241,6 +243,52 @@ class ReleaseTests(unittest.TestCase):
         ])
         self.assertTrue(cloud.rows[CURRENT]["properties"]["active"])
         self.assertEqual([s["kind"] for s in result["dispatches"]], ["template", "traffic"])
+
+    def test_only_bound_avatar_web_profile_projects_the_existing_api_and_can_rollback(self):
+        cloud = Cloud()
+        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false",
+                "MEDIA_EXTRA_RELEASE_INPUTS": "false"}
+        baseline = cloud.props["template"]["containers"][0]["env"]
+        preview = self.release(cloud, "web-preview", **args)
+        self.assertEqual(cloud.writes, [])
+        for wrong in ("", "0" * 64):
+            with self.assertRaises(web.Refused):
+                self.release(cloud, MEDIA_BINDING=wrong, **args)
+        self.assertEqual(cloud.writes, [])
+        bound = preview["media"]["previewBinding"]
+        self.release(cloud, MEDIA_BINDING=bound, **args)
+        additions = cloud.writes[0]["properties"]["template"]["containers"][0]["env"][len(baseline):]
+        self.assertEqual(additions, [{"name": "AVATAR_LIVE_API_PUBLIC_URL", "value": baseline[0]["value"]}])
+        self.assertNotIn(baseline[0]["value"], json.dumps(preview))
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-retire")
+        self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=CURRENT)
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=NEW)
+        self.release(cloud, "web-retire")
+        self.release(cloud, GITHUB_RUN_ID="457")
+        self.assertNotIn("AVATAR_LIVE_API_PUBLIC_URL", web.shared.env_rows(cloud.props["template"]))
+
+    def test_avatar_web_gate_never_hides_other_env_drift(self):
+        cloud = Cloud()
+        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false",
+                "MEDIA_EXTRA_RELEASE_INPUTS": "false"}
+        for overrides in ({"MEDIA_EXTRA_RELEASE_INPUTS": "true"}, {"AI4IA_DEPLOYMENT_ENABLED": "true"},
+                          {"MEDIA_PROFILE": "avatar-use-v1"}):
+            with self.assertRaises(web.Refused):
+                self.release(cloud, "web-preview", **{**args, **overrides})
+        binding = self.release(cloud, "web-preview", **args)["media"]["previewBinding"]
+        for template in (cloud.props["template"], cloud.rows[CURRENT]["properties"]["template"]):
+            template["containers"][0]["env"][1]["value"] = "changed"
+        with self.assertRaises(web.Refused):
+            self.release(cloud, MEDIA_BINDING=binding, **args)
+        self.assertEqual(cloud.writes, [])
+        for template in (cloud.props["template"], cloud.rows[CURRENT]["properties"]["template"]):
+            template["containers"][0]["env"].append({
+                "name": "AVATAR_LIVE_API_PUBLIC_URL", "value": "https://some-other.azurecontainerapps.io",
+            })
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-preview")
 
     def test_rollout_and_rollback_read_all_eleven_pages_before_and_after_creation(self):
         cloud = Cloud()

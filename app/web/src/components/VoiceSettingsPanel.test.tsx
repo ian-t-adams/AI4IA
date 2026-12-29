@@ -764,6 +764,16 @@ describe("VoiceSettingsPanel live avatar picker", () => {
     expect(onAvatarChange).toHaveBeenLastCalledWith(null);
   });
 
+  it("requires an owned choice instead of offering voice only for an avatar-only deployment", async () => {
+    const onAvatarChange = vi.fn();
+    const { user } = setup({ ...speech, avatarRequired: true, avatarChoices: CHOICES, onAvatarChange });
+    const picker = screen.getByRole("combobox", { name: "Avatar" });
+    expect(within(picker).queryByRole("option", { name: /voice only/i })).toBeNull();
+    expect(within(picker).getByRole("option", { name: "Choose an avatar" })).toBeDisabled();
+    await user.selectOptions(picker, "Host B");
+    expect(onAvatarChange).toHaveBeenCalledWith(CHOICES[1].id);
+  });
+
   it.each([
     ["no usable avatars", { ...speech, avatarChoices: [] }],
     ["no avatar choices at all", { ...speech, avatarChoices: undefined }],

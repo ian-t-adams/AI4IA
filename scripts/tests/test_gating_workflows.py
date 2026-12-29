@@ -1828,26 +1828,36 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
                         "deployment_enabled=true", "private_image_producer_enabled=false",
                     ])
 
-    def test_media_profile_is_only_supplied_to_the_apps_release_step(self) -> None:
+    def test_media_approval_is_only_supplied_to_the_selected_api_profile(self) -> None:
         triggers = self.document.get("on", self.document.get(True))
         self.assertEqual(triggers["workflow_dispatch"]["inputs"]["media_profile"]["default"], "")
-        profile = "video-qualification-v1"
         job = self.jobs["apps-gateway-release"]
         step = next(s for s in job["steps"] if "python scripts/apps_gateway_release.py" in s.get("run", ""))
-        self.assertEqual(step["env"]["MEDIA_APPROVAL"],
-                         "${{ inputs.media_profile == 'video-qualification-v1' && secrets.AI4IA_APPS_MEDIA_APPROVAL || '' }}")
+        self.assertEqual(step["env"]["MEDIA_APPROVAL"], (
+            "${{ (inputs.operation == 'apps-preview' || inputs.operation == 'apps-rollout') && "
+            "(inputs.media_profile == 'video-qualification-v1' || inputs.media_profile == 'avatar-use-v1' || "
+            "inputs.media_profile == 'avatar-text-v1') && secrets.AI4IA_APPS_MEDIA_APPROVAL || '' }}"
+        ))
+        self.assertEqual(step["env"]["AI4IA_WEB_CUSTOM_DOMAIN"], "${{ vars.AI4IA_WEB_CUSTOM_DOMAIN }}")
         self.assertEqual(step["env"]["MEDIA_BINDING"], "${{ inputs.preview_binding }}")
         self.assertEqual(step["env"]["MEDIA_PROFILE"], "${{ inputs.media_profile }}")
         self.assertEqual(self.validation_job["env"]["MEDIA_PROFILE"], "${{ inputs.media_profile }}")
         self.assertEqual(str(self.jobs).count("secrets.AI4IA_APPS_MEDIA_APPROVAL"), 1)
-        for operation in ("apps-preview", "apps-rollout", "auto", "deploy", "private-image", "web-preview"):
-            result, _ = self.run_validation(posture="false", extra={
-                "GITHUB_EVENT_NAME": "workflow_dispatch", "AI4IA_RELEASE_OPERATION": operation,
-                "MEDIA_PROFILE": profile,
-            })
-            self.assertEqual(result.returncode == 0, operation in {"apps-preview", "apps-rollout"})
-            if result.returncode:
-                self.assertIn("Media profiles require", result.stdout)
+        for profile in ("video-qualification-v1", "avatar-use-v1", "avatar-text-v1", "avatar-web-v1", "unknown"):
+            for operation in ("apps-preview", "apps-rollout", "auto", "deploy", "private-image", "web-preview",
+                              "web-rollout", "web-rollback", "apps-rollback"):
+                with self.subTest(profile=profile, operation=operation):
+                    result, _ = self.run_validation(posture="false", extra={
+                        "GITHUB_EVENT_NAME": "workflow_dispatch", "AI4IA_RELEASE_OPERATION": operation,
+                        "MEDIA_PROFILE": profile, "GITHUB_RUN_ATTEMPT": "1", "AI4IA_RELEASE_PROVISION": "false",
+                        "AI4IA_RELEASE_SOURCE_SHA": "a" * 40, "AI4IA_WEB_RELEASE_ENABLED": "true",
+                        "AI4IA_API_NETWORK_PHASE": "private", "AI4IA_PRIVATE_STEP": "foundation",
+                    })
+                    lane = "web" if profile == "avatar-web-v1" else "apps"
+                    allowed = profile != "unknown" and operation in (lane + "-preview", lane + "-rollout")
+                    self.assertEqual(result.returncode == 0, allowed)
+                    if not allowed:
+                        self.assertIn("Media profiles require", result.stdout)
 
     def test_web_release_has_exclusive_exact_manual_admission(self) -> None:
         config = {
@@ -1866,6 +1876,11 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
         self.assertEqual(self.document["concurrency"], {"group": "deploy-production", "cancel-in-progress": False})
         step = next(s for s in job["steps"] if "python scripts/web_release.py" in s.get("run", ""))
         self.assertEqual(step["env"]["PAIR_IMAGE_RECEIPT"], "${{ inputs.pair_image_receipt }}")
+        self.assertEqual(step["env"]["MEDIA_PROFILE"], "${{ inputs.media_profile }}")
+        self.assertEqual(step["env"]["MEDIA_BINDING"], "${{ inputs.preview_binding }}")
+        self.assertEqual(step["env"]["AI4IA_DEPLOYMENT_ENABLED"], "${{ vars.AI4IA_DEPLOYMENT_ENABLED }}")
+        self.assertIn("inputs.api_image_receipt != ''", step["env"]["MEDIA_EXTRA_RELEASE_INPUTS"])
+        self.assertNotIn("MEDIA_APPROVAL", str(job))
         self.assertEqual(job["env"]["AI4IA_WEB_ROLLBACK_REVISION"], "${{ inputs.web_rollback_revision }}")
         self.assertEqual(job["env"]["AI4IA_RELEASE_OPERATION"], "${{ inputs.operation }}")
         self.assertEqual(job["env"]["AI4IA_RELEASE_SOURCE_SHA"], "${{ inputs.image_source_sha }}")
