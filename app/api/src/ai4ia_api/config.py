@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from .catalog import ModelCatalog, ModelEntry
     from .http_retry import RetryPolicy
     from .thin_gateway_contract import ThinGatewayManifest
+    from .video_jobs.qualification import PilotWindow
 
 class Environment(str, Enum):
     local = "local"
@@ -244,11 +245,13 @@ class Settings(BaseSettings):
     # allowance (empty = zero; three in total). Ordinary playback also requires
     # a separate per-model permit.
     apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
-    apps_video_jobs_pilot_principals: str | None = None
+    apps_video_jobs_pilot_principals: str | None = Field(default=None, repr=False)
     apps_video_jobs_paid_models: str | None = None
     # Unset = no qualification. Names the one release whose operator-written,
     # per-model private gates may each admit one attempt (video_jobs/qualification).
     apps_video_qualification_release: str | None = None
+    apps_video_qualification_window: str | None = Field(default=None, repr=False)
+    _video_qualification: PilotWindow | None = PrivateAttr(default=None)
     shared_gateway_activation_manifest: str | None = None
     # Explicit comma-separated opt-in of exact catalog deployment names for
     # non-pilot shared routing. Unlisted deployments, and stateful Responses,
@@ -1941,10 +1944,14 @@ class Settings(BaseSettings):
     def media_attribution_features(self) -> frozenset[str]:
         return self._media_attribution_features
 
+    @property
+    def video_qualification(self) -> PilotWindow | None:
+        return self._video_qualification
+
     def validate_apps_video_jobs(self) -> None:
         """The text-to-video pilot needs the strict apps lane and durable private storage."""
         from .video_jobs.allowance import parse_paid_models
-        from .video_jobs.qualification import valid_release
+        from .video_jobs.qualification import PILOT_ORDER, PilotWindow, principal_digest, valid_release
         from .video_jobs.service import parse_pilot_principals
 
         try:
@@ -1963,6 +1970,8 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "Video qualification requires a release label, paid mode, paid models, one Entra pilot and group policy."
             )
+        if self.apps_video_qualification_window is not None and self.apps_video_qualification_release is None:
+            raise RuntimeError("Video qualification window requires an approved release.")
         if self.apps_video_jobs_mode == "off":
             return
         if not (self.apps_gateway_enabled and self.shared_gateway_strict):
@@ -1976,10 +1985,27 @@ class Settings(BaseSettings):
         from .video_jobs.issuance import load_issued_profiles, load_video_prices
 
         try:
-            load_issued_profiles()
+            issued = load_issued_profiles()
             load_video_prices()
         except (OSError, ValueError) as exc:
             raise RuntimeError("The packaged video grant or pinned price data is invalid.") from exc
+        if self.apps_video_qualification_window is not None:
+            try:
+                window = PilotWindow.parse(self.apps_video_qualification_window)
+            except (ValueError, RecursionError):
+                raise RuntimeError("Invalid video qualification window or claim mapping.") from None
+            tenant, subject = next(iter(pilots))
+            if (
+                window.release != self.apps_video_qualification_release
+                or window.principal != principal_digest(window.release, tenant, subject)
+                or self.apps_video_jobs_pilot_principals != f"{tenant}/{subject}"
+                or tenant not in self.allowed_tenants or subject not in self.admin_subject_set
+                or not self.usage_metering_enabled or not self.entitlements_enabled
+                or paid != set(PILOT_ORDER) or {item.id for item in issued} != paid
+                or self.apps_gateway_config_path or self.data_residency != "global"
+            ):
+                raise RuntimeError("Video qualification requires the exact approved admin, five grants and accounting.")
+            self._video_qualification = window
 
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""

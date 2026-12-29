@@ -14,8 +14,9 @@ by ETag compare-and-swap, before the allowance claim and before any egress, and
 re-reads the whole history in the final pre-egress hook. Only the operator moves
 a consumed gate to ``accepted``, by conditional overwrite after verified private
 playback and accounting; every later model needs every earlier gate accepted,
-its job delivered and the ledger matching exactly. The API never reopens,
-extends, accepts or writes a new gate: there is no public control API. Anything
+its job delivered and the ledger matching exactly. The separate signed, expiring
+browser profile permits that same operator to start once and confirm playback
+from the authenticated app. Neither path can reopen or extend a gate. Anything
 malformed, missing, foreign, expired, revoked, unaccepted, concurrent or
 uncertain halts qualification.
 """
@@ -23,14 +24,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
+from ..policy.models import PolicyConfig
+from .contract import _unique_object
 from .profiles import PROFILES
 
 GATE_SCHEMA = "ai4ia.video-qualification-gate/v1"
@@ -42,6 +46,8 @@ PROMPT = "A red paper boat floats across a calm pond in daylight."
 FIRST_MODEL = "fal-minimax-h3-max-turbo"
 # One attempt per canonical model, scoped to qualification only.
 MAX_ATTEMPTS = len(PROFILES)
+PILOT_ORDER = (FIRST_MODEL, *(item.id for item in PROFILES if item.id != FIRST_MODEL))
+WINDOW_PATH = GATE_PREFIX + "window.json"
 MAX_GATE_LIFETIME = timedelta(minutes=30)
 # The single, short release window, fixed by the first model's gate.
 MAX_WINDOW = timedelta(minutes=30)
@@ -56,6 +62,10 @@ def gate_path(model: str) -> str:
     return f"{GATE_PREFIX}{model}.json"
 
 
+def usage_id(handle: str) -> str:
+    return f"video-qualification-{handle}"
+
+
 def principal_digest(release: str, tenant: str, obj: str) -> str:
     """One-way binding of a release to the sole pilot (lowercase GUIDs)."""
     text = f"{PRINCIPAL_CONTEXT}\n{release}\n{tenant.lower()}\n{obj.lower()}"
@@ -64,6 +74,55 @@ def principal_digest(release: str, tenant: str, obj: str) -> str:
 
 def valid_release(value: str | None) -> bool:
     return value is not None and bool(RELEASE_RE.fullmatch(value))
+
+
+@dataclass(frozen=True, slots=True)
+class PilotWindow:
+    release: str
+    principal: str = field(repr=False)
+    start: datetime
+    end: datetime
+    policy: PolicyConfig = field(repr=False)
+    raw: str = field(repr=False)
+
+    @classmethod
+    def parse(cls, raw: str) -> PilotWindow:
+        if len(raw.encode()) > 4096:
+            raise ValueError("Oversized qualification window.")
+        value = json.loads(raw, object_pairs_hook=_unique_object)
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"version", "release", "principal", "startsAt", "expiresAt", "domains"}
+            or type(value["version"]) is not int or value["version"] != 1
+            or any(not isinstance(value[k], str) or not re.fullmatch("[a-f0-9]{64}", value[k])
+                   for k in ("release", "principal"))
+            or any(not isinstance(value[k], str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", value[k])
+                   for k in ("startsAt", "expiresAt"))
+        ):
+            raise ValueError("Invalid qualification window.")
+        start, end = (datetime.fromisoformat(value[k]) for k in ("startsAt", "expiresAt"))
+        policy = PolicyConfig.model_validate({"domains": value["domains"]})
+        if not timedelta(0) < end - start <= MAX_WINDOW or set(policy.domains) != {"models", "videoModels"}:
+            raise ValueError("Invalid qualification scope.")
+        selectors = set()
+        for name, domain in policy.domains.items():
+            granted = {"video"} if name == "models" else set(PILOT_ORDER)
+            if domain.default.model_fields_set or len(domain.mappings) != 1:
+                raise ValueError("Qualification requires one default-deny claim.")
+            rule = domain.mappings[0]
+            if set(rule.allow) != granted or rule.model_fields_set != {"claim", "value", "allow"}:
+                raise ValueError("Invalid qualification mapping.")
+            selectors.add((rule.claim, rule.value))
+        if len(selectors) != 1 or len(PILOT_ORDER) != 5:
+            raise ValueError("Inconsistent qualification scope.")
+        return cls(value["release"], value["principal"], start, end, policy, raw)
+
+    def active(self, now: datetime) -> bool:
+        return self.start <= now < self.end
+
+    def marker(self) -> bytes:
+        # Create-only, independent of the first gate. Even a removed gate is not restartable.
+        return json.dumps({"release": self.release, "approval": hashlib.sha256(self.raw.encode()).hexdigest()}).encode()
 
 
 class Gate(BaseModel):
@@ -120,8 +179,8 @@ def parse_gate(raw: bytes, model: str) -> Gate | None:
     if len(raw) > MAX_GATE_BYTES:
         return None
     try:
-        gate = Gate.model_validate_json(raw)
-    except (ValidationError, ValueError):
+        gate = Gate.model_validate(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object))
+    except (ValidationError, ValueError, RecursionError):
         return None
     used = gate.handle is not None
     if gate.model != model or used != (gate.consumedAt is not None):

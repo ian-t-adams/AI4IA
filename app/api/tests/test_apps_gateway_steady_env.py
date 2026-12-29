@@ -191,6 +191,49 @@ def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch, ke
     assert settings.voice_provider_allowlist_list == ["azure_openai"]
 
 
+def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(monkeypatch):
+    import hashlib
+    import importlib
+    import logging
+    from datetime import datetime
+
+    from ai4ia_api.video_jobs import issuance
+
+    monkeypatch.syspath_prepend(str(RELEASE_SCRIPT.parent))
+    # The hosted ARM transport suppresses logs for its standalone process.
+    previous = logging.root.manager.disable
+    try:
+        release = importlib.import_module("apps_gateway_release")
+    finally:
+        logging.disable(previous)
+    initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
+    rows = [{"name": key, "value": value} for key, value in initial.items()]
+    template = {"containers": [{"env": rows}]}
+    prices = json.loads(issuance.PRICES_PATH.read_bytes())
+    data = (json.dumps({"schemaVersion": 1, "models": [{"id": row["id"]} for row in prices["models"]]},
+                       indent=2) + "\n").encode()
+    monkeypatch.setattr(release, "video_grant_bytes", lambda: data)
+    monkeypatch.setattr(issuance, "load_issued_profiles", lambda: issuance.parse_issued_profiles(data))
+    tenant, subject = initial["AI4IA_ENTRA_TENANT_ID"], initial["AI4IA_ADMIN_SUBJECTS"]
+    approval = {
+        "profile": "video-qualification-v1", "receiptSha256": release.digest({}),
+        "grantSha256": hashlib.sha256(data).hexdigest(),
+        "pilotSha256": hashlib.sha256(f"ai4ia.video-pilot/v1\n{tenant}\n{subject}".encode()).hexdigest(),
+        "claim": "groups", "value": "11111111-2222-4333-8444-555555555555",
+        "startsAt": "2026-12-29T01:00:00.123Z", "expiresAt": "2026-12-29T01:30:00.123Z",
+    }
+    with monkeypatch.context() as scoped:
+        scoped.setattr(release.time, "time", lambda: datetime.fromisoformat(approval["startsAt"]).timestamp())
+        projection = release.video_profile({}, template, approval)
+    settings = _settings(monkeypatch, {row["name"]: row["value"] for row in rows})
+    settings.validate_runtime()
+    assert settings.video_qualification.release == projection["release"]
+    assert settings.video_qualification.start.microsecond == settings.video_qualification.end.microsecond == 123000
+    assert settings.group_policy_json == initial["AI4IA_GROUP_POLICY_JSON"]
+    assert settings.apps_video_jobs_pilot_principals == f"{tenant}/{subject}"
+    assert not settings.media_attribution_features
+
+
 def test_missing_apps_toolbox_grant_cannot_fall_back_to_retained_apim(monkeypatch, tmp_path):
     env = {k: v for k, v in LIVE_ENV.items() if k not in _legacy_env()}
     current = _settings(monkeypatch, env)

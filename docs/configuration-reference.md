@@ -480,7 +480,9 @@ acceptance. See the [transcription contract and provenance](runbooks/gateway-own
 
 The API-only, default-off apps-lane text-to-video pilot is separate from the
 retired video generation surface and from the provider-free gateway proof CLI.
-**Disabled; nothing is issued.** None of its settings is an azd/CI variable.
+**Disabled; nothing is issued.** These are API settings, not azd parameters.
+The [signed qualification profile](runbooks/deployment.md#signed-video-qualification)
+can project them only for a separately approved operator window.
 `AI4IA_APPS_VIDEO_JOBS_MODE` is `off` (default), `read_only` or `paid`. Any
 non-off mode requires the strict apps lane and durable private Blob storage, and
 refuses startup under hard quota or chat-pilot isolation. In every mode an
@@ -582,14 +584,15 @@ list.
 
 Ordinary media stays held: the source per-model media permit list is empty, so
 a succeeded ordinary job shows content held and its clip routes refuse. A
-separate operator-only API method (not a composer action) exists for the sole pilot. Unset
+separate qualification API exists for the sole admin pilot. Unset
 `AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE` (default) disables it. Setting it to an
 opaque release label (7–64 characters from letters, digits, `.`, `_` and `-`)
 requires `paid` mode, group policy, Entra auth, exactly one pilot principal and
 the model in `AI4IA_APPS_VIDEO_JOBS_PAID_MODELS`, and it holds every ordinary
-submission. Each attempt needs its own operator-written, create-only private
+submission. Without a signed browser window each attempt needs its own operator-written, create-only private
 gate Blob, `_ai4ia-control/video-jobs/qualification/v1/<model>.json`, in the
-video container:
+private **image** container (`AI4IA_IMAGE_BLOB_CONTAINER`, normally `images`),
+not the retired video container:
 
 ```json
 {"schema": "ai4ia.video-qualification-gate/v1", "app": "ai4ia", "release": "<label>",
@@ -655,6 +658,36 @@ The operator sequence for one release window is:
 6. At the cutoff the window closes for every remaining model. A failed,
    revoked, uncertain or out-of-window history halts qualification; this
    method has no resume, reset or extension path.
+
+**Signed-in operator variant.** `AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW` is
+absent by default. Only the signed release profile supplies this bounded JSON
+record. It binds the release, principal digest, UTC start and exclusive end
+(at most 30 minutes) and two explicit default-deny mappings: `models` for
+`video` and `videoModels` for exactly the five issued IDs. Both require the
+same exact verified role or group. These mappings apply only to qualification;
+they never change ordinary domains or override an existing restriction.
+The sole Entra pilot must already be a configured subject and pass the app's
+admin check, complete claims, entitlement and ownership checks on every call.
+The packaged grant and regular playback permit remain independent.
+
+Only this operator sees `qualificationPilot` in capability. An explicit
+`POST /api/video-jobs/qualification/start` with the offered release and
+`open: true` writes a create-only `window.json` marker and opens Turbo. It never
+generates. `POST /api/video-jobs/qualify` also requires that release and fresh
+consent, the fixed prompt and no overrides. The order is Turbo, Max, LTX Fast,
+LTX Pro, Kling. Each manual status check respects the poll floor; a transport
+error ends waiting rather than retrying. No qualification request carries
+Companion attribution headers.
+
+After private playback, `POST /api/video-jobs/{handle}/accept-playback`
+requires `played: true`, the matching release, the SHA-256 of the received
+bytes and the three matching gateway request IDs. This is the operator's
+attestation, not proof of human perception. The API rechecks the private clip
+and durable owner usage operation, conditionally accepts only the current
+consumed gate, then creates at most the next gate, never a submission. No
+payment amount is inferred. Missing evidence, a changed version or a lost
+acknowledgement is not permission to repeat a write. A partially advanced
+sequence without a next gate stays held. Expiry never extends on refresh.
 
 A qualification job fetches content once from `<apps base>/video/jobs/<id>/content`
 with the same identity: no redirect or compression, one canonical
