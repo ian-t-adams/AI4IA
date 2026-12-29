@@ -1934,7 +1934,7 @@ class Settings(BaseSettings):
     def validate_apps_video_jobs(self) -> None:
         """The text-to-video pilot needs the strict apps lane and durable private storage."""
         from .video_jobs.allowance import parse_paid_models
-        from .video_jobs.qualification import PILOT_ORDER, PilotWindow, principal_digest, valid_release
+        from .video_jobs.qualification import PILOT_ORDER, PilotWindow, SubjectRule, principal_digest, valid_release
         from .video_jobs.service import parse_pilot_principals
 
         try:
@@ -1981,6 +1981,9 @@ class Settings(BaseSettings):
             if (
                 window.release != self.apps_video_qualification_release
                 or window.principal != principal_digest(window.release, tenant, subject)
+                or (isinstance(window.video_grant, SubjectRule) and (
+                    tenant != self.entra_tenant_id or not window.video_grant.matches(window.release, tenant, subject)
+                ))
                 or self.apps_video_jobs_pilot_principals != f"{tenant}/{subject}"
                 or tenant not in self.allowed_tenants or subject not in self.admin_subject_set
                 or not self.usage_metering_enabled or not self.entitlements_enabled

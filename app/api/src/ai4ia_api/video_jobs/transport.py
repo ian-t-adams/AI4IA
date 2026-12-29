@@ -26,6 +26,9 @@ from .media import validate_mp4
 
 _SUBMIT_TIMEOUT = 60.0
 _STATUS_TIMEOUT = 30.0
+_UNSAFE_CONTENT_HEADERS = (
+    "Content-Encoding", "Location", "Content-Location", "Link", "Content-Range", "Refresh", "Trailer",
+)
 
 
 FailureKind = Literal[
@@ -132,8 +135,18 @@ def _job(response: httpx.Response, *, expected_model: str) -> GatewayJob:
     )
 
 
+def _content_unverified(response: httpx.Response, raw: bytes) -> bool:
+    return response.status_code == 502 and contract.gateway_error_code(
+        response.headers.get("Content-Type"), raw, response.headers.get(contract.ERROR_HEADER),
+    ) == "video_content_unverified"
+
+
 def _status_error(response: httpx.Response) -> VideoGatewayError:
     code = response.status_code
+    if not any(name in response.headers for name in _UNSAFE_CONTENT_HEADERS) and _content_unverified(
+        response, response.content,
+    ):
+        return VideoGatewayError("video_content_unverified", status=code, request_id=_request_id(response))
     retry_after = retry_after_seconds(response.headers.get("Retry-After"))
     if 300 <= code < 400:
         return VideoGatewayError("redirect", status=code)
@@ -148,9 +161,7 @@ async def _read_clip(response: httpx.Response, *, allow_audio: bool) -> GatewayC
     headers = response.headers
     request_id = _request_id(response)
     invalid = VideoGatewayError("invalid_response", request_id=request_id)
-    if any(name in headers for name in (
-        "Content-Encoding", "Location", "Content-Location", "Link", "Content-Range", "Refresh", "Trailer",
-    )):
+    if any(name in headers for name in _UNSAFE_CONTENT_HEADERS):
         raise invalid
     error = response.status_code == 502
     if error:
@@ -170,9 +181,7 @@ async def _read_clip(response: httpx.Response, *, allow_audio: bool) -> GatewayC
             raise invalid
         data.extend(chunk)
     raw = bytes(data)
-    if error and contract.gateway_error_code(
-        headers.get("Content-Type"), raw, headers.get(contract.ERROR_HEADER),
-    ) == "video_content_unverified":
+    if _content_unverified(response, raw):
         raise VideoGatewayError("video_content_unverified", status=502, request_id=request_id)
     if error or len(raw) != limit:
         raise invalid

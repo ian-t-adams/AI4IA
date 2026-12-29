@@ -33,7 +33,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
-from ..policy.models import PolicyConfig
+from ..policy.models import ClaimRule, DomainRule, StrictRecord
 from .contract import _unique_object
 from .profiles import PROFILES
 
@@ -76,13 +76,28 @@ def valid_release(value: str | None) -> bool:
     return value is not None and bool(RELEASE_RE.fullmatch(value))
 
 
+class SubjectRule(DomainRule):
+    """A release-specific positive selector, never a general policy claim."""
+    claim: Literal["subject"]
+    value: Hex64 = Field(repr=False)
+
+    def matches(self, release: str, tenant: str, oid: str) -> bool:
+        text = f"ai4ia.video-subject/v1\n{release}\n{tenant}\n{oid}"
+        return hmac.compare_digest(self.value, hashlib.sha256(text.encode()).hexdigest())
+
+
+class _PilotDomain(StrictRecord):
+    default: DomainRule
+    mappings: tuple[ClaimRule | SubjectRule]
+
+
 @dataclass(frozen=True, slots=True)
 class PilotWindow:
     release: str
     principal: str = field(repr=False)
     start: datetime
     end: datetime
-    policy: PolicyConfig = field(repr=False)
+    video_grant: ClaimRule | SubjectRule = field(repr=False)
     raw: str = field(repr=False)
 
     @classmethod
@@ -101,21 +116,26 @@ class PilotWindow:
         ):
             raise ValueError("Invalid qualification window.")
         start, end = (datetime.fromisoformat(value[k]) for k in ("startsAt", "expiresAt"))
-        policy = PolicyConfig.model_validate({"domains": value["domains"]})
-        if not timedelta(0) < end - start <= MAX_WINDOW or set(policy.domains) != {"models", "videoModels"}:
+        domains = value["domains"]
+        if (
+            not timedelta(0) < end - start <= MAX_WINDOW or len(PILOT_ORDER) != 5
+            or not isinstance(domains, dict) or set(domains) != {"models", "videoModels"}
+        ):
             raise ValueError("Invalid qualification scope.")
-        selectors = set()
-        for name, domain in policy.domains.items():
+        rules: dict[str, ClaimRule | SubjectRule] = {}
+        for name, data in domains.items():
+            domain = _PilotDomain.model_validate(data)
             granted = {"video"} if name == "models" else set(PILOT_ORDER)
-            if domain.default.model_fields_set or len(domain.mappings) != 1:
-                raise ValueError("Qualification requires one default-deny claim.")
             rule = domain.mappings[0]
-            if set(rule.allow) != granted or rule.model_fields_set != {"claim", "value", "allow"}:
+            if (
+                domain.default.model_fields_set or rule.model_fields_set != {"claim", "value", "allow"}
+                or "*" in rule.value or set(rule.allow) != granted
+            ):
                 raise ValueError("Invalid qualification mapping.")
-            selectors.add((rule.claim, rule.value))
-        if len(selectors) != 1 or len(PILOT_ORDER) != 5:
+            rules[name] = rule
+        if len({(rule.claim, rule.value) for rule in rules.values()}) != 1:
             raise ValueError("Inconsistent qualification scope.")
-        return cls(value["release"], value["principal"], start, end, policy, raw)
+        return cls(value["release"], value["principal"], start, end, rules["videoModels"], raw)
 
     def active(self, now: datetime) -> bool:
         return self.start <= now < self.end

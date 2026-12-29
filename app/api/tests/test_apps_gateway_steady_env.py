@@ -191,7 +191,8 @@ def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch, ke
     assert settings.voice_provider_allowlist_list == ["azure_openai"]
 
 
-def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(monkeypatch):
+@pytest.mark.parametrize("claim", ["groups", "subject"])
+def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(monkeypatch, claim):
     import hashlib
     import importlib
     import logging
@@ -219,9 +220,12 @@ def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(mo
         "profile": "video-qualification-v1", "receiptSha256": release.digest({}),
         "grantSha256": hashlib.sha256(data).hexdigest(),
         "pilotSha256": hashlib.sha256(f"ai4ia.video-pilot/v1\n{tenant}\n{subject}".encode()).hexdigest(),
-        "claim": "groups", "value": "11111111-2222-4333-8444-555555555555",
+        "claim": claim,
         "startsAt": "2026-12-29T01:00:00.123Z", "expiresAt": "2026-12-29T01:30:00.123Z",
     }
+    approval["value"] = hashlib.sha256(
+        f"ai4ia.video-subject/v1\n{release.digest(approval)}\n{tenant}\n{subject}".encode()
+    ).hexdigest() if claim == "subject" else "11111111-2222-4333-8444-555555555555"
     with monkeypatch.context() as scoped:
         scoped.setattr(release.time, "time", lambda: datetime.fromisoformat(approval["startsAt"]).timestamp())
         projection = release.video_profile({}, template, approval)
