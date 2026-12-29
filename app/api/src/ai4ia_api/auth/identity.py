@@ -58,6 +58,11 @@ def has_admin_role(user: AuthenticatedUser) -> bool:
     return isinstance(roles, list) and "admin" in roles
 
 
+def is_admin_subject(user: AuthenticatedUser, settings: Settings) -> bool:
+    """True when the subject is listed in ``AI4IA_ADMIN_SUBJECTS`` (exact match)."""
+    return user.subject in settings.admin_subject_set
+
+
 def identity_is_admin(user: AuthenticatedUser, settings: Settings) -> bool:
     """True when the principal is an admin by subject, email, or app role.
 
@@ -65,7 +70,7 @@ def identity_is_admin(user: AuthenticatedUser, settings: Settings) -> bool:
     spoofable auth it cannot. Check ``settings.auth_provider_is_spoofable``
     before acting on the result.
     """
-    if user.subject in settings.admin_subject_set:
+    if is_admin_subject(user, settings):
         return True
     if user.email and user.email.lower() in settings.admin_email_set:
         return True
@@ -89,3 +94,19 @@ def admin_is_unrestricted(user: AuthenticatedUser, settings: Settings) -> bool:
     restriction or hard quota.
     """
     return not settings.auth_provider_is_spoofable and identity_is_admin(user, settings)
+
+
+def designated_admin_subject(user: AuthenticatedUser, settings: Settings) -> bool:
+    """True for an existing verified admin designated by ``AI4IA_ADMIN_SUBJECTS``.
+
+    The existing admin rule, narrowed to the subject list only (admin emails
+    and the ``admin`` app role do not qualify) for the canonical Entra identity
+    in the configured home tenant. It creates no grant by itself: a policy
+    mapping must still select it, and record ownership is checked separately.
+    """
+    return (
+        admin_is_unrestricted(user, settings)
+        and verified_entra_identity(user, settings)
+        and bool(settings.entra_tenant_id) and user.tenant_id == settings.entra_tenant_id
+        and is_admin_subject(user, settings)
+    )

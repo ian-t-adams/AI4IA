@@ -87,6 +87,17 @@ def test_explicit_writes_cannot_be_configured_without_apps_avatars(tmp_path, key
     avatar_settings(tmp_path, group_policy_json=avatar_policy("use", "create"), **{key: True}).validate_runtime()
 
 
+def test_the_admins_selector_needs_existing_admin_subjects(tmp_path):
+    admins = avatar_policy("use", "create").replace(
+        '"claim": "roles", "value": "avatar-tester"', '"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS"',
+    )
+    assert '"admins"' in admins
+    configured = {"group_policy_json": admins, "apps_avatar_text_create_enabled": True}
+    avatar_settings(tmp_path, admin_subjects="synthetic-admin", **configured).validate_runtime()
+    with pytest.raises(RuntimeError, match="admins selector requires"):
+        avatar_settings(tmp_path, admin_subjects="", **configured).validate_runtime()
+
+
 VOICE_ORIGIN = "wss://synthetic-voice.azure-api.net"
 
 

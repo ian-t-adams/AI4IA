@@ -693,6 +693,21 @@ def role_or_group(claim: str, selector: str) -> bool:
             and (claim == "roles" or claim == "groups" and re.fullmatch(GUID, selector) is not None))
 
 
+def avatar_selector(claim: str, selector: str, rows: dict) -> bool:
+    """A role, group, or the fixed admins selector over the existing admin subjects.
+
+    ``admins`` names AI4IA_ADMIN_SUBJECTS rather than carrying an identity, and
+    requires that setting to remain a plain list of canonical object IDs beside a
+    canonical home tenant. Neither value is copied into the result.
+    """
+    if claim != "admins":
+        return role_or_group(claim, selector)
+    subjects = [item.strip() for item in env_literal(rows, "AI4IA_ADMIN_SUBJECTS", "").split(",")]
+    return (selector == "AI4IA_ADMIN_SUBJECTS"
+            and re.fullmatch(GUID, env_literal(rows, "AI4IA_ENTRA_TENANT_ID", "")) is not None
+            and all(re.fullmatch(GUID, subject) for subject in subjects))
+
+
 def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
     """Project only five API settings. Do not change claims or the global policy."""
     require(set(approval) == {"profile", "receiptSha256", "grantSha256", "pilotSha256", "claim", "value",
@@ -758,8 +773,7 @@ def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
 
 def project_avatar(template: dict, *, claim: str, selector: str, create: bool, voice_origin: str,
                    model: str, seconds: int, domain: str) -> dict:
-    require(role_or_group(claim, selector) and type(seconds) is int and 1 <= seconds <= 3600,
-            "avatar-selector-or-limit")
+    require(type(seconds) is int and 1 <= seconds <= 3600, "avatar-selector-or-limit")
     require(isinstance(voice_origin, str) and re.fullmatch(
         r"wss://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.azure-api\.net", voice_origin,
     ) and len(domain) <= 253 and re.fullmatch(WEB_DOMAIN, domain), "avatar-origins")
@@ -770,6 +784,7 @@ def project_avatar(template: dict, *, claim: str, selector: str, create: bool, v
                      and m["initialRegion"] == catalog["photoAvatars"]["homeRegion"]
                      and m["apiVersion"] == "2026-04-10"]) == 1, "avatar-model")
     rows = media_rows(template)
+    require(avatar_selector(claim, selector, rows), "avatar-selector-or-limit")
     require(env_literal(rows, "AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL") == env_literal(rows, "AI4IA_IMAGE_BLOB_ACCOUNT_URL")
             and env_literal(rows, "AI4IA_PHOTO_AVATAR_BLOB_CONTAINER") == "avatars"
             and env_literal(rows, "AI4IA_VOICE_PROVIDER_ALLOWLIST") in ("azure_openai", "azure_openai,speech_voice_live")

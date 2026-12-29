@@ -1409,7 +1409,14 @@ unsupported for managed Speech. Avatar `create` and `use` grants are independent
 only the latter is needed to use an existing ready avatar.
 On the apps lane the `avatars` domain must have an explicit empty default
 allow and a single exact verified `roles` or `groups` mapping allowing `use`;
-text creation additionally requires `create` on that mapping. No membership,
+text creation additionally requires `create` on that mapping. The optional,
+default-absent `{"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS"}` mapping
+selects only existing admins listed in `AI4IA_ADMIN_SUBJECTS` for the canonical
+Entra identity in the `AI4IA_ENTRA_TENANT_ID` home tenant
+(`auth.identity.designated_admin_subject`). Admin emails and the `admin` app
+role do not qualify. It is allowed only in `avatars`, only grants, carries no
+identity value, creates no directory object and requires Entra plus a
+nonempty `AI4IA_ADMIN_SUBJECTS` at startup. No membership,
 admin identity or owner record alone replaces these checks. Each active
 gallery record still belongs to exactly one authenticated subject. The
 identity is the one the Entra provider validated: allowed tenant, its

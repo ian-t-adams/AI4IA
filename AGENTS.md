@@ -508,7 +508,11 @@ grant leaves generation off and the provider-free CLI refused before any
 claim or egress. Never expose provider URLs or media credentials.
 
 The separate [signed avatar profiles](docs/runbooks/deployment.md#signed-avatar-profiles)
-use the same reviewed API binding with an existing exact role or group.
+use the same reviewed API binding with an existing exact role or group, or the
+default-absent avatars-only `admins` selector, which names `AI4IA_ADMIN_SUBJECTS`
+(never an identity) and matches only those existing verified admin subjects
+in the home tenant through `designated_admin_subject`, never admin emails or
+the `admin` role. It creates no grant or directory object.
 `avatar-use-v1` permits owner reads and live use only; `avatar-text-v1` also
 requires separately approved preview copying and text creation. Neither
 permits provider deletion. Preserve unrelated domains and require rollback
@@ -2072,6 +2076,9 @@ a new owner-approved exception.
 
 - `policy` is the shared default-off application restriction layer; only
   post-verification exact Entra role values/group IDs may match claim mappings.
+  The sole exception is the allow-only `avatars` `admins` selector over the
+  existing `AI4IA_ADMIN_SUBJECTS` (`designated_admin_subject`); do not extend it
+  to another domain, admin emails or roles.
   Do not add Graph lookups, writable user grant fields, or user-ID-only authority
   caches. Keep unavailable distinct from deny; limits remain per-user soft
   restrictions, never a group pool or Azure bill cap.

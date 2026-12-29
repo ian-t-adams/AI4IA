@@ -221,3 +221,87 @@ def test_the_shared_identity_predicate_refuses_an_unlisted_tenant_on_its_own():
     other = "https://login.microsoftonline.com/other/v2.0"
     assert verified_entra_identity(entra_user(), settings)
     assert not verified_entra_identity(entra_user(tenant="other", issuer=other), settings)
+
+
+ADMINS = {"domains": {"avatars": {
+    "default": {"allow": []},
+    "mappings": [{"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS", "allow": ["use", "create"]}],
+}}}
+OTHER_ISSUER = "https://login.microsoftonline.com/other/v2.0"
+
+
+def admins_service(**settings):
+    return service(ADMINS, **{
+        "env": "prod", "auth_provider": "entra", "photo_avatars_enabled": True, "speech_transport": "apps_gateway",
+        "apps_avatar_text_create_enabled": True, "admin_subjects": "first-admin,subject", **settings,
+    })[0]
+
+
+@pytest.mark.parametrize("case", [
+    "designated", "no-raw-oid", "undesignated", "admin-role-only", "admin-email-only", "lookalike-subject",
+    "unvalidated-subject", "dev-provider", "spoofable-auth", "other-allowed-tenant", "wrong-issuer",
+    "incomplete-claims", "selector-off",
+])
+async def test_the_admins_selector_matches_only_verified_designated_admin_subjects(case):
+    settings = {
+        "undesignated": {"admin_subjects": "first-admin"},
+        "admin-role-only": {"admin_subjects": "first-admin"},
+        "admin-email-only": {"admin_subjects": "first-admin", "admin_emails": "admin@example.invalid"},
+        "spoofable-auth": {"auth_provider": "dev", "allow_dev_auth": True},
+    }.get(case, {})
+    policy = admins_service(**settings) if case != "selector-off" else apps_avatar_service(admin_subjects="subject")
+    if case == "other-allowed-tenant":
+        policy.settings.entra_allowed_tenants = "tenant,other"
+    principal = {
+        "no-raw-oid": lambda: entra_user(oid=None, tid=None),
+        "admin-role-only": lambda: entra_user(claims={"roles": ["admin"]}),
+        "admin-email-only": lambda: entra_user(email="admin@example.invalid"),
+        "lookalike-subject": lambda: entra_user(subject="Subject"),
+        "unvalidated-subject": lambda: entra_user(derived=("tenant", "first-admin", ISSUER)),
+        "dev-provider": lambda: entra_user(provider="dev"),
+        "other-allowed-tenant": lambda: entra_user(tenant="other", issuer=OTHER_ISSUER),
+        "wrong-issuer": lambda: entra_user(issuer="https://sts.windows.net/tenant/"),
+        "incomplete-claims": lambda: entra_user(policy_claims=user(hasgroups=True).policy_claims),
+        "selector-off": lambda: entra_user(policy_claims=user().policy_claims),
+    }.get(case, entra_user)()
+    actor = await policy.resolve(principal)
+    allowed = case in {"designated", "no-raw-oid"}
+    for operation in ("avatar.use", "avatar.create"):
+        assert policy.decide(actor, PolicyRequest(operation)).allowed is allowed, operation
+    if case != "selector-off":
+        # The selector itself holds without the apps avatar admission branch (legacy transport).
+        policy.settings.speech_transport = "off"
+        assert not policy.settings.apps_avatars_enabled
+        actor = await policy.resolve(principal)
+        assert policy.decide(actor, PolicyRequest("avatar.use")).allowed is allowed
+    if case == "other-allowed-tenant":
+        # Control: the same settings admit the designated subject in the home tenant.
+        assert policy.decide(await policy.resolve(entra_user()), PolicyRequest("avatar.use")).allowed
+
+
+async def test_an_admin_still_needs_record_ownership():
+    from ai4ia_api.policy.dispatch import require_apps_avatar_owner
+
+    policy = admins_service()
+    admin = entra_user()
+    bind_authenticated(policy, admin)
+    try:
+        await require_apps_avatar_owner(policy.settings, admin.internal_user_id)
+        with pytest.raises(PolicyError):
+            await require_apps_avatar_owner(policy.settings, "another-owner")
+    finally:
+        clear_policy_context()
+
+
+@pytest.mark.parametrize("domain", ["documents", "models", "admin"])
+def test_the_admins_selector_is_avatars_only_and_never_denies(domain):
+    parse_policy_config(json.dumps(ADMINS))
+    rule = ADMINS["domains"]["avatars"]["mappings"][0]
+    for bad in (
+        {"domains": {domain: {"default": {"allow": []}, "mappings": [{**rule, "allow": []}]}}},
+        {"domains": {"avatars": {"default": {"allow": []}, "mappings": [{**rule, "deny": ["use"]}]}}},
+        {"domains": {"avatars": {"default": {"allow": []}, "mappings": [{**rule, "restrict": ["use"]}]}}},
+        {"domains": {"avatars": {"default": {"allow": []}, "mappings": [{**rule, "value": "subject"}]}}},
+    ):
+        with pytest.raises(ValueError):
+            parse_policy_config(json.dumps(bad))

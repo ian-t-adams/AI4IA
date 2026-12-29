@@ -1539,6 +1539,40 @@ class AvatarReleaseTests(Base):
                      "AI4IA_APPS_GATEWAY_CONFIG_PATH"):
             self.assertFalse(MODULE.video_isolated({name: {}}))
 
+    def with_rows(self, cloud, **values):
+        for source in (cloud.app["properties"]["template"], cloud.revisions[SERVING]["properties"]["template"]):
+            settings = source["containers"][0]["env"]
+            settings[:] = [r for r in settings if r["name"] not in values] + [
+                {"name": k, "value": v} for k, v in values.items() if v is not None]
+        return cloud
+
+    def test_admins_selector_names_the_existing_designation_without_copying_it(self):
+        tenant, first, second = (f"00000000-0000-4000-8000-00000000000{n}" for n in ("a", "b", "c"))
+        designated = {"AI4IA_ENTRA_TENANT_ID": tenant, "AI4IA_ADMIN_SUBJECTS": f"{first}, {second}"}
+        admins = {"profile": "avatar-text-v1", "previewCopy": True, "claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS"}
+        args = self.options(**admins)
+        cloud = self.with_rows(deepcopy(self.cloud), **designated)
+        binding = self.release(cloud, dry_run=True, **args)["media"]["previewBinding"]
+        result = self.release(cloud, MEDIA_BINDING=binding, **args)
+        self.assertFalse({tenant, first, second} & set(json.dumps(result).replace('"', " ").split()))
+        rows = MODULE.env_rows(cloud.revisions[NEW]["properties"]["template"])
+        self.assertEqual(json.loads(rows["AI4IA_GROUP_POLICY_JSON"]["value"])["domains"]["avatars"]["mappings"], [
+            {"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS", "allow": ["use", "create"]},
+        ])
+        self.assertEqual(rows["AI4IA_ADMIN_SUBJECTS"], {"name": "AI4IA_ADMIN_SUBJECTS", "value": f"{first}, {second}"})
+        for changes, values in (
+            ({"value": "subject"}, designated), ({"value": first}, designated), ({"claim": "subject"}, designated),
+            ({}, {**designated, "AI4IA_ADMIN_SUBJECTS": None}), ({}, {**designated, "AI4IA_ADMIN_SUBJECTS": ""}),
+            ({}, {**designated, "AI4IA_ADMIN_SUBJECTS": f"{first},"}),
+            ({}, {**designated, "AI4IA_ADMIN_SUBJECTS": "synthetic-admin@example.invalid"}),
+            ({}, {**designated, "AI4IA_ADMIN_SUBJECTS": first.upper()}),
+            ({}, {**designated, "AI4IA_ENTRA_TENANT_ID": None}), ({}, {**designated, "AI4IA_ENTRA_TENANT_ID": "common"}),
+        ):
+            cloud = self.with_rows(deepcopy(self.cloud), **values)
+            with self.subTest(changes=changes, values=values), self.assertRaises(MODULE.Refused):
+                self.release(cloud, dry_run=True, **self.options(**{**admins, **changes}))
+            self.assertEqual(cloud.writes, [])
+
     def test_no_widening_legacy_endpoints_or_conflicting_policy(self):
         for change in (
             {"claim": "subject", "value": "a" * 64}, {"value": "*"}, {"claim": "groups"}, {"model": "unoffered"},

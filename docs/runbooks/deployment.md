@@ -2574,8 +2574,9 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
 3. For the API use `media_profile=avatar-use-v1` or `avatar-text-v1` with
    the [apps release lane](#steady-apps-gateway-release-lane). The masked
    `AI4IA_APPS_MEDIA_APPROVAL` contains exactly `profile`, `receiptSha256`
-   (release-script digest of the verified API receipt), `claim` (`roles` or
-   `groups`), `value` (exact existing selector), `voiceOrigin` (issued
+   (release-script digest of the verified API receipt), `claim` (`roles`,
+   `groups` or `admins`), `value` (exact existing selector; for `admins` the
+   literal setting name `AI4IA_ADMIN_SUBJECTS`), `voiceOrigin` (issued
    `wss://<service>.azure-api.net`), `model` (exactly `gpt-realtime`),
    `liveMaxSeconds` (integer 1–3,600), `previewCopy` (Boolean, false for use,
    true only for text). Keep actual selectors and endpoints out of source,
@@ -2585,7 +2586,11 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    `AI4IA_APPS_GATEWAY_CONFIG_PATH` row, so video jobs stay off and the
    standalone video header observation remains admissible. The receipt's
    `media` object records only `profile`, `model`, `liveMaxSeconds`,
-   `previewCopy`, `addedEnv`, `changedEnv` and `previewBinding`.
+   `previewCopy`, `addedEnv`, `changedEnv` and `previewBinding`. The
+   `admins` selector requires the serving template's plain
+   `AI4IA_ADMIN_SUBJECTS` list of canonical object IDs and a canonical
+   `AI4IA_ENTRA_TENANT_ID`; neither value is copied into the receipt, and no
+   directory role or group is created.
 4. Use `apps-preview`, exact `image_source_sha`, `api_image_receipt`,
    `provision=false` and default `private_step`. Review the revision and
    redacted delta; repeat as `apps-rollout` with exactly the resulting

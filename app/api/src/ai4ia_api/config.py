@@ -2044,7 +2044,16 @@ class Settings(BaseSettings):
             except ValueError:
                 if not self.apps_avatars_enabled:
                     raise
-                raise RuntimeError("Apps avatars require an exact default-deny role or group mapping.") from None
+                raise RuntimeError(
+                    "Apps avatars require an exact default-deny role, group or admins mapping."
+                ) from None
+            if policy.uses_admin_subjects and (
+                self.auth_provider != AuthProviderKind.entra or self.auth_provider_is_spoofable
+                or not self.entra_tenant_id or not self.admin_subject_set
+            ):
+                raise RuntimeError(
+                    "The avatars admins selector requires Entra, AI4IA_ENTRA_TENANT_ID and AI4IA_ADMIN_SUBJECTS."
+                )
             if self.group_policy_enabled and self.env != Environment.local:
                 if self.auth_provider != AuthProviderKind.entra:
                     raise RuntimeError("AI4IA_GROUP_POLICY_ENABLED requires Entra outside local.")

@@ -101,9 +101,26 @@ class ClaimRule(DomainRule):
         return self
 
 
+class AdminSubjectsRule(DomainRule):
+    """Selects existing verified admins listed in ``AI4IA_ADMIN_SUBJECTS``.
+
+    Only the ``avatars`` domain accepts it, and only as a positive grant. The
+    value names the existing setting; it never carries an identity.
+    """
+
+    claim: Literal["admins"]
+    value: Literal["AI4IA_ADMIN_SUBJECTS"]
+
+    @model_validator(mode="after")
+    def allow_only(self) -> AdminSubjectsRule:
+        if self.deny or self.restrict is not None:
+            raise ValueError("The admins selector only grants.")
+        return self
+
+
 class DomainPolicy(StrictRecord):
     default: DomainRule
-    mappings: tuple[ClaimRule, ...] = Field(default=(), max_length=MAX_MAPPINGS)
+    mappings: tuple[ClaimRule | AdminSubjectsRule, ...] = Field(default=(), max_length=MAX_MAPPINGS)
 
 
 class SpendLimits(EntitlementLimits):
@@ -165,6 +182,13 @@ class PolicyConfig(StrictRecord):
     evaluationActor: CanaryActor | None = None
     realtimeCanaryActor: CanaryActor | None = None
 
+    @property
+    def uses_admin_subjects(self) -> bool:
+        return any(
+            isinstance(rule, AdminSubjectsRule)
+            for domain in self.domains.values() for rule in domain.mappings
+        )
+
     def require_avatar_mapping(self, *, create: bool) -> None:
         domain = self.domains.get("avatars")
         if domain is None or domain.default.allow or len(domain.mappings) != 1:
@@ -209,6 +233,8 @@ class PolicyConfig(StrictRecord):
             "avatars": AVATAR_ACTIONS,
         }
         for name, domain in self.domains.items():
+            if name != "avatars" and any(isinstance(rule, AdminSubjectsRule) for rule in domain.mappings):
+                raise ValueError("The admins selector applies only to the avatars domain.")
             if name == "videoModels" and (
                 domain.default.allow or any("*" in rule.value for rule in domain.mappings)
             ):
