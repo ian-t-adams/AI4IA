@@ -2204,6 +2204,7 @@ export function ChatApp({
   const avatarRequired = voiceProviderConfig?.avatarRequired === true;
   const voiceLiveEnabled = Boolean(
     voiceLiveConfig.enabled &&
+      (!voiceLiveConfig.avatarRequired || avatarRequired) &&
       (!avatarRequired || photoAvatarsEnabled) &&
       authorizedVoiceProviders.defaultProviderId &&
       voiceProviders.some(
