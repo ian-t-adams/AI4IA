@@ -39,7 +39,7 @@ DOCUMENT_TOOL_FEATURES = {
 PUBLICATION_ACTIONS = frozenset({"submit", "review", "consume"})
 # Custom photo avatars: ``create`` spends (one metered provider creation);
 # ``use`` covers viewing an owned preview and, in later phases, live sessions.
-# Listing, status, deletion and reports never need a grant.
+# The apps transport also requires use for the owner's library and management.
 AVATAR_ACTIONS = frozenset({"create", "use"})
 ADMIN_OPERATIONS: frozenset[PolicyOperation] = frozenset({
     "admin.usage.read", "admin.directory.read", "admin.entitlements.read",
@@ -101,9 +101,26 @@ class ClaimRule(DomainRule):
         return self
 
 
+class AdminSubjectsRule(DomainRule):
+    """Selects existing verified admins listed in ``AI4IA_ADMIN_SUBJECTS``.
+
+    Only the ``avatars`` domain accepts it, and only as a positive grant. The
+    value names the existing setting; it never carries an identity.
+    """
+
+    claim: Literal["admins"]
+    value: Literal["AI4IA_ADMIN_SUBJECTS"]
+
+    @model_validator(mode="after")
+    def allow_only(self) -> AdminSubjectsRule:
+        if self.deny or self.restrict is not None:
+            raise ValueError("The admins selector only grants.")
+        return self
+
+
 class DomainPolicy(StrictRecord):
     default: DomainRule
-    mappings: tuple[ClaimRule, ...] = Field(default=(), max_length=MAX_MAPPINGS)
+    mappings: tuple[ClaimRule | AdminSubjectsRule, ...] = Field(default=(), max_length=MAX_MAPPINGS)
 
 
 class SpendLimits(EntitlementLimits):
@@ -165,6 +182,26 @@ class PolicyConfig(StrictRecord):
     evaluationActor: CanaryActor | None = None
     realtimeCanaryActor: CanaryActor | None = None
 
+    @property
+    def uses_admin_subjects(self) -> bool:
+        return any(
+            isinstance(rule, AdminSubjectsRule)
+            for domain in self.domains.values() for rule in domain.mappings
+        )
+
+    def require_avatar_mapping(self, *, create: bool) -> None:
+        domain = self.domains.get("avatars")
+        if domain is None or domain.default.allow or len(domain.mappings) != 1:
+            raise ValueError("Apps avatars require one explicit mapping.")
+        rule = domain.mappings[0]
+        required = {"use", "create"} if create else {"use"}
+        if "*" in rule.value or not required.issubset(rule.allow) or any(
+            required.intersection(item.deny)
+            or (item.restrict is not None and not required.issubset(item.restrict))
+            for item in (domain.default, rule)
+        ):
+            raise ValueError("Missing or ambiguous apps avatar grant.")
+
     def actor_for(self, profile: RestrictedProfile) -> CanaryActor | None:
         return {
             "monitor-canary": self.canaryActor,
@@ -196,6 +233,8 @@ class PolicyConfig(StrictRecord):
             "avatars": AVATAR_ACTIONS,
         }
         for name, domain in self.domains.items():
+            if name != "avatars" and any(isinstance(rule, AdminSubjectsRule) for rule in domain.mappings):
+                raise ValueError("The admins selector applies only to the avatars domain.")
             if name == "videoModels" and (
                 domain.default.allow or any("*" in rule.value for rule in domain.mappings)
             ):

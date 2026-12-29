@@ -191,22 +191,99 @@ def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch, ke
     assert settings.voice_provider_allowlist_list == ["azure_openai"]
 
 
-@pytest.mark.parametrize("claim", ["groups", "subject"])
-def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(monkeypatch, claim):
-    import hashlib
+@pytest.fixture
+def release(monkeypatch):
     import importlib
     import logging
-    from datetime import datetime
-
-    from ai4ia_api.video_jobs import issuance
 
     monkeypatch.syspath_prepend(str(RELEASE_SCRIPT.parent))
     # The hosted ARM transport suppresses logs for its standalone process.
     previous = logging.root.manager.disable
     try:
-        release = importlib.import_module("apps_gateway_release")
+        return importlib.import_module("apps_gateway_release")
     finally:
         logging.disable(previous)
+
+
+@pytest.mark.parametrize("create", [False, True])
+def test_signed_avatar_profile_starts_on_the_apps_lane_without_legacy_voice(monkeypatch, release, create):
+    initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
+    rows = [{"name": key, "value": value} for key, value in initial.items()]
+    approval = {
+        "profile": "avatar-text-v1" if create else "avatar-use-v1", "receiptSha256": release.digest({}),
+        "claim": "groups", "value": "11111111-2222-4333-8444-555555555555",
+        "voiceOrigin": "wss://synthetic-private.azure-api.net", "model": "gpt-realtime",
+        "liveMaxSeconds": 123, "previewCopy": create,
+    }
+    release.avatar_profile({}, {"containers": [{"env": rows}]}, approval, "web.example.test")
+    result = {row["name"]: row["value"] for row in rows}
+    settings = _settings(monkeypatch, result)
+    settings.validate_runtime()
+    assert settings.shared_gateway_strict and settings.apps_speech_base
+    assert settings.apps_avatars_enabled and settings.apps_speech_avatar_only
+    assert settings.apps_avatar_text_create_enabled is create and not settings.apps_avatar_delete_enabled
+    assert settings.apps_avatar_live_max_seconds == 123
+    assert settings.speech_voice_live_enabled and settings.voice_provider_allowlist_list == ["speech_voice_live"]
+    assert settings.realtime_allowed_origin_list == ["https://web.example.test"]
+    assert not settings.realtime_enabled and not settings.realtime_tools_enabled
+    assert not settings.speech_voice_live_gateway_api_key and not settings.speech_voice_live_base_url
+    assert settings.apps_video_jobs_mode == "off"
+    for key in initial.keys() - {"AI4IA_GROUP_POLICY_JSON", "AI4IA_VOICE_PROVIDER_ALLOWLIST", "AI4IA_VOICE_DEFAULT_PROVIDER"}:
+        assert result[key] == initial[key]
+
+
+def test_admin_text_target_is_non_video_and_starts(monkeypatch, release):
+    """The reviewed avatar-text-v1 target over the existing admin subjects, 60-second limit."""
+    import asyncio
+    import os
+    from unittest.mock import patch
+
+    from ai4ia_api.policy.models import parse_policy_config
+    from ai4ia_api.video_jobs import observe_headers
+    from ai4ia_api.video_jobs.transport import VideoGatewayError
+    from tests.test_video_header_observation import AVATAR_ROWS
+
+    initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
+    approval = {
+        "profile": "avatar-text-v1", "receiptSha256": release.digest({}), "claim": "admins",
+        "value": "AI4IA_ADMIN_SUBJECTS", "voiceOrigin": "wss://synthetic-private.azure-api.net",
+        "model": "gpt-realtime", "liveMaxSeconds": 60, "previewCopy": True,
+    }
+
+    def project(extra):
+        rows = [{"name": key, "value": value} for key, value in {**initial, **extra}.items()]
+        media = release.avatar_profile({}, {"containers": [{"env": rows}]}, approval, "web.example.test")
+        return media, {row["name"]: row["value"] for row in rows}
+
+    media, projected = project({})
+    assert release.video_isolated(projected)
+    # The observation's avatar fixture holds every row this exact release adds or changes.
+    assert set(media["addedEnv"]) | set(media["changedEnv"]) <= AVATAR_ROWS.keys()
+    with patch.dict(os.environ, projected, clear=True):
+        asyncio.run(observe_headers._require_isolation())
+    for name in ("AI4IA_APPS_VIDEO_JOBS_MODE", "AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES",
+                 "AI4IA_APPS_GATEWAY_CONFIG_PATH"):
+        with patch.dict(os.environ, {**projected, name: ""}, clear=True), pytest.raises(VideoGatewayError):
+            asyncio.run(observe_headers._require_isolation())
+        for value in ("", "synthetic"):
+            with pytest.raises(release.Refused):
+                project({name: value})
+    settings = _settings(monkeypatch, projected)
+    settings.validate_runtime()
+    assert settings.apps_avatars_enabled and settings.apps_speech_avatar_only
+    assert settings.apps_avatar_text_create_enabled and not settings.apps_avatar_delete_enabled
+    assert settings.apps_avatar_live_max_seconds == 60 and settings.apps_video_jobs_mode == "off"
+    policy = parse_policy_config(settings.group_policy_json or "")
+    assert policy.uses_admin_subjects and policy.domains["avatars"].mappings[0].claim == "admins"
+
+
+@pytest.mark.parametrize("claim", ["groups", "subject"])
+def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(monkeypatch, release, claim):
+    import hashlib
+    from datetime import datetime
+
+    from ai4ia_api.video_jobs import issuance
+
     initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
     rows = [{"name": key, "value": value} for key, value in initial.items()]
     template = {"containers": [{"env": rows}]}

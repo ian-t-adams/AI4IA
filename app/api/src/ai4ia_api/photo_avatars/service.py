@@ -15,7 +15,7 @@ once per call and at a bounded rate per record; they copy the preview into Blob
 as soon as the provider reports success.
 
 Reads, status, preview, deletion and reports never depend on the Limited Access
-capability, so a record stays visible and deletable when access changes.
+capability. The apps transport separately checks owner access and write switches.
 Nothing here deletes a record automatically.
 """
 from __future__ import annotations
@@ -37,8 +37,10 @@ from ..entitlements.service import EntitlementService
 from ..hard_quota.models import QuotaError
 from ..logging_setup import emit_custom_event, get_correlation_id
 from ..policy.context import current_binding, require_bound_policy, require_policy
+from ..policy.dispatch import authorize_dispatch, require_apps_avatar_owner
 from ..policy.models import PolicyError, PolicyRequest
 from ..policy.service import PolicyService
+from ..realtime_avatar import effective_max_seconds
 from ..usage.models import PHOTO_AVATAR_PROVIDER, PHOTO_AVATAR_TARGET, TokenUsage, UsageTarget
 from ..usage.pricing import PricingBook
 from ..usage.service import UsageService
@@ -205,7 +207,9 @@ class PhotoAvatarService:
             return "denied"
         request = PolicyRequest("avatar.use")
         try:
-            if self._policy is not None:
+            if self._settings.apps_avatars_enabled:
+                await require_apps_avatar_owner(self._settings, owner_id)
+            elif self._policy is not None:
                 await require_bound_policy(self._policy, request)
             elif self._settings.group_policy_enabled:
                 return "unavailable"
@@ -221,7 +225,15 @@ class PhotoAvatarService:
     # --- reads --------------------------------------------------------------
 
     async def config(self, user: AuthenticatedUser) -> PhotoAvatarConfig:
-        availability = await self.availability()
+        apps = self._settings.apps_avatars_enabled
+        if apps:
+            access = await self._enforced_use_policy(user.internal_user_id)
+            if access == "denied":
+                return PhotoAvatarConfig.disabled()
+            if access != "allowed":
+                raise PhotoAvatarError(503, "policy_unavailable", "Photo avatar access could not be verified.")
+        creation = not apps or self._settings.apps_avatar_text_create_enabled
+        availability = await self.availability("avatar.create" if creation else "avatar.use")
         ledger = await self._store.ledger(user.internal_user_id)
         now = self._clock()
         count, recent = len(ledger.active), len(ledger.recent(now))
@@ -231,11 +243,17 @@ class PhotoAvatarService:
         live = self._pricing.estimate_avatar_seconds(self._catalog.liveBillingModelId, seconds=60)
         return PhotoAvatarConfig(
             enabled=True,
-            available=availability.available,
-            useAvailable=await self._usable_now(),
+            available=creation and availability.available,
+            useAvailable=await self._usable_now() if creation else availability.available,
+            creationEnabled=creation,
+            canDelete=not apps or self._settings.apps_avatar_delete_enabled,
+            liveMaxSeconds=(
+                math.ceil(effective_max_seconds(self._settings, unrestricted=unrestricted))
+                if apps and self._settings.speech_voice_live_enabled else None
+            ),
             reason=availability.reason,
             canCreate=(
-                availability.available
+                creation and availability.available
                 and count < max_avatars
                 and (max_per_day is None or recent < max_per_day)
             ),
@@ -266,6 +284,8 @@ class PhotoAvatarService:
         )
 
     async def list(self, user: AuthenticatedUser) -> PhotoAvatarList:
+        if self._settings.apps_avatars_enabled:
+            await require_apps_avatar_owner(self._settings, user.internal_user_id)
         records = await self._store.list(user.internal_user_id)
         usable = await self._usable_now() if any(r.status == "ready" for r in records) else False
         return PhotoAvatarList(avatars=[self._view(record, usable) for record in records])
@@ -287,6 +307,8 @@ class PhotoAvatarService:
             raise PhotoAvatarError(404, "not_found", "Not found.") from exc
 
     async def _owned(self, user: AuthenticatedUser, avatar_id: str) -> PhotoAvatarRecord:
+        if self._settings.apps_avatars_enabled:
+            await require_apps_avatar_owner(self._settings, user.internal_user_id)
         loaded = await self._store.get(user.internal_user_id, avatar_id)
         if loaded is None:
             raise PhotoAvatarError(404, "not_found", "Not found.")
@@ -298,6 +320,10 @@ class PhotoAvatarService:
         self, user: AuthenticatedUser, request: CreatePhotoAvatarRequest,
     ) -> PhotoAvatar:
         owner = user.internal_user_id
+        if self._settings.apps_avatars_enabled:
+            await require_apps_avatar_owner(self._settings, owner)
+            if not self._settings.apps_avatar_text_create_enabled:
+                raise PhotoAvatarError(403, "policy_denied", "Photo avatar creation is disabled.")
         display_name, prompt, attributes = self._validated(request)
         availability = await self.availability()
         if not availability.available:
@@ -511,6 +537,12 @@ class PhotoAvatarService:
     async def _copy_preview(
         self, record: PhotoAvatarRecord, link: PreviewLink, now: datetime,
     ) -> dict[str, Any]:
+        if self._gateway.requires_existing_project:
+            # A completed status read is not permission to follow a provider link.
+            await require_apps_avatar_owner(self._settings, record.userId)
+            if not self._settings.apps_avatar_text_create_enabled:
+                return {"status": "generating", "previewBlockedAt": record.previewBlockedAt or now}
+            await authorize_dispatch("avatar", deployment=None, required=True, expected_owner=record.userId)
         try:
             image = await self._fetch(link, self._catalog.preview)
         except PreviewBlocked as exc:
@@ -668,6 +700,10 @@ class PhotoAvatarService:
 
     async def delete(self, user: AuthenticatedUser, avatar_id: str) -> None:
         owner = user.internal_user_id
+        if self._settings.apps_avatars_enabled:
+            await require_apps_avatar_owner(self._settings, owner)
+            if not self._settings.apps_avatar_delete_enabled:
+                raise PhotoAvatarError(403, "policy_denied", "Photo avatar deletion is disabled.")
         loaded = await self._store.get(owner, avatar_id)
         if loaded is None:
             # Idempotent. Also drops a ledger entry left by an interrupted delete

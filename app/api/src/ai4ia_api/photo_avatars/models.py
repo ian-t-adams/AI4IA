@@ -247,6 +247,9 @@ class PhotoAvatarConfig(_Contract):
     enabled: bool
     available: bool
     useAvailable: bool | None = None
+    creationEnabled: bool | None = None
+    canDelete: bool | None = None
+    liveMaxSeconds: int | None = None
     reason: AvailabilityReason
     # Available and under both limits (an unrestricted admin: under the listing bound).
     canCreate: bool

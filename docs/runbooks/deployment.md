@@ -2549,6 +2549,94 @@ It proves neither runtime compatibility nor readiness. The producer changes
 no revisions, configuration or traffic; it uses the existing deploy job's
 Azure/registry identity.
 
+### Signed avatar profiles
+
+These are optional app-only profiles, not provisioning or gateway changes.
+Keep them absent for ordinary rollouts. Do not combine with a video window,
+proof stage, custom key or an unrelated configuration edit. The gateway
+owner must first confirm the [REST and private Speech WebSocket contracts](feature-enablement.md#custom-photo-avatars)
+on the **original** avatar home, including private DNS and authorization.
+The two eligibility GETs alone cannot prove live use, creation, or preview
+delivery. Do not rerun a spent check or use credential-bearing links as evidence.
+
+1. Verify the existing Entra, Cosmos and private `avatars` container, the
+   matching image account, usage, restrictions, and current web custom domain.
+   Supply one approved existing claim, never a user identifier or new role.
+   Check that the intended caller can use the managed Speech model and existing
+   policy; the profile does not relax any other domain. Use-only needs no
+   provider write. Text creation requires separate Limited Access and cost
+   approval, the gateway's exact PUT, attestation, and explicit approval of
+   the temporary preview-copy exception. Neither profile enables deletion.
+2. Use `private-image` and `private-pair` from the same current main SHA,
+   `provision=false`, private phase, ordinary deployment off. Keep the original
+   API and pair receipts separate. Retire a previous rollback only after
+   explicit approval and idle evidence. Do not infer idle from traffic weight.
+3. For the API use `media_profile=avatar-use-v1` or `avatar-text-v1` with
+   the [apps release lane](#steady-apps-gateway-release-lane). The masked
+   `AI4IA_APPS_MEDIA_APPROVAL` contains exactly `profile`, `receiptSha256`
+   (release-script digest of the verified API receipt), `claim` (`roles`,
+   `groups` or `admins`), `value` (exact existing selector; for `admins` the
+   literal setting name `AI4IA_ADMIN_SUBJECTS`), `voiceOrigin` (issued
+   `wss://<service>.azure-api.net`), `model` (exactly `gpt-realtime`),
+   `liveMaxSeconds` (integer 1–3,600), `previewCopy` (Boolean, false for use,
+   true only for text). Keep actual selectors and endpoints out of source,
+   artifacts and workflow inputs. An existing `avatars` domain must match;
+   an absent one gets only this default-deny mapping. The script refuses a
+   candidate holding any `AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or
+   `AI4IA_APPS_GATEWAY_CONFIG_PATH` row, so video jobs stay off and the
+   standalone video header observation remains admissible. The receipt's
+   `media` object records only `profile`, `model`, `liveMaxSeconds`,
+   `previewCopy`, `addedEnv`, `changedEnv` and `previewBinding`. The
+   `admins` selector requires the serving template's plain
+   `AI4IA_ADMIN_SUBJECTS` list of canonical object IDs and a canonical
+   `AI4IA_ENTRA_TENANT_ID`; neither value is copied into the receipt, and no
+   directory role or group is created.
+4. Use `apps-preview`, exact `image_source_sha`, `api_image_receipt`,
+   `provision=false` and default `private_step`. Review the revision and
+   redacted delta; repeat as `apps-rollout` with exactly the resulting
+   `media.previewBinding` in `preview_binding` within 30 minutes. Read it
+   from `execution.json` in the retained
+   `apps-gateway-release-<run>-<attempt>` artifact; the job log prints it
+   redacted. The release reads `preview_binding` only from the runner's
+   dispatch event file, never from job or step environment, arguments or
+   output. A media preview refuses a binding, and so does every API or web
+   operation without a media profile. Clear
+   temporary approval metadata after use. The relay accepts one owned avatar
+   on Speech only. It never enables the legacy realtime route or changes
+   ordinary voice time limits.
+5. If `VOICE_LIVE_ENABLED` and a matching `API_PUBLIC_URL` already work,
+   use the ordinary signed web image release. Otherwise use
+   `media_profile=avatar-web-v1` with `web-preview` and `web-rollout` and the
+   exact pair receipt. Bind the latter to the web preview's own fresh
+   `media.previewBinding`, read from `execution.json` in its retained
+   `web-release-<run>-<attempt>` artifact (the job log prints it redacted,
+   and the release reads `preview_binding` only from the dispatch event file).
+   The only addition is `AVATAR_LIVE_API_PUBLIC_URL`
+   equal to the existing app API origin. The browser still requires the
+   matching API avatar-only signal and owner gallery; the upstream origin,
+   credential and policy are never sent to it.
+6. Verify the intended owner's saved gallery and controls only with
+   authorization. A live start or paid creation requires its own consent.
+   To back out, use `web-rollback` first if needed, then `apps-rollback` to
+   the sole healthy prior revision without profile or approval inputs.
+   Rollback may keep identical avatar settings or turn them off; it refuses
+   (`rollback-cannot-enable-avatar`) a target that would enable avatars or
+   change their rows, live limit, selector, voice provider or admin
+   designation. An ordinary `apps-rollout` without `media_profile` copies the
+   serving avatar rows only while they still equal an exact re-projection
+   under the current checks: same selector (an `admins` selector needs a
+   still-valid designation), live limit, text setting, model, origin and
+   deletion off, with the configured `AI4IA_WEB_CUSTOM_DOMAIN`. Otherwise it
+   refuses `avatar-carry-unverified`. Its receipt has no `media` object.
+   Retiring while a profile serves needs the same validation, otherwise
+   `keep-avatar-rollback`. Retirement commits the profile: no avatar-off
+   revision remains, so turning avatars off afterwards needs a separately
+   reviewed change. The approval and idle evidence in step 2 still apply.
+   A new media profile still starts from an avatar-off serving revision.
+   After separately approved retirement of a rolled-back profile, a new
+   release copies the ordinary serving template, not the inactive profile.
+   Leave records, private previews and gateway resources untouched.
+
 ### Signed web release
 
 `scripts/web_release.py` targets only the production web Container App in
@@ -2610,10 +2698,11 @@ proof of revision health or permission.
    SLSA and signed SPDX against both original inventory fingerprints.
    Only web can be promoted and only within its current ACR repository.
    No ancestor reuse. A changed main SHA requires a fresh producer and preview.
-3. Dispatch `operation=web-rollout` with the same inputs. One template-only
-   PATCH copies the **serving** template with only the image and deterministic
+3. For an ordinary release, dispatch `operation=web-rollout` with the same
+   inputs. One template-only PATCH copies the **serving** template with only the image and deterministic
    `web-<seven SHA characters>-<release run ID>` suffix changed (so the
-   preview's run suffix differs). Provider read-only ephemeral storage is
+   preview's run suffix differs). The only exception is the separately
+   [preview-bound avatar relay](#signed-avatar-profiles). Provider read-only ephemeral storage is
    omitted on send and checked on readback. The old 100% pin keeps the new
    revision at zero. Require active, Healthy, Provisioned, running replicas,
    latest-ready, unchanged configuration and template fields, and an anonymous
@@ -2741,7 +2830,10 @@ approve a provider call. See the [full activation and playback contract](../conf
    default `private_step` and no other inputs. Review the current revision,
    release, models, five added names and times. For `operation=apps-rollout`
    repeat those inputs plus the exact `media.previewBinding` in
-   `preview_binding` within 30 minutes. Drift refuses; the run-specific
+   `preview_binding` within 30 minutes, read from the retained release
+   artifact's `execution.json` because the job log prints it redacted. As for
+   avatar profiles, the release reads it only from the dispatch event file.
+   Drift refuses; the run-specific
    suffix is the only unbound candidate field. The head is rechecked before
    traffic. Remove the temporary approval after use. No stage/proof, gateway
    mutation, app grant edit or automatic model invocation occurs. Roll out
@@ -2806,7 +2898,8 @@ only the exact production gateway peering (read-only).
    Healthy, Provisioned `gwon-` revision, otherwise it refuses
    `rollback-target-ambiguous` or `rollback-target-unavailable`. It moves 100%
    to that revision and confirms both stay active. Re-running it rolls forward
-   for ordinary releases, never into a video qualification window.
+   for ordinary releases, never into a video qualification window or an
+   [avatar profile](#signed-avatar-profiles).
 5. `operation=apps-retire` (no receipt) requires a healthy serving revision and
    deactivates every other active gw/gwon/c2/c3 revision of this app, with a
    readback for each; it never touches the serving revision.
@@ -3042,9 +3135,9 @@ Strict mode is what makes **no model bypass** true; the apps gateway selects it.
 It ignores retained `AI4IA_MODEL_GATEWAY_URL`, proxy
 keys/auth settings and separate realtime/Voice Live/Claude gateway URLs/keys;
 none can carry model traffic. The legacy model gateway URL/key are not required.
-It refuses startup if realtime (including GA staging), Speech Voice Live,
-legacy Claude admission/federation/gateway mode, photo avatars, document compute
-or inline document compute is enabled. Disable those flags explicitly first.
+The standalone selector refuses startup if realtime (including GA staging),
+Speech Voice Live, legacy Claude admission/federation/gateway mode, photo avatars,
+document compute or inline document compute is enabled. Disable those flags explicitly first.
 All provider-native operations (images/edits, TTS, transcription, OCR, Decision,
 MAI and Claude) are unavailable on the standalone selector, even with an issued
 chat target; video remains retired. The apps lane can serve nonstreaming Claude
@@ -3053,10 +3146,10 @@ Messages only for an explicitly granted model and placement under its
 Tools, summarization, memory and document retrieval require issued compatible
 models; features missing those models never redirect to legacy targets.
 
-Realtime, Voice Live, photo avatars and Code Interpreter are **not served
-(refused under apps-lane strict mode)**. The only accepted non-gateway
-exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
-inference) and Content Understanding (a non-model control plane). The app never
+Azure OpenAI realtime, legacy Speech routes and Code Interpreter are **not served
+(refused under apps-lane strict mode)**. Apps Speech requires the separately
+issued REST and private APIM transports; the [signed avatar profiles](#signed-avatar-profiles)
+do not revive the legacy routes. The app never
 retries or falls back to a legacy proxy; deleting retained Azure resources still
 needs separate approval.
 

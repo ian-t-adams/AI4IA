@@ -507,11 +507,30 @@ Keep qualification free of user and item headers. The pinned five-entry
 grant leaves generation off and the provider-free CLI refused before any
 claim or egress. Never expose provider URLs or media credentials.
 
+The separate [signed avatar profiles](docs/runbooks/deployment.md#signed-avatar-profiles)
+use the same reviewed API binding with an existing exact role or group, or the
+default-absent avatars-only `admins` selector, which names `AI4IA_ADMIN_SUBJECTS`
+(never an identity) and matches only those existing verified admin subjects
+in the home tenant through `designated_admin_subject`, never admin emails or
+the `admin` role. It creates no grant or directory object.
+`avatar-use-v1` permits owner reads and live use only; `avatar-text-v1` also
+requires separately approved preview copying and text creation. Neither
+permits provider deletion. Preserve unrelated domains. Ordinary rollouts and
+retirement accept a serving profile only while its rows equal an exact
+re-projection under current checks and the configured web domain; rollback may
+keep identical avatar settings or turn them off, never enable or change them.
+Retirement commits the profile, so later disabling needs a reviewed change.
+Never pair either with a video window:
+the script refuses any `AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or
+`AI4IA_APPS_GATEWAY_CONFIG_PATH` row and pins the live model to `gpt-realtime`.
+
 The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
 `web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact
 `image_source_sha`, private phase and `provision=false`. Preview/rollout
 reverify both signed `private-pair` subjects and original SPDX fingerprints
-but use only web. Copy the serving web template with image and suffix only;
+but use only web. Ordinarily copy the serving template with image and suffix only.
+The bound `avatar-web-v1` exception adds only the verified app API relay
+origin and requires the API's avatar-only signal. For either path,
 preserve raw configuration and pin traffic through candidate health, then
 check the configured public domain. Rollback names the sole other active
 revision; retire never touches serving. Keep an exclusive receipt before
@@ -1907,11 +1926,21 @@ with no runtime project creation, alternate host, redirect, retry or fallback.
 Only the signed workload's explicitly invoked `photo_avatars.verify_gateway`
 checks the two eligibility GETs without a user or feature activation. Never
 mix it with the video proof. The relay uses a separately issued APIM WSS
-origin; voice-only does not need an avatar, but a requested avatar must pass
-the owner grant. Policy checks the managed Speech model at open and on each
+origin. The signed avatar-only profile requires one owned avatar; separately
+configured ordinary Speech can still run voice-only. Policy checks the managed Speech model at open and on each
 frame, never by looking up a same-named OpenAI deployment.
 Keep runtime configuration separate from rollout authority; see the
 [feature runbook](docs/runbooks/feature-enablement.md#custom-photo-avatars).
+
+Apps avatar access needs one exact verified role or group mapping with no
+default allow, plus record ownership by the canonical Entra identity
+(`verified_entra_identity`: allowed tenant, canonical issuer, provider-derived
+subject and internal user ID), never raw token `oid`/`sub`/`tid` claims. Require `use` for private gallery and live use, and a separate
+`create` mapping action plus the default-off text control for a fictional
+adult description. Neither profile grants deletion. Never follow a provider
+preview link in use-only mode. The temporary text-mode preview exception
+retains pinned public DNS, the single catalog host, no bearer or redirects,
+byte and PNG checks and no signed URI disclosure.
 
 Live avatars reuse the selected Speech Voice Live WebSocket path. `output_protocol: websocket` is mandatory: never enable
 WebRTC, forward ICE/TURN credentials or SDP, or open a browser media plane without
@@ -1946,9 +1975,10 @@ a new owner-approved exception.
   - Avatar sessions bill while idle, so every one ends at the idle timeout and is
     capped by the smaller of `realtime_max_session_seconds` and the live minutes
     setting. An unrestricted admin (`admin_is_unrestricted`) skips the live
-    minutes setting: only a positive `realtime_max_session_seconds` caps theirs
-    (`max_seconds` 0 means none), and the idle timeout and its watchdog still
-    apply. Microphone audio, video and the guard-exempt output stop
+    minutes setting. `AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS` is a hard apps
+    deadline including token, admission, handshake and relay for everyone,
+    even admins. Idle timeout and its watchdog still apply. Microphone
+    audio, video and the guard-exempt output stop
     events (`OUTPUT_STOP_EVENT_TYPES`) are not activity.
   - The countdown holds while the avatar speaks (`switch_to_speaking` until
     `switch_to_idle`), for at most five minutes.
@@ -1961,8 +1991,8 @@ a new owner-approved exception.
   auto-reconnect around the re-verification cooldown.
 - **Web.** Avatar mode plays no PCM, because the speech is inside the video. The
   MediaSource player appends strictly in order through its bounded queue, and
-  fails the avatar rather than dropping a fragment. An unsupported browser stays
-  voice only before connecting. The `AI-generated` disclosure label stays visible
+  fails the avatar rather than dropping a fragment. An unsupported browser
+  cannot start an avatar-only session. The `AI-generated` disclosure label stays visible
   for the whole session at every stage size: nothing (the state badge, the unmute
   overlay, captions) may cover it. **Full screen** enlarges the whole stage, label
   included; the video element itself never enters full screen or
@@ -1971,7 +2001,8 @@ a new owner-approved exception.
   record and Azure Speech; only **Start talking** or the microphone starts the
   session. Invalidate cached choices while a gallery refresh is pending. Failed
   reads and unavailable saved avatars must not silently start voice-only; keep an
-  explicit **Voice only** recovery and never block Stop for a live connection.
+  explicit **Voice only** recovery where supported, **Clear avatar** otherwise,
+  and never block Stop for a live connection.
   Gallery use and settings edits stay locked during a connection or transcript
   save. This is UI posture, not a second grant or a reason to weaken the relay.
 - **Model cleanup.** An HTTP model addition is not a Speech managed-model
@@ -2049,6 +2080,9 @@ a new owner-approved exception.
 
 - `policy` is the shared default-off application restriction layer; only
   post-verification exact Entra role values/group IDs may match claim mappings.
+  The sole exception is the allow-only `avatars` `admins` selector over the
+  existing `AI4IA_ADMIN_SUBJECTS` (`designated_admin_subject`); do not extend it
+  to another domain, admin emails or roles.
   Do not add Graph lookups, writable user grant fields, or user-ID-only authority
   caches. Keep unavailable distinct from deny; limits remain per-user soft
   restrictions, never a group pool or Azure bill cap.

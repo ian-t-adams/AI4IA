@@ -10,14 +10,16 @@ from typing import Any, TYPE_CHECKING
 from azure.core.exceptions import AzureError
 
 from ..auth.base import AuthenticatedUser
-from ..auth.identity import admin_is_unrestricted, identity_is_admin
+from ..auth.identity import (
+    admin_is_unrestricted, designated_admin_subject, identity_is_admin, verified_entra_identity,
+)
 from ..auth.userid import internal_user_id
 from ..catalog import DeploymentOption, ModelCatalog
 from ..entitlements.models import Entitlement, EntitlementLimits
 from ..entitlements.service import EntitlementService
 from .models import (
     ADMIN_OPERATIONS, DOCUMENT_TOOL_FEATURES, LIMIT_FIELDS,
-    ActorRestrictions, ClaimRule, DomainPolicy, EffectivePolicy, PolicyConfig, PolicyDecision,
+    ActorRestrictions, AdminSubjectsRule, ClaimRule, DomainPolicy, EffectivePolicy, PolicyConfig, PolicyDecision,
     PolicyDomain, PolicyError, PolicyRequest, ResolvedDomain, SpendMapping,
     RestrictedProfile, parse_policy_config, policy_digest,
 )
@@ -54,13 +56,20 @@ def _expanded(values: Iterable[str], domain: str) -> set[str]:
     return result
 
 
-def _matched(rule: ClaimRule | SpendMapping, user: AuthenticatedUser | None) -> bool:
+def _matched(
+    rule: ClaimRule | AdminSubjectsRule | SpendMapping, user: AuthenticatedUser | None, admin: bool = False,
+) -> bool:
     evidence = user.policy_claims if user is not None and user.provider == "entra" else None
+    if isinstance(rule, AdminSubjectsRule):
+        return evidence is not None and admin
     return evidence is not None and rule.value in getattr(evidence, rule.claim)
 
 
-def _complete(rule: ClaimRule | SpendMapping, user: AuthenticatedUser | None) -> bool:
+def _complete(rule: ClaimRule | AdminSubjectsRule | SpendMapping, user: AuthenticatedUser | None) -> bool:
     evidence = user.policy_claims if user is not None and user.provider == "entra" else None
+    if isinstance(rule, AdminSubjectsRule):
+        # Allow-only: complete when the token's claim evidence is complete.
+        return evidence is not None and evidence.roles_complete and evidence.groups_complete
     if evidence is None or not getattr(evidence, f"{rule.claim}_complete"):
         return False
     negative = (
@@ -70,8 +79,10 @@ def _complete(rule: ClaimRule | SpendMapping, user: AuthenticatedUser | None) ->
     return not negative or getattr(evidence, f"{rule.claim}_present")
 
 
-def _compose(name: str, domain: DomainPolicy, user: AuthenticatedUser | None) -> ResolvedDomain:
-    rules = [domain.default, *(rule for rule in domain.mappings if _matched(rule, user))]
+def _compose(
+    name: str, domain: DomainPolicy, user: AuthenticatedUser | None, *, admin: bool = False,
+) -> ResolvedDomain:
+    rules = [domain.default, *(rule for rule in domain.mappings if _matched(rule, user, admin))]
     allowed: set[str] = set()
     denied: set[str] = set()
     restricted: set[str] | None = None
@@ -152,6 +163,8 @@ class PolicyService:
         if raw != self._raw or self._config is None:
             try:
                 parsed = parse_policy_config(raw)
+                if self.settings.apps_avatars_enabled:
+                    parsed.require_avatar_mapping(create=self.settings.apps_avatar_text_create_enabled)
                 domain = parsed.domains.get("models")
                 known = {model.category for model in self.catalog.models}
                 if domain is not None:
@@ -202,8 +215,9 @@ class PolicyService:
     def _domains(
         self, config: PolicyConfig, user: AuthenticatedUser | None,
     ) -> dict[str, ResolvedDomain]:
+        admin = user is not None and config.uses_admin_subjects and designated_admin_subject(user, self.settings)
         domains = {
-            name: _compose(name, domain, user) for name, domain in config.domains.items()
+            name: _compose(name, domain, user, admin=admin) for name, domain in config.domains.items()
         }
         restrictions = self._actor_restrictions(config, user)
         if restrictions is None:
@@ -403,6 +417,16 @@ class PolicyService:
             if not result.allowed:
                 return result
         if operation.startswith("avatar."):
+            if self.settings.apps_avatars_enabled:
+                user = policy.user
+                if (
+                    user is None or not verified_entra_identity(user, self.settings)
+                    or user.internal_user_id != policy.owner_id or user.policy_claims is None
+                    or not user.policy_claims.roles_complete or not user.policy_claims.groups_complete
+                    or "avatars" not in policy.domains
+                    or (operation == "avatar.create" and not self.settings.apps_avatar_text_create_enabled)
+                ):
+                    return PolicyDecision("deny", "policy_denied")
             result = self._domain(policy, "avatars", operation.split(".", 1)[1])
             if not result.allowed:
                 return result

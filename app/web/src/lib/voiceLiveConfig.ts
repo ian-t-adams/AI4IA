@@ -4,9 +4,8 @@
 // so values are evaluated at request time in the container, NOT inlined at build
 // time the way NEXT_PUBLIC_* vars are.
 //
-// Default OFF: unless VOICE_LIVE_ENABLED is truthy AND API_PUBLIC_URL is set, this
-// returns a disabled config and the browser never surfaces any live-voice UI, so
-// the app's default behavior is unchanged.
+// The signed avatar-only profile exposes only the app's verified public relay.
+// It does not turn on ordinary voice or publish the upstream APIM endpoint.
 import type { VoiceLiveConfig } from "./voiceLive";
 import { parseEnabledFlag } from "./envFlags";
 
@@ -28,6 +27,15 @@ function toWsUrl(apiPublicUrl: string): string {
 }
 
 export function getVoiceLiveServerConfig(): VoiceLiveConfig {
+  const avatarOrigin = process.env.AVATAR_LIVE_API_PUBLIC_URL;
+  if (avatarOrigin !== undefined) {
+    if (!URL.canParse(avatarOrigin) || avatarOrigin !== process.env.API_BASE_URL) return DISABLED;
+    const url = new URL(avatarOrigin);
+    if (url.protocol !== "https:" || url.port || url.origin !== avatarOrigin ||
+        !url.hostname.endsWith(".azurecontainerapps.io") || url.hostname.split(".")[0].includes("--") ||
+        process.env.DEV_USER || parseEnabledFlag(process.env.CHAT_PILOT_UI_ENABLED)) return DISABLED;
+    return { enabled: true, avatarRequired: true, wsUrl: toWsUrl(avatarOrigin), devUser: "", toolsAvailable: false };
+  }
   const enabled = parseEnabledFlag(process.env.VOICE_LIVE_ENABLED);
   const apiPublicUrl = process.env.API_PUBLIC_URL || "";
   // Fail closed: a half-config (flag on but no public URL) stays disabled.

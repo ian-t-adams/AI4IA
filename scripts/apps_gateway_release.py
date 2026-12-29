@@ -28,6 +28,22 @@ APP_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Micros
 IDENTITY_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-api-slurmfactory"
 ENVIRONMENT_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/providers/Microsoft.App/managedEnvironments/cae-ai4ia-slurmfactory-api-private"
 FLAG = "AI4IA_APPS_GATEWAY_ENABLED"
+AVATAR_PROFILES = ("avatar-use-v1", "avatar-text-v1")
+AVATAR_ONLY = "AI4IA_APPS_SPEECH_AVATAR_ONLY"
+# The one Voice Live model issued on the private apps avatar WSS path.
+AVATAR_MODEL = "gpt-realtime"
+# Exactly the rows project_avatar adds; carry_avatar re-derives them on every ordinary release.
+AVATAR_ROWS = frozenset({
+    "AI4IA_SPEECH_TRANSPORT", "AI4IA_SPEECH_APPS_REALTIME_ORIGIN", "AI4IA_SPEECH_APPS_MODEL",
+    "AI4IA_SPEECH_VOICE_LIVE_ENABLED", "AI4IA_REALTIME_ALLOWED_ORIGINS", "AI4IA_PHOTO_AVATARS_ENABLED",
+    AVATAR_ONLY, "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS", "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED",
+    "AI4IA_APPS_AVATAR_DELETE_ENABLED",
+})
+AVATAR_CONTEXT = AVATAR_ROWS | {"AI4IA_VOICE_PROVIDER_ALLOWLIST", "AI4IA_VOICE_DEFAULT_PROVIDER",
+                                "AI4IA_ADMIN_SUBJECTS", "AI4IA_ENTRA_TENANT_ID"}
+# Names the standalone video header observation refuses (observe_headers._require_isolation).
+VIDEO_ISOLATION_PREFIXES = ("AI4IA_APPS_VIDEO_", "AI4IA_APPS_MEDIA_")
+WEB_DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
 VIDEO_PROFILE = "video-qualification-v1"
 # Candidate fingerprint only. The independently issued package must actually match.
 VIDEO_CANDIDATE_SHA256 = "e847781f6be12a91e636f547ba85701b97da387cb5946e1051fc4218d5904560"
@@ -36,7 +52,7 @@ VIDEO_ENV = frozenset({
     "AI4IA_APPS_VIDEO_JOBS_MODE", "AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS",
     "AI4IA_APPS_VIDEO_JOBS_PAID_MODELS", "AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE", VIDEO_WINDOW,
 })
-VIDEO_DATA = Path(__file__).resolve().parents[1] / "app" / "api" / "src" / "ai4ia_api" / "data"
+API_DATA = Path(__file__).resolve().parents[1] / "app" / "api" / "src" / "ai4ia_api" / "data"
 GW_SUFFIX = r"gw-[a-f0-9]{7}-[1-9][0-9]{0,13}"
 ON_SUFFIX = r"gwon-[a-f0-9]{7}-[1-9][0-9]{0,13}"
 ON_NAME = re.escape(APP) + "--" + ON_SUFFIX
@@ -335,7 +351,33 @@ def wait_revision(azure, name: str, template: dict, *, sleep=time.sleep, clock=t
     raise Refused("revision-readiness-timeout")
 
 
-def admit_release(env: dict) -> None:
+EVENT_LIMIT = 1 << 20
+
+
+def dispatch_binding(env: dict, operation: str) -> str:
+    """The preview binding typed into this exact dispatch, read only from the runner's event payload.
+
+    Job and step environments are printed in public run logs, so the workflow never expands it there.
+    """
+    require("MEDIA_BINDING" not in env, "dispatch-binding-in-environment")
+    path, event = env.get("GITHUB_EVENT_PATH", ""), None
+    if path:
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read(EVENT_LIMIT + 1)
+            event = PROVENANCE.strict_json(raw) if len(raw) <= EVENT_LIMIT else None
+        except (OSError, PROVENANCE.ProvenanceError):
+            event = None
+    inputs = event.get("inputs") if isinstance(event, dict) else None
+    if not (env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and isinstance(inputs, dict)
+            and inputs.get("operation") == operation
+            and inputs.get("media_profile", "") == env.get("MEDIA_PROFILE", "")
+            and isinstance(inputs.get("preview_binding", ""), str)):
+        raise Refused("dispatch-event")
+    return inputs.get("preview_binding", "")
+
+
+def admit_release(env: dict, *, dry_run: bool) -> None:
     require(env.get("GITHUB_REPOSITORY") == "ian-t-adams/AI4IA"
             and env.get("GITHUB_REF") == "refs/heads/main"
             and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -347,15 +389,18 @@ def admit_release(env: dict) -> None:
             and env.get("AI4IA_APPS_RELEASE_ACTION") in ACTIONS
             # Flag-off is not a lane: startup refuses it once the app-local proxy is gone.
             and env.get(FLAG) == "true", "release-admission")
+    action = env["AI4IA_APPS_RELEASE_ACTION"]
+    binding = dispatch_binding(env, "apps-preview" if dry_run and action == "rollout" else "apps-" + action)
     if env.get("MEDIA_PROFILE"):
-        require(env["MEDIA_PROFILE"] == VIDEO_PROFILE and env["AI4IA_APPS_RELEASE_ACTION"] == "rollout"
+        require(env["MEDIA_PROFILE"] in (VIDEO_PROFILE, *AVATAR_PROFILES)
+                and env["AI4IA_APPS_RELEASE_ACTION"] == "rollout"
                 and env.get("AI4IA_DEPLOYMENT_ENABLED") == "false"
                 and env.get("AI4IA_PRIVATE_STEP") == "foundation" and env.get("AI4IA_RELEASE_PROVISION") == "false"
                 and env.get("MEDIA_EXTRA_RELEASE_INPUTS") == "false"
                 and env.get("AI4IA_RELEASE_SOURCE_SHA") == env.get("GITHUB_SHA")
                 and 0 < len(env.get("MEDIA_APPROVAL", "").encode()) <= 4096, "media-profile-admission")
     else:
-        require(not env.get("MEDIA_APPROVAL") and not env.get("MEDIA_BINDING"), "media-profile-required")
+        require(not env.get("MEDIA_APPROVAL") and not binding, "media-profile-required")
 
 
 def rollout_template(serving_template: dict, image: str, suffix: str) -> dict:
@@ -373,7 +418,9 @@ def rollout_template(serving_template: dict, image: str, suffix: str) -> dict:
     result["revisionSuffix"] = suffix
     container = result["containers"][0]
     container["image"] = image
-    container["env"] = [row for row in container["env"] if row["name"] not in LEGACY_ENV]
+    # A serving avatar profile re-enabled three of these rows; rollout validates what it keeps.
+    dropped = LEGACY_ENV - AVATAR_ROWS if AVATAR_ONLY in rows else LEGACY_ENV
+    container["env"] = [row for row in container["env"] if row["name"] not in dropped]
     for collection in ("containers", "initContainers"):
         for item in result.get(collection) or []:
             resources = item.get("resources")
@@ -555,6 +602,17 @@ def record(output: Path, result: dict) -> None:
         json.dump(result, stream, sort_keys=True)
 
 
+CONSOLE_REDACTED = "[redacted: read execution.json from the release artifact]"
+
+
+def console_result(result: dict) -> dict:
+    """Workflow logs are public, so only the retained receipt carries a media preview binding."""
+    media = result.get("media")
+    if not isinstance(media, dict) or "previewBinding" not in media:
+        return result
+    return {**result, "media": {**media, "previewBinding": CONSOLE_REDACTED}}
+
+
 def confirm_unchanged(azure, app: dict, etag) -> str:
     again, fresh_etag = azure.get(APP_ID)
     require(digest(again) == digest(app) and etag == fresh_etag, "app-changed-before-dispatch")
@@ -623,7 +681,7 @@ GUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
 def video_grant_bytes() -> bytes:
-    return (VIDEO_DATA / "apps_video_models.json").read_bytes()
+    return (API_DATA / "apps_video_models.json").read_bytes()
 
 
 def media_main(env: dict) -> None:
@@ -640,6 +698,65 @@ def media_time(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def env_literal(rows: dict, name: str, default: str | None = None) -> str:
+    if name not in rows and default is not None:
+        return default
+    row = rows.get(name, {})
+    require(set(row) == {"name", "value"} and isinstance(row["value"], str), "media-env-shape")
+    return row["value"]
+
+
+def media_rows(template: dict) -> dict:
+    rows = env_rows(template)
+
+    def literal(name: str, default: str | None = None) -> str:
+        return env_literal(rows, name, default)
+
+    require(all(key == key.upper() and not key.startswith("AI4IA_APPS_VIDEO_") for key in rows
+                if key.upper().startswith("AI4IA_"))
+            and AVATAR_ONLY not in rows
+            and literal("AI4IA_ENV") == "prod" and literal("AI4IA_AUTH_PROVIDER") == "entra"
+            and literal("AI4IA_ALLOW_DEV_AUTH", "false").lower() == "false"
+            and literal("AI4IA_SESSION_STORE") == "cosmos" and literal("AI4IA_PRIVATE_COSMOS_REQUIRED") == "true"
+            and literal("AI4IA_GROUP_POLICY_ENABLED").lower() == "true" and literal("AI4IA_GROUP_POLICY_JSON")
+            and literal("AI4IA_HARD_QUOTA_ENABLED", "false").lower() == "false"
+            and literal("AI4IA_USAGE_METERING_ENABLED", "true").lower() == "true"
+            and literal("AI4IA_ENTITLEMENTS_ENABLED", "true").lower() == "true"
+            and literal("AI4IA_DATA_RESIDENCY", "global") == "global"
+            and not literal("AI4IA_APPS_GATEWAY_CONFIG_PATH", "")
+            and literal("AI4IA_IMAGE_BLOB_CONTAINER", "images") == "images"
+            and re.fullmatch(r"https://[a-z0-9]{3,24}\.blob\.core\.windows\.net/?",
+                             literal("AI4IA_IMAGE_BLOB_ACCOUNT_URL")), "media-prerequisites")
+    return rows
+
+
+def video_isolated(rows: dict) -> bool:
+    """No video, media-attribution or manifest-override row, so video jobs stay off."""
+    return not any(name.upper().startswith(VIDEO_ISOLATION_PREFIXES)
+                   or name.upper() == "AI4IA_APPS_GATEWAY_CONFIG_PATH" for name in rows)
+
+
+def role_or_group(claim: str, selector: str) -> bool:
+    return (isinstance(selector, str) and 0 < len(selector) <= 256 and selector == selector.strip()
+            and selector.isprintable() and "*" not in selector
+            and (claim == "roles" or claim == "groups" and re.fullmatch(GUID, selector) is not None))
+
+
+def avatar_selector(claim: str, selector: str, rows: dict) -> bool:
+    """A role, group, or the fixed admins selector over the existing admin subjects.
+
+    ``admins`` names AI4IA_ADMIN_SUBJECTS rather than carrying an identity, and
+    requires that setting to remain a plain list of canonical object IDs beside a
+    canonical home tenant. Neither value is copied into the result.
+    """
+    if claim != "admins":
+        return role_or_group(claim, selector)
+    subjects = [item.strip() for item in env_literal(rows, "AI4IA_ADMIN_SUBJECTS", "").split(",")]
+    return (selector == "AI4IA_ADMIN_SUBJECTS"
+            and re.fullmatch(GUID, env_literal(rows, "AI4IA_ENTRA_TENANT_ID", "")) is not None
+            and all(re.fullmatch(GUID, subject) for subject in subjects))
+
+
 def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
     """Project only five API settings. Do not change claims or the global policy."""
     require(set(approval) == {"profile", "receiptSha256", "grantSha256", "pilotSha256", "claim", "value",
@@ -651,46 +768,23 @@ def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
     require(timedelta(0) < end - start <= timedelta(minutes=30)
             and now < end and start <= now + timedelta(minutes=30), "video-window")
     claim, selector = approval["claim"], approval["value"]
-    require(isinstance(selector, str) and 0 < len(selector) <= 256 and selector == selector.strip()
-            and selector.isprintable() and "*" not in selector
-            and (claim == "roles" or claim == "groups" and re.fullmatch(GUID, selector)
-                 or claim == "subject" and re.fullmatch(r"[a-f0-9]{64}", selector)), "video-selector")
+    require(role_or_group(claim, selector) or (
+        claim == "subject" and isinstance(selector, str) and re.fullmatch(r"[a-f0-9]{64}", selector)
+    ), "video-selector")
     grant_bytes = video_grant_bytes()
     require(len(grant_bytes) == 275 and hashlib.sha256(grant_bytes).hexdigest()
             == approval["grantSha256"] == VIDEO_CANDIDATE_SHA256, "video-grant-digest")
     grant = PROVENANCE.strict_json(grant_bytes)
-    prices = PROVENANCE.strict_json((VIDEO_DATA / "apps_video_prices.json").read_bytes())
+    prices = PROVENANCE.strict_json((API_DATA / "apps_video_prices.json").read_bytes())
     models = [row["id"] for row in prices["models"]]
     require(prices["schemaVersion"] == 2 and len(models) == len(set(models)) == 5
             and media_time(prices["validFrom"]) <= start < end <= media_time(prices["validUntil"])
             and isinstance(grant, dict) and type(grant.get("schemaVersion")) is int
             and grant == {"schemaVersion": 1, "models": [{"id": model} for model in models]}, "video-grant")
-    rows = env_rows(template)
-
-    def literal(name: str, default: str | None = None) -> str:
-        if name not in rows and default is not None:
-            return default
-        row = rows.get(name, {})
-        require(set(row) == {"name", "value"} and isinstance(row["value"], str), "media-env-shape")
-        return row["value"]
-
-    require(all(key == key.upper() and not key.startswith("AI4IA_APPS_VIDEO_") for key in rows
-                if key.upper().startswith("AI4IA_"))
-            and literal("AI4IA_ENV") == "prod" and literal("AI4IA_AUTH_PROVIDER") == "entra"
-            and literal("AI4IA_ALLOW_DEV_AUTH", "false").lower() == "false"
-            and literal("AI4IA_SESSION_STORE") == "cosmos" and literal("AI4IA_PRIVATE_COSMOS_REQUIRED") == "true"
-            and literal("AI4IA_GROUP_POLICY_ENABLED").lower() == "true" and literal("AI4IA_GROUP_POLICY_JSON")
-            and not literal("AI4IA_ADMIN_API_SECRET", "")
-            and literal("AI4IA_HARD_QUOTA_ENABLED", "false").lower() == "false"
-            and literal("AI4IA_USAGE_METERING_ENABLED", "true").lower() == "true"
-            and literal("AI4IA_ENTITLEMENTS_ENABLED", "true").lower() == "true"
-            and literal("AI4IA_DATA_RESIDENCY", "global") == "global"
-            and not literal("AI4IA_APPS_GATEWAY_CONFIG_PATH", "")
-            and literal("AI4IA_IMAGE_BLOB_CONTAINER", "images") == "images"
-            and re.fullmatch(r"https://[a-z0-9]{3,24}\.blob\.core\.windows\.net/?",
-                             literal("AI4IA_IMAGE_BLOB_ACCOUNT_URL")), "video-prerequisites")
-    tenant = literal("AI4IA_ENTRA_TENANT_ID")
-    subjects = [item.strip() for item in literal("AI4IA_ADMIN_SUBJECTS").split(",")]
+    rows = media_rows(template)
+    require(not env_literal(rows, "AI4IA_ADMIN_API_SECRET", ""), "video-prerequisites")
+    tenant = env_literal(rows, "AI4IA_ENTRA_TENANT_ID")
+    subjects = [item.strip() for item in env_literal(rows, "AI4IA_ADMIN_SUBJECTS").split(",")]
     selected = [subject for subject in subjects if re.fullmatch(GUID, subject)
                 and hashlib.sha256(f"ai4ia.video-pilot/v1\n{tenant}\n{subject}".encode()).hexdigest()
                 == approval["pilotSha256"]]
@@ -726,25 +820,164 @@ def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
             "startsAt": approval["startsAt"], "expiresAt": approval["expiresAt"], "addedEnv": sorted(additions)}
 
 
+def project_avatar(template: dict, *, claim: str, selector: str, create: bool, voice_origin: str,
+                   model: str, seconds: int, domain: str) -> dict:
+    require(type(seconds) is int and 1 <= seconds <= 3600, "avatar-selector-or-limit")
+    require(isinstance(voice_origin, str) and re.fullmatch(
+        r"wss://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.azure-api\.net", voice_origin,
+    ) and len(domain) <= 253 and re.fullmatch(WEB_DOMAIN, domain), "avatar-origins")
+    catalog = PROVENANCE.strict_json((API_DATA / "voice_provider_catalog.json").read_bytes())
+    speech = [p for p in catalog["providers"] if p["id"] == "speech_voice_live"]
+    require(model == AVATAR_MODEL and len(speech) == 1
+            and len([m for m in speech[0]["managedModels"] if m["id"] == model
+                     and m["initialRegion"] == catalog["photoAvatars"]["homeRegion"]
+                     and m["apiVersion"] == "2026-04-10"]) == 1, "avatar-model")
+    rows = media_rows(template)
+    require(avatar_selector(claim, selector, rows), "avatar-selector-or-limit")
+    require(env_literal(rows, "AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL") == env_literal(rows, "AI4IA_IMAGE_BLOB_ACCOUNT_URL")
+            and env_literal(rows, "AI4IA_PHOTO_AVATAR_BLOB_CONTAINER") == "avatars"
+            and env_literal(rows, "AI4IA_VOICE_PROVIDER_ALLOWLIST") in ("azure_openai", "azure_openai,speech_voice_live")
+            and env_literal(rows, "AI4IA_VOICE_DEFAULT_PROVIDER") == "azure_openai", "avatar-prerequisites")
+    policy = PROVENANCE.strict_json(env_literal(rows, "AI4IA_GROUP_POLICY_JSON").encode())
+    require(isinstance(policy, dict), "avatar-policy")
+    domains = policy.setdefault("domains", {})
+    grant = {"default": {"allow": []}, "mappings": [
+        {"claim": claim, "value": selector, "allow": ["use", "create"] if create else ["use"]},
+    ]}
+    require(isinstance(domains, dict) and "zones" not in domains
+            and domains.get("avatars", grant) == grant, "avatar-policy-conflict")
+    changes = {"AI4IA_VOICE_PROVIDER_ALLOWLIST": "speech_voice_live", "AI4IA_VOICE_DEFAULT_PROVIDER": "speech_voice_live"}
+    if "avatars" not in domains:
+        domains["avatars"] = grant
+        changes["AI4IA_GROUP_POLICY_JSON"] = json.dumps(policy, separators=(",", ":"), ensure_ascii=False)
+        require(len(changes["AI4IA_GROUP_POLICY_JSON"].encode()) <= 65536, "avatar-policy-size")
+    additions = {
+        "AI4IA_SPEECH_TRANSPORT": "apps_gateway", "AI4IA_SPEECH_APPS_REALTIME_ORIGIN": voice_origin,
+        "AI4IA_SPEECH_APPS_MODEL": model, "AI4IA_SPEECH_VOICE_LIVE_ENABLED": "true",
+        "AI4IA_REALTIME_ALLOWED_ORIGINS": "https://" + domain, "AI4IA_PHOTO_AVATARS_ENABLED": "true",
+        AVATAR_ONLY: "true", "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS": str(seconds),
+        "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED": str(create).lower(), "AI4IA_APPS_AVATAR_DELETE_ENABLED": "false",
+    }
+    require(not additions.keys() & rows.keys(), "avatar-settings-already-present")
+    for key, value in changes.items():
+        rows[key]["value"] = value
+    template["containers"][0]["env"].extend({"name": k, "value": v} for k, v in additions.items())
+    require(video_isolated(env_rows(template)), "avatar-video-isolation")
+    return {"model": model, "liveMaxSeconds": seconds, "previewCopy": create,
+            "addedEnv": sorted(additions), "changedEnv": sorted(changes)}
+
+
+def avatar_profile(receipt: dict, template: dict, approval: dict, domain: str) -> dict:
+    require(set(approval) == {"profile", "receiptSha256", "claim", "value", "voiceOrigin", "model",
+                              "liveMaxSeconds", "previewCopy"}
+            and approval["profile"] in AVATAR_PROFILES and approval["receiptSha256"] == digest(receipt),
+            "avatar-approval")
+    create = approval["profile"] == "avatar-text-v1"
+    require(approval["previewCopy"] is create, "avatar-preview-approval")
+    details = project_avatar(template, claim=approval["claim"], selector=approval["value"], create=create,
+                             voice_origin=approval["voiceOrigin"], model=approval["model"],
+                             seconds=approval["liveMaxSeconds"], domain=domain)
+    return {"profile": approval["profile"], **details}
+
+
+def carry_avatar(template: dict, domain: str) -> None:
+    """Ordinary releases copy serving avatar rows only while they are exactly a valid projection.
+
+    The rows are removed and re-projected from their own selector, limits, model and
+    origin against today's checks (including the admins designation) and the
+    configured web domain; any difference refuses rather than carrying unverified rows.
+    """
+    rows = env_rows(template)
+    if AVATAR_ONLY not in rows:
+        return
+    try:
+        values = {name: env_literal(rows, name) for name in AVATAR_ROWS}
+        mappings = PROVENANCE.strict_json(
+            env_literal(rows, "AI4IA_GROUP_POLICY_JSON").encode())["domains"]["avatars"]["mappings"]
+        require(isinstance(mappings, list) and len(mappings) == 1 and isinstance(mappings[0], dict)
+                and re.fullmatch(r"[1-9][0-9]{0,3}", values["AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS"]) is not None,
+                "avatar-carry-shape")
+        base = deepcopy(template)
+        container = base["containers"][0]
+        container["env"] = [row for row in container["env"] if row["name"] not in AVATAR_ROWS]
+        for name in ("AI4IA_VOICE_PROVIDER_ALLOWLIST", "AI4IA_VOICE_DEFAULT_PROVIDER"):
+            require(env_literal(rows, name) == "speech_voice_live", "avatar-carry-shape")
+            env_rows(base)[name]["value"] = "azure_openai"
+        project_avatar(
+            base, claim=mappings[0].get("claim"), selector=mappings[0].get("value"),
+            create=values["AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED"] == "true",
+            voice_origin=values["AI4IA_SPEECH_APPS_REALTIME_ORIGIN"], model=values["AI4IA_SPEECH_APPS_MODEL"],
+            seconds=int(values["AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS"]), domain=domain,
+        )
+        require(env_rows(base) == rows, "avatar-carry-drift")
+    except Refused as exc:
+        raise Refused(f"avatar-carry-unverified ({exc})") from None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise Refused("avatar-carry-unverified") from None
+
+
+def avatar_settings(rows: dict) -> dict | None:
+    """Everything an avatar rollback target must share with the serving revision."""
+    if AVATAR_ONLY not in rows:
+        return None
+    try:
+        domain = PROVENANCE.strict_json(env_literal(rows, "AI4IA_GROUP_POLICY_JSON").encode())["domains"]["avatars"]
+    except (KeyError, TypeError, ValueError):
+        domain = None
+    return {"avatars": domain, **{name: rows.get(name) for name in sorted(AVATAR_CONTEXT)}}
+
+
+def retired_avatar_template(app: dict, rows: list, serving_template: dict) -> bool:
+    """Compare an inactive desired template only; never use its settings to roll forward."""
+    desired = app["properties"]["template"]
+    values = env_rows(desired)
+    # From an avatar revision this is an ordinary rollback: the desired template is drift.
+    if AVATAR_ONLY not in values or AVATAR_ONLY in env_rows(serving_template) or not discarded_proof(app, rows):
+        return False
+    expected = rollout_template(serving_template, container_image({"properties": {"template": desired}}),
+                                desired["revisionSuffix"])
+    policy = PROVENANCE.strict_json(env_literal(values, "AI4IA_GROUP_POLICY_JSON").encode())
+    mappings = policy["domains"]["avatars"]["mappings"]
+    require(isinstance(mappings, list) and len(mappings) == 1, "retired-avatar-policy")
+    project_avatar(
+        expected, claim=mappings[0]["claim"], selector=mappings[0]["value"],
+        create=env_literal(values, "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED") == "true",
+        voice_origin=env_literal(values, "AI4IA_SPEECH_APPS_REALTIME_ORIGIN"),
+        model=env_literal(values, "AI4IA_SPEECH_APPS_MODEL"),
+        seconds=int(env_literal(values, "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS")),
+        domain=env_literal(values, "AI4IA_REALTIME_ALLOWED_ORIGINS").removeprefix("https://"),
+    )
+    return same_template(expected, desired)
+
+
+def media_binding(env: dict, operation: str, intent: dict) -> str:
+    binding, dry_run = dispatch_binding(env, operation), operation.endswith("-preview")
+    now = int(time.time())
+    require(not binding if dry_run else bool(re.fullmatch(r"[0-9]{10}:[a-f0-9]{64}", binding)), "media-binding")
+    issued = now if dry_run else int(binding.split(":")[0])
+    token = digest({**intent, "issued": issued})
+    reviewed = f"{issued}:{token}"
+    require(dry_run or (binding == reviewed and 0 <= now - issued <= 1800), "media-preview-changed")
+    return reviewed
+
+
 def media_plan(env: dict, receipt: dict, app: dict, previous: str, rows: list, template: dict, dry_run: bool) -> dict:
     require(receipt["sourceCommit"] == env["GITHUB_SHA"]
             and [row["name"] for row in rows if row["properties"].get("active") is not False] == [previous],
             "media-exact-source-and-retired-lane")
     approval = PROVENANCE.strict_json(env["MEDIA_APPROVAL"].encode())
-    require(isinstance(approval, dict), "media-approval")
-    details = video_profile(receipt, template, approval)
+    require(isinstance(approval, dict) and approval.get("profile") == env["MEDIA_PROFILE"], "media-approval")
+    if env["MEDIA_PROFILE"] == VIDEO_PROFILE:
+        details = video_profile(receipt, template, approval)
+    else:
+        details = avatar_profile(receipt, template, approval, env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
     media_main(env)
-    # Preview and apply have different run IDs; only the deterministic
-    # revision suffix may differ between their template intents.
-    binding = env.get("MEDIA_BINDING", "")
-    now = int(time.time())
-    require(not binding if dry_run else bool(re.fullmatch(r"[0-9]{10}:[a-f0-9]{64}", binding)), "media-binding")
-    issued = now if dry_run else int(binding.split(":")[0])
-    token = digest({"issued": issued, "previous": previous, "protected": protected_state(app),
-                    "serving": app["properties"]["template"], "receipt": receipt,
-                    "candidate": {k: v for k, v in template.items() if k != "revisionSuffix"}})
-    reviewed = f"{issued}:{token}"
-    require(dry_run or (binding == reviewed and 0 <= now - issued <= 1800), "media-preview-changed")
+    # Only the run-specific revision suffix may differ between preview and apply.
+    reviewed = media_binding(env, "apps-preview" if dry_run else "apps-rollout", {
+        "previous": previous, "protected": protected_state(app),
+        "serving": app["properties"]["template"], "receipt": receipt,
+        "candidate": {k: v for k, v in template.items() if k != "revisionSuffix"},
+    })
     return {**details, "previewBinding": reviewed}
 
 
@@ -773,12 +1006,15 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
     rows = inventory(azure)
     require(same_template(app["properties"]["template"], props["template"])
             or stage and discarded_proof(app, rows)
-            or retired_video_template(app, rows, props["template"]), "desired-template-drift")
+            or retired_video_template(app, rows, props["template"])
+            or retired_avatar_template(app, rows, props["template"]), "desired-template-drift")
     run_id = env.get("GITHUB_RUN_ID", "")
     require(re.fullmatch(r"[1-9][0-9]{0,13}", run_id) is not None, "rollout-run-id")
     suffix = "gwon-" + receipt["sourceCommit"][:7] + "-" + run_id
     name = APP + "--" + suffix
     template = rollout_template(props["template"], receipt["image"], suffix)
+    if not env.get("MEDIA_PROFILE"):
+        carry_avatar(template, env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
     require(not [row for row in rows if row["name"] == name], "revision-already-exists-no-replay")
     before = [{"revisionName": previous, "weight": 100}]
     if stage:
@@ -798,7 +1034,7 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
         "previousRevision": previous, "revision": name,
         "image": receipt["image"], "sourceCommit": receipt["sourceCommit"],
         "producerRunId": receipt["runId"], "producerRunAttempt": receipt["runAttempt"],
-        "removedEnv": sorted(set(env_rows(props["template"])) & LEGACY_ENV),
+        "removedEnv": sorted((set(env_rows(props["template"])) & LEGACY_ENV) - env_rows(template).keys()),
         "payloadSha256": digest(plan), "dryRun": dry_run, "trafficBefore": before,
         "asOf": datetime.now(timezone.utc).isoformat(), "dispatched": False,
     }
@@ -808,12 +1044,13 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
                        "baseline": baseline, "baselineSha256": digest(baseline)})
     if env.get("MEDIA_PROFILE"):
         result["media"] = media_plan(env, receipt, app, previous, rows, template, dry_run)
+        result["removedEnv"] = sorted(env_rows(props["template"]).keys() - env_rows(template).keys())
         result["payloadSha256"] = digest(plan)
     if dry_run:
         record(output, result)
         return result
     fresh_etag = confirm_unchanged(azure, app, etag)
-    if "media" in result:
+    if env.get("MEDIA_PROFILE") == VIDEO_PROFILE:
         require(datetime.fromtimestamp(time.time(), timezone.utc) < media_time(result["media"]["expiresAt"]),
                 "media-window-expired")
     result["dispatched"] = True
@@ -827,6 +1064,7 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
             and same_template(after["properties"]["template"], template), "rollout-protected-state-changed")
     if "media" in result:
         media_main(env)
+    if env.get("MEDIA_PROFILE") == VIDEO_PROFILE:
         require(datetime.fromtimestamp(time.time(), timezone.utc) < media_time(result["media"]["expiresAt"]),
                 "media-window-expired")
     azure.patch({"properties": {"configuration": {"ingress": {"traffic": target}}}}, traffic_etag)
@@ -1060,6 +1298,13 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     fresh, _ = azure.get(APP_ID + "/revisions/" + name)
     serving(fresh, name, "rollback-target-unavailable")
     require(VIDEO_WINDOW not in env_rows(fresh["properties"]["template"]), "rollback-cannot-enable-video-pilot")
+    wanted = avatar_settings(env_rows(fresh["properties"]["template"]))
+    if wanted is not None:
+        # Rolling back may keep identical avatar settings or turn them off, never enable or change them.
+        live, _ = azure.get(APP_ID + "/revisions/" + current)
+        serving(live, current, "serving-revision-not-healthy")
+        require(wanted["avatars"] is not None and wanted == avatar_settings(env_rows(live["properties"]["template"])),
+                "rollback-cannot-enable-avatar")
     pin_exception(azure, app, name)
     before = [{"revisionName": current, "weight": 100}]
     target = [{"revisionName": name, "weight": 100}]
@@ -1089,13 +1334,18 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     return result
 
 
-def retire(azure, output: Path, *, dry_run: bool) -> dict:
+def retire(azure, output: Path, *, dry_run: bool, domain: str = "") -> dict:
     app, etag = azure.get(APP_ID)
     current = serving_name(app)
     pin_exception(azure, app, current)
     revision, _ = azure.get(APP_ID + "/revisions/" + current)
     serving(revision, current, "serving-revision-not-healthy")
     require(VIDEO_WINDOW not in env_rows(revision["properties"]["template"]), "keep-video-pilot-rollback")
+    try:
+        # Retirement commits a serving avatar profile: afterwards no avatar-off revision remains.
+        carry_avatar(deepcopy(revision["properties"]["template"]), domain)
+    except Refused:
+        raise Refused("keep-avatar-rollback") from None
     targets = sorted(row["name"] for row in inventory(azure)
                      if row["name"] != current and row["properties"].get("active") is not False)
     require(all(re.fullmatch(RETIRABLE, name) is not None for name in targets), "retire-target-out-of-scope")
@@ -1128,7 +1378,7 @@ def retire(azure, output: Path, *, dry_run: bool) -> dict:
 
 def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=False,
             verifier=PROVENANCE.consume_private_api, health_read=health) -> dict:
-    admit_release(env)
+    admit_release(env, dry_run=dry_run)
     action = env["AI4IA_APPS_RELEASE_ACTION"]
     for name in ("AI4IA_APPS_PROOF_OWNER_OID", "AI4IA_APPS_STAGED_REVISION",
                  "AI4IA_APPS_STAGED_IMAGE", "AI4IA_APPS_STAGED_BASELINE"):
@@ -1153,7 +1403,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=Fal
         return discard(env, azure, output, dry_run=dry_run)
     if action == "rollback":
         return rollback(azure, output, dry_run=dry_run)
-    return retire(azure, output, dry_run=dry_run)
+    return retire(azure, output, dry_run=dry_run, domain=env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
 
 
 def main() -> int:
@@ -1165,7 +1415,7 @@ def main() -> int:
     try:
         env = dict(os.environ)
         os.environ.pop("MEDIA_APPROVAL", None)
-        admit_release(env)
+        admit_release(env, dry_run=args.dry_run)
         receipt = None
         if env["AI4IA_APPS_RELEASE_ACTION"] in ("rollout", "stage"):
             require(args.receipt is not None, "receipt-required")
@@ -1182,7 +1432,7 @@ def main() -> int:
         else:
             require(args.receipt is None, "receipt-not-applicable")
         result = execute(env, Azure(), receipt, args.output, dry_run=args.dry_run)
-        print(json.dumps(result, sort_keys=True))
+        print(json.dumps(console_result(result), sort_keys=True))
         return 0
     except (Refused, PROVENANCE.ProvenanceError, transport.Refused,
             OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:

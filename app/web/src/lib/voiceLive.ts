@@ -104,6 +104,7 @@ export interface VoiceLiveProviderCatalogResponse {
   enabledProviderIds: VoiceProviderId[];
   providers: VoiceProvider[];
   toolsAvailable?: boolean;
+  avatarRequired?: boolean;
   // Informational server selection, never a browser-selectable routing knob.
   openaiRealtimeProtocol?: "preview" | "ga";
 }
@@ -129,6 +130,7 @@ export function resolveAuthorizedVoiceProviders(
 
 export interface VoiceLiveConfig {
   enabled: boolean;
+  avatarRequired?: boolean;
   // wss:// URL of the relay endpoint (API external ingress + /api/voice/live).
   wsUrl: string;
   // Dev-auth fallback identity (ignored under Entra).
@@ -1081,6 +1083,7 @@ const AVATAR_LIMIT_ENDED_MESSAGE =
   "The avatar session reached its time limit. Start Voice Live again to continue.";
 const AVATAR_VIDEO_FAILED_MESSAGE =
   "The avatar video couldn't play in this browser. Choose \u201cNone (voice only)\u201d as the avatar in Voice settings to continue.";
+const AVATAR_REQUIRED_MESSAGE = "This session requires a playable avatar. Check your browser and avatar selection.";
 
 function avatarEndMessage(reason: string | null): string | null {
   if (reason === "idle_timeout") return AVATAR_IDLE_ENDED_MESSAGE;
@@ -1599,6 +1602,8 @@ export function useVoiceLive(
             interrupt: () => avatarEvents.interrupt?.(),
           });
           player.prime();
+        } else if (config.avatarRequired) {
+          throw new Error(AVATAR_REQUIRED_MESSAGE);
         } else {
           setAvatarView({
             element: null,
@@ -1615,6 +1620,9 @@ export function useVoiceLive(
             interrupt: () => {},
           });
         }
+      }
+      if (config.avatarRequired && (!pending.avatarPlayer || pending.avatarPlayer.failed)) {
+        throw new Error(AVATAR_REQUIRED_MESSAGE);
       }
       // Begin permission-gated browser APIs before the first await so this work is
       // still directly attributable to the microphone button's user gesture.
@@ -1676,6 +1684,7 @@ export function useVoiceLive(
       // A player that already failed (for example, no MediaSource object) means
       // this session is voice only: the relay is never asked for an avatar.
       if (pending.avatarPlayer?.failed) {
+        if (config.avatarRequired) throw new Error(AVATAR_REQUIRED_MESSAGE);
         pending.avatarPlayer.destroy();
         patchAvatar({ element: null, unsupported: true });
       }
@@ -2041,7 +2050,7 @@ export function useVoiceLive(
         patchAvatar({ speaking: false });
       };
       avatarEvents.interrupt = interrupt;
-      avatarEvents.onFailure = () => finishSession(AVATAR_VIDEO_FAILED_MESSAGE);
+      avatarEvents.onFailure = () => finishSession(config.avatarRequired ? AVATAR_REQUIRED_MESSAGE : AVATAR_VIDEO_FAILED_MESSAGE);
 
       // --- live timeline state (per session; closed over by the event handler) ---
       // The id of the user turn awaiting its transcription, and of the assistant

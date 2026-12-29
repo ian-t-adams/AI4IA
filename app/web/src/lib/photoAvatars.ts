@@ -180,6 +180,9 @@ export interface PhotoAvatarConfig {
   enabled: boolean;
   available: boolean;
   useAvailable?: boolean | null;
+  creationEnabled?: boolean | null;
+  canDelete?: boolean | null;
+  liveMaxSeconds?: number | null;
   reason: PhotoAvatarAvailabilityReason;
   canCreate: boolean;
   limits: PhotoAvatarLimits | null;

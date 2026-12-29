@@ -39,6 +39,7 @@ from ..gateway.media_attribution import media_headers, media_request_id, observe
 from ..gateway.priority import PRIORITY_HEADER, get_request_priority
 from ..hard_quota.dispatch import admitted_dispatch
 from ..http_retry import request_with_retry
+from ..policy.dispatch import require_apps_avatar_owner
 from .catalog import ATTRIBUTE_NAMES, load_photo_avatar_catalog
 
 logger = logging.getLogger(__name__)
@@ -351,6 +352,7 @@ class PhotoAvatarGateway:
     ) -> httpx.Response:
         headers = await self._headers(correlation_id, timeout=timeout)
         if self.requires_existing_project:
+            await require_apps_avatar_owner(self._settings, owner)
             headers.update(media_headers(self._settings, "avatar-read", owner, record_id))
             with suppress_http_instrumentation():
                 response = await self._client.get(url, headers=headers, timeout=timeout, follow_redirects=False)
@@ -421,6 +423,10 @@ class PhotoAvatarGateway:
         status read, never repeated.
         """
         url = self.avatar_url(provider_id)
+        if self.requires_existing_project:
+            if not self._settings.apps_avatar_text_create_enabled:
+                return CreateOutcome("not_sent")
+            await require_apps_avatar_owner(self._settings, owner)
         if self._catalog is not None and not self._valid_apps_create(body):
             return CreateOutcome("rejected", 400, error_code="invalid_photo_avatar_request")
         try:
@@ -440,6 +446,8 @@ class PhotoAvatarGateway:
                 required=self._hard_quota_enabled, policy_required=self._group_policy_enabled,
             ) as admission:
                 if self.requires_existing_project:
+                    if not self._settings.apps_avatar_text_create_enabled:
+                        return CreateOutcome("not_sent")
                     headers.update(media_headers(self._settings, "avatar-create", owner, record_id))
                 state["sent"] = True
                 with suppress_http_instrumentation():
@@ -493,9 +501,14 @@ class PhotoAvatarGateway:
         self, provider_id: str, *, correlation_id: str | None = None, owner: str = "", record_id: str = "",
     ) -> DeleteKind:
         url = self.avatar_url(provider_id)
+        if self.requires_existing_project and not self._settings.apps_avatar_delete_enabled:
+            return "rejected"
         try:
             headers = await self._headers(correlation_id)
             if self.requires_existing_project:
+                await require_apps_avatar_owner(self._settings, owner)
+                if not self._settings.apps_avatar_delete_enabled:
+                    return "rejected"
                 headers.update(media_headers(self._settings, "avatar-delete", owner, record_id))
             with suppress_http_instrumentation():
                 response = await self._client.delete(
