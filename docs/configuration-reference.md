@@ -565,8 +565,8 @@ ordinary UI gets neither those IDs nor raw gateway data.
 five profile IDs is then a video-only catalog entry (category `video`, one
 logical option: Global Standard, or `DataZoneStandard` in the US Data Zone for
 Kling, subject to the usual residency check) that never appears in chat, agent,
-tool or routing catalogs. Video `model.invoke` needs the `video` category in the
-policy `models` domain **and** that exact ID in the `videoModels` domain through
+tool or routing catalogs. Ordinary video `model.invoke` needs the `video`
+category in the policy `models` domain **and** that exact ID in `videoModels` through
 an exact verified role or group mapping; `videoModels` refuses default allows,
 wildcards and unknown IDs, so an absent grant is `policy_held`. Denials, zones,
 limits, group spend, entitlements and restricted execution profiles still
@@ -664,8 +664,12 @@ absent by default. Only the signed release profile supplies this bounded JSON
 record. It binds the release, principal digest, UTC start and exclusive end
 (at most 30 minutes) and two explicit default-deny mappings: `models` for
 `video` and `videoModels` for exactly the five issued IDs. Both require the
-same exact verified role or group. These mappings apply only to qualification;
-they never change ordinary domains or override an existing restriction.
+same exact verified role, group or separately approved
+[release-bound subject](runbooks/deployment.md#signed-video-qualification).
+Only this window accepts `subject`: the verified Entra tenant and object ID
+must match the approved release digest and the configured pilot. Missing
+roles or groups never select it automatically. These mappings never change
+ordinary domains or override an existing restriction.
 The sole Entra pilot must already be a configured subject and pass the app's
 admin check, complete claims, entitlement and ownership checks on every call.
 The packaged grant and regular playback permit remain independent.
@@ -697,9 +701,12 @@ Only a job with generated audio selected may include a single self-contained
 AAC-LC track. Interleaved chunks must cover the media bytes exactly once.
 Unsupported formats stay held. The clip is stored create-only in the owner's
 private Blob prefix, read back and hash-checked before the job shows
-`succeeded`. A gateway `502 video_content_unverified`, framing or storage
-failure is terminal and never requested again. Playback and download recheck
-the digest, MP4 structure and authorization, and return private, `no-store`,
+`succeeded`. An exact gateway `502 video_content_unverified` on either status
+or content is terminal, including after `in_progress`: the app holds the clip,
+preserves the consumed attempt and reports unknown cost. It never retries the
+request or advances the gate. Framing and storage failures also stay held.
+Playback and download recheck the digest, MP4 structure and authorization,
+and return private, `no-store`,
 `nosniff` responses with an explicit `Content-Length`. Qualification metadata,
 including gateway request IDs, is shown only to that admin owner and never
 includes provider URLs.

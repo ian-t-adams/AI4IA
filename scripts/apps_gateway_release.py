@@ -653,7 +653,8 @@ def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
     claim, selector = approval["claim"], approval["value"]
     require(isinstance(selector, str) and 0 < len(selector) <= 256 and selector == selector.strip()
             and selector.isprintable() and "*" not in selector
-            and (claim == "roles" or claim == "groups" and re.fullmatch(GUID, selector)), "video-selector")
+            and (claim == "roles" or claim == "groups" and re.fullmatch(GUID, selector)
+                 or claim == "subject" and re.fullmatch(r"[a-f0-9]{64}", selector)), "video-selector")
     grant_bytes = video_grant_bytes()
     require(len(grant_bytes) == 275 and hashlib.sha256(grant_bytes).hexdigest()
             == approval["grantSha256"] == VIDEO_CANDIDATE_SHA256, "video-grant-digest")
@@ -694,7 +695,14 @@ def video_profile(receipt: dict, template: dict, approval: dict) -> dict:
                 and hashlib.sha256(f"ai4ia.video-pilot/v1\n{tenant}\n{subject}".encode()).hexdigest()
                 == approval["pilotSha256"]]
     require(re.fullmatch(GUID, tenant) and len(selected) == 1, "video-pilot-identity")
-    release = digest(approval)
+    if claim == "subject":
+        # Only this selector is derived from the release. Bind every other approval field first.
+        release = digest({k: v for k, v in approval.items() if k != "value"})
+        require(selector == hashlib.sha256(
+            f"ai4ia.video-subject/v1\n{release}\n{tenant}\n{selected[0]}".encode()
+        ).hexdigest(), "video-selector")
+    else:
+        release = digest(approval)
     principal = hashlib.sha256(
         f"ai4ia.video-qualification/v1\n{release}\n{tenant}\n{selected[0]}".encode()
     ).hexdigest()
