@@ -480,7 +480,8 @@ acceptance. See the [transcription contract and provenance](runbooks/gateway-own
 
 The API-only, default-off apps-lane text-to-video pilot is separate from the
 retired video generation surface and from the provider-free gateway proof CLI.
-**Disabled; nothing is issued.** These are API settings, not azd parameters.
+**Off by default.** The five packaged IDs are held, not callable merely
+because they appear in the grant. These are API settings, not azd parameters.
 The [signed qualification profile](runbooks/deployment.md#signed-video-qualification)
 can project them only for a separately approved operator window.
 `AI4IA_APPS_VIDEO_JOBS_MODE` is `off` (default), `read_only` or `paid`. Any
@@ -490,8 +491,8 @@ authenticated caller (isolation excepted) can read `GET /api/video-jobs/capabili
 which lists all five confirmed fal profiles (MiniMax H3 Max, MiniMax H3 Max
 Turbo, LTX 2.5 Fast and LTX 2.5 Pro in Global Standard; Kling v3 Pro in the US
 Data Zone) as not issued, held or available. Submission additionally requires
-`paid` mode, the profile in the packaged `apps_video_models.json` grant (empty,
-so nothing is eligible), a confirmed data boundary (a profile without one stays
+`paid` mode, the profile in the packaged `apps_video_models.json` grant,
+a confirmed data boundary (a profile without one stays
 held), the caller's validated Entra tenant/object pair in
 `AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS` (`<tenantGuid>/<objectGuid>`, comma
 separated; unset admits nobody), and that profile ID in
@@ -507,7 +508,9 @@ packaged, SHA-256-pinned `apps_video_prices.json` gateway price data, shown in
 every mode (even before issuance) while inside their window and otherwise
 unknown, never zero; they are requested-job estimates, not actual charges.
 Price data grants nothing and does not affect the provider-free proof CLI, which
-requires only the grant to be empty. On a first-step HTTP 400 the CLI adds
+requires the grant to be empty. The nonempty package refuses that CLI before
+configuration, any ledger claim or egress. Do not clear it to repeat an
+earlier check. On a first-step HTTP 400 the CLI adds
 `refusalCategory`: `unsupported_video_headers` or `state_proof_body_required`
 only for an exact matching JSON error and header with a valid gateway request
 ID, otherwise `unknown`. No response text or header dump is retained. The

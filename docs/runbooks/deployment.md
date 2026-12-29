@@ -2646,14 +2646,14 @@ Failures never trigger an automatic traffic change or cleanup.
 ### Signed video qualification
 
 This is a **separate opt-in** to the signed apps API rollout, not an
-infrastructure deployment. The checked-in grant is empty. Do not dispatch
-until the provider-free check on the empty-grant build succeeds, the gateway
-owner issues the five exact routes and trusted delivery contract, and a
-separately reviewed package change lists exactly those five IDs in
+infrastructure deployment. A nonempty package refuses the provider-free
+command; retain the earlier empty-grant evidence without repeating it.
+Do not dispatch until the gateway owner confirms that evidence, issues the
+five exact routes and trusted delivery contract, and approves the exact IDs in
 `apps_video_models.json`, in the order of `apps_video_prices.json`. The
 candidate v1 document uses two-space indentation, UTF-8/LF and a final newline.
 The release refuses anything except the 275-byte `VIDEO_CANDIDATE_SHA256`
-fingerprint in the script. This fingerprint does not populate the grant. Never
+fingerprint in the script. The package grants no operator access by itself. Never
 derive issuance from prices, enable the retired video switch, change Defender,
 or use a client-supplied URL. The controls neither create gateway quota nor
 approve a provider call. See the [full activation and playback contract](../configuration-reference.md).

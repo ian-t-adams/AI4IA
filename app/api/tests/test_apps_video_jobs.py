@@ -26,6 +26,7 @@ from ai4ia_api.video_jobs import contract
 from ai4ia_api.video_jobs.allowance import PaidAllowance, PaidAllowanceExhausted, parse_paid_models
 from ai4ia_api.video_jobs.idempotency import is_canonical_uuid7
 from ai4ia_api.video_jobs.issuance import (
+    PACKAGED_PATH,
     PRICES_PATH,
     load_issued_profiles,
     load_video_prices,
@@ -200,7 +201,7 @@ def _accept(env, model="fal-minimax-h3-max", user="owner-a") -> str:
 # --- Default-off, lane and isolation --------------------------------------
 
 
-def test_default_settings_are_off_and_capability_lists_all_five_as_not_issued():
+def test_default_settings_are_off_and_all_five_packaged_profiles_are_held():
     settings = make_settings()
     assert settings.apps_video_jobs_mode == "off"
     assert settings.apps_video_jobs_paid_models is None and settings.apps_video_jobs_pilot_principals is None
@@ -212,7 +213,10 @@ def test_default_settings_are_off_and_capability_lists_all_five_as_not_issued():
         body = client.get("/api/video-jobs/capability").json()
         assert body["mode"] == "off" and body["submitAvailable"] is False and body["readAvailable"] is False
         assert [item["id"] for item in body["profiles"]] == [item.id for item in PROFILES]
-        assert {item["status"] for item in body["profiles"]} == {"not_issued"}
+        assert {item["status"] for item in body["profiles"]} == {"held"}
+        assert all(not item["submissionAllowed"] for item in body["profiles"])
+        assert not body["callerMaySubmit"] and not body["qualificationModel"] and "qualificationPilot" not in body
+        assert not contract.QUALIFIED_MODELS
         assert all(item["estimate"] == {"usd": None, "known": False, "validFrom": None, "validUntil": None}
                    for item in body["profiles"])
         response = client.post("/api/video-jobs", json={"model": "fal-minimax-h3-max", "prompt": PROMPT,
@@ -222,8 +226,21 @@ def test_default_settings_are_off_and_capability_lists_all_five_as_not_issued():
         assert client.get(f"/api/video-jobs/{GATEWAY_ID}").status_code == 404
 
 
-def test_packaged_issued_list_is_empty_so_paid_mode_still_submits_nothing():
-    assert load_issued_profiles() == ()
+def test_packaged_grant_is_exact_and_stops_the_proof_before_initialization(capsys):
+    from ai4ia_api.video_jobs import verify_gateway
+
+    expected = {"schemaVersion": 1, "models": [{"id": model} for model in sorted(ALL_IDS)]}
+    assert PACKAGED_PATH.read_bytes() == (json.dumps(expected, indent=2) + "\n").encode("utf-8")
+    assert [p.id for p in load_issued_profiles()] == sorted(ALL_IDS)
+    assert verify_gateway.ISSUED_VIDEO_MODELS_PATH == PACKAGED_PATH
+    assert verify_gateway.video_issuance_state() == "not_empty"
+    assert verify_gateway.main(
+        ["--run-ref", "synthetic", "--confirm"], settings_factory=lambda: pytest.fail("must not initialize"),
+    ) == 2
+    assert json.loads(capsys.readouterr().out)["reason"] == "video_issuance_not_empty"
+
+
+def test_empty_issued_list_keeps_paid_mode_from_submitting():
     env = _env(issued=json.dumps({"schemaVersion": 1, "models": []}).encode())
     try:
         body = env.get("/capability").json()
@@ -470,7 +487,7 @@ def test_packaged_price_package_matches_its_pin_and_other_bytes_are_refused(tmp_
 
 
 def test_seconds_prices_are_not_issuance_and_remain_unknown_without_matching_current_rates(env):
-    assert load_issued_profiles() == ()
+    before = load_issued_profiles()
     data = {"schemaVersion": 2, **WINDOW, "priceId": "a" * 64, "models": [
         {"id": "fal-ltx-2-5-fast", "rateBy": "resolution", "usdPerSecond": {"720p": 0.09}},
     ]}
@@ -489,6 +506,7 @@ def test_seconds_prices_are_not_issuance_and_remain_unknown_without_matching_cur
             parse_video_prices(json.dumps({**data, "models": [{**entry, **bad}]}).encode())
     with pytest.raises(ValueError):
         parse_issued_profiles(json.dumps(data).encode())
+    assert load_issued_profiles() == before
 
 
 def test_estimates_show_in_off_mode_without_any_issuance():

@@ -210,11 +210,7 @@ def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(mo
     initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
     rows = [{"name": key, "value": value} for key, value in initial.items()]
     template = {"containers": [{"env": rows}]}
-    prices = json.loads(issuance.PRICES_PATH.read_bytes())
-    data = (json.dumps({"schemaVersion": 1, "models": [{"id": row["id"]} for row in prices["models"]]},
-                       indent=2) + "\n").encode()
-    monkeypatch.setattr(release, "video_grant_bytes", lambda: data)
-    monkeypatch.setattr(issuance, "load_issued_profiles", lambda: issuance.parse_issued_profiles(data))
+    data = issuance.PACKAGED_PATH.read_bytes()
     tenant, subject = initial["AI4IA_ENTRA_TENANT_ID"], initial["AI4IA_ADMIN_SUBJECTS"]
     approval = {
         "profile": "video-qualification-v1", "receiptSha256": release.digest({}),
