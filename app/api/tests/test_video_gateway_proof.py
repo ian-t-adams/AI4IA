@@ -815,7 +815,7 @@ def test_only_the_proof_cli_sends_and_it_sends_only_an_empty_object():
         path.name for path in SLICE.glob("*.py")
         if any(token in path.read_text(encoding="utf-8") for token in ("import httpx", ".post(", ".stream("))
     )
-    # The pilot transport is the only other sender; it never carries the proof body.
+    # The separate, one-shot header observer reuses the submit transport, not the proof.
     assert senders == ["transport.py", "verify_gateway.py"]
     assert "PROOF_BODY" not in (SLICE / "transport.py").read_text(encoding="utf-8")
     tree = ast.parse((SLICE / "verify_gateway.py").read_text(encoding="utf-8"))
@@ -847,13 +847,15 @@ def test_nothing_imports_the_proof_and_app_startup_leaves_it_unloaded():
             names = [alias.name for alias in node.names] if isinstance(node, ast.ImportFrom) else []
             if any("video_jobs" in module for module in modules):
                 assert path.name in pilot_importers, path.name
-                assert not any("verify_gateway" in m or "proof_ledger" in m for m in modules + names), path.name
+                assert not any(
+                    "verify_gateway" in m or "proof_ledger" in m or "observe_headers" in m for m in modules + names
+                ), path.name
     root = pathlib.Path(__file__).resolve().parents[1]
     code = (
         "import sys; from ai4ia_api.main import create_app; from tests.conftest import make_settings; "
         "create_app(make_settings()); "
         "print(sorted(m for m in sys.modules if m.startswith('ai4ia_api.video_jobs.') "
-        "and m.rpartition('.')[2] in {'verify_gateway', 'proof_ledger'}))"
+        "and m.rpartition('.')[2] in {'verify_gateway', 'proof_ledger', 'observe_headers'}))"
     )
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root / "src"), str(root)])}
     out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, check=True, env=env)

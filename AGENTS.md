@@ -1160,6 +1160,13 @@ the five original default wire bodies and qualification fixed. Never store a
 prompt or negative prompt in a job or accept raw provider settings.
 The signed provider-free CLI is separate: only an exact verified first-step
 400 may identify a fixed refusal; status or response size alone never does.
+Signed qualification submits have their own eight-code HTTP 400 allowlist.
+Require the matching bounded JSON/header pair and request UUID; preserve the
+rejection, receipt, unknown charge and consumed claim. The distinct
+[one-shot header observation](docs/runbooks/deployment.md#one-shot-video-submit-header-observation)
+is workload-only, non-pilot and inert at startup. Keep its singleton marker
+separate, its body exactly `{}` and its transport shared with the actual submit.
+It does not reopen the proof or authorize a paid attempt.
 Platform metrics use single-resource ARM GETs and Monitoring Reader on the app
 resource group, not the subscription batch API. Regional metrics endpoint settings
 are retained for compatibility but ignored. Preprovision naming validation
