@@ -15,7 +15,7 @@ once per call and at a bounded rate per record; they copy the preview into Blob
 as soon as the provider reports success.
 
 Reads, status, preview, deletion and reports never depend on the Limited Access
-capability, so a record stays visible and deletable when access changes.
+capability. The apps transport separately checks owner access and write switches.
 Nothing here deletes a record automatically.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ from ..entitlements.service import EntitlementService
 from ..hard_quota.models import QuotaError
 from ..logging_setup import emit_custom_event, get_correlation_id
 from ..policy.context import current_binding, require_bound_policy, require_policy
-from ..policy.dispatch import require_apps_avatar_owner
+from ..policy.dispatch import authorize_dispatch, require_apps_avatar_owner
 from ..policy.models import PolicyError, PolicyRequest
 from ..policy.service import PolicyService
 from ..realtime_avatar import effective_max_seconds
@@ -519,14 +519,7 @@ class PhotoAvatarService:
                     status="failed", failureCode="provider_failed", providerErrorCode=avatar.error_code,
                 )
             elif avatar.state == "succeeded" and avatar.preview is not None:
-                # Use-only may inspect status, never follow a provider preview link.
-                if not self._settings.apps_avatars_enabled or (
-                    self._settings.apps_avatar_text_create_enabled
-                    and await policy_state("avatar.create") == "allowed"
-                ):
-                    fields.update(await self._copy_preview(record, avatar.preview, now))
-                else:
-                    fields.update(status="generating", previewBlockedAt=record.previewBlockedAt or now)
+                fields.update(await self._copy_preview(record, avatar.preview, now))
             else:
                 fields["status"] = "generating"
         updated = await self._apply(
@@ -544,6 +537,12 @@ class PhotoAvatarService:
     async def _copy_preview(
         self, record: PhotoAvatarRecord, link: PreviewLink, now: datetime,
     ) -> dict[str, Any]:
+        if self._gateway.requires_existing_project:
+            # A completed status read is not permission to follow a provider link.
+            await require_apps_avatar_owner(self._settings, record.userId)
+            if not self._settings.apps_avatar_text_create_enabled:
+                return {"status": "generating", "previewBlockedAt": record.previewBlockedAt or now}
+            await authorize_dispatch("avatar", deployment=None, required=True, expected_owner=record.userId)
         try:
             image = await self._fetch(link, self._catalog.preview)
         except PreviewBlocked as exc:

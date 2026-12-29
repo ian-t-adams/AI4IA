@@ -478,8 +478,8 @@ def test_owner_avatar_tags_follow_the_record_not_the_provider_or_inbound_headers
         harness.close()
 
 
-@pytest.mark.parametrize("create", [False, True])
-def test_apps_owned_library_needs_no_provider_writes_and_text_is_separate(tmp_path, create):
+@pytest.mark.parametrize(("create", "pause_on_status"), [(False, False), (True, False), (True, True)])
+def test_apps_owned_library_needs_no_provider_writes_and_text_is_separate(tmp_path, create, pause_on_status):
     from tests.test_photo_avatar_api import BODY, HOST, TOKEN, Harness, png
     from tests.test_photo_avatar_live import Rig
     from tests.test_video_policy import pilot
@@ -506,6 +506,8 @@ def test_apps_owned_library_needs_no_provider_writes_and_text_is_separate(tmp_pa
             return httpx.Response(200, json={"kind": "PhotoAvatar"})
         if request.method == "PUT":
             return httpx.Response(202, json={"state": "Running"})
+        if pause_on_status:
+            settings.group_policy_enabled = False
         return httpx.Response(200, json={
             "state": "Succeeded", "promptImageUri": f"https://{HOST}/avatars/x/y/z?sv=2025&sp=r&sig={TOKEN}",
         })
@@ -550,9 +552,13 @@ def test_apps_owned_library_needs_no_provider_writes_and_text_is_separate(tmp_pa
         # A pre-existing unfinished record may be checked but must never
         # trigger the temporary preview-fetch exception in use-only mode.
         polled = client.get(f"/api/photo-avatars/{pending.id}")
-        assert polled.json()["status"] == ("ready" if create else "generating")
+        if pause_on_status:
+            assert polled.status_code == 503
+            settings.group_policy_enabled = True
+        else:
+            assert polled.json()["status"] == ("ready" if create else "generating")
         assert requests[-1].method == "GET" and requests[-1].url.path.endswith("/" + pending.providerAvatarId)
-        assert len(h.blob.requests) == int(create)
+        assert len(h.blob.requests) == int(create and not pause_on_status)
         assert TOKEN not in h.stored_bodies() and TOKEN not in polled.text
         before = len(requests)
         owner = pilot(roles=[])
