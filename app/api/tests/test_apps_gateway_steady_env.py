@@ -194,12 +194,18 @@ def test_live_env_minus_legacy_rows_starts_with_the_apps_flag_on(monkeypatch, ke
 def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(monkeypatch):
     import hashlib
     import importlib
+    import logging
     from datetime import datetime
 
     from ai4ia_api.video_jobs import issuance
 
     monkeypatch.syspath_prepend(str(RELEASE_SCRIPT.parent))
-    release = importlib.import_module("apps_gateway_release")
+    # The hosted ARM transport suppresses logs for its standalone process.
+    previous = logging.root.manager.disable
+    try:
+        release = importlib.import_module("apps_gateway_release")
+    finally:
+        logging.disable(previous)
     initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
     rows = [{"name": key, "value": value} for key, value in initial.items()]
     template = {"containers": [{"env": rows}]}
