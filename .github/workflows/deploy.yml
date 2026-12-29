@@ -86,7 +86,11 @@ on:
         options: [auto, preview, deploy, image, private-image, private-pair, apps-preview, apps-rollout, apps-rollback, apps-retire, apps-stage, apps-promote, apps-discard, web-preview, web-rollout, web-rollback, web-retire]
         default: auto
       preview_binding:
-        description: "Exact fresh binding from the reviewed private-phase preview; required for deploy"
+        description: "Fresh binding from the reviewed private preview or the selected apps media preview"
+        type: string
+        default: ""
+      media_profile:
+        description: "Apps preview/rollout only: video-qualification-v1. Leave empty for ordinary releases."
         type: string
         default: ""
       private_step:
@@ -209,6 +213,14 @@ jobs:
         env:
           API_IMAGE_RECEIPT: ${{ inputs.api_image_receipt }}
           APPS_DRY_RUN: ${{ inputs.operation == 'apps-preview' && 'true' || 'false' }}
+          MEDIA_PROFILE: ${{ inputs.media_profile }}
+          MEDIA_APPROVAL: ${{ inputs.media_profile == 'video-qualification-v1' && secrets.AI4IA_APPS_MEDIA_APPROVAL || '' }}
+          MEDIA_BINDING: ${{ inputs.preview_binding }}
+          MEDIA_EXTRA_RELEASE_INPUTS: ${{ toJSON(inputs.pair_image_receipt != '' || inputs.web_rollback_revision != '') }}
+          AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
+          AI4IA_RELEASE_SOURCE_SHA: ${{ inputs.image_source_sha }}
+          AI4IA_RELEASE_PROVISION: ${{ toJSON(inputs.provision) }}
+          AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
           AI4IA_APPS_PROOF_OWNER_OID: ${{ inputs.proof_owner_oid }}
           AI4IA_APPS_STAGED_REVISION: ${{ inputs.staged_revision }}
           AI4IA_APPS_STAGED_BASELINE: ${{ inputs.staged_baseline }}
@@ -307,8 +319,10 @@ jobs:
       AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
       AI4IA_DEPLOY_VERIFY_CANARY: ${{ vars.AI4IA_DEPLOY_VERIFY_CANARY }}
       AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+      MEDIA_PROFILE: ${{ inputs.media_profile }}
       MEDIA_EXTRA_INPUTS: >-
         ${{ toJSON(inputs.api_image_receipt != '' || inputs.pair_image_receipt != '' ||
+        inputs.media_profile != '' ||
         inputs.web_rollback_revision != '' || inputs.proof_owner_oid != '' ||
         inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '') }}
       AI4IA_API_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_IMAGE_PRODUCER_ENABLED }}
@@ -347,6 +361,12 @@ jobs:
 
           if [ "${GITHUB_REF:-}" != "refs/heads/main" ]; then
             echo "::error::Deployments are restricted to refs/heads/main. Dispatch the reviewed workflow with --ref main."
+            exit 1
+          fi
+
+          if [ -n "${MEDIA_PROFILE:-}" ] && [ "${AI4IA_RELEASE_OPERATION:-}" != apps-preview ] \
+            && [ "${AI4IA_RELEASE_OPERATION:-}" != apps-rollout ]; then
+            echo "::error::Media profiles require a dedicated apps preview or rollout."
             exit 1
           fi
 

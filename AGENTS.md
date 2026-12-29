@@ -471,7 +471,7 @@ rollback/retire take no receipt. Rollout derives a new `gwon-` revision from the
 single unlabeled 100% `gwon-` template, drops the explicit `LEGACY_ENV` rows,
 refuses a remaining legacy `secretRef`, and moves traffic only after health.
 Rollback swaps 100% to the single other active healthy `gwon-` revision (re-run
-rolls forward); retire deactivates every other active gw/gwon/c2/c3 revision.
+rolls forward for ordinary releases); retire deactivates every other active gw/gwon/c2/c3 revision.
 Flag-off is not a rollback: startup refuses it. After retire, roll back by
 reverting main, producing a new image and running `apps-rollout`; a prior digest
 cannot be reused once API inputs change. The exact production gateway peering is
@@ -490,6 +490,18 @@ dispatch receipts bind writes without claiming a distributed ARM CAS.
 Never replay an uncertain write.
 `scripts.tests.test_apps_gateway_release` runs in quality with offline ARM state
 and paired rollout/rollback/retire refusal controls.
+
+`media_profile=video-qualification-v1` is an explicit, preview-bound API
+exception to image-only rollout. It requires separate masked approval, exact
+main and signed receipt, the full issued package and one retired lane. It
+adds only five API rows. Never inherit or roll forward into a pilot or retire
+its rollback. See [signed video qualification](docs/runbooks/deployment.md#signed-video-qualification).
+The scoped model and videoModels claim mappings intersect existing policy only
+for that admin pilot. A single create-only window, five serial default-only
+paper-boat attempts and playback/usage-bound operator acceptance do not grant
+ordinary generation, change gateway quotas or authorize another attempt.
+Keep qualification free of user and item headers; preserve the empty shipping
+grant until separately issued. Never expose provider URLs or media credentials.
 
 The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
 `web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from ..library.blob_store import BlobNotFoundError, BlobStore
 from .contract import GATEWAY_REQUEST_ID_RE, MAX_CONTENT_BYTES
 from .profiles import VideoSettings
-from .qualification import MALFORMED, Gate, Malformed, gate_path, parse_gate
+from .qualification import MALFORMED, WINDOW_PATH, Gate, Malformed, PilotWindow, gate_path, parse_gate
 
 RequestId = Annotated[str, Field(pattern=GATEWAY_REQUEST_ID_RE)]
 Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -57,6 +57,7 @@ class VideoJobRecord(BaseModel):
     # App-written at admission from the gate this attempt consumed: the release
     # window cutoff that every later gate must still repeat.
     qualificationWindowEndsAt: datetime | None = None
+    qualificationRelease: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     submitRequestId: RequestId | None = None
     statusRequestId: RequestId | None = None
     contentRequestId: RequestId | None = None
@@ -180,6 +181,18 @@ class VideoJobStore:
     async def close_gate(self, gate: Gate, *, etag: str) -> bool:
         """Compare-and-swap only: never creates, reopens or replaces a changed gate."""
         return await self._versioned.write_if_current(gate_path(gate.model), gate.dump(), etag=etag) is not None
+
+    async def window_marker(self) -> bytes | None:
+        try:
+            return (await self._versioned.get_versioned(WINDOW_PATH))[0]
+        except BlobNotFoundError:
+            return None
+
+    async def start_window(self, window: PilotWindow) -> bool:
+        return await self._versioned.write_if_current(WINDOW_PATH, window.marker(), etag=None) is not None
+
+    async def open_gate(self, gate: Gate) -> bool:
+        return await self._versioned.write_if_current(gate_path(gate.model), gate.dump(), etag=None) is not None
 
     async def handles(self, owner: str) -> list[str]:
         try:

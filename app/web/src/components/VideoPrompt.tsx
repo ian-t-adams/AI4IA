@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   canGenerate, linkedVideoJob, readVideoJob, requestedDuration, settingLabel, submitVideo, validVideoPrompt,
-  videoCapability, videoClip, videoEstimate,
+  qualificationAction, qualificationProfile, videoCapability, videoClipBytes, videoEstimate,
   videoJobs, VideoRejected, videoSettings, videoStatus, type Estimate, type VideoCapability,
   type VideoControls as Controls, type VideoDuration, type VideoJob, type VideoOption, type VideoOverrides,
+  type VideoQualification,
 } from "@/lib/videoJobs";
 import { useCurrentOwner, type CurrentOwner } from "./MemoryPreferenceProvider";
 
@@ -21,7 +22,7 @@ export function useVideoCatalog(owner: CurrentOwner, isolated: boolean) {
       setResult((last) => {
         if (failed && last?.owner === owner && last.catalog) {
           return { owner, catalog: { ...last.catalog, submitAvailable: false, callerMaySubmit: false,
-            qualificationModel: null, qualificationExpiresAt: null }, failed };
+            qualificationPilot: undefined, qualificationModel: null, qualificationExpiresAt: null }, failed };
         }
         return { owner, catalog, failed };
       });
@@ -155,12 +156,26 @@ const statusLabels = {
   timed_out: "Wait timed out. Generation and billing may continue.",
 };
 
-function PrivateClip({ job }: { job: VideoJob }) {
+function jobStatusLabel(job: VideoJob) {
+  if (job.failure === "video_content_unverified") {
+    return "Clip verification failed. You may still be charged. Nothing was retried.";
+  }
+  if (job.qualification && job.status === "content_held") {
+    return "Clip unavailable. You may still be charged. This check has stopped.";
+  }
+  return statusLabels[job.status] ?? statusLabels.unknown;
+}
+
+function PrivateClip({ job, confirm, disabled }: {
+  job: VideoJob; confirm?: (sha256: string) => void; disabled?: boolean;
+}) {
   const owner = useCurrentOwner();
   const request = useRef<{ controller: AbortController; url?: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
+  const [digest, setDigest] = useState("");
+  const [played, setPlayed] = useState(false);
   useLayoutEffect(() => () => {
     request.current?.controller.abort();
     if (request.current?.url) URL.revokeObjectURL(request.current.url);
@@ -171,9 +186,11 @@ function PrivateClip({ job }: { job: VideoJob }) {
     request.current = { controller };
     setLoading(true);
     try {
-      const clip = await videoClip(job, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]));
+      const bytes = await videoClipBytes(job, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]));
+      const hash = confirm ? new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)) : null;
       if (!controller.signal.aborted && owner.isCurrent() && Date.now() < Date.parse(job.expiresAt)) {
-        request.current.url = URL.createObjectURL(clip);
+        if (hash) setDigest(Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join(""));
+        request.current.url = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
         setUrl(request.current.url);
       }
     } catch {
@@ -181,13 +198,19 @@ function PrivateClip({ job }: { job: VideoJob }) {
     }
   }
   if (failed) return <span role="alert">Clip unavailable. Nothing was retried.</span>;
-  if (!url) return <button className="btn" type="button" disabled={loading} onClick={load}>
+  if (!url) return <button className="btn" type="button" disabled={disabled || loading} onClick={load}>
     {loading ? "Loading clip…" : "Load private clip"}
   </button>;
   return <>
     <video controls playsInline src={url} aria-label={`Generated video: ${job.fullName}`}
+      onEnded={() => setPlayed(true)}
       onError={() => { URL.revokeObjectURL(url); setFailed(true); }} />
     <a download="generated-video.mp4" href={url}>Download MP4</a>
+    {confirm && <>
+      <span>Play the clip to the end, then confirm that it worked. This won&apos;t generate another video.</span>
+      <button className="btn btn-primary" type="button" disabled={!played || !digest || disabled}
+        onClick={() => confirm(digest)}>Confirm playback</button>
+    </>}
   </>;
 }
 
@@ -232,8 +255,7 @@ function JobStatus({ initial, linked = false }: { initial: VideoJob; linked?: bo
   return <div className="video-job">
     <strong>{job.fullName}</strong>
     {job.settings && <span>{settingLabel(job.settings)}</span>}
-    <span role="status">{job.failure === "video_content_unverified"
-      ? "Clip verification failed. Nothing was retried." : statusLabels[job.status] ?? statusLabels.unknown}</span>
+    <span role="status">{jobStatusLabel(job)}</span>
     <RequestedEstimate estimate={job.estimate} />
     {waiting && <div className="task-actions">
       <button type="button" className="btn" disabled={stopping} onClick={() => setStopping(true)}>Stop waiting</button>
@@ -262,13 +284,134 @@ export function LinkedVideo({ handle }: { handle: string }) {
   return <JobStatus initial={job} linked />;
 }
 
-export function VideoPrompt({ catalog, selected, choose, busy, refresh }: {
+function FalNotice({ notice }: { notice: string }) {
+  return <div id="video-notice">{notice} <a href="https://fal.ai/legal"
+    target="_blank" rel="noopener noreferrer">Fal terms</a> apply. Microsoft customer agreements, the DPA and
+    Microsoft certifications do not cover this processing. No chat history, files or tools are included.
+    {" "}Generation may incur charges, even if the clip is unavailable.</div>;
+}
+
+interface PromptProps {
   catalog: VideoCapability;
   selected?: string;
   choose: (id: string) => void;
   busy: boolean;
   refresh: () => void;
-}) {
+}
+
+function Qualification({ catalog, pilot, busy, refresh }: PromptProps & { pilot: VideoQualification }) {
+  const owner = useCurrentOwner();
+  const profile = qualificationProfile(catalog, pilot);
+  const [job, setJob] = useState(pilot.job);
+  const [consent, setConsent] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [canCheck, setCanCheck] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => request.current?.abort(), [owner]);
+  const until = Math.min(Date.parse(pilot.expiresAt), job ? Date.parse(job.expiresAt) : Infinity,
+    profile?.estimate.validUntil ? Date.parse(profile.estimate.validUntil) : Infinity);
+  const waiting = job?.status === "queued" || job?.status === "in_progress";
+  useEffect(() => {
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [until]);
+  useEffect(() => {
+    if (!waiting || !job) return;
+    const timer = setTimeout(() => setCanCheck(true), Math.max(5, job.nextPollSeconds) * 1000);
+    return () => clearTimeout(timer);
+  }, [job, waiting]);
+  const locked = pending || busy || failed;
+  async function act(action: "check" | "advance", sha256?: string) {
+    if (locked || request.current || !owner.isCurrent() || Date.now() >= until) return;
+    if (pilot.phase === "submit" && !consent) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const current = () => !controller.signal.aborted && owner.isCurrent();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
+    setPending(true);
+    setConsent(false);
+    try {
+      if (action === "check" && job && canCheck) {
+        const next = await readVideoJob(job, false, signal);
+        if (current()) {
+          setCanCheck(false);
+          setJob(next);
+          setPending(false);
+          request.current = null;
+        }
+      } else {
+        await qualificationAction(catalog, signal, job && sha256 ? { job, sha256 } : undefined);
+        if (current()) refresh();
+      }
+    } catch {
+      if (current()) {
+        setFailed(true);
+        setPending(false);
+      }
+    }
+  }
+  if (!profile || !(now < until) || videoEstimate(profile.estimate, now) === "Unknown") {
+    return <p role="status">This video check is no longer available.</p>;
+  }
+  if (pilot.phase === "complete") return <p role="status">Playback confirmed for all five models.</p>;
+  return <section className="video-prompt" aria-label="Video checks">
+    <div className="video-details">
+      <strong>{profile.fullName} · Check {pilot.step} of {pilot.total}</strong>
+      <span>{videoSettings(profile)}</span>
+      <span>{pilot.prompt}</span>
+      <RequestedEstimate estimate={profile.estimate} />
+      <span>Checks close at <time dateTime={pilot.expiresAt}>{new Date(pilot.expiresAt).toLocaleTimeString()}</time>.</span>
+    </div>
+    {pilot.phase === "start" && <div className="task-actions">
+      <button className="btn btn-primary" type="button" disabled={locked} onClick={() => act("advance")}>
+        Start video checks
+      </button>
+      <span>One test per model. Starting opens the first check without generating a video.</span>
+    </div>}
+    {pilot.phase === "submit" && <div className="video-controls">
+      <FalNotice notice={catalog.providerNotice} />
+      <div className="task-actions">
+        <label><input type="checkbox" checked={consent} disabled={locked}
+          onChange={(event) => setConsent(event.target.checked)} />
+          I confirm this text is non-sensitive and agree to Fal processing it for this generation.</label>
+        <button className="btn btn-primary" type="button" disabled={!consent || locked}
+          onClick={() => act("advance")}>Generate test video</button>
+      </div>
+    </div>}
+    {job && <div className="video-job">
+      <span role="status">{jobStatusLabel(job)}</span>
+      {waiting && <>
+        <span>Checking status retrieves the finished clip once for private playback.</span>
+        <button className="btn" type="button" disabled={locked || !canCheck} onClick={() => act("check")}>
+          Check status
+        </button>
+      </>}
+      {job.status === "succeeded" && job.clipAvailable && <PrivateClip job={job} disabled={locked}
+        confirm={(hash) => void act("advance", hash)} />}
+      {job.requestIds && <details>
+        <summary>Gateway request IDs</summary>
+        <div>Submit: {job.requestIds.submit ?? "Unknown"}</div>
+        <div>Status: {job.requestIds.status ?? "Unknown"}</div>
+        <div>Content: {job.requestIds.content ?? "Unknown"}</div>
+      </details>}
+    </div>}
+    {pending && <span role="status">Updating video check…</span>}
+    {failed && <span role="alert">Action not confirmed. Nothing was retried. Check the recorded status before continuing.</span>}
+    {failed && <button className="btn" type="button" onClick={refresh}>Refresh recorded status</button>}
+  </section>;
+}
+
+export function VideoPrompt(props: PromptProps) {
+  const pilot = props.catalog.qualificationPilot;
+  return pilot
+    ? <Qualification key={`${pilot.release}:${pilot.model}:${pilot.phase}:${pilot.job?.handle ?? ""}:${pilot.job?.status ?? ""}`}
+        {...props} pilot={pilot} />
+    : <Generation {...props} />;
+}
+
+function Generation({ catalog, selected, choose, busy, refresh }: PromptProps) {
   const owner = useCurrentOwner();
   const profile = catalog.profiles.find((p) => p.id === selected) ?? catalog.profiles[0];
   const [prompt, setPrompt] = useState("");
@@ -318,7 +461,8 @@ export function VideoPrompt({ catalog, selected, choose, busy, refresh }: {
     const request = new AbortController();
     videoJobs(request.signal).then((recent) => {
       if (!request.signal.aborted && owner.isCurrent()) {
-        setJobs((current) => [...current, ...recent.filter((j) => !current.some((c) => c.handle === j.handle))]);
+        setJobs((current) => [...current, ...recent.filter((j) =>
+          !j.qualification && !current.some((c) => c.handle === j.handle))]);
       }
     }, () => {
       if (!request.signal.aborted && owner.isCurrent()) setHistoryFailed(true);
@@ -399,6 +543,9 @@ export function VideoPrompt({ catalog, selected, choose, busy, refresh }: {
       : catalog.reason === "entitlement_limited" ? "Your usage limit currently prevents generation."
       : catalog.mode === "paid" && !catalog.callerMaySubmit ? "Video generation is not enabled for your account."
       : "Generation is not enabled for this model."}</span>}
+    {!allowed && !sending && catalog.mode === "paid" && <div className="task-actions">
+      <button type="button" className="btn" disabled={busy} onClick={refresh}>Check availability</button>
+    </div>}
     <div className="composer-card">
       <textarea className="composer-textarea" rows={2} aria-label="Video prompt" aria-describedby="video-notice"
         placeholder="Describe a scene using non-sensitive text only" disabled={!allowed || sending || busy}
@@ -411,10 +558,7 @@ export function VideoPrompt({ catalog, selected, choose, busy, refresh }: {
           onChange={(event) => edit("negativePrompt", event.target.value)} />
       </label>}
       <div className="video-controls">
-        <div id="video-notice">{catalog.providerNotice} <a href="https://fal.ai/legal"
-          target="_blank" rel="noopener noreferrer">Fal terms</a> apply. Microsoft customer agreements, the DPA and
-          Microsoft certifications do not cover this processing. No chat history, files or tools are included.
-          {" "}Generation may incur charges, even if the clip is unavailable.</div>
+        <FalNotice notice={catalog.providerNotice} />
         {((prompt && !valid) || negativeInvalid) &&
           <span role="alert">Use one line of plain text without links, @ mentions or references.</span>}
         <div className="task-actions">

@@ -1828,6 +1828,27 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
                         "deployment_enabled=true", "private_image_producer_enabled=false",
                     ])
 
+    def test_media_profile_is_only_supplied_to_the_apps_release_step(self) -> None:
+        triggers = self.document.get("on", self.document.get(True))
+        self.assertEqual(triggers["workflow_dispatch"]["inputs"]["media_profile"]["default"], "")
+        profile = "video-qualification-v1"
+        job = self.jobs["apps-gateway-release"]
+        step = next(s for s in job["steps"] if "python scripts/apps_gateway_release.py" in s.get("run", ""))
+        self.assertEqual(step["env"]["MEDIA_APPROVAL"],
+                         "${{ inputs.media_profile == 'video-qualification-v1' && secrets.AI4IA_APPS_MEDIA_APPROVAL || '' }}")
+        self.assertEqual(step["env"]["MEDIA_BINDING"], "${{ inputs.preview_binding }}")
+        self.assertEqual(step["env"]["MEDIA_PROFILE"], "${{ inputs.media_profile }}")
+        self.assertEqual(self.validation_job["env"]["MEDIA_PROFILE"], "${{ inputs.media_profile }}")
+        self.assertEqual(str(self.jobs).count("secrets.AI4IA_APPS_MEDIA_APPROVAL"), 1)
+        for operation in ("apps-preview", "apps-rollout", "auto", "deploy", "private-image", "web-preview"):
+            result, _ = self.run_validation(posture="false", extra={
+                "GITHUB_EVENT_NAME": "workflow_dispatch", "AI4IA_RELEASE_OPERATION": operation,
+                "MEDIA_PROFILE": profile,
+            })
+            self.assertEqual(result.returncode == 0, operation in {"apps-preview", "apps-rollout"})
+            if result.returncode:
+                self.assertIn("Media profiles require", result.stdout)
+
     def test_web_release_has_exclusive_exact_manual_admission(self) -> None:
         config = {
             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
