@@ -2,7 +2,9 @@
 
 > The APIM design below is historical. The optional apps Speech transport is
 > default off; see the [current source and enablement boundary](runbooks/feature-enablement.md#custom-photo-avatars).
-> Existing records and previews are retained, not deleted.
+> Existing records and previews are retained, not deleted. The current
+> [signed avatar profiles](runbooks/deployment.md#signed-avatar-profiles)
+> separate existing use from text creation and keep deletion off.
 
 > **Status (2026-09-26): enabled in production.** Phase 1 (create from a description,
 > then status, preview, list, delete and report) and Phase 2 (real-time conversation on
@@ -285,7 +287,7 @@ here.
 | Cost | Owner admission (rule 8) | Priced per avatar, and per second of live avatar time at $0.60 per minute. Admission happens before any provider spend. Unpriced paths stay cost-unknown and refuse under caps, and accepted but unrecoverable work is never refunded. |
 | Evidence | Receipts; no secret sprawl (rules 6 and 7) | Record a bounded prompt, attributes, the outcome and cost evidence. Record avatar ids as short prefixes, because the receipt redactor in `app/api/src/ai4ia_api/agents/tools.py` masks tokens of 32 or more characters. Never record video frames or the provider id. |
 
-### Infrastructure and release wiring
+### Historical infrastructure and release wiring
 
 Both implemented phases are part of the existing Bicep stack, not a separate
 avatar deployment. `infra/main.bicep` passes the avatar flag and limits to the
@@ -761,9 +763,11 @@ avatar byte stays on the existing governed path: browser → FastAPI
 - **Idle and session caps.** Avatar time bills while idle, so:
   - every avatar session is capped by the smaller of
     `realtime_max_session_seconds` and `AI4IA_PHOTO_AVATAR_LIVE_MAX_MINUTES_PER_SESSION`
-    (default 10). An unrestricted admin skips that per-user minute cap: only a
-    positive `realtime_max_session_seconds` caps their session, and without one the
-    relay announces `max_session_seconds: 0` (no cap);
+    (default 10). An unrestricted admin skips that per-user minute cap. On the
+    apps route `AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS` is an additional hard
+    wall clock for everyone, including admins, covering upstream setup and
+    the session. Only the historical transport could advertise an uncapped
+    admin session;
   - it ends after `AI4IA_PHOTO_AVATAR_LIVE_IDLE_TIMEOUT_SECONDS` (default 120)
     without conversation, for everyone, admins included: an idle avatar still
     bills at about $0.60 a minute, and the same watchdog re-runs the `avatar.use`

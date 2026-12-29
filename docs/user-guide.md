@@ -618,7 +618,9 @@ Microsoft approves the deployment's Limited Access registration for custom
 avatars; until then the sidebar shows no **Photo avatars** entry. See
 [custom photo avatars](photo-avatars.md) for the design and its boundaries.
 
-When they are on, **Photo avatars** in the sidebar opens your gallery. Describe a
+When your account has access, **Photo avatars** in the sidebar opens your
+private gallery. You can view saved portraits and use a ready avatar without
+creating a new one. If **New avatar** is available, describe a
 fictional adult and give the avatar a name. Style, age, gender, and ethnicity are
 optional and start unspecified. One checkbox confirms that the character is
 fictional, an adult, and not modeled on a real or identifiable person. Each
@@ -631,8 +633,8 @@ you may be able to use an existing avatar even when creation is unavailable.
 Generation typically takes under a minute, and the gallery shows its progress while
 it is open. Every preview is labelled **AI-generated**. An avatar marked
 **Re-verifying…** can't be used in a live session until the avatar service confirms
-it again; its preview and **Delete** still work. **Report** records a problem
-with an avatar and links to Microsoft's abuse report form. **Delete** asks first,
+it again; its preview stays available. **Report** records a problem
+with an avatar and links to Microsoft's abuse report form. When separately enabled, **Delete** asks first,
 then removes the avatar and its preview. Right after a creation it may ask you to
 wait a few seconds. An avatar created under an earlier avatar configuration can't
 be deleted from the gallery; ask an operator to remove it.
@@ -661,18 +663,20 @@ composer; that choice is remembered, and choosing an avatar again brings the
 stage back. Opening another page keeps the session in a small player with
 **Return to conversation** and **End session**.
 
-**Choose avatar** opens the gallery; **Voice only** removes the avatar without
+**Choose avatar** opens the gallery. In avatar-only mode, **Clear avatar**
+returns you to text chat; choose another ready avatar before starting voice.
+Where audio-only sessions are enabled, **Voice only** removes the avatar without
 changing the Speech voice. You can also use **Setup > Voice > Choose avatar**, or
 pick a ready avatar from the **Avatar** list with Azure Speech selected.
 Unavailable avatars and failed availability checks are explained explicitly;
 they never silently start an audio-only session.
 
-The gallery shows the estimated per-minute avatar rate separately from voice
-usage. Avatar time is billed per second while the session is connected, even when nobody
+The gallery shows the session limit and a standard per-minute estimate
+separately from voice usage. Actual rates may differ. Avatar time is billed per second while the session is connected, even when nobody
 is talking, so a session ends on its own after a stretch of silence (a countdown
 warns you first) or at its time limit. **End session** stops it at once. If your
 browser can't play the avatar video, live avatar use is disabled with an
-explanation. Choose **Voice only** to continue without video.
+explanation. Choose **Voice only** to continue without video if offered.
 
 On speakers, your microphone can pick up the avatar's own voice. So by default
 (**While the avatar talks: Pause my microphone**, in **Setup > Voice** under the
