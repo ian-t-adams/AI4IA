@@ -1007,7 +1007,8 @@ def test_independent_workers_fence_polls_and_lost_responses(event):
         def __init__(self):
             self.started, self.release = asyncio.Event(), asyncio.Event()
 
-        async def submit(self, body, *, idempotency_key, before_send):
+        async def submit(self, body, *, idempotency_key, before_send, signed_qualification):
+            assert not signed_qualification
             await before_send()
             return GatewayJob(id=GATEWAY_ID, status="queued", model=body["model"], retry_after=5)
 
@@ -1076,7 +1077,8 @@ def test_send_guard_is_fenced_by_the_admission_records_etag(rewritten):
     blob = InMemoryBlobStore()
 
     class Transport:
-        async def submit(self, body, *, idempotency_key, before_send):
+        async def submit(self, body, *, idempotency_key, before_send, signed_qualification):
+            assert not signed_qualification
             if rewritten:
                 other = VideoJobStore(blob)
                 (handle,) = await other.handles("owner-a")

@@ -732,9 +732,14 @@ class VideoJobsService:
                 return {} if qualification else media_headers(self.settings, "video-create", owner, record.handle)
 
             try:
-                job = await self.transport.submit(admission.payload, idempotency_key=key, before_send=before_submit)
+                job = await self.transport.submit(
+                    admission.payload, idempotency_key=key, before_send=before_submit,
+                    signed_qualification=record.qualificationRelease is not None,
+                )
             except VideoGatewayError as exc:
-                logger.info("video job submit outcome kind=%s status=%s", exc.kind, exc.status)
+                code = exc.gateway_error_code
+                logger.info("video job submit outcome kind=%s status=%s%s", exc.kind, exc.status,
+                            f" gatewayErrorCode={code}" if code else "")
                 record.submitRequestId = exc.request_id
                 if exc.kind == "unknown_outcome":
                     admission.outcome = "unknown"
@@ -742,7 +747,9 @@ class VideoJobsService:
                 else:
                     admission.outcome = "error"
                     record.status = "failed"
-                    record.failure = exc.kind if exc.kind in {"not_sent", "throttled", "rejected"} else "unavailable"
+                    record.failure = code or (
+                        exc.kind if exc.kind in {"not_sent", "throttled", "rejected"} else "unavailable"
+                    )
             else:
                 admission.outcome = "complete"
                 record.submitRequestId = job.request_id
@@ -995,6 +1002,8 @@ class VideoJobsService:
     def public(self, record: VideoJobRecord) -> dict[str, Any]:
         now = self.clock()
         item = profile(record.model)
+        # Keep the stored job shape and the public rejection category backward compatible.
+        refusal = record.failure in contract.QUALIFICATION_SUBMIT_ERRORS
         return {
             "handle": record.handle,
             "model": record.model,
@@ -1013,6 +1022,9 @@ class VideoJobsService:
             and self._content_permitted(record) and not self._expired(record),
             **({
                 "qualification": True,
+                **({"gatewayErrorCode": record.failure} if (
+                    refusal and record.qualificationRelease and record.submitRequestId and record.status == "failed"
+                ) else {}),
                 "requestIds": {
                     "submit": record.submitRequestId, "status": record.statusRequestId,
                     "content": record.contentRequestId,
@@ -1025,7 +1037,7 @@ class VideoJobsService:
                 "validUntil": record.estimateValidUntil.isoformat() if record.estimateValidUntil else None,
             },
             "costKnown": False,
-            "failure": record.failure,
+            "failure": "rejected" if refusal else record.failure,
         }
 
     async def close(self) -> None:
