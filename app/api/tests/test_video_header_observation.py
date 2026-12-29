@@ -111,18 +111,19 @@ def test_one_claim_and_empty_submit_with_the_paid_header_shape(observer, capsys)
         env.close()
 
 
-# Every row an avatar-use/avatar-text release adds or changes (scripts/apps_gateway_release.py
-# project_avatar), plus the explicit policy it requires. None is a video or media row.
+# Every row the reviewed avatar-text-v1 admins target adds or changes (scripts/apps_gateway_release.py
+# project_avatar; test_apps_gateway_steady_env checks the names), plus the explicit policy it
+# requires. None is a video or media row.
 AVATAR_ROWS = {
     "AI4IA_SPEECH_TRANSPORT": "apps_gateway", "AI4IA_SPEECH_APPS_REALTIME_ORIGIN": "wss://synthetic.azure-api.net",
     "AI4IA_SPEECH_APPS_MODEL": "gpt-realtime", "AI4IA_SPEECH_VOICE_LIVE_ENABLED": "true",
     "AI4IA_REALTIME_ALLOWED_ORIGINS": "https://web.example.invalid", "AI4IA_PHOTO_AVATARS_ENABLED": "true",
-    "AI4IA_APPS_SPEECH_AVATAR_ONLY": "true", "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS": "600",
+    "AI4IA_APPS_SPEECH_AVATAR_ONLY": "true", "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS": "60",
     "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED": "true", "AI4IA_APPS_AVATAR_DELETE_ENABLED": "false",
     "AI4IA_VOICE_PROVIDER_ALLOWLIST": "speech_voice_live", "AI4IA_VOICE_DEFAULT_PROVIDER": "speech_voice_live",
     "AI4IA_GROUP_POLICY_ENABLED": "true", "AI4IA_GROUP_POLICY_JSON": json.dumps({"version": 1, "domains": {
         "avatars": {"default": {"allow": []}, "mappings": [
-            {"claim": "roles", "value": "avatar-tester", "allow": ["use", "create"]},
+            {"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS", "allow": ["use", "create"]},
         ]},
     }}),
 }

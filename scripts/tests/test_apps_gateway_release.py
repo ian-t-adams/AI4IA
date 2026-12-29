@@ -1591,6 +1591,56 @@ class AvatarReleaseTests(Base):
     def domain(self):
         return {"AI4IA_WEB_CUSTOM_DOMAIN": self.env["AI4IA_WEB_CUSTOM_DOMAIN"]}
 
+    def test_admin_text_target_keeps_its_media_receipt_and_strict_admission(self):
+        tenant, first = (f"00000000-0000-4000-8000-00000000000{n}" for n in ("a", "b"))
+        cloud = self.with_rows(deepcopy(self.cloud), AI4IA_ENTRA_TENANT_ID=tenant, AI4IA_ADMIN_SUBJECTS=first)
+        target = self.options(profile="avatar-text-v1", previewCopy=True, claim="admins",
+                              value="AI4IA_ADMIN_SUBJECTS", liveMaxSeconds=60)
+        self.assertEqual(set(json.loads(target["MEDIA_APPROVAL"])), {
+            "profile", "receiptSha256", "claim", "value", "voiceOrigin", "model", "liveMaxSeconds", "previewCopy"})
+        for override in (
+            {"MEDIA_APPROVAL": ""}, {"MEDIA_APPROVAL": target["MEDIA_APPROVAL"].ljust(4097)}, {"MEDIA_PROFILE": ""},
+            {"MEDIA_PROFILE": "avatar-web-v1"}, {"MEDIA_PROFILE": "avatar-use-v1"}, {"AI4IA_PRIVATE_STEP": "blob"},
+            {"AI4IA_RELEASE_PROVISION": "true"}, {"AI4IA_DEPLOYMENT_ENABLED": "true"},
+            {"MEDIA_EXTRA_RELEASE_INPUTS": "true"}, {"AI4IA_RELEASE_SOURCE_SHA": "b" * 40},
+            {"GITHUB_SHA": "b" * 40}, {"MEDIA_BINDING": "without-preview"},
+        ):
+            with self.subTest(override=override), self.assertRaises(MODULE.Refused):
+                self.release(cloud, dry_run=True, **{**target, **override})
+        for action in ("rollback", "retire", "stage"):
+            with self.subTest(action=action), self.assertRaisesRegex(MODULE.Refused, "media-profile-admission"):
+                self.release(cloud, action, dry_run=True, **target)
+        self.assertEqual(cloud.writes, [])
+        self.assertTrue(self.release(cloud, dry_run=True, **{
+            **target, "MEDIA_APPROVAL": target["MEDIA_APPROVAL"].ljust(4096)})["dryRun"])
+        preview = self.release(cloud, dry_run=True, **target)
+        applied = self.release(cloud, MEDIA_BINDING=preview["media"]["previewBinding"], **target)
+        self.assertEqual(applied["media"], preview["media"])
+        self.assertEqual({k: v for k, v in applied["media"].items() if k != "previewBinding"}, {
+            "profile": "avatar-text-v1", "model": "gpt-realtime", "liveMaxSeconds": 60, "previewCopy": True,
+            "addedEnv": [
+                "AI4IA_APPS_AVATAR_DELETE_ENABLED", "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS",
+                "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED", "AI4IA_APPS_SPEECH_AVATAR_ONLY",
+                "AI4IA_PHOTO_AVATARS_ENABLED", "AI4IA_REALTIME_ALLOWED_ORIGINS", "AI4IA_SPEECH_APPS_MODEL",
+                "AI4IA_SPEECH_APPS_REALTIME_ORIGIN", "AI4IA_SPEECH_TRANSPORT", "AI4IA_SPEECH_VOICE_LIVE_ENABLED",
+            ],
+            # The policy row changes only when no equal avatars domain exists yet.
+            "changedEnv": ["AI4IA_GROUP_POLICY_JSON", "AI4IA_VOICE_DEFAULT_PROVIDER", "AI4IA_VOICE_PROVIDER_ALLOWLIST"],
+        })
+        self.assertRegex(applied["media"]["previewBinding"], r"\A[0-9]{10}:[a-f0-9]{64}\Z")
+        rows = MODULE.env_rows(cloud.revisions[NEW]["properties"]["template"])
+        self.assertTrue(MODULE.video_isolated(rows))
+        self.assertEqual({name: rows[name]["value"] for name in (
+            "AI4IA_APPS_AVATAR_DELETE_ENABLED", "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS",
+            "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED", "AI4IA_APPS_SPEECH_AVATAR_ONLY")},
+            {"AI4IA_APPS_AVATAR_DELETE_ENABLED": "false", "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS": "60",
+             "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED": "true", "AI4IA_APPS_SPEECH_AVATAR_ONLY": "true"})
+        self.assertEqual(json.loads(rows["AI4IA_GROUP_POLICY_JSON"]["value"])["domains"]["avatars"], {
+            "default": {"allow": []},
+            "mappings": [{"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS", "allow": ["use", "create"]}]})
+        self.assertFalse({tenant, first} & set(json.dumps(applied).replace('"', " ").split()))
+        self.assertEqual(len(cloud.writes), 2)
+
     def test_ordinary_releases_carry_only_a_still_valid_avatar_projection(self):
         settled = self.committed(deepcopy(self.cloud), profile="avatar-text-v1", previewCopy=True)
         cloud = deepcopy(settled)

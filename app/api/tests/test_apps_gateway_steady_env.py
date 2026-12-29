@@ -232,6 +232,51 @@ def test_signed_avatar_profile_starts_on_the_apps_lane_without_legacy_voice(monk
         assert result[key] == initial[key]
 
 
+def test_admin_text_target_is_non_video_and_starts(monkeypatch, release):
+    """The reviewed avatar-text-v1 target over the existing admin subjects, 60-second limit."""
+    import asyncio
+    import os
+    from unittest.mock import patch
+
+    from ai4ia_api.policy.models import parse_policy_config
+    from ai4ia_api.video_jobs import observe_headers
+    from ai4ia_api.video_jobs.transport import VideoGatewayError
+    from tests.test_video_header_observation import AVATAR_ROWS
+
+    initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
+    approval = {
+        "profile": "avatar-text-v1", "receiptSha256": release.digest({}), "claim": "admins",
+        "value": "AI4IA_ADMIN_SUBJECTS", "voiceOrigin": "wss://synthetic-private.azure-api.net",
+        "model": "gpt-realtime", "liveMaxSeconds": 60, "previewCopy": True,
+    }
+
+    def project(extra):
+        rows = [{"name": key, "value": value} for key, value in {**initial, **extra}.items()]
+        media = release.avatar_profile({}, {"containers": [{"env": rows}]}, approval, "web.example.test")
+        return media, {row["name"]: row["value"] for row in rows}
+
+    media, projected = project({})
+    assert release.video_isolated(projected)
+    # The observation's avatar fixture holds every row this exact release adds or changes.
+    assert set(media["addedEnv"]) | set(media["changedEnv"]) <= AVATAR_ROWS.keys()
+    with patch.dict(os.environ, projected, clear=True):
+        asyncio.run(observe_headers._require_isolation())
+    for name in ("AI4IA_APPS_VIDEO_JOBS_MODE", "AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES",
+                 "AI4IA_APPS_GATEWAY_CONFIG_PATH"):
+        with patch.dict(os.environ, {**projected, name: ""}, clear=True), pytest.raises(VideoGatewayError):
+            asyncio.run(observe_headers._require_isolation())
+        for value in ("", "synthetic"):
+            with pytest.raises(release.Refused):
+                project({name: value})
+    settings = _settings(monkeypatch, projected)
+    settings.validate_runtime()
+    assert settings.apps_avatars_enabled and settings.apps_speech_avatar_only
+    assert settings.apps_avatar_text_create_enabled and not settings.apps_avatar_delete_enabled
+    assert settings.apps_avatar_live_max_seconds == 60 and settings.apps_video_jobs_mode == "off"
+    policy = parse_policy_config(settings.group_policy_json or "")
+    assert policy.uses_admin_subjects and policy.domains["avatars"].mappings[0].claim == "admins"
+
+
 @pytest.mark.parametrize("claim", ["groups", "subject"])
 def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(monkeypatch, release, claim):
     import hashlib
