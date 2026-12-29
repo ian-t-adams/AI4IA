@@ -2576,11 +2576,16 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    `AI4IA_APPS_MEDIA_APPROVAL` contains exactly `profile`, `receiptSha256`
    (release-script digest of the verified API receipt), `claim` (`roles` or
    `groups`), `value` (exact existing selector), `voiceOrigin` (issued
-   `wss://<service>.azure-api.net`), `model` (issued managed Speech model),
+   `wss://<service>.azure-api.net`), `model` (exactly `gpt-realtime`),
    `liveMaxSeconds` (integer 1–3,600), `previewCopy` (Boolean, false for use,
    true only for text). Keep actual selectors and endpoints out of source,
    artifacts and workflow inputs. An existing `avatars` domain must match;
-   an absent one gets only this default-deny mapping.
+   an absent one gets only this default-deny mapping. The script refuses a
+   candidate holding any `AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or
+   `AI4IA_APPS_GATEWAY_CONFIG_PATH` row, so video jobs stay off and the
+   standalone video header observation remains admissible. The receipt's
+   `media` object records only `profile`, `model`, `liveMaxSeconds`,
+   `previewCopy`, `addedEnv`, `changedEnv` and `previewBinding`.
 4. Use `apps-preview`, exact `image_source_sha`, `api_image_receipt`,
    `provision=false` and default `private_step`. Review the revision and
    redacted delta; repeat as `apps-rollout` with exactly the resulting

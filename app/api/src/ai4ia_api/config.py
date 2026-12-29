@@ -26,6 +26,7 @@ from .agents.approvals import ApprovalPolicy as ToolApprovalMode
 from .official_mcp_catalog import load_official_mcp_catalog
 from .realtime_protocol import RealtimeProtocol
 from .voice_provider_catalog import (
+    APPS_AVATAR_SPEECH_MODEL,
     EXPECTED_PROVIDER_IDS,
     SPEECH_APPS_REALTIME_API_VERSION,
     SPEECH_VOICE_LIVE_PROVIDER_ID,
@@ -1730,6 +1731,10 @@ class Settings(BaseSettings):
                     raise RuntimeError(
                         "Apps Speech Voice Live requires AI4IA_SPEECH_APPS_MODEL to name a catalog model "
                         "offered at the pinned apps Voice Live API version."
+                    )
+                if self.apps_avatars_enabled and model.id != APPS_AVATAR_SPEECH_MODEL:
+                    raise RuntimeError(
+                        f"Apps avatar Voice Live requires AI4IA_SPEECH_APPS_MODEL={APPS_AVATAR_SPEECH_MODEL}."
                     )
         elif self.speech_transport == SpeechTransport.off and (
             self.speech_voice_live_enabled or self.photo_avatars_enabled

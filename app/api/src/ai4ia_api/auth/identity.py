@@ -25,8 +25,31 @@ re-deriving it.
 """
 from __future__ import annotations
 
-from ..config import Settings
+from ..config import AuthProviderKind, Settings
 from .base import AuthenticatedUser
+from .userid import internal_user_id
+
+
+def verified_entra_identity(user: AuthenticatedUser, settings: Settings) -> bool:
+    """True when ``user`` is exactly the identity the Entra provider validated.
+
+    Uses the canonical tenant and subject the provider derived after checking
+    signature, issuer and tenant, and the internal user ID derived from them.
+    Raw token ``oid``/``sub``/``tid`` claims are not consulted, and spoofable
+    dev identities never qualify.
+    """
+    tenant = user.tenant_id or ""
+    return (
+        not settings.auth_provider_is_spoofable
+        and settings.auth_provider == AuthProviderKind.entra
+        and user.provider == "entra"
+        and tenant in settings.allowed_tenants
+        and user.issuer == f"https://login.microsoftonline.com/{tenant}/v2.0"
+        and bool(user.subject)
+        and user.internal_user_id == internal_user_id(
+            provider="entra", issuer=user.issuer, subject=user.subject, tenant_id=tenant,
+        )
+    )
 
 
 def has_admin_role(user: AuthenticatedUser) -> bool:

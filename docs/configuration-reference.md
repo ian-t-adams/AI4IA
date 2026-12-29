@@ -1384,7 +1384,7 @@ API-only settings; no azd/IaC propagation is provided:
 | Variable | Contract |
 |---|---|
 | `AI4IA_SPEECH_TRANSPORT` | `off` (default), `legacy_gateway` (existing routing and credentials where already configured; not admitted on strict lanes), or `apps_gateway` (requires the existing apps lane; the only Speech transport admitted on strict lanes). Chosen at startup; no fallback. |
-| `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`; no code default. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. Recommended value: `gpt-realtime`. The browser cannot select a different one. |
+| `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`; no code default. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. Recommended value: `gpt-realtime`; apps avatars require exactly `gpt-realtime`. The browser cannot select a different one. |
 | `AI4IA_SPEECH_APPS_REALTIME_ORIGIN` | Required when enabling Speech Voice Live in `apps_gateway`; no default. The separately issued private APIM origin `wss://<service>.azure-api.net`, optional `:443` and trailing slash only. Never derived from the apps REST base; no fallback. |
 | `AI4IA_APPS_SPEECH_AVATAR_ONLY` | Default `false`. The signed avatar profiles require this on. Refuse a missing, repeated, unowned or unusable avatar before opening Speech. |
 | `AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED` | Default `false`. Separately permits the text-only create path and temporary preview copy, subject to the verified owner, `use` and `create`, consent, capability, billing and storage checks. No uploaded likeness. |
@@ -1411,7 +1411,12 @@ On the apps lane the `avatars` domain must have an explicit empty default
 allow and a single exact verified `roles` or `groups` mapping allowing `use`;
 text creation additionally requires `create` on that mapping. No membership,
 admin identity or owner record alone replaces these checks. Each active
-gallery record still belongs to exactly one authenticated subject. The API
+gallery record still belongs to exactly one authenticated subject. The
+identity is the one the Entra provider validated: allowed tenant, its
+canonical v2.0 issuer, the derived subject and the internal user ID derived
+from them (`auth.identity.verified_entra_identity`). Raw token `oid`, `sub` or
+`tid` claims and spoofable development identities never qualify, and the
+caller must own the record. The API
 returns `creationEnabled`, `canCreate`, `canDelete`, `useAvailable` and the
 effective `liveMaxSeconds` for display, not authority.
 

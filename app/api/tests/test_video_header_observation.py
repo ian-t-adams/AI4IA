@@ -111,6 +111,37 @@ def test_one_claim_and_empty_submit_with_the_paid_header_shape(observer, capsys)
         env.close()
 
 
+# Every row an avatar-use/avatar-text release adds or changes (scripts/apps_gateway_release.py
+# project_avatar), plus the explicit policy it requires. None is a video or media row.
+AVATAR_ROWS = {
+    "AI4IA_SPEECH_TRANSPORT": "apps_gateway", "AI4IA_SPEECH_APPS_REALTIME_ORIGIN": "wss://synthetic.azure-api.net",
+    "AI4IA_SPEECH_APPS_MODEL": "gpt-realtime", "AI4IA_SPEECH_VOICE_LIVE_ENABLED": "true",
+    "AI4IA_REALTIME_ALLOWED_ORIGINS": "https://web.example.invalid", "AI4IA_PHOTO_AVATARS_ENABLED": "true",
+    "AI4IA_APPS_SPEECH_AVATAR_ONLY": "true", "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS": "600",
+    "AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED": "true", "AI4IA_APPS_AVATAR_DELETE_ENABLED": "false",
+    "AI4IA_VOICE_PROVIDER_ALLOWLIST": "speech_voice_live", "AI4IA_VOICE_DEFAULT_PROVIDER": "speech_voice_live",
+    "AI4IA_GROUP_POLICY_ENABLED": "true", "AI4IA_GROUP_POLICY_JSON": json.dumps({"version": 1, "domains": {
+        "avatars": {"default": {"allow": []}, "mappings": [
+            {"claim": "roles", "value": "avatar-tester", "allow": ["use", "create"]},
+        ]},
+    }}),
+}
+
+
+def test_an_avatar_revision_with_the_packaged_video_catalog_is_still_observed(observer, capsys):
+    from ai4ia_api.video_jobs.issuance import PACKAGED_PATH, load_issued_profiles
+
+    # The packaged grant stays nonempty; only video/media rows disqualify the revision.
+    assert PACKAGED_PATH.is_file() and len(load_issued_profiles()) == 5
+    with patch.dict(os.environ, AVATAR_ROWS):
+        assert run(capsys) == (0, {"result": "observed", "gatewayRequestId": REQUEST_ID})
+    assert observer.events == ["claim", "token", "post"]
+    # Control: one media row beside the same avatar rows refuses before any claim.
+    with patch.dict(os.environ, {**AVATAR_ROWS, "AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES": "avatar-create"}):
+        assert run(capsys)[0] != 0
+    assert observer.events == ["claim", "token", "post"]
+
+
 @pytest.mark.parametrize("args", [[], ["--confirm", "--confirm"], ["--confirm", "--run-ref", SENTINEL]])
 def test_observation_has_no_parameter_or_rekey_surface(observer, capsys, args):
     assert run(capsys, args) == (2, {"result": "refused"})

@@ -512,7 +512,9 @@ use the same reviewed API binding with an existing exact role or group.
 `avatar-use-v1` permits owner reads and live use only; `avatar-text-v1` also
 requires separately approved preview copying and text creation. Neither
 permits provider deletion. Preserve unrelated domains and require rollback
-before an ordinary rollout or retirement. Never pair either with a video window.
+before an ordinary rollout or retirement. Never pair either with a video window:
+the script refuses any `AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or
+`AI4IA_APPS_GATEWAY_CONFIG_PATH` row and pins the live model to `gpt-realtime`.
 
 The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
 `web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact
@@ -1923,7 +1925,9 @@ Keep runtime configuration separate from rollout authority; see the
 [feature runbook](docs/runbooks/feature-enablement.md#custom-photo-avatars).
 
 Apps avatar access needs one exact verified role or group mapping with no
-default allow. Require `use` for private gallery and live use, and a separate
+default allow, plus record ownership by the canonical Entra identity
+(`verified_entra_identity`: allowed tenant, canonical issuer, provider-derived
+subject and internal user ID), never raw token `oid`/`sub`/`tid` claims. Require `use` for private gallery and live use, and a separate
 `create` mapping action plus the default-off text control for a fictional
 adult description. Neither profile grants deletion. Never follow a provider
 preview link in use-only mode. The temporary text-mode preview exception

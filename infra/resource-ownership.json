@@ -213,7 +213,7 @@
       "marker": "azure.patch(plan, fresh_etag)",
       "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows. An explicit reviewed media profile can add five video qualification settings or select avatar-only Speech, a bounded live limit, one avatars-only claim and optional text creation without deletion. Stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision, never into a media profile. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 933
+      "line": 945
     },
     {
       "name": "AI4IA retired API revision deactivation",
@@ -221,7 +221,7 @@
       "marker": "azure.deactivate(name, current)",
       "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration.",
       "status": "app-owned",
-      "line": 1229
+      "line": 1241
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -1355,7 +1355,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "ab8cdd4bbef9f7db57325589c25507ee47b4eccd65837551e5d91632dd394e4b"
+      "sha256": "46de1a266ab0a499b767f21ce5a3f034c28724ee1d36e1f789582085251954d9"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",

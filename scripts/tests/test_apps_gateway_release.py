@@ -1512,9 +1512,37 @@ class AvatarReleaseTests(Base):
         self.release(self.cloud, MEDIA_BINDING=binding, **base)
         self.assertEqual(len(self.cloud.writes), 2)
 
+    def test_avatar_release_is_verified_non_video_and_keeps_its_media_receipt(self):
+        for profile in MODULE.AVATAR_PROFILES:
+            cloud = deepcopy(self.cloud)
+            create = profile == "avatar-text-v1"
+            args = self.options(profile=profile, previewCopy=create)
+            binding = self.release(cloud, dry_run=True, **args)["media"]["previewBinding"]
+            media = self.release(cloud, MEDIA_BINDING=binding, **args)["media"]
+            self.assertEqual(set(media), {"profile", "model", "liveMaxSeconds", "previewCopy",
+                                          "addedEnv", "changedEnv", "previewBinding"})
+            self.assertEqual((media["profile"], media["model"], media["liveMaxSeconds"], media["previewCopy"]),
+                             (profile, "gpt-realtime", 90, create))
+            rows = MODULE.env_rows(cloud.revisions[NEW]["properties"]["template"])
+            # The candidate the observation would run in: no video, media or manifest-override row,
+            # so AI4IA_APPS_VIDEO_JOBS_MODE keeps its default "off".
+            self.assertTrue(MODULE.video_isolated(rows))
+            self.assertFalse(MODULE.VIDEO_ENV & rows.keys())
+            self.assertTrue(set(media["addedEnv"]) <= rows.keys() and set(media["changedEnv"]) <= rows.keys())
+        # The release check names exactly the rows the standalone observation refuses.
+        observer = (ROOT / "app" / "api" / "src" / "ai4ia_api" / "video_jobs" / "observe_headers.py").read_text(
+            encoding="utf-8")
+        self.assertIn('startswith(("AI4IA_APPS_VIDEO_", "AI4IA_APPS_MEDIA_"))', observer)
+        self.assertIn('== "AI4IA_APPS_GATEWAY_CONFIG_PATH"', observer)
+        self.assertEqual(MODULE.VIDEO_ISOLATION_PREFIXES, ("AI4IA_APPS_VIDEO_", "AI4IA_APPS_MEDIA_"))
+        for name in ("AI4IA_APPS_VIDEO_JOBS_MODE", "ai4ia_apps_media_attribution_features",
+                     "AI4IA_APPS_GATEWAY_CONFIG_PATH"):
+            self.assertFalse(MODULE.video_isolated({name: {}}))
+
     def test_no_widening_legacy_endpoints_or_conflicting_policy(self):
         for change in (
             {"claim": "subject", "value": "a" * 64}, {"value": "*"}, {"claim": "groups"}, {"model": "unoffered"},
+            {"model": "gpt-realtime-mini"}, {"model": "gpt-realtime-2.1"},
             {"voiceOrigin": "wss://speech.services.ai.azure.com"}, {"voiceOrigin": "wss://other.azure-api.net/path"},
             {"previewCopy": True}, {"profile": "avatar-text-v1"}, {"delete": True},
             {"liveMaxSeconds": False}, {"liveMaxSeconds": 3601}, {"liveMaxSeconds": 0},
@@ -1529,6 +1557,9 @@ class AvatarReleaseTests(Base):
             ("AI4IA_PHOTO_AVATAR_BLOB_CONTAINER", "other"),
             ("AI4IA_APPS_AVATAR_DELETE_ENABLED", "true"),
             ("AI4IA_APPS_VIDEO_JOBS_MODE", "paid"),
+            (MODULE.VIDEO_WINDOW, ""),
+            ("AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES", ""),
+            ("AI4IA_APPS_GATEWAY_CONFIG_PATH", ""),
             ("AI4IA_SPEECH_TRANSPORT", "legacy_gateway"),
         ):
             cloud = deepcopy(self.cloud)

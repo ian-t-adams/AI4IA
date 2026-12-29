@@ -162,6 +162,20 @@ def test_apps_voice_startup_model_and_strict_matrix(tmp_path, model):
             settings.model_copy(update={flag: True}).validate_runtime()
 
 
+@pytest.mark.parametrize("model", ["gpt-realtime-mini", "gpt-realtime-1.5", "gpt-realtime-2.1"])
+def test_apps_avatar_voice_accepts_only_the_issued_model(tmp_path, model):
+    # Control: other catalog models stay valid for ordinary apps Voice Live.
+    _voice_settings(tmp_path, speech_apps_model=model).validate_runtime()
+    voice = {
+        "speech_voice_live_enabled": True, "speech_apps_realtime_origin": VOICE_ORIGIN,
+        "voice_provider_allowlist": "speech_voice_live", "voice_default_provider": "speech_voice_live",
+        "realtime_allowed_origins": "https://web.example.invalid", "apps_speech_avatar_only": True,
+    }
+    avatar_settings(tmp_path, speech_apps_model="gpt-realtime", **voice).validate_runtime()
+    with pytest.raises(RuntimeError, match="AI4IA_SPEECH_APPS_MODEL=gpt-realtime"):
+        avatar_settings(tmp_path, speech_apps_model=model, **voice).validate_runtime()
+
+
 async def test_apps_speech_and_video_can_share_a_policy_without_disabling_frame_checks():
     from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
     from ai4ia_api.policy.dispatch import authorize_dispatch

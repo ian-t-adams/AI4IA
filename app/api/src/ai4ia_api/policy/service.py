@@ -10,7 +10,7 @@ from typing import Any, TYPE_CHECKING
 from azure.core.exceptions import AzureError
 
 from ..auth.base import AuthenticatedUser
-from ..auth.identity import admin_is_unrestricted, identity_is_admin
+from ..auth.identity import admin_is_unrestricted, identity_is_admin, verified_entra_identity
 from ..auth.userid import internal_user_id
 from ..catalog import DeploymentOption, ModelCatalog
 from ..entitlements.models import Entitlement, EntitlementLimits
@@ -408,12 +408,9 @@ class PolicyService:
             if self.settings.apps_avatars_enabled:
                 user = policy.user
                 if (
-                    user is None or user.provider != "entra" or not user.oid or user.subject != user.oid
-                    or user.tid != user.tenant_id or user.policy_claims is None
+                    user is None or not verified_entra_identity(user, self.settings)
+                    or user.internal_user_id != policy.owner_id or user.policy_claims is None
                     or not user.policy_claims.roles_complete or not user.policy_claims.groups_complete
-                    or internal_user_id(
-                        provider=user.provider, issuer=user.issuer, subject=user.subject, tenant_id=user.tenant_id,
-                    ) != policy.owner_id
                     or "avatars" not in policy.domains
                     or (operation == "avatar.create" and not self.settings.apps_avatar_text_create_enabled)
                 ):

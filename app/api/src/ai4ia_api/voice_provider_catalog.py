@@ -23,6 +23,8 @@ from pydantic import (
 AZURE_OPENAI_PROVIDER_ID = "azure_openai"
 SPEECH_VOICE_LIVE_PROVIDER_ID = "speech_voice_live"
 SPEECH_APPS_REALTIME_API_VERSION = "2026-04-10"
+# The only managed model the gateway issues on the apps avatar Voice Live path.
+APPS_AVATAR_SPEECH_MODEL = "gpt-realtime"
 EXPECTED_PROVIDER_IDS = (AZURE_OPENAI_PROVIDER_ID, SPEECH_VOICE_LIVE_PROVIDER_ID)
 EXPECTED_SPEECH_MANAGED_MODEL_IDS = (
     "gpt-realtime",

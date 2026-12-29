@@ -30,6 +30,10 @@ ENVIRONMENT_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}/provider
 FLAG = "AI4IA_APPS_GATEWAY_ENABLED"
 AVATAR_PROFILES = ("avatar-use-v1", "avatar-text-v1")
 AVATAR_ONLY = "AI4IA_APPS_SPEECH_AVATAR_ONLY"
+# The one Voice Live model issued on the private apps avatar WSS path.
+AVATAR_MODEL = "gpt-realtime"
+# Names the standalone video header observation refuses (observe_headers._require_isolation).
+VIDEO_ISOLATION_PREFIXES = ("AI4IA_APPS_VIDEO_", "AI4IA_APPS_MEDIA_")
 WEB_DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
 VIDEO_PROFILE = "video-qualification-v1"
 # Candidate fingerprint only. The independently issued package must actually match.
@@ -677,6 +681,12 @@ def media_rows(template: dict) -> dict:
     return rows
 
 
+def video_isolated(rows: dict) -> bool:
+    """No video, media-attribution or manifest-override row, so video jobs stay off."""
+    return not any(name.upper().startswith(VIDEO_ISOLATION_PREFIXES)
+                   or name.upper() == "AI4IA_APPS_GATEWAY_CONFIG_PATH" for name in rows)
+
+
 def role_or_group(claim: str, selector: str) -> bool:
     return (isinstance(selector, str) and 0 < len(selector) <= 256 and selector == selector.strip()
             and selector.isprintable() and "*" not in selector
@@ -755,9 +765,10 @@ def project_avatar(template: dict, *, claim: str, selector: str, create: bool, v
     ) and len(domain) <= 253 and re.fullmatch(WEB_DOMAIN, domain), "avatar-origins")
     catalog = PROVENANCE.strict_json((API_DATA / "voice_provider_catalog.json").read_bytes())
     speech = [p for p in catalog["providers"] if p["id"] == "speech_voice_live"]
-    require(len(speech) == 1 and len([m for m in speech[0]["managedModels"] if m["id"] == model
-                                     and m["initialRegion"] == catalog["photoAvatars"]["homeRegion"]
-                                     and m["apiVersion"] == "2026-04-10"]) == 1, "avatar-model")
+    require(model == AVATAR_MODEL and len(speech) == 1
+            and len([m for m in speech[0]["managedModels"] if m["id"] == model
+                     and m["initialRegion"] == catalog["photoAvatars"]["homeRegion"]
+                     and m["apiVersion"] == "2026-04-10"]) == 1, "avatar-model")
     rows = media_rows(template)
     require(env_literal(rows, "AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL") == env_literal(rows, "AI4IA_IMAGE_BLOB_ACCOUNT_URL")
             and env_literal(rows, "AI4IA_PHOTO_AVATAR_BLOB_CONTAINER") == "avatars"
@@ -787,6 +798,7 @@ def project_avatar(template: dict, *, claim: str, selector: str, create: bool, v
     for key, value in changes.items():
         rows[key]["value"] = value
     template["containers"][0]["env"].extend({"name": k, "value": v} for k, v in additions.items())
+    require(video_isolated(env_rows(template)), "avatar-video-isolation")
     return {"model": model, "liveMaxSeconds": seconds, "previewCopy": create,
             "addedEnv": sorted(additions), "changedEnv": sorted(changes)}
 
