@@ -2594,9 +2594,13 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
 4. Use `apps-preview`, exact `image_source_sha`, `api_image_receipt`,
    `provision=false` and default `private_step`. Review the revision and
    redacted delta; repeat as `apps-rollout` with exactly the resulting
-   `media.previewBinding` in `preview_binding` within 30 minutes. The public
-   job log prints that binding redacted; read it from `execution.json` in
-   the retained `apps-gateway-release-<run>-<attempt>` artifact. Clear
+   `media.previewBinding` in `preview_binding` within 30 minutes. Read it
+   from `execution.json` in the retained
+   `apps-gateway-release-<run>-<attempt>` artifact; the job log prints it
+   redacted. The release reads `preview_binding` only from the runner's
+   dispatch event file, never from job or step environment, arguments or
+   output. A media preview refuses a binding, and so does every API or web
+   operation without a media profile. Clear
    temporary approval metadata after use. The relay accepts one owned avatar
    on Speech only. It never enables the legacy realtime route or changes
    ordinary voice time limits.
@@ -2605,7 +2609,8 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    `media_profile=avatar-web-v1` with `web-preview` and `web-rollout` and the
    exact pair receipt. Bind the latter to the web preview's own fresh
    `media.previewBinding`, read from `execution.json` in its retained
-   `web-release-<run>-<attempt>` artifact (the job log prints it redacted).
+   `web-release-<run>-<attempt>` artifact (the job log prints it redacted,
+   and the release reads `preview_binding` only from the dispatch event file).
    The only addition is `AVATAR_LIVE_API_PUBLIC_URL`
    equal to the existing app API origin. The browser still requires the
    matching API avatar-only signal and owner gallery; the upstream origin,
@@ -2826,7 +2831,8 @@ approve a provider call. See the [full activation and playback contract](../conf
    release, models, five added names and times. For `operation=apps-rollout`
    repeat those inputs plus the exact `media.previewBinding` in
    `preview_binding` within 30 minutes, read from the retained release
-   artifact's `execution.json` because the job log prints it redacted.
+   artifact's `execution.json` because the job log prints it redacted. As for
+   avatar profiles, the release reads it only from the dispatch event file.
    Drift refuses; the run-specific
    suffix is the only unbound candidate field. The head is rechecked before
    traffic. Remove the temporary approval after use. No stage/proof, gateway

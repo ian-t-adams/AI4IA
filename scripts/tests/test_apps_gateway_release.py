@@ -197,21 +197,33 @@ class Cloud:
 HEALTH = {"/health/live": 200, "/health/ready": 200}
 
 
+def dispatch_event(directory, action="rollout", *, dry_run=False, binding="", profile="", event=None) -> str:
+    """Write the runner's workflow_dispatch payload: the only source of a typed preview binding."""
+    operation = "apps-preview" if dry_run and action == "rollout" else "apps-" + action
+    path = Path(directory) / "event.json"
+    path.write_text(json.dumps(event if event is not None else {"inputs": {
+        "operation": operation, "media_profile": profile, "preview_binding": binding}}), encoding="utf-8")
+    return str(path)
+
+
 class Base(unittest.TestCase):
     def run(self, result=None):
         with mock.patch.object(MODULE.time, "sleep"):
             return super().run(result)
 
-    def release(self, cloud, action="rollout", *, dry_run=False, receipt=RECEIPT, **env):
+    def release(self, cloud, action="rollout", *, dry_run=False, receipt=RECEIPT, binding="", event=None, **env):
         with tempfile.TemporaryDirectory() as directory:
+            env = {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}
+            env.setdefault("GITHUB_EVENT_PATH", dispatch_event(
+                directory, action, dry_run=dry_run, binding=binding, profile=env.get("MEDIA_PROFILE", ""), event=event))
             return MODULE.execute(
-                {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}, cloud,
+                env, cloud,
                 receipt if action in ("rollout", "stage") else None,
                 Path(directory) / "execution.json", dry_run=dry_run,
                 verifier=lambda value, _: {"receipt": value}, health_read=lambda _: HEALTH,
             )
 
-    def printed(self, cloud, action="rollout", *, dry_run=False, **env):
+    def printed(self, cloud, action="rollout", *, dry_run=False, binding="", **env):
         """Run the real entry point: its console text and the retained execution.json."""
         real = MODULE.execute
 
@@ -225,7 +237,10 @@ class Base(unittest.TestCase):
             argv += ["--receipt", str(producer)] if action in ("rollout", "stage") else []
             argv += ["--dry-run"] if dry_run else []
             console = io.StringIO()
-            with (mock.patch.dict(MODULE.os.environ, {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, **env}),
+            event = dispatch_event(directory, action, dry_run=dry_run, binding=binding,
+                                   profile=env.get("MEDIA_PROFILE", ""))
+            environ = {**ENV, "AI4IA_APPS_RELEASE_ACTION": action, "GITHUB_EVENT_PATH": event, **env}
+            with (mock.patch.dict(MODULE.os.environ, environ),
                   mock.patch.object(MODULE.sys, "argv", argv),
                   mock.patch.object(MODULE, "Azure", return_value=cloud),
                   mock.patch.object(MODULE, "execute", side_effect=offline),
@@ -442,13 +457,13 @@ class VideoQualificationReleaseTests(Base):
             self.assertNotIn(self.ADMIN, json.dumps(result))
             self.assertNotIn(self.ROLE, json.dumps(result))
             for change in (
-                {}, {"MEDIA_BINDING": "unreviewed"}, {"MEDIA_BINDING": binding, "GITHUB_SHA": "c" * 40},
-                {"MEDIA_BINDING": binding, "MEDIA_APPROVAL": json.dumps({**self.approval, "value": "other"})},
+                {}, {"binding": "unreviewed"}, {"binding": binding, "GITHUB_SHA": "c" * 40},
+                {"binding": binding, "MEDIA_APPROVAL": json.dumps({**self.approval, "value": "other"})},
             ):
                 with self.subTest(change=change), self.assertRaises(MODULE.Refused):
                     self.release(self.cloud, **{**self.env, **change})
             self.assertEqual(self.cloud.writes, [])
-            applied = self.release(self.cloud, MEDIA_BINDING=binding, **{**self.env, "GITHUB_RUN_ID": "457"})
+            applied = self.release(self.cloud, binding=binding, **{**self.env, "GITHUB_RUN_ID": "457"})
         self.assertEqual(applied["media"], result["media"])
         self.assertEqual(len(self.cloud.writes), 2)
         new = self.cloud.revisions[applied["revision"]]["properties"]["template"]
@@ -496,9 +511,9 @@ class VideoQualificationReleaseTests(Base):
                 with self.subTest(change=change), self.assertRaises(MODULE.Refused):
                     self.release(self.cloud, dry_run=True, **{**env, "MEDIA_APPROVAL": json.dumps({**approval, **change})})
             with self.assertRaises(MODULE.Refused):
-                self.release(self.cloud, MEDIA_BINDING=binding, **self.env)
+                self.release(self.cloud, binding=binding, **self.env)
             self.assertEqual(self.cloud.writes, [])
-            applied = self.release(self.cloud, MEDIA_BINDING=binding, **env)
+            applied = self.release(self.cloud, binding=binding, **env)
         self.assertEqual(preview["media"], applied["media"])
         self.assertEqual(applied["media"]["release"], release)
         for sensitive in (self.TENANT, self.ADMIN, approval["pilotSha256"], approval["value"]):
@@ -510,7 +525,7 @@ class VideoQualificationReleaseTests(Base):
                 {"MEDIA_APPROVAL": ""}, {"MEDIA_PROFILE": ""}, {"MEDIA_PROFILE": "other"},
                 {"AI4IA_PRIVATE_STEP": "blob"}, {"AI4IA_RELEASE_PROVISION": "true"},
                 {"AI4IA_DEPLOYMENT_ENABLED": "true"}, {"MEDIA_EXTRA_RELEASE_INPUTS": "true"},
-                {"AI4IA_RELEASE_SOURCE_SHA": "b" * 40}, {"MEDIA_BINDING": "without-preview"},
+                {"AI4IA_RELEASE_SOURCE_SHA": "b" * 40}, {"binding": "without-preview"},
                 *({"MEDIA_APPROVAL": json.dumps({**self.approval, **bad})} for bad in (
                     {"claim": "subject"}, {"value": "*"}, {"claim": "groups"},
                     {"receiptSha256": "a" * 64}, {"grantSha256": "a" * 64}, {"pilotSha256": "a" * 64},
@@ -525,7 +540,7 @@ class VideoQualificationReleaseTests(Base):
             binding = self.release(self.cloud, dry_run=True, **self.env)["media"]["previewBinding"]
             self.head.return_value = json.dumps({"object": {"sha": "d" * 40}}).encode()
             with self.assertRaises(MODULE.Refused):
-                self.release(self.cloud, MEDIA_BINDING=binding, **self.env)
+                self.release(self.cloud, binding=binding, **self.env)
             self.assertEqual(self.cloud.writes, [])
         ordinary = self.release(self.cloud)
         self.assertNotIn("media", ordinary)
@@ -550,7 +565,7 @@ class VideoQualificationReleaseTests(Base):
                 self.assertEqual(cloud.writes, [])
             self.cloud.app["tags"]["owner"] = "changed"
             with self.assertRaises(MODULE.Refused):
-                self.release(self.cloud, MEDIA_BINDING=binding, **self.env)
+                self.release(self.cloud, binding=binding, **self.env)
             self.assertEqual(self.cloud.writes, [])
 
 
@@ -677,7 +692,8 @@ class RolloutTests(Base):
             self.release(Cloud(), receipt=None)
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(MODULE.Refused, "receipt-not-applicable"):
-                MODULE.execute({**ENV, "AI4IA_APPS_RELEASE_ACTION": "rollback"}, Cloud(older=True),
+                MODULE.execute({**ENV, "AI4IA_APPS_RELEASE_ACTION": "rollback",
+                                "GITHUB_EVENT_PATH": dispatch_event(directory, "rollback")}, Cloud(older=True),
                                RECEIPT, Path(directory) / "x.json")
 
     def test_write_failure_keeps_dispatch_receipt_without_replay(self):
@@ -686,7 +702,7 @@ class RolloutTests(Base):
             output = Path(directory) / "execution.json"
             with patch.object(cloud, "patch", side_effect=OSError("synthetic")) as send:
                 with self.assertRaises(OSError):
-                    MODULE.execute(ENV, cloud, RECEIPT, output,
+                    MODULE.execute({**ENV, "GITHUB_EVENT_PATH": dispatch_event(directory)}, cloud, RECEIPT, output,
                                    verifier=lambda receipt, _: {"receipt": receipt})
             self.assertTrue(output.exists())
             self.assertIn('"dispatched": true', output.read_text())
@@ -1487,7 +1503,7 @@ class AvatarReleaseTests(Base):
             self.assertEqual(cloud.writes, [])
             self.assertNotIn(self.approval["value"], json.dumps(result))
             self.assertNotIn(self.approval["voiceOrigin"], json.dumps(result))
-            applied = self.release(cloud, MEDIA_BINDING=result["media"]["previewBinding"], **args)
+            applied = self.release(cloud, binding=result["media"]["previewBinding"], **args)
             self.assertEqual(applied["media"], result["media"])
             rows = MODULE.env_rows(cloud.revisions[NEW]["properties"]["template"])
             self.assertEqual(rows["AI4IA_SPEECH_TRANSPORT"]["value"], "apps_gateway")
@@ -1535,9 +1551,9 @@ class AvatarReleaseTests(Base):
             {"AI4IA_WEB_CUSTOM_DOMAIN": "different.example.test"},
         ):
             with self.subTest(change=overrides), self.assertRaises(MODULE.Refused):
-                self.release(self.cloud, MEDIA_BINDING=binding, **{**base, **overrides})
+                self.release(self.cloud, binding=binding, **{**base, **overrides})
         self.assertEqual(self.cloud.writes, [])
-        self.release(self.cloud, MEDIA_BINDING=binding, **base)
+        self.release(self.cloud, binding=binding, **base)
         self.assertEqual(len(self.cloud.writes), 2)
 
     def test_avatar_release_is_verified_non_video_and_keeps_its_media_receipt(self):
@@ -1546,7 +1562,7 @@ class AvatarReleaseTests(Base):
             create = profile == "avatar-text-v1"
             args = self.options(profile=profile, previewCopy=create)
             binding = self.release(cloud, dry_run=True, **args)["media"]["previewBinding"]
-            media = self.release(cloud, MEDIA_BINDING=binding, **args)["media"]
+            media = self.release(cloud, binding=binding, **args)["media"]
             self.assertEqual(set(media), {"profile", "model", "liveMaxSeconds", "previewCopy",
                                           "addedEnv", "changedEnv", "previewBinding"})
             self.assertEqual((media["profile"], media["model"], media["liveMaxSeconds"], media["previewCopy"]),
@@ -1581,7 +1597,7 @@ class AvatarReleaseTests(Base):
         args = self.options(**admins)
         cloud = self.with_rows(deepcopy(self.cloud), **designated)
         binding = self.release(cloud, dry_run=True, **args)["media"]["previewBinding"]
-        result = self.release(cloud, MEDIA_BINDING=binding, **args)
+        result = self.release(cloud, binding=binding, **args)
         self.assertFalse({tenant, first, second} & set(json.dumps(result).replace('"', " ").split()))
         rows = MODULE.env_rows(cloud.revisions[NEW]["properties"]["template"])
         self.assertEqual(json.loads(rows["AI4IA_GROUP_POLICY_JSON"]["value"])["domains"]["avatars"]["mappings"], [
@@ -1604,7 +1620,7 @@ class AvatarReleaseTests(Base):
     def applied(self, cloud, **changes):
         args = self.options(**changes)
         binding = self.release(cloud, dry_run=True, **args)["media"]["previewBinding"]
-        self.release(cloud, MEDIA_BINDING=binding, **args)
+        self.release(cloud, binding=binding, **args)
         return cloud
 
     def committed(self, cloud, **changes):
@@ -1629,7 +1645,7 @@ class AvatarReleaseTests(Base):
             {"MEDIA_PROFILE": "avatar-web-v1"}, {"MEDIA_PROFILE": "avatar-use-v1"}, {"AI4IA_PRIVATE_STEP": "blob"},
             {"AI4IA_RELEASE_PROVISION": "true"}, {"AI4IA_DEPLOYMENT_ENABLED": "true"},
             {"MEDIA_EXTRA_RELEASE_INPUTS": "true"}, {"AI4IA_RELEASE_SOURCE_SHA": "b" * 40},
-            {"GITHUB_SHA": "b" * 40}, {"MEDIA_BINDING": "without-preview"},
+            {"GITHUB_SHA": "b" * 40}, {"binding": "without-preview"},
         ):
             with self.subTest(override=override), self.assertRaises(MODULE.Refused):
                 self.release(cloud, dry_run=True, **{**target, **override})
@@ -1640,7 +1656,7 @@ class AvatarReleaseTests(Base):
         self.assertTrue(self.release(cloud, dry_run=True, **{
             **target, "MEDIA_APPROVAL": target["MEDIA_APPROVAL"].ljust(4096)})["dryRun"])
         preview = self.release(cloud, dry_run=True, **target)
-        applied = self.release(cloud, MEDIA_BINDING=preview["media"]["previewBinding"], **target)
+        applied = self.release(cloud, binding=preview["media"]["previewBinding"], **target)
         self.assertEqual(applied["media"], preview["media"])
         self.assertEqual({k: v for k, v in applied["media"].items() if k != "previewBinding"}, {
             "profile": "avatar-text-v1", "model": "gpt-realtime", "liveMaxSeconds": 60, "previewCopy": True,
@@ -1680,7 +1696,7 @@ class AvatarReleaseTests(Base):
         self.assertEqual(shown["media"]["previewBinding"], MODULE.CONSOLE_REDACTED)
         self.assertEqual(shown, {**kept, "media": {**kept["media"], "previewBinding": MODULE.CONSOLE_REDACTED}})
         # The artifact's binding is still the one the rollout must name.
-        console, kept = self.printed(cloud, MEDIA_BINDING=binding, **target)
+        console, kept = self.printed(cloud, binding=binding, **target)
         self.assertEqual(kept["media"]["previewBinding"], binding)
         self.assertNotIn(binding, console)
         self.assertEqual(len(cloud.writes), 2)
@@ -1688,6 +1704,50 @@ class AvatarReleaseTests(Base):
         console, kept = self.printed(deepcopy(self.cloud), dry_run=True)
         self.assertNotIn("media", kept)
         self.assertEqual(console, json.dumps(kept, sort_keys=True) + "\n")
+
+    def test_the_typed_binding_is_read_only_from_this_exact_dispatch_event(self):
+        tenant, first = (f"00000000-0000-4000-8000-00000000000{n}" for n in ("a", "b"))
+        cloud = self.with_rows(deepcopy(self.cloud), AI4IA_ENTRA_TENANT_ID=tenant, AI4IA_ADMIN_SUBJECTS=first)
+        target = self.options(profile="avatar-text-v1", previewCopy=True, claim="admins",
+                              value="AI4IA_ADMIN_SUBJECTS", liveMaxSeconds=60)
+        with self.assertRaisesRegex(MODULE.Refused, "^media-binding$"):
+            self.release(cloud, dry_run=True, binding="1792860000:" + "f" * 64, **target)
+        binding = self.release(cloud, dry_run=True, **target)["media"]["previewBinding"]
+        exact = {"operation": "apps-rollout", "media_profile": "avatar-text-v1", "preview_binding": binding}
+        refused = [
+            ("media-binding", {}),
+            ("dispatch-binding-in-environment", {"binding": binding, "MEDIA_BINDING": binding}),
+            ("dispatch-binding-in-environment", {"binding": binding, "MEDIA_BINDING": ""}),
+            ("release-admission", {"binding": binding, "GITHUB_EVENT_NAME": "push"}),
+            ("media-profile-admission", {"binding": binding, "AI4IA_DEPLOYMENT_ENABLED": "true"}),
+            *(("dispatch-event", {"event": event}) for event in (
+                [], {}, {"inputs": None}, {"inputs": [exact]},
+                {"inputs": {**exact, "operation": "apps-preview"}}, {"inputs": {**exact, "operation": "apps-rollback"}},
+                {"inputs": {key: value for key, value in exact.items() if key != "operation"}},
+                {"inputs": {**exact, "media_profile": "avatar-use-v1"}},
+                {"inputs": {key: value for key, value in exact.items() if key != "media_profile"}},
+                *({"inputs": {**exact, "preview_binding": bad}} for bad in (None, 1792860000, [binding])),
+            )),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for name, data in (("absent", None), ("text", b"not json"),
+                               ("duplicate", b'{"inputs": {}, "inputs": ' + json.dumps(exact).encode() + b"}"),
+                               ("oversized", json.dumps({"inputs": exact}).encode() + b" " * MODULE.EVENT_LIMIT)):
+                if data is not None:
+                    (Path(directory) / name).write_bytes(data)
+                refused.append(("dispatch-event", {"GITHUB_EVENT_PATH": str(Path(directory) / name)}))
+            refused.append(("dispatch-event", {"GITHUB_EVENT_PATH": ""}))
+            for reason, change in refused:
+                with self.subTest(reason=reason, change=change), self.assertRaisesRegex(MODULE.Refused, f"^{reason}$"):
+                    self.release(cloud, **{**target, **change})
+        self.assertEqual(cloud.writes, [])
+        # Other operations stay fail-closed on a typed binding.
+        for action in ("rollout", "rollback", "retire", "stage", "promote", "discard"):
+            with self.subTest(action=action), self.assertRaisesRegex(MODULE.Refused, "^media-profile-required$"):
+                self.release(deepcopy(self.cloud), action, binding=binding)
+        # Control: the identical binding in the exact dispatch event applies.
+        applied = self.release(cloud, event={"inputs": exact}, **target)
+        self.assertEqual((applied["media"]["previewBinding"], len(cloud.writes)), (binding, 2))
 
     def test_ordinary_releases_carry_only_a_still_valid_avatar_projection(self):
         settled = self.committed(deepcopy(self.cloud), profile="avatar-text-v1", previewCopy=True)

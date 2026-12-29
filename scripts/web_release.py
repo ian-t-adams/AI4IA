@@ -56,12 +56,13 @@ def admit(env: dict) -> str:
             "web-rollback-revision")
     domain = env.get("AI4IA_WEB_CUSTOM_DOMAIN", "")
     require(len(domain) <= 253 and re.fullmatch(shared.WEB_DOMAIN, domain) is not None, "web-domain")
+    binding = shared.dispatch_binding(env, operation)
     if env.get("MEDIA_PROFILE"):
         require(env["MEDIA_PROFILE"] == AVATAR_WEB_PROFILE and operation in ("web-preview", "web-rollout")
                 and env.get("AI4IA_DEPLOYMENT_ENABLED") == "false"
                 and env.get("MEDIA_EXTRA_RELEASE_INPUTS") == "false", "web-avatar-admission")
     else:
-        require(not env.get("MEDIA_BINDING"), "web-avatar-profile-required")
+        require(not binding, "web-avatar-profile-required")
     return operation
 
 
@@ -342,7 +343,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
                       templatePatchSha256=digest(plan))
         if profile:
             shared.media_main(env)
-            binding = shared.media_binding(env, operation == "web-preview", {
+            binding = shared.media_binding(env, operation, {
                 "profile": profile, "receipt": receipt, "previous": current,
                 "protected": shared.protected_state(before.app), "serving": before.template,
                 "candidate": template_digest(template),

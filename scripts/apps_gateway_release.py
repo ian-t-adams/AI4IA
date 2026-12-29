@@ -351,7 +351,33 @@ def wait_revision(azure, name: str, template: dict, *, sleep=time.sleep, clock=t
     raise Refused("revision-readiness-timeout")
 
 
-def admit_release(env: dict) -> None:
+EVENT_LIMIT = 1 << 20
+
+
+def dispatch_binding(env: dict, operation: str) -> str:
+    """The preview binding typed into this exact dispatch, read only from the runner's event payload.
+
+    Job and step environments are printed in public run logs, so the workflow never expands it there.
+    """
+    require("MEDIA_BINDING" not in env, "dispatch-binding-in-environment")
+    path, event = env.get("GITHUB_EVENT_PATH", ""), None
+    if path:
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read(EVENT_LIMIT + 1)
+            event = PROVENANCE.strict_json(raw) if len(raw) <= EVENT_LIMIT else None
+        except (OSError, PROVENANCE.ProvenanceError):
+            event = None
+    inputs = event.get("inputs") if isinstance(event, dict) else None
+    if not (env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and isinstance(inputs, dict)
+            and inputs.get("operation") == operation
+            and inputs.get("media_profile", "") == env.get("MEDIA_PROFILE", "")
+            and isinstance(inputs.get("preview_binding", ""), str)):
+        raise Refused("dispatch-event")
+    return inputs.get("preview_binding", "")
+
+
+def admit_release(env: dict, *, dry_run: bool) -> None:
     require(env.get("GITHUB_REPOSITORY") == "ian-t-adams/AI4IA"
             and env.get("GITHUB_REF") == "refs/heads/main"
             and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -363,6 +389,8 @@ def admit_release(env: dict) -> None:
             and env.get("AI4IA_APPS_RELEASE_ACTION") in ACTIONS
             # Flag-off is not a lane: startup refuses it once the app-local proxy is gone.
             and env.get(FLAG) == "true", "release-admission")
+    action = env["AI4IA_APPS_RELEASE_ACTION"]
+    binding = dispatch_binding(env, "apps-preview" if dry_run and action == "rollout" else "apps-" + action)
     if env.get("MEDIA_PROFILE"):
         require(env["MEDIA_PROFILE"] in (VIDEO_PROFILE, *AVATAR_PROFILES)
                 and env["AI4IA_APPS_RELEASE_ACTION"] == "rollout"
@@ -372,7 +400,7 @@ def admit_release(env: dict) -> None:
                 and env.get("AI4IA_RELEASE_SOURCE_SHA") == env.get("GITHUB_SHA")
                 and 0 < len(env.get("MEDIA_APPROVAL", "").encode()) <= 4096, "media-profile-admission")
     else:
-        require(not env.get("MEDIA_APPROVAL") and not env.get("MEDIA_BINDING"), "media-profile-required")
+        require(not env.get("MEDIA_APPROVAL") and not binding, "media-profile-required")
 
 
 def rollout_template(serving_template: dict, image: str, suffix: str) -> dict:
@@ -922,8 +950,8 @@ def retired_avatar_template(app: dict, rows: list, serving_template: dict) -> bo
     return same_template(expected, desired)
 
 
-def media_binding(env: dict, dry_run: bool, intent: dict) -> str:
-    binding = env.get("MEDIA_BINDING", "")
+def media_binding(env: dict, operation: str, intent: dict) -> str:
+    binding, dry_run = dispatch_binding(env, operation), operation.endswith("-preview")
     now = int(time.time())
     require(not binding if dry_run else bool(re.fullmatch(r"[0-9]{10}:[a-f0-9]{64}", binding)), "media-binding")
     issued = now if dry_run else int(binding.split(":")[0])
@@ -945,7 +973,7 @@ def media_plan(env: dict, receipt: dict, app: dict, previous: str, rows: list, t
         details = avatar_profile(receipt, template, approval, env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
     media_main(env)
     # Only the run-specific revision suffix may differ between preview and apply.
-    reviewed = media_binding(env, dry_run, {
+    reviewed = media_binding(env, "apps-preview" if dry_run else "apps-rollout", {
         "previous": previous, "protected": protected_state(app),
         "serving": app["properties"]["template"], "receipt": receipt,
         "candidate": {k: v for k, v in template.items() if k != "revisionSuffix"},
@@ -1350,7 +1378,7 @@ def retire(azure, output: Path, *, dry_run: bool, domain: str = "") -> dict:
 
 def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=False,
             verifier=PROVENANCE.consume_private_api, health_read=health) -> dict:
-    admit_release(env)
+    admit_release(env, dry_run=dry_run)
     action = env["AI4IA_APPS_RELEASE_ACTION"]
     for name in ("AI4IA_APPS_PROOF_OWNER_OID", "AI4IA_APPS_STAGED_REVISION",
                  "AI4IA_APPS_STAGED_IMAGE", "AI4IA_APPS_STAGED_BASELINE"):
@@ -1387,7 +1415,7 @@ def main() -> int:
     try:
         env = dict(os.environ)
         os.environ.pop("MEDIA_APPROVAL", None)
-        admit_release(env)
+        admit_release(env, dry_run=args.dry_run)
         receipt = None
         if env["AI4IA_APPS_RELEASE_ACTION"] in ("rollout", "stage"):
             require(args.receipt is not None, "receipt-required")

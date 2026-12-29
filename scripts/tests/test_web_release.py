@@ -191,6 +191,13 @@ class Cloud:
         return 202, {}, b""
 
 
+def dispatch_event(path: Path, operation: str, *, binding="", profile="", event=None) -> str:
+    """Write the runner's workflow_dispatch payload: the only source of a typed preview binding."""
+    path.write_text(json.dumps(event if event is not None else {"inputs": {
+        "operation": operation, "media_profile": profile, "preview_binding": binding}}), encoding="utf-8")
+    return str(path)
+
+
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -198,7 +205,8 @@ class ReleaseTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.run_count = 0
 
-    def release(self, cloud, operation="web-rollout", receipt=None, *, output=None, **overrides):
+    def release(self, cloud, operation="web-rollout", receipt=None, *, output=None, binding="", event=None,
+                **overrides):
         self.run_count += 1
         cloud.dispatch_count = 0
         cloud.output = output or self.root / str(self.run_count)
@@ -207,6 +215,9 @@ class ReleaseTests(unittest.TestCase):
         azure = web.WebAzure.__new__(web.WebAzure)
         azure.token = "offline"
         env = {**ENV, "AI4IA_RELEASE_OPERATION": operation, **overrides}
+        env.setdefault("GITHUB_EVENT_PATH", dispatch_event(
+            self.root / f"event-{self.run_count}.json", operation, binding=binding,
+            profile=env.get("MEDIA_PROFILE", ""), event=event))
         with (patch.object(ARM, "http_request", side_effect=cloud.http),
               patch.object(P.shutil, "which", return_value="gh"),
               patch.object(P, "run_bounded", side_effect=cloud.gh),
@@ -225,12 +236,15 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn(private, contents)
         return result
 
-    def printed(self, cloud, operation, **overrides):
+    def printed(self, cloud, operation, binding="", **overrides):
         """Run the real entry point: its console text and the retained execution.json."""
         self.run_count += 1
         cloud.dispatch_count = 0
         cloud.output = output = self.root / f"printed-{self.run_count}"
         environ = {**ENV, "AI4IA_RELEASE_OPERATION": operation, **overrides}
+        environ["GITHUB_EVENT_PATH"] = dispatch_event(
+            self.root / f"event-{self.run_count}.json", operation, binding=binding,
+            profile=environ.get("MEDIA_PROFILE", ""))
         if operation in ("web-preview", "web-rollout"):
             environ["PAIR_IMAGE_RECEIPT"] = json.dumps(RECEIPT)
         azure = web.WebAzure.__new__(web.WebAzure)
@@ -259,7 +273,7 @@ class ReleaseTests(unittest.TestCase):
         redacted = web.shared.CONSOLE_REDACTED
         self.assertEqual(json.loads(console), {**kept, "media": {**kept["media"], "previewBinding": redacted}})
         # The artifact's binding is still the one the rollout must name.
-        console, kept = self.printed(cloud, "web-rollout", MEDIA_BINDING=binding, **args)
+        console, kept = self.printed(cloud, "web-rollout", binding=binding, **args)
         self.assertEqual(kept["media"]["previewBinding"], binding)
         self.assertNotIn(binding, console)
         self.assertEqual(json.loads(console)["media"]["previewBinding"], redacted)
@@ -267,6 +281,38 @@ class ReleaseTests(unittest.TestCase):
         console, kept = self.printed(Cloud(), "web-preview")
         self.assertNotIn("media", kept)
         self.assertEqual(console, json.dumps(kept, sort_keys=True) + "\n")
+
+    def test_the_typed_binding_is_read_only_from_this_exact_dispatch_event(self):
+        cloud = Cloud()
+        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false",
+                "MEDIA_EXTRA_RELEASE_INPUTS": "false"}
+        with self.assertRaisesRegex(web.Refused, "^media-binding$"):
+            self.release(cloud, "web-preview", binding="1792860000:" + "f" * 64, **args)
+        binding = self.release(cloud, "web-preview", **args)["media"]["previewBinding"]
+        exact = {"operation": "web-rollout", "media_profile": "avatar-web-v1", "preview_binding": binding}
+        for reason, change in (
+            ("media-binding", {}),
+            ("dispatch-binding-in-environment", {"binding": binding, "MEDIA_BINDING": binding}),
+            ("web-release-admission", {"binding": binding, "GITHUB_EVENT_NAME": "push"}),
+            ("web-avatar-admission", {"binding": binding, "AI4IA_DEPLOYMENT_ENABLED": "true"}),
+            ("dispatch-event", {"GITHUB_EVENT_PATH": ""}),
+            ("dispatch-event", {"GITHUB_EVENT_PATH": str(self.root / "absent.json")}),
+            *(("dispatch-event", {"event": event}) for event in (
+                {"inputs": None}, {"inputs": {**exact, "operation": "web-preview"}},
+                {"inputs": {**exact, "media_profile": "avatar-text-v1"}},
+                {"inputs": {**exact, "preview_binding": 1792860000}},
+            )),
+        ):
+            with self.subTest(reason=reason, change=change), self.assertRaisesRegex(web.Refused, f"^{reason}$"):
+                self.release(cloud, **{**args, **change})
+        self.assertEqual(cloud.writes, [])
+        for operation, extra in (("web-retire", {}), ("web-rollback", {"AI4IA_WEB_ROLLBACK_REVISION": CURRENT})):
+            with self.assertRaisesRegex(web.Refused, "^web-avatar-profile-required$"):
+                self.release(Cloud(), operation, binding=binding, **extra)
+        # Control: the identical binding in the exact dispatch event applies.
+        applied = self.release(cloud, event={"inputs": exact}, **args)
+        self.assertEqual(applied["media"]["previewBinding"], binding)
+        self.assertEqual(len(cloud.writes), 2)
 
     def test_preview_and_rollout_verify_both_exact_subjects_and_copy_the_serving_template(self):
         cloud = Cloud()
@@ -298,10 +344,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(cloud.writes, [])
         for wrong in ("", "0" * 64):
             with self.assertRaises(web.Refused):
-                self.release(cloud, MEDIA_BINDING=wrong, **args)
+                self.release(cloud, binding=wrong, **args)
         self.assertEqual(cloud.writes, [])
         bound = preview["media"]["previewBinding"]
-        self.release(cloud, MEDIA_BINDING=bound, **args)
+        self.release(cloud, binding=bound, **args)
         additions = cloud.writes[0]["properties"]["template"]["containers"][0]["env"][len(baseline):]
         self.assertEqual(additions, [{"name": "AVATAR_LIVE_API_PUBLIC_URL", "value": baseline[0]["value"]}])
         self.assertNotIn(baseline[0]["value"], json.dumps(preview))
@@ -326,7 +372,7 @@ class ReleaseTests(unittest.TestCase):
         for template in (cloud.props["template"], cloud.rows[CURRENT]["properties"]["template"]):
             template["containers"][0]["env"][1]["value"] = "changed"
         with self.assertRaises(web.Refused):
-            self.release(cloud, MEDIA_BINDING=binding, **args)
+            self.release(cloud, binding=binding, **args)
         self.assertEqual(cloud.writes, [])
         for template in (cloud.props["template"], cloud.rows[CURRENT]["properties"]["template"]):
             template["containers"][0]["env"].append({
