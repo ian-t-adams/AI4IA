@@ -1884,6 +1884,54 @@ def test_avatar_only_open_needs_one_owned_selection_and_the_current_claim(tmp_pa
         c.__exit__(None, None, None)
 
 
+@pytest.mark.parametrize("route", ["refused", "closed", "voice-only", "confirmed"])
+def test_a_blocked_apps_avatar_voice_route_starts_and_meters_no_avatar(tmp_path, route):
+    from tests.test_speech_apps_transport import VOICE_ORIGIN
+
+    c, rig = _avatar_client()
+    try:
+        _apps_avatar(c, rig, tmp_path)
+        state = c.app.state
+        if route == "refused":
+            # The gateway refuses the handshake: a missing API, a policy or the network.
+            connector = FakeRealtimeConnector(fail=True)
+        else:
+            modalities = ["audio", "text", "avatar"] if route == "confirmed" else ["audio", "text"]
+            frames = [] if route == "closed" else [UpstreamMessage("text", text=json.dumps(
+                {"type": "session.updated", "session": {"modalities": modalities}},
+            ))]
+            connector = ScriptedRealtimeConnector([*frames, UpstreamMessage("close", close_code=1000)])
+        state.speech_apps_connector = connector
+        state.usage = usage = FakeUsageService()
+        received = []
+        with c.websocket_connect(
+            f"/api/voice/live{AVATAR_QUERY}", subprotocols=[realtime_module.BEARER_SUBPROTOCOL, "synthetic"],
+            headers=_origin(),
+        ) as ws:
+            with pytest.raises(WebSocketDisconnect):
+                while True:
+                    received.append(json.loads(ws.receive_text()))
+        [call] = connector.connects
+        assert call["url"] == (
+            f"{VOICE_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=gpt-realtime"
+        )
+        voice = [row for row in usage.calls if row.get("billing_unit") is None]
+        meter = [row for row in usage.calls if row.get("billing_unit") == "second"]
+        assert len(voice) == 1
+        if route != "confirmed":
+            # Only a server-observed avatar confirmation starts the per-second meter.
+            assert meter == []
+            if route == "refused":
+                assert voice[0]["status"] == "error"
+                assert all(frame.get("type") != "ai4ia.avatar.session" for frame in received)
+            return
+        [row] = meter
+        assert row["billable_units"] >= 1 and row["provider_completed"] is True
+        assert row["resource_ref"] == AVATAR_RECORD_ID[:8]
+    finally:
+        c.__exit__(None, None, None)
+
+
 @pytest.mark.parametrize("apps", [False, True])
 def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(apps, tmp_path):
     hostile = {"type": "session.update", "session": {

@@ -601,3 +601,123 @@ def test_apps_owned_library_needs_no_provider_writes_and_text_is_separate(tmp_pa
     finally:
         client.portal.call(http.aclose)
         h.close()
+
+
+@pytest.mark.parametrize(("blocked", "how"), [
+    (None, None),
+    ("api", "apim-404"), ("api", "apim-403"), ("api", "unreachable"),
+    ("features", "apim-404"), ("project", "apim-404"),
+    ("create", "apim-404"), ("create", "apim-403"), ("create", "unreachable"),
+])
+def test_a_blocked_apps_avatar_route_leaves_nothing_usable_or_billable(tmp_path, blocked, how):
+    from tests.test_photo_avatar_api import BODY, HOST, TOKEN, Harness, png
+    from tests.test_photo_avatar_live import Rig
+    from tests.test_video_policy import pilot
+
+    owner = pilot(roles=["avatar-tester"])
+    settings = avatar_settings(
+        tmp_path, apps_avatar_text_create_enabled=True, group_policy_json=avatar_policy("use", "create"),
+        photo_avatar_max_creations_per_day=2,  # the seeded avatar uses one of today's two
+    )
+    settings.validate_runtime()
+    route = {"blocked": blocked}
+    requests = []
+
+    class Auth:
+        async def authenticate(self, credentials):
+            return owner
+
+    async def token():
+        return "synthetic-token"
+
+    def handle(request):
+        requests.append(request)
+        kind = (
+            "features" if request.url.path.endswith("/features")
+            else "project" if request.url.path.endswith("/project")
+            else "create" if request.method == "PUT" else "status"
+        )
+        if route["blocked"] in ("api", kind):
+            if how == "unreachable":
+                raise httpx.ConnectError("Synthetic gateway route unreachable")
+            status = 404 if how == "apim-404" else 403
+            # The gateway's own refusal shape, never the provider's NotFound error.
+            return httpx.Response(status, json={"statusCode": status, "message": "Synthetic gateway refusal"})
+        if kind == "features":
+            return httpx.Response(200, json=["CustomAvatar"])
+        if kind == "project":
+            return httpx.Response(200, json={"kind": "PhotoAvatar"})
+        if kind == "create":
+            return httpx.Response(202, json={"state": "Running"})
+        return httpx.Response(200, json={
+            "state": "Succeeded", "promptImageUri": f"https://{HOST}/avatars/x/y/z?sv=2025&sp=r&sig={TOKEN}",
+        })
+
+    h = Harness()
+    client = h.client
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    try:
+        state = h.app.state
+        state.settings = state.policy.settings = settings
+        state.auth_provider = Auth()
+        service = h.service
+        service._settings = settings
+        service._gateway = PhotoAvatarGateway(settings, http_client=http, apps_token_provider=token)
+        service._capability = CapabilityProbe(service._gateway, "CustomAvatar")
+        rig = Rig()
+        rig.store = service._store
+        try:
+            existing = client.portal.call(rig.seed, owner.internal_user_id)
+        finally:
+            client.portal.call(rig.service.close)
+        client.portal.call(service._artifacts.put, owner.internal_user_id, existing.id, png())
+
+        def puts():
+            return [r for r in requests if r.method == "PUT"]
+
+        def listed():
+            return {row["id"] for row in client.get("/api/photo-avatars").json()["avatars"]}
+
+        reply = client.post("/api/photo-avatars", json=BODY)
+        if blocked in ("api", "features", "project"):
+            # Without both the entitlement and the project proof nothing is
+            # reserved or sent, and an existing avatar is not usable until the
+            # route answers again.
+            assert reply.status_code == 503
+            assert puts() == [] and h.usage_rows() == [] and listed() == {existing.id}
+            assert client.get(f"/api/photo-avatars/{existing.id}").json()["usable"] is False
+            assert not h.blob.requests
+            return
+        assert len(puts()) == 1
+        assert client.get(f"/api/photo-avatars/{existing.id}").json()["usable"] is True
+        if how == "unreachable":
+            # Never sent: no record, no meter, and the daily creation is returned.
+            assert reply.status_code == 503 and reply.json()["code"] == "photo_avatar_gateway_unavailable"
+            assert h.usage_rows() == [] and listed() == {existing.id}
+            route["blocked"] = None
+            reply = client.post("/api/photo-avatars", json=BODY)
+            assert reply.status_code == 202 and len(h.usage_rows()) == 1
+            assert client.post("/api/photo-avatars", json=BODY).status_code == 429
+            return
+        created = reply.json()
+        path = f"/api/photo-avatars/{created['id']}"
+        if blocked == "create":
+            # A refusal by the gateway itself is final and never billable.
+            assert reply.status_code == 202 and created["status"] == "failed"
+            assert created["failure"]["code"] == ("project_unavailable" if how == "apim-404" else "provider_forbidden")
+            assert h.usage_rows() == []
+            polled = client.get(path).json()
+            assert polled["status"] == "failed" and polled["usable"] is False
+            assert client.get(path + "/preview").status_code != 200
+            assert not h.blob.requests and len(puts()) == 1
+            return
+        # Control: the same open route creates, meters once and becomes usable.
+        assert reply.status_code == 202 and created["status"] == "generating"
+        assert len(h.usage_rows()) == 1
+        polled = client.get(path).json()
+        assert polled["status"] == "ready" and polled["usable"] is True
+        assert len(h.blob.requests) == 1
+        assert client.post("/api/photo-avatars", json=BODY).status_code == 429
+    finally:
+        client.portal.call(http.aclose)
+        h.close()
