@@ -2600,8 +2600,11 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    authorization. A live start or paid creation requires its own consent.
    To back out, use `web-rollback` first if needed, then `apps-rollback` to
    the sole healthy prior revision without profile or approval inputs.
-   Do not roll forward into a profile by repeating rollback. Leave records,
-   private previews and gateway resources untouched.
+   While a profile serves, preserve its prior revision: ordinary rollout
+   and retirement on that service refuse. Rollback cannot select a profile.
+   After separately approved retirement of the rolled-back profile, a new
+   release copies the ordinary serving template, not the inactive profile.
+   Leave records, private previews and gateway resources untouched.
 
 ### Signed web release
 
@@ -2664,10 +2667,11 @@ proof of revision health or permission.
    SLSA and signed SPDX against both original inventory fingerprints.
    Only web can be promoted and only within its current ACR repository.
    No ancestor reuse. A changed main SHA requires a fresh producer and preview.
-3. Dispatch `operation=web-rollout` with the same inputs. One template-only
-   PATCH copies the **serving** template with only the image and deterministic
+3. For an ordinary release, dispatch `operation=web-rollout` with the same
+   inputs. One template-only PATCH copies the **serving** template with only the image and deterministic
    `web-<seven SHA characters>-<release run ID>` suffix changed (so the
-   preview's run suffix differs). Provider read-only ephemeral storage is
+   preview's run suffix differs). The only exception is the separately
+   [preview-bound avatar relay](#signed-avatar-profiles). Provider read-only ephemeral storage is
    omitted on send and checked on readback. The old 100% pin keeps the new
    revision at zero. Require active, Healthy, Provisioned, running replicas,
    latest-ready, unchanged configuration and template fields, and an anonymous
@@ -2833,7 +2837,8 @@ only the exact production gateway peering (read-only).
    Healthy, Provisioned `gwon-` revision, otherwise it refuses
    `rollback-target-ambiguous` or `rollback-target-unavailable`. It moves 100%
    to that revision and confirms both stay active. Re-running it rolls forward
-   for ordinary releases, never into a video qualification window.
+   for ordinary releases, never into a video qualification window or an
+   [avatar profile](#signed-avatar-profiles).
 5. `operation=apps-retire` (no receipt) requires a healthy serving revision and
    deactivates every other active gw/gwon/c2/c3 revision of this app, with a
    readback for each; it never touches the serving revision.
@@ -3069,9 +3074,9 @@ Strict mode is what makes **no model bypass** true; the apps gateway selects it.
 It ignores retained `AI4IA_MODEL_GATEWAY_URL`, proxy
 keys/auth settings and separate realtime/Voice Live/Claude gateway URLs/keys;
 none can carry model traffic. The legacy model gateway URL/key are not required.
-It refuses startup if realtime (including GA staging), Speech Voice Live,
-legacy Claude admission/federation/gateway mode, photo avatars, document compute
-or inline document compute is enabled. Disable those flags explicitly first.
+The standalone selector refuses startup if realtime (including GA staging),
+Speech Voice Live, legacy Claude admission/federation/gateway mode, photo avatars,
+document compute or inline document compute is enabled. Disable those flags explicitly first.
 All provider-native operations (images/edits, TTS, transcription, OCR, Decision,
 MAI and Claude) are unavailable on the standalone selector, even with an issued
 chat target; video remains retired. The apps lane can serve nonstreaming Claude
@@ -3080,10 +3085,10 @@ Messages only for an explicitly granted model and placement under its
 Tools, summarization, memory and document retrieval require issued compatible
 models; features missing those models never redirect to legacy targets.
 
-Realtime, Voice Live, photo avatars and Code Interpreter are **not served
-(refused under apps-lane strict mode)**. The only accepted non-gateway
-exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
-inference) and Content Understanding (a non-model control plane). The app never
+Azure OpenAI realtime, legacy Speech routes and Code Interpreter are **not served
+(refused under apps-lane strict mode)**. Apps Speech requires the separately
+issued REST and private APIM transports; the [signed avatar profiles](#signed-avatar-profiles)
+do not revive the legacy routes. The app never
 retries or falls back to a legacy proxy; deleting retained Azure resources still
 needs separate approval.
 

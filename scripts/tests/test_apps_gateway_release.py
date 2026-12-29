@@ -1476,15 +1476,42 @@ class AvatarReleaseTests(Base):
             self.assertEqual(domain["mappings"], [{
                 "claim": "roles", "value": self.approval["value"], "allow": ["use", "create"] if create else ["use"],
             }])
+            for action in ("retire", "rollout"):
+                with self.assertRaisesRegex(MODULE.Refused, "avatar"):
+                    self.release(cloud, action, GITHUB_RUN_ID="457")
             self.assertEqual(self.release(cloud, "rollback")["revision"], SERVING)
             with self.assertRaises(MODULE.Refused):
                 self.release(cloud, "rollback")
+            with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+                self.release(cloud, dry_run=True, GITHUB_RUN_ID="457")
             self.release(cloud, "retire")
-            self.assertTrue(self.release(cloud, dry_run=True)["dryRun"])
+            self.assertTrue(self.release(cloud, dry_run=True, GITHUB_RUN_ID="457")["dryRun"])
+            for template in (cloud.app["properties"]["template"], cloud.revisions[NEW]["properties"]["template"]):
+                row = MODULE.env_rows(template)["AI4IA_GROUP_POLICY_JSON"]
+                changed = json.loads(row["value"])
+                del changed["domains"]["tools"]
+                row["value"] = json.dumps(changed, separators=(",", ":"))
+            with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+                self.release(cloud, dry_run=True, GITHUB_RUN_ID="457")
+
+    def test_avatar_approval_cannot_float_between_profiles_or_previewed_settings(self):
+        base = self.options()
+        binding = self.release(self.cloud, dry_run=True, **base)["media"]["previewBinding"]
+        for overrides in (
+            {"MEDIA_PROFILE": "avatar-text-v1"}, {"MEDIA_PROFILE": MODULE.VIDEO_PROFILE},
+            self.options(profile="avatar-text-v1", previewCopy=True), self.options(liveMaxSeconds=91),
+            self.options(value="other"), self.options(receiptSha256="f" * 64),
+            {"AI4IA_WEB_CUSTOM_DOMAIN": "different.example.test"},
+        ):
+            with self.subTest(change=overrides), self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, MEDIA_BINDING=binding, **{**base, **overrides})
+        self.assertEqual(self.cloud.writes, [])
+        self.release(self.cloud, MEDIA_BINDING=binding, **base)
+        self.assertEqual(len(self.cloud.writes), 2)
 
     def test_no_widening_legacy_endpoints_or_conflicting_policy(self):
         for change in (
-            {"claim": "subject"}, {"value": "*"}, {"claim": "groups"}, {"model": "unoffered"},
+            {"claim": "subject", "value": "a" * 64}, {"value": "*"}, {"claim": "groups"}, {"model": "unoffered"},
             {"voiceOrigin": "wss://speech.services.ai.azure.com"}, {"voiceOrigin": "wss://other.azure-api.net/path"},
             {"previewCopy": True}, {"profile": "avatar-text-v1"}, {"delete": True},
             {"liveMaxSeconds": False}, {"liveMaxSeconds": 3601}, {"liveMaxSeconds": 0},
@@ -1498,6 +1525,8 @@ class AvatarReleaseTests(Base):
             ("AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL", "https://other.blob.core.windows.net/"),
             ("AI4IA_PHOTO_AVATAR_BLOB_CONTAINER", "other"),
             ("AI4IA_APPS_AVATAR_DELETE_ENABLED", "true"),
+            ("AI4IA_APPS_VIDEO_JOBS_MODE", "paid"),
+            ("AI4IA_SPEECH_TRANSPORT", "legacy_gateway"),
         ):
             cloud = deepcopy(self.cloud)
             for source in (cloud.app["properties"]["template"], cloud.revisions[SERVING]["properties"]["template"]):

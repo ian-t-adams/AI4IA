@@ -506,11 +506,20 @@ ordinary generation, change gateway quotas or authorize another attempt.
 Keep qualification free of user and item headers; preserve the empty shipping
 grant until separately issued. Never expose provider URLs or media credentials.
 
+The separate [signed avatar profiles](docs/runbooks/deployment.md#signed-avatar-profiles)
+use the same reviewed API binding with an existing exact role or group.
+`avatar-use-v1` permits owner reads and live use only; `avatar-text-v1` also
+requires separately approved preview copying and text creation. Neither
+permits provider deletion. Preserve unrelated domains and require rollback
+before an ordinary rollout or retirement. Never pair either with a video window.
+
 The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
 `web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact
 `image_source_sha`, private phase and `provision=false`. Preview/rollout
 reverify both signed `private-pair` subjects and original SPDX fingerprints
-but use only web. Copy the serving web template with image and suffix only;
+but use only web. Ordinarily copy the serving template with image and suffix only.
+The bound `avatar-web-v1` exception adds only the verified app API relay
+origin and requires the API's avatar-only signal. For either path,
 preserve raw configuration and pin traffic through candidate health, then
 check the configured public domain. Rollback names the sole other active
 revision; retire never touches serving. Keep an exclusive receipt before

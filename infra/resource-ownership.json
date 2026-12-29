@@ -181,15 +181,15 @@
       "marker": "  media-blob:",
       "operation": "Manual main only: preview or apply the bound two-create media Blob private endpoint and default DNS zone group. No storage definitions, shared DNS zone/link, VNet, app, role or gateway writes.",
       "status": "app-owned",
-      "line": 2060
+      "line": 2077
     },
     {
       "name": "AI4IA steady web revision and traffic",
       "file": "scripts/web_release.py",
       "marker": "azure.patch(body, state.etag)",
-      "operation": "Only the fixed web app: copy the serving template with the verified private-pair web digest and suffix, then move pinned traffic after health readback. Rollback swaps traffic to the named sole alternative.",
+      "operation": "Only the fixed web app: copy the serving template with the verified private-pair web digest and suffix, then move pinned traffic after health readback. The reviewed avatar web profile may add only the existing app API relay origin. Rollback swaps traffic to the named sole alternative, never into that profile.",
       "status": "app-owned",
-      "line": 290
+      "line": 309
     },
     {
       "name": "AI4IA web revision retirement",
@@ -197,7 +197,7 @@
       "marker": "azure.deactivate(name, state.current)",
       "operation": "Deactivate only other active C2 or signed web revisions of the fixed web app while one healthy revision serves 100%.",
       "status": "app-owned",
-      "line": 288
+      "line": 307
     },
     {
       "name": "AI4IA signed web release workflow",
@@ -205,15 +205,15 @@
       "marker": "python scripts/web_release.py",
       "operation": "Invoke the independently gated manual-main web preview, rollout, rollback or retirement. No API or gateway writes.",
       "status": "app-owned",
-      "line": 297
+      "line": 307
     },
     {
       "name": "AI4IA steady apps-lane API revision and traffic",
       "file": "scripts/apps_gateway_release.py",
       "marker": "azure.patch(plan, fresh_etag)",
-      "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows; an explicit reviewed video qualification profile can add five bounded API settings only. Stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision, never into the pilot. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
+      "operation": "Create a signed flag-on gwon revision from the serving gwon template without legacy env rows. An explicit reviewed media profile can add five video qualification settings or select avatar-only Speech, a bounded live limit, one avatars-only claim and optional text creation without deletion. Stage adds one zero-weight proof label without shifting serving traffic, promote requires the exact staged revision/image/baseline and moves 100% unlabeled traffic, and discard removes only the pinned zero-weight proof row and deactivates that revision, restoring stage-time traffic only when unchanged and otherwise preserving all current non-proof traffic. Rollout moves 100% unlabeled traffic to the new revision; rollback swaps 100% traffic to the single other active healthy gwon revision, never into a media profile. Only ca-api-private-slurmfactory is in scope. The gateway peering is read-only; no gateway resource writes.",
       "status": "app-owned",
-      "line": 822
+      "line": 933
     },
     {
       "name": "AI4IA retired API revision deactivation",
@@ -221,7 +221,7 @@
       "marker": "azure.deactivate(name, current)",
       "operation": "Deactivate only non-serving active gw/gwon/c2/c3 revisions of ca-api-private-slurmfactory while one healthy gwon revision serves 100%, or the exact pinned weight-0 proof revision after removing its proof row. Never deactivate the serving revision or a revision receiving positive traffic. On baseline drift, proof-only discard preserves all current non-proof traffic and does not claim stage-time restoration.",
       "status": "app-owned",
-      "line": 1115
+      "line": 1229
     },
     {
       "name": "AI4IA apps gateway release workflow",
@@ -229,7 +229,7 @@
       "marker": "python scripts/apps_gateway_release.py",
       "operation": "Invoke the independently gated app-only steady gwon rollout/stage/promote/discard/rollback/retire lane, preserving its exact target and one-use dispatch checks.",
       "status": "app-owned",
-      "line": 238
+      "line": 242
     },
     {
       "name": "AI4IA skill reconciliation",
@@ -1219,7 +1219,7 @@
     },
     {
       "file": ".github/workflows/deploy.yml",
-      "sha256": "70ce4a7c9586958381f5409e0844128fbc142d77f84ca7e9a2faa887a388d395"
+      "sha256": "94363093713e45c7fd82b9cc9f2c6724268df6bc630760c102ad66c518b96cfb"
     },
     {
       "file": ".github/workflows/docker-build.yml",
@@ -1355,7 +1355,7 @@
     },
     {
       "file": "scripts/apps_gateway_release.py",
-      "sha256": "3b008af36dc180aacfc1eb8c10bb39ee49d6420c0e0df36767117beafc1b9b45"
+      "sha256": "ab8cdd4bbef9f7db57325589c25507ee47b4eccd65837551e5d91632dd394e4b"
     },
     {
       "file": "scripts/assess-conversation-deletion.py",
@@ -1575,7 +1575,7 @@
     },
     {
       "file": "scripts/web_release.py",
-      "sha256": "1d65a853e26c2cb22ca00e3903c253ca77b28e7676de61de265ad27d60204ab9"
+      "sha256": "9db872eb8bf2801973441349746d0d15941ddcae3d1f4d22014ec0a0c8bd5a55"
     }
   ],
   "pendingGatewayAdoptionWriters": [
@@ -1604,7 +1604,7 @@
       "operation": "Add hostname to each selected app-owned Container App (web, API); the retired gateway proxy is no longer a member.",
       "followUp": "Keep app-only membership; never re-add a gateway-owned app.",
       "status": "pending gateway adoption",
-      "line": 1306
+      "line": 1323
     },
     {
       "name": "Root reconciliation",
@@ -1613,7 +1613,7 @@
       "operation": "Invoke root Bicep and postprovision hooks; Bicep references gateway resources as existing and postprovision is read-only toward gateway resources (Content Understanding defaults are GET-only).",
       "followUp": "Retire after the gateway release review; blocked while AI4IA_DEPLOYMENT_ENABLED=false keeps releases disabled.",
       "status": "pending gateway adoption",
-      "line": 1346
+      "line": 1363
     },
     {
       "name": "Serving revision restoration",

@@ -246,7 +246,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_only_bound_avatar_web_profile_projects_the_existing_api_and_can_rollback(self):
         cloud = Cloud()
-        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false"}
+        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false",
+                "MEDIA_EXTRA_RELEASE_INPUTS": "false"}
         baseline = cloud.props["template"]["containers"][0]["env"]
         preview = self.release(cloud, "web-preview", **args)
         self.assertEqual(cloud.writes, [])
@@ -259,6 +260,8 @@ class ReleaseTests(unittest.TestCase):
         additions = cloud.writes[0]["properties"]["template"]["containers"][0]["env"][len(baseline):]
         self.assertEqual(additions, [{"name": "AVATAR_LIVE_API_PUBLIC_URL", "value": baseline[0]["value"]}])
         self.assertNotIn(baseline[0]["value"], json.dumps(preview))
+        with self.assertRaises(web.Refused):
+            self.release(cloud, "web-retire")
         self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=CURRENT)
         with self.assertRaises(web.Refused):
             self.release(cloud, "web-rollback", AI4IA_WEB_ROLLBACK_REVISION=NEW)
@@ -268,7 +271,12 @@ class ReleaseTests(unittest.TestCase):
 
     def test_avatar_web_gate_never_hides_other_env_drift(self):
         cloud = Cloud()
-        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false"}
+        args = {"MEDIA_PROFILE": "avatar-web-v1", "AI4IA_DEPLOYMENT_ENABLED": "false",
+                "MEDIA_EXTRA_RELEASE_INPUTS": "false"}
+        for overrides in ({"MEDIA_EXTRA_RELEASE_INPUTS": "true"}, {"AI4IA_DEPLOYMENT_ENABLED": "true"},
+                          {"MEDIA_PROFILE": "avatar-use-v1"}):
+            with self.assertRaises(web.Refused):
+                self.release(cloud, "web-preview", **{**args, **overrides})
         binding = self.release(cloud, "web-preview", **args)["media"]["previewBinding"]
         for template in (cloud.props["template"], cloud.rows[CURRENT]["properties"]["template"]):
             template["containers"][0]["env"][1]["value"] = "changed"

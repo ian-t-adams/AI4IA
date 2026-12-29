@@ -28,7 +28,6 @@ REVISION = re.escape(APP) + r"--(?:c2-[0-9a-f]{7}-[0-9]{8}|web-[0-9a-f]{7}-[1-9]
 OPERATIONS = ("web-preview", "web-rollout", "web-rollback", "web-retire")
 AVATAR_WEB_PROFILE = "avatar-web-v1"
 AVATAR_ORIGIN = "AVATAR_LIVE_API_PUBLIC_URL"
-DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
 
 
 class WebAzure(shared.Azure):
@@ -56,10 +55,11 @@ def admit(env: dict) -> str:
     require((re.fullmatch(REVISION, target) is not None if operation == "web-rollback" else not target),
             "web-rollback-revision")
     domain = env.get("AI4IA_WEB_CUSTOM_DOMAIN", "")
-    require(len(domain) <= 253 and re.fullmatch(DOMAIN, domain) is not None, "web-domain")
+    require(len(domain) <= 253 and re.fullmatch(shared.WEB_DOMAIN, domain) is not None, "web-domain")
     if env.get("MEDIA_PROFILE"):
         require(env["MEDIA_PROFILE"] == AVATAR_WEB_PROFILE and operation in ("web-preview", "web-rollout")
-                and env.get("AI4IA_DEPLOYMENT_ENABLED") == "false", "web-avatar-admission")
+                and env.get("AI4IA_DEPLOYMENT_ENABLED") == "false"
+                and env.get("MEDIA_EXTRA_RELEASE_INPUTS") == "false", "web-avatar-admission")
     else:
         require(not env.get("MEDIA_BINDING"), "web-avatar-profile-required")
     return operation
@@ -288,6 +288,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
     others = sorted(before.active.keys() - {current})
     if operation != "web-rollback":
         ready(before.active[current])
+        require(AVATAR_ORIGIN not in shared.env_rows(before.template), "keep-web-avatar-rollback")
     output.mkdir(parents=True, exist_ok=False)
     result = {
         "schemaVersion": 1, "operation": operation, "sourceCommit": env["GITHUB_SHA"],
@@ -332,10 +333,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
         name = APP + "--" + suffix
         require(len(name) <= 54 and name not in before.names, "web-revision-exists-no-replay")
         profile = env.get("MEDIA_PROFILE")
-        active = AVATAR_ORIGIN in shared.env_rows(before.template)
-        if profile:
-            require(not active, "web-avatar-profile-already-present")
-        expected = with_image(before.template, image, name, avatar=active or bool(profile))
+        expected = with_image(before.template, image, name, avatar=bool(profile))
         template = activation_template_projection(expected)
         template["revisionSuffix"] = suffix
         plan = {"properties": {"template": template}}
@@ -358,14 +356,13 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
         shared.wait_revision(azure, name, template, app_id=APP_ID)
         wait_app(azure, domain, current, created=name)
         state = Snapshot(azure, domain)
-        state.check_after(before, current, {name, current}, created=(name, image, active or bool(profile)))
+        state.check_after(before, current, {name, current}, created=(name, image, bool(profile)))
         require(template_digest(state.active[name]["properties"]["template"]) == template_digest(expected),
                 "web-candidate-template")
     else:
         name = env["AI4IA_WEB_ROLLBACK_REVISION"]
         require(others == [name], "web-rollback-target")
-        require(AVATAR_ORIGIN in shared.env_rows(before.template) or
-                AVATAR_ORIGIN not in shared.env_rows(state.active[name]["properties"]["template"]),
+        require(AVATAR_ORIGIN not in shared.env_rows(state.active[name]["properties"]["template"]),
                 "web-rollback-cannot-enable-avatar")
         result.update(revision=name, image=web_image(state.active[name]["properties"]["template"]))
 
