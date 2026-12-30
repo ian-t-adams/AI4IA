@@ -165,7 +165,8 @@ def _build_video_jobs(settings: Settings, gateway: ModelGatewayClient):
 
     base, token = gateway.apps_video_jobs_binding()
     return VideoJobsService.build(
-        settings, HttpVideoJobsTransport(base, token), VideoJobStore(build_image_blob_store(settings)),
+        settings, HttpVideoJobsTransport(base, token),
+        VideoJobStore(build_image_blob_store(settings), window=settings.video_qualification),
     )
 
 

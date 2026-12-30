@@ -150,6 +150,9 @@ class VideoJobsService:
         cls, settings: Settings, transport: VideoJobsTransport | None, store: VideoJobStore,
     ) -> VideoJobsService:
         models = parse_paid_models(settings.apps_video_jobs_paid_models)
+        window = settings.video_qualification
+        if window != store.window or (window is None and settings.apps_video_qualification_window is not None):
+            raise RuntimeError("Video control storage must match the approved window.")
         try:
             prices = load_video_prices()
         except (OSError, ValueError):
@@ -181,6 +184,8 @@ class VideoJobsService:
         if user.provider != "entra":
             return False
         window = self.settings.video_qualification
+        if window != self.store.window:
+            return False
         if window is not None and (
             not window.active(self.clock()) or not admin_pending_admitted()
             or not self.settings.group_policy_enabled or not self.settings.usage_metering_enabled
@@ -266,7 +271,8 @@ class VideoJobsService:
         window = self.settings.video_qualification
         if window is not None and present:
             order = gates.PILOT_ORDER[:len(present)]
-            if set(order) != set(present) or await self.store.window_marker() != window.marker():
+            if (set(order) != set(present) or not set(present).issubset(window.video_grant.allow)
+                    or await self.store.window_marker() != window.marker()):
                 return None
             for model in order:
                 gate, _ = present[model]
@@ -287,7 +293,7 @@ class VideoJobsService:
         ``handle=None`` looks for an open gate; otherwise for the gate this
         attempt consumed. Every other gate must be operator-accepted with its
         job delivered, the first model must come first, every gate must sit in
-        the first gate's single release window, and the release-wide ledger
+        the first gate's single release window, and the authorization's ledger
         must equal that history. Anything else halts (None); another pending
         gate or an unaccepted previous attempt is ``"busy"``.
         """
@@ -402,7 +408,7 @@ class VideoJobsService:
             window is None or window.release != release or self.mode != "paid"
             or not self.caller_may_submit(user) or self.allowance is None
             or any(not self.allowance.configured(model) or not estimate(self.prices.get(model), self.clock()).known
-                   for model in gates.PILOT_ORDER)
+                   for model in window.video_grant.allow)
         ):
             raise VideoJobError(403, "policy_held", "Video qualification is not approved for this request.")
         return window
@@ -521,7 +527,7 @@ class VideoJobsService:
         if not await self.store.close_gate(accepted, etag=found.etag):
             raise refused
         following = gates.PILOT_ORDER.index(job.model) + 1
-        if following < gates.MAX_ATTEMPTS:
+        if following < len(window.video_grant.allow):
             await self._open_next(user, release, following)
 
     def _quote(

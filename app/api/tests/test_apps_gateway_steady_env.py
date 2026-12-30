@@ -294,6 +294,7 @@ def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(mo
     tenant, subject = initial["AI4IA_ENTRA_TENANT_ID"], initial["AI4IA_ADMIN_SUBJECTS"]
     approval = {
         "profile": "video-qualification-v1", "receiptSha256": release.digest({}),
+        "authorizationId": "00000000-0000-4000-8000-000000000010",
         "grantSha256": hashlib.sha256(data).hexdigest(),
         "pilotSha256": hashlib.sha256(f"ai4ia.video-pilot/v1\n{tenant}\n{subject}".encode()).hexdigest(),
         "claim": claim,
@@ -312,6 +313,73 @@ def test_signed_video_projection_starts_without_modifying_the_ordinary_policy(mo
     assert settings.group_policy_json == initial["AI4IA_GROUP_POLICY_JSON"]
     assert settings.apps_video_jobs_pilot_principals == f"{tenant}/{subject}"
     assert not settings.media_attribution_features
+
+
+def test_video_window_over_the_admin_text_avatar_starts_scoped_and_unobservable(monkeypatch, release):
+    """The signed window over the unchanged admin avatar-text-v1 60-second profile; no diagnostic runs."""
+    import asyncio
+    import hashlib
+    import os
+    from copy import deepcopy
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from ai4ia_api.policy.models import parse_policy_config
+    from ai4ia_api.video_jobs import issuance, observe_headers, qualification
+    from ai4ia_api.video_jobs.transport import VideoGatewayError
+
+    initial = {key: value for key, value in LIVE_ENV.items() if key not in _legacy_env()}
+    tenant, subject = initial["AI4IA_ENTRA_TENANT_ID"], initial["AI4IA_ADMIN_SUBJECTS"]
+    initial["AI4IA_ADMIN_SUBJECTS"] = f"{subject},00000000-0000-0000-0000-000000000005"
+    rows = [{"name": key, "value": value} for key, value in initial.items()]
+    template = {"containers": [{"env": rows}]}
+    release.avatar_profile({}, template, {
+        "profile": "avatar-text-v1", "receiptSha256": release.digest({}), "claim": "admins",
+        "value": "AI4IA_ADMIN_SUBJECTS", "voiceOrigin": "wss://synthetic-private.azure-api.net",
+        "model": "gpt-realtime", "liveMaxSeconds": 60, "previewCopy": True,
+    }, "web.example.test")
+    serving = deepcopy(template)
+    avatar = {row["name"]: row["value"] for row in rows}
+    approval = {
+        "profile": "video-qualification-v1", "receiptSha256": release.digest({}),
+        "authorizationId": "00000000-0000-4000-8000-000000000011",
+        "grantSha256": hashlib.sha256(issuance.PACKAGED_PATH.read_bytes()).hexdigest(),
+        "pilotSha256": hashlib.sha256(f"ai4ia.video-pilot/v1\n{tenant}\n{subject}".encode()).hexdigest(),
+        "claim": "groups", "value": "11111111-2222-4333-8444-555555555555",
+        "startsAt": "2026-12-29T01:00:00Z", "expiresAt": "2026-12-29T01:30:00Z",
+    }
+    with monkeypatch.context() as scoped:
+        scoped.setattr(release.time, "time", lambda: datetime.fromisoformat(approval["startsAt"]).timestamp())
+        projection = release.video_profile({}, template, approval, serving=serving, domain="web.example.test")
+    combined = {row["name"]: row["value"] for row in rows}
+    assert {key: value for key, value in combined.items() if key not in projection["addedEnv"]} == avatar
+    settings = _settings(monkeypatch, combined)
+    settings.validate_runtime()
+    assert settings.video_qualification.release == projection["release"]
+    assert settings.video_qualification.authorization == hashlib.sha256(
+        f"ai4ia.video-authorization/v2\n{approval['authorizationId']}".encode()
+    ).hexdigest()
+    assert settings.video_qualification.video_grant.allow == (qualification.FIRST_MODEL,)
+    assert settings.apps_video_jobs_paid_models == qualification.FIRST_MODEL
+    expanded = json.loads(combined["AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW"])
+    expanded["domains"]["videoModels"]["mappings"][0]["allow"] = list(qualification.PILOT_ORDER)
+    with pytest.raises(RuntimeError, match="Video qualification"):
+        _settings(monkeypatch, {
+            **combined, "AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW": json.dumps(expanded),
+            "AI4IA_APPS_VIDEO_JOBS_PAID_MODELS": ",".join(qualification.PILOT_ORDER),
+        }).validate_runtime()
+    assert settings.apps_video_jobs_pilot_principals == f"{tenant}/{subject}"
+    assert len(settings.admin_subject_set) == 2 and settings.group_policy_json == avatar["AI4IA_GROUP_POLICY_JSON"]
+    assert settings.apps_avatars_enabled and settings.apps_speech_avatar_only
+    assert settings.apps_avatar_text_create_enabled and not settings.apps_avatar_delete_enabled
+    assert settings.apps_avatar_live_max_seconds == 60 and settings.voice_provider_allowlist_list == ["speech_voice_live"]
+    assert parse_policy_config(settings.group_policy_json or "").domains["avatars"].mappings[0].claim == "admins"
+    assert not settings.media_attribution_features
+    # The standalone observation refuses this revision before any send; the avatar-only revision passes.
+    with patch.dict(os.environ, combined, clear=True), pytest.raises(VideoGatewayError):
+        asyncio.run(observe_headers._require_isolation())
+    with patch.dict(os.environ, avatar, clear=True):
+        asyncio.run(observe_headers._require_isolation())
 
 
 def test_missing_apps_toolbox_grant_cannot_fall_back_to_retained_apim(monkeypatch, tmp_path):

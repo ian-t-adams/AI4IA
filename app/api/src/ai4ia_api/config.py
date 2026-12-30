@@ -2009,10 +2009,12 @@ class Settings(BaseSettings):
                 or self.apps_video_jobs_pilot_principals != f"{tenant}/{subject}"
                 or tenant not in self.allowed_tenants or subject not in self.admin_subject_set
                 or not self.usage_metering_enabled or not self.entitlements_enabled
-                or paid != set(PILOT_ORDER) or {item.id for item in issued} != paid
+                or {item.id for item in issued} != set(PILOT_ORDER)
+                or paid != set(window.video_grant.allow)
+                or (self.apps_speech_avatar_only and paid != {PILOT_ORDER[0]})
                 or self.apps_gateway_config_path or self.data_residency != "global"
             ):
-                raise RuntimeError("Video qualification requires the exact approved admin, five grants and accounting.")
+                raise RuntimeError("Video qualification requires the exact approved admin, model scope and accounting.")
             self._video_qualification = window
 
     def validate_runtime(self) -> None:

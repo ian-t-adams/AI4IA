@@ -2552,8 +2552,10 @@ Azure/registry identity.
 ### Signed avatar profiles
 
 These are optional app-only profiles, not provisioning or gateway changes.
-Keep them absent for ordinary rollouts. Do not combine with a video window,
-proof stage, custom key or an unrelated configuration edit. The gateway
+Keep them absent for ordinary rollouts. Do not project one with a video window,
+proof stage, custom key or an unrelated configuration edit; a later video window
+may keep only the unchanged admin text profile
+([signed video qualification](#signed-video-qualification)). The gateway
 owner must first confirm the [REST and private Speech WebSocket contracts](feature-enablement.md#custom-photo-avatars)
 on the **original** avatar home, including private DNS and authorization.
 The two eligibility GETs alone cannot prove live use, creation, or preview
@@ -2632,7 +2634,7 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    `keep-avatar-rollback`. Retirement commits the profile: no avatar-off
    revision remains, so turning avatars off afterwards needs a separately
    reviewed change. The approval and idle evidence in step 2 still apply.
-   A new media profile still starts from an avatar-off serving revision.
+   A new avatar profile still starts from an avatar-off serving revision.
    After separately approved retirement of a rolled-back profile, a new
    release copies the ordinary serving template, not the inactive profile.
    Leave records, private previews and gateway resources untouched.
@@ -2850,7 +2852,10 @@ approve a provider call. See the [full activation and playback contract](../conf
    `digest` of the original private API receipt; `grantSha256` = SHA-256 of
    the grant file bytes; `pilotSha256` = SHA-256 of UTF-8
    `ai4ia.video-pilot/v1\n<tenant>\n<subject>` (actual newlines, canonical
-   lowercase GUIDs); `claim` = `roles`, `groups` or `subject`; `value` = the
+   lowercase GUIDs); `authorizationId` = a unique canonical lowercase UUIDv4
+   issued by the operator for this specific authorization, never an identity,
+   workflow run, receipt, image or automatically generated deployment value;
+   `claim` = `roles`, `groups` or `subject`; `value` = the
    exact role value, group GUID or subject digest below; `startsAt` and `expiresAt` = UTC
    `YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS.sssZ`. Match the gateway's
    absolute cutoff without rounding or extension. Use lowercase hex digests.
@@ -2859,18 +2864,23 @@ approve a provider call. See the [full activation and playback contract](../conf
    start, within the price window. Leave time for signed rollout. The API
    receives only the matching pilot pair, exact model IDs, paid mode,
    release digest and qualification window. It retains the original group
-   policy. Keep the existing private container and workload identity.
+   policy. Keep the existing private container and workload identity. The
+   v2 window contains only the authorization digest, not the UUID. Record
+   the ID privately with the approval, never rotate it to recover an attempt.
+   The marker, gates and paid slots use that digest across deployments;
+   changing a receipt cannot restore a spent allowance. Old approval shapes
+   refuse. Only a genuinely new, separately approved scope gets a new ID.
 
    For `subject` only, compute the release locally with the release script's
-   `digest` on the seven approval fields **excluding `value`** (including
-   `claim: "subject"`, the receipt, grant, pilot and both exact times). Set
+   `digest` on the eight approval fields **excluding `value`** (including
+   `claim: "subject"`, `authorizationId`, receipt, grant, pilot and both exact times). Set
    the required `value` to the lowercase SHA-256 of UTF-8
    `ai4ia.video-subject/v1\n<release>\n<tenant>\n<subject>` using actual
    newlines, no trailing newline, and the same lowercase tenant and object
    GUIDs. Neither the raw object ID nor `pilotSha256` is this proof. Use
    trusted private records, not a pasted access token. The API rechecks the
    selector at startup and against the verified user at dispatch. Role and
-   group approvals still hash all eight fields. No selector falls back to another.
+   group approvals hash all nine fields. No selector falls back to another.
 4. Follow the [apps release lane](#steady-apps-gateway-release-lane) using
    `operation=apps-preview`, `media_profile=video-qualification-v1`, the
    original `api_image_receipt`, exact `image_source_sha`, `provision=false`,
@@ -2885,7 +2895,11 @@ approve a provider call. See the [full activation and playback contract](../conf
    traffic. Remove the temporary approval after use. No stage/proof, gateway
    mutation, app grant edit or automatic model invocation occurs. Roll out
    the web using its own `web-preview` and `web-rollout`, not the API receipt.
-5. Only the operator uses **Video** in the app. Each generation needs fresh
+5. Only the operator uses **Video** in the signed-in app. Start via
+   `POST /api/video-jobs/qualification/start` (no generation), then use
+   `POST /api/video-jobs/qualify` and the private player with
+   `POST /api/video-jobs/{handle}/accept-playback` for each model.
+   No console, provider-direct call or diagnostic rerun is involved. Each generation needs fresh
    consent. Confirm private playback and matching accounting before advancing.
    A failed or uncertain operation stops; never reset the marker, gate or
    paid ledger. Expiry denies further pilot use without a cleanup job.
@@ -2897,6 +2911,26 @@ approve a provider call. See the [full activation and playback contract](../conf
    After separately approved retirement, the next rollout may copy the
    serving baseline only if the inactive desired pilot matches it except
    for its signed image, suffix and five profile rows.
+
+The window may run over one serving avatar profile: the committed
+`avatar-text-v1` with the `admins` selector over `AI4IA_ADMIN_SUBJECTS`
+(`use` and `create`), `liveMaxSeconds` 60 and deletion off. The same approval,
+binding, single identified operator and five rows apply. In this pairing,
+require exactly `fal-minimax-h3-max-turbo` in the preview's `media.models`.
+The approved policy and paid list narrow to Turbo, not the full issued package.
+After one verified playback, the offer disappears and no second gate opens.
+Do not continue to Max. Use `apps-rollback` to restore the prior API.
+The serving env must need no legacy cleanup and still equal its
+exact re-projection under current checks and `AI4IA_WEB_CUSTOM_DOMAIN`
+(Speech only, `gpt-realtime`, approved origin form, matching store). Any other
+profile, drift, a missing `AI4IA_APPS_SPEECH_AVATAR_ONLY` beside avatar rows or
+a media/manifest override row refuses. Every video window, with or without the
+marker, also refuses any `AI4IA_APPS_AVATAR_*`, `AI4IA_APPS_SPEECH_*` or
+`AI4IA_SPEECH_APPS_*` setting other than the defined avatar rows, even when
+empty. The avatar rows are copied unchanged,
+never issued or edited, and `apps-rollback` returns to that avatar-only
+revision. The pilot revision fails the standalone header observation's
+isolation check, so never use it as that workload.
 
 ### Steady apps gateway release lane
 

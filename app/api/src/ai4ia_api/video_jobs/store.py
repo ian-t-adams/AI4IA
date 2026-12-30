@@ -3,8 +3,8 @@
 Records live in the existing private per-user Blob layout under
 ``{owner}/video-jobs/``. The path is composed from the authenticated owner, and
 each record's own owner/app/handle must match again on every read. The paid
-allowance ledger is release-wide control data holding no user field; the
-operator-written qualification gates hold only a one-way identity digest.
+allowance ledger holds no user field. Signed browser controls share one
+operator authorization across replicas and deployments, not one per release.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from ..library.blob_store import BlobNotFoundError, BlobStore
 from .contract import GATEWAY_REQUEST_ID_RE, MAX_CONTENT_BYTES
 from .profiles import VideoSettings
-from .qualification import MALFORMED, WINDOW_PATH, Gate, Malformed, PilotWindow, gate_path, parse_gate
+from .qualification import MALFORMED, Gate, Malformed, PilotWindow, gate_path, parse_gate
 
 RequestId = Annotated[str, Field(pattern=GATEWAY_REQUEST_ID_RE)]
 Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -105,15 +105,24 @@ class VersionedBlobStore(Protocol):
 
 
 class VideoJobStore:
-    def __init__(self, blob: BlobStore) -> None:
+    def __init__(self, blob: BlobStore, *, window: PilotWindow | None = None) -> None:
         self._blob = blob
+        self._window = window
+
+    @property
+    def window(self) -> PilotWindow | None:
+        return self._window
+
+    def _paid_path(self, slot: str) -> str:
+        prefix = self.window.control_prefix + "paid/" if self.window else PAID_LEDGER_PREFIX
+        return f"{prefix}{slot}.json"
 
     async def claim_paid_slot(self, slot: str, when: datetime) -> bool:
         """Create-only claim; False when already claimed. Never overwrites."""
         if not isinstance(self._blob, CreateOnlyBlobStore):
             return False  # no atomic create: fail closed
         body = json.dumps({"app": APP_ID, "slot": slot, "claimedAt": when.isoformat()}).encode("utf-8")
-        return await self._blob.create(f"{PAID_LEDGER_PREFIX}{slot}.json", body, "application/json")
+        return await self._blob.create(self._paid_path(slot), body, "application/json")
 
     async def save_clip(self, record: VideoJobRecord, data: bytes) -> bool:
         if not isinstance(self._blob, CreateOnlyBlobStore) or not 0 < len(data) <= MAX_CONTENT_BYTES:
@@ -140,7 +149,7 @@ class VideoJobStore:
 
     async def paid_slot_claimed(self, slot: str) -> bool:
         try:
-            await self._blob.get(f"{PAID_LEDGER_PREFIX}{slot}.json")
+            await self._blob.get(self._paid_path(slot))
         except BlobNotFoundError:
             return False
         return True
@@ -172,7 +181,7 @@ class VideoJobStore:
     async def read_gate(self, model: str) -> tuple[Gate, str] | Malformed | None:
         """An operator-written qualification gate; None when absent."""
         try:
-            raw, etag = await self._versioned.get_versioned(gate_path(model))
+            raw, etag = await self._versioned.get_versioned(gate_path(model, self.window))
         except BlobNotFoundError:
             return None
         gate = parse_gate(raw, model)
@@ -180,19 +189,26 @@ class VideoJobStore:
 
     async def close_gate(self, gate: Gate, *, etag: str) -> bool:
         """Compare-and-swap only: never creates, reopens or replaces a changed gate."""
-        return await self._versioned.write_if_current(gate_path(gate.model), gate.dump(), etag=etag) is not None
+        path = gate_path(gate.model, self.window)
+        return await self._versioned.write_if_current(path, gate.dump(), etag=etag) is not None
 
     async def window_marker(self) -> bytes | None:
+        if self.window is None:
+            raise RuntimeError("A signed video authorization is required.")
         try:
-            return (await self._versioned.get_versioned(WINDOW_PATH))[0]
+            return (await self._versioned.get_versioned(self.window.control_prefix + "window.json"))[0]
         except BlobNotFoundError:
             return None
 
     async def start_window(self, window: PilotWindow) -> bool:
-        return await self._versioned.write_if_current(WINDOW_PATH, window.marker(), etag=None) is not None
+        if self.window != window:
+            return False
+        path = window.control_prefix + "window.json"
+        return await self._versioned.write_if_current(path, window.marker(), etag=None) is not None
 
     async def open_gate(self, gate: Gate) -> bool:
-        return await self._versioned.write_if_current(gate_path(gate.model), gate.dump(), etag=None) is not None
+        path = gate_path(gate.model, self.window)
+        return await self._versioned.write_if_current(path, gate.dump(), etag=None) is not None
 
     async def handles(self, owner: str) -> list[str]:
         try:

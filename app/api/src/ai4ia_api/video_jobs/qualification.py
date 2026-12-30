@@ -47,7 +47,6 @@ FIRST_MODEL = "fal-minimax-h3-max-turbo"
 # One attempt per canonical model, scoped to qualification only.
 MAX_ATTEMPTS = len(PROFILES)
 PILOT_ORDER = (FIRST_MODEL, *(item.id for item in PROFILES if item.id != FIRST_MODEL))
-WINDOW_PATH = GATE_PREFIX + "window.json"
 MAX_GATE_LIFETIME = timedelta(minutes=30)
 # The single, short release window, fixed by the first model's gate.
 MAX_WINDOW = timedelta(minutes=30)
@@ -58,8 +57,9 @@ Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
 
-def gate_path(model: str) -> str:
-    return f"{GATE_PREFIX}{model}.json"
+def gate_path(model: str, window: PilotWindow | None = None) -> str:
+    prefix = window.control_prefix if window else GATE_PREFIX
+    return f"{prefix}{model}.json"
 
 
 def usage_id(handle: str) -> str:
@@ -95,6 +95,7 @@ class _PilotDomain(StrictRecord):
 class PilotWindow:
     release: str
     principal: str = field(repr=False)
+    authorization: str = field(repr=False)
     start: datetime
     end: datetime
     video_grant: ClaimRule | SubjectRule = field(repr=False)
@@ -107,10 +108,10 @@ class PilotWindow:
         value = json.loads(raw, object_pairs_hook=_unique_object)
         if (
             not isinstance(value, dict)
-            or set(value) != {"version", "release", "principal", "startsAt", "expiresAt", "domains"}
-            or type(value["version"]) is not int or value["version"] != 1
+            or set(value) != {"version", "release", "principal", "authorization", "startsAt", "expiresAt", "domains"}
+            or type(value["version"]) is not int or value["version"] != 2
             or any(not isinstance(value[k], str) or not re.fullmatch("[a-f0-9]{64}", value[k])
-                   for k in ("release", "principal"))
+                   for k in ("release", "principal", "authorization"))
             or any(not isinstance(value[k], str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", value[k])
                    for k in ("startsAt", "expiresAt"))
         ):
@@ -125,17 +126,22 @@ class PilotWindow:
         rules: dict[str, ClaimRule | SubjectRule] = {}
         for name, data in domains.items():
             domain = _PilotDomain.model_validate(data)
-            granted = {"video"} if name == "models" else set(PILOT_ORDER)
             rule = domain.mappings[0]
+            scopes = ({"video"},) if name == "models" else ({FIRST_MODEL}, set(PILOT_ORDER))
             if (
                 domain.default.model_fields_set or rule.model_fields_set != {"claim", "value", "allow"}
-                or "*" in rule.value or set(rule.allow) != granted
+                or "*" in rule.value or set(rule.allow) not in scopes
             ):
                 raise ValueError("Invalid qualification mapping.")
             rules[name] = rule
         if len({(rule.claim, rule.value) for rule in rules.values()}) != 1:
             raise ValueError("Inconsistent qualification scope.")
-        return cls(value["release"], value["principal"], start, end, rules["videoModels"], raw)
+        return cls(value["release"], value["principal"], value["authorization"], start, end, rules["videoModels"], raw)
+
+    @property
+    def control_prefix(self) -> str:
+        # A new producer receipt changes the release, not the operator's budget.
+        return f"_ai4ia-control/video-jobs/qualification/v2/{self.authorization}/"
 
     def active(self, now: datetime) -> bool:
         return self.start <= now < self.end

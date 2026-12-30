@@ -176,7 +176,7 @@ def _env(*, mode="paid", models=",".join(ALL_IDS), principals=PRINCIPALS, issued
         service.transport = HttpVideoJobsTransport(
             BASE, _token, http_client=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
         )
-    service.store = VideoJobStore(InMemoryBlobStore())
+    service.store = VideoJobStore(InMemoryBlobStore(), window=service.settings.video_qualification)
     if service.allowance is not None:
         service.allowance = PaidAllowance(parse_paid_models(models), service.store)
     service.prices = parse_video_prices(PRICES_JSON)

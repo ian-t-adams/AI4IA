@@ -1,10 +1,11 @@
-"""Release-wide paid allowance for the apps video pilot.
+"""Durable paid allowance for the apps video pilot.
 
 Default zero: with no operator allowance every paid submission is refused. The
 operator may name profile ids. Each named id may be claimed once across all
-identities, and the release at most three times in total even if all five are
-named. Only a gated qualification attempt may use the same ledger up to one
-claim per model (five); it never adds a second budget. Claims are durable,
+identities, at most three times in total even if all five are named. Gated
+qualification permits up to one claim per model (five). The store binds the
+signed browser pilot to its explicit authorization instead of the ordinary
+ledger; rebuilding or redeploying never renews either limit. Claims are durable,
 create-only and taken before egress, so an unknown
 outcome still consumes them, and a claimed id is no longer offered. This counts
 submissions only; it holds no money.
@@ -66,7 +67,7 @@ class PaidAllowance:
         raise PaidAllowanceExhausted
 
     async def claimed_models(self) -> frozenset[str]:
-        """Release-wide per-model claims, for exact qualification history checks."""
+        """Per-model claims in this store's scope, for exact qualification history checks."""
         return frozenset([item.id for item in PROFILES if await self._store.paid_slot_claimed(_model_slot(item.id))])
 
     async def claimed_total(self) -> int:
