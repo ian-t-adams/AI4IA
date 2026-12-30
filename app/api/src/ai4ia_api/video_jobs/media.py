@@ -1,9 +1,15 @@
 """Self-contained AVC MP4, optionally with one AAC-LC soundtrack. Not a decoder."""
 from __future__ import annotations
 
+import re
+
 from .contract import MAX_CONTENT_BYTES
 
 MAX_SAMPLES = 4096
+MAX_C2PA_BOX_BYTES = 16 * 1024
+# C2PA user type, version/flags zero, inline manifest and no auxiliary offset.
+_C2PA_HEADER = bytes.fromhex("d8fec3d61b0e483c92975828877ec481") + bytes(4) + b"manifest\0" + bytes(8)
+_JUMBF_SUFFIX = bytes.fromhex("00110010800000aa00389b71")
 
 
 def _require(condition: bool) -> None:
@@ -16,25 +22,64 @@ def _uint(data: memoryview, start: int, size: int = 4) -> int:
     return int.from_bytes(data[start:start + size], "big")
 
 
+def _box(data: memoryview) -> tuple[bytes, memoryview, memoryview]:
+    size = _uint(data, 0)
+    _require(8 <= size <= len(data))
+    return bytes(data[4:8]), data[8:size], data[size:]
+
+
 def _boxes(
     data: memoryview, required: set[bytes], optional: tuple[bytes, ...] = (),
     *, tracks: list[memoryview] | None = None,
 ) -> dict[bytes, memoryview]:
     result: dict[bytes, memoryview] = {}
-    pos = 0
-    while pos < len(data):
-        size = _uint(data, pos)
-        kind = bytes(data[pos + 4:pos + 8])
-        _require(8 <= size <= len(data) - pos)
+    while data:
+        kind, payload, data = _box(data)
         if tracks is not None and kind == b"trak":
             _require(len(tracks) < 2)
-            tracks.append(data[pos + 8:pos + size])
+            tracks.append(payload)
         else:
             _require(kind not in result and (kind in required or kind in optional))
-            result[kind] = data[pos + 8:pos + size]
-        pos += size
+            result[kind] = payload
     _require(required <= result.keys())
     return result
+
+
+def _jumb(data: memoryview, kind: bytes) -> tuple[bytes, memoryview, memoryview]:
+    """Read one labelled JUMBF superbox, leaving siblings outside its declared bounds."""
+    tag, body, rest = _box(data)
+    _require(tag == b"jumb")
+    tag, desc, children = _box(body)
+    _require(tag == b"jumd" and desc[:16] == kind + _JUMBF_SUFFIX)
+    if kind == b"cbor":
+        # Each assertion has one private salt box with a 16-byte salt.
+        _require(desc[16:17] == b"\x13" and desc[-24:-16] == b"\0\0\0\x18c2sh")
+        desc = desc[:-24]
+    else:
+        _require(desc[16:17] == b"\x03")
+    _require(len(desc) > 18 and desc[-1] == 0)
+    return bytes(desc[17:-1]), children, rest
+
+
+def _c2pa(data: memoryview) -> None:
+    """Only the observed single-manifest envelope. Do not interpret or trust its claims."""
+    _require(len(data) + 8 <= MAX_C2PA_BOX_BYTES and data[:len(_C2PA_HEADER)] == _C2PA_HEADER)
+    label, store, rest = _jumb(data[len(_C2PA_HEADER):], b"c2pa")
+    _require(label == b"c2pa" and not rest)
+    label, manifest, rest = _jumb(store, b"c2ma")
+    _require(not rest and re.fullmatch(rb"urn:c2pa:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", label) is not None)
+    label, assertions, manifest = _jumb(manifest, b"c2as")
+    _require(label == b"c2pa.assertions")
+    expected = {b"c2pa.actions.v2", b"c2pa.hash.bmff.v3", b"ai.fal.info"}
+    while expected:
+        label, body, assertions = _jumb(assertions, b"cbor")
+        _require(label in expected and bool(_boxes(body, {b"cbor"})[b"cbor"]))
+        expected.remove(label)
+    _require(not assertions)
+    for kind, name in ((b"c2cl", b"c2pa.claim.v2"), (b"c2cs", b"c2pa.signature")):
+        label, body, manifest = _jumb(manifest, kind)
+        _require(label == name and bool(_boxes(body, {b"cbor"})[b"cbor"]))
+    _require(not manifest)
 
 
 def _table(data: memoryview, columns: int) -> list[tuple[int, ...]]:
@@ -147,7 +192,10 @@ def _aac(entries: memoryview, timescale: int, tables: dict[bytes, memoryview]) -
 def validate_mp4(raw: bytes, *, allow_audio: bool = False) -> None:
     _require(0 < len(raw) <= MAX_CONTENT_BYTES and raw[4:8] == b"ftyp")
     data = memoryview(raw)
-    root = _boxes(data, {b"ftyp", b"moov", b"mdat"}, (b"free",))
+    root = _boxes(data, {b"ftyp", b"moov", b"mdat"}, (b"free", b"uuid"))
+    if b"uuid" in root:
+        _require(tuple(root)[1] == b"uuid")
+        _c2pa(root[b"uuid"])
     brand = root[b"ftyp"]
     _require(len(brand) >= 8 and len(brand) % 4 == 0 and bytes(brand[:4]) in {b"isom", b"mp41", b"mp42", b"avc1"})
     tracks: list[memoryview] = []

@@ -119,7 +119,7 @@ def overwrite_gate(env, model, data):
 
 
 def gate_state(env, model):
-    return json.loads(blob(env)._data[gates.gate_path(model)])
+    return json.loads(blob(env)._data[gates.gate_path(model, env.service.settings.video_qualification)])
 
 
 def accept(env, model):
@@ -130,7 +130,9 @@ def accept(env, model):
 
 
 def ledger(env):
-    return sorted(path.removeprefix(PAID_LEDGER_PREFIX) for path in blob(env)._data if path.startswith(PAID_LEDGER_PREFIX))
+    window = env.service.settings.video_qualification
+    prefix = window.control_prefix + "paid/" if window else PAID_LEDGER_PREFIX
+    return sorted(path.removeprefix(prefix) for path in blob(env)._data if path.startswith(prefix))
 
 
 def expected_ledger(models):
@@ -192,6 +194,7 @@ def qualify(env, model=MODEL, consent=CONSENT, prompt=gates.PROMPT):
 
 
 PILOT_RELEASE = "b" * 64
+AUTHORIZATION = "d" * 64
 START = "/api/video-jobs/qualification/start"
 OPEN = {"release": PILOT_RELEASE, "open": True}
 PILOT_ORDER = (MODEL, *OTHERS)
@@ -206,7 +209,7 @@ def approved_window(*, claim="roles", **changes):
         ).hexdigest(),
     }[claim]
     return json.dumps({
-        "version": 1, "release": PILOT_RELEASE,
+        "version": 2, "release": PILOT_RELEASE, "authorization": AUTHORIZATION,
         "principal": gates.principal_digest(PILOT_RELEASE, TENANT, OIDS["owner-a"]),
         "startsAt": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "expiresAt": CUTOFF.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "domains": {
@@ -404,6 +407,122 @@ def test_browser_qualification_does_not_grant_itself_access(case):
         env.close()
 
 
+def test_turbo_only_window_never_offers_or_opens_a_second_gate():
+    window = json.loads(approved_window(claim="subject"))
+    window["domains"]["videoModels"]["mappings"][0]["allow"] = [MODEL]
+    with pytest.raises(RuntimeError, match="Video qualification"):
+        browser_env(apps_video_qualification_window=json.dumps(window))
+    env = browser_env(models=MODEL, apps_video_qualification_window=json.dumps(window))
+    try:
+        assert env.client.post(START, json=OPEN).status_code == 204
+        pilot = env.get("/capability").json()["qualificationPilot"]
+        assert (pilot["model"], pilot["step"], pilot["total"], pilot["phase"]) == (MODEL, 1, 5, "submit")
+        for model in OTHERS:
+            assert pilot_submit(env, model).status_code == 403
+        assert not ledger(env) and not env.gateway.requests
+        path = "/" + pilot_submit(env).json()["handle"]
+        env.clock.advance(5)
+        job = env.get(path).json()
+        assert env.get(path + "/content").content == FRAME
+        assert confirm(env, job).status_code == 204
+        assert gate_state(env, MODEL)["state"] == "accepted"
+        assert "qualificationPilot" not in env.get("/capability").json()
+        for model in OTHERS:
+            assert asyncio.run(env.service.store.read_gate(model)) is None
+            assert pilot_submit(env, model).status_code == 403
+        assert env.client.post(START, json=OPEN).status_code == 409
+        assert ledger(env) == expected_ledger([MODEL]) and len(env.gateway.requests) == 3
+    finally:
+        env.close()
+
+
+def test_signed_authorization_is_not_a_new_budget_per_deployment(monkeypatch):
+    env = browser_env()
+    replica = browser_env()
+    other_release = "c" * 64
+    replacement = browser_env(release=other_release, apps_video_qualification_window=approved_window(
+        release=other_release, principal=gates.principal_digest(other_release, TENANT, OIDS["owner-a"]),
+    ))
+    fresh_release = "f" * 64
+    fresh = browser_env(release=fresh_release, apps_video_qualification_window=approved_window(
+        authorization="e" * 64, release=fresh_release,
+        principal=gates.principal_digest(fresh_release, TENANT, OIDS["owner-a"]),
+    ))
+    try:
+        shared = blob(env)
+        for worker in (replica, replacement, fresh):
+            worker.service.store._blob = shared
+        legacy = {gates.GATE_PREFIX + "window.json": b"spent",
+                  gates.gate_path(MODEL): b"spent", PAID_LEDGER_PREFIX + "total-1.json": b"spent"}
+        shared._data.update(legacy)
+
+        def guard(method):
+            async def checked(path, *args, **kwargs):
+                assert not path.startswith((gates.GATE_PREFIX, PAID_LEDGER_PREFIX))
+                return await method(path, *args, **kwargs)
+            return checked
+
+        for method in ("get", "get_versioned", "write_if_current", "create"):
+            monkeypatch.setattr(shared, method, guard(getattr(shared, method)))
+        assert env.client.post(START, json=OPEN).status_code == 204
+        assert replica.client.post(START, json=OPEN).status_code == 409
+        submitted = pilot_submit(replica)
+        assert submitted.status_code == 202
+        assert pilot_submit(env).status_code == 409 and not env.gateway.requests
+        prefix = f"_ai4ia-control/video-jobs/qualification/v2/{AUTHORIZATION}/"
+        assert {path.removeprefix(prefix) for path in shared._data if path.startswith(prefix)} == {
+            "window.json", f"{MODEL}.json", f"paid/model-{MODEL}.json", "paid/total-1.json",
+        }
+        spent = dict(shared._data)
+        assert replacement.client.post(START, json={**OPEN, "release": other_release}).status_code == 409
+        assert pilot_submit(replacement, release=other_release).status_code == 403
+        assert not replacement.gateway.requests and shared._data == spent
+        assert asyncio.run(replacement.service.allowance.claimed_total()) == 1
+        assert asyncio.run(fresh.service.allowance.claimed_total()) == 0
+        assert asyncio.run(fresh.service.store.window_marker()) is None
+        # A new approval cannot displace an active job or read another release's result.
+        start_fresh = {**OPEN, "release": fresh_release}
+        assert fresh.client.post(START, json=start_fresh).status_code == 409
+        path = "/" + submitted.json()["handle"]
+        replica.clock.advance(5)
+        assert replica.get(path).json()["status"] == "succeeded"
+        assert fresh.get(path).status_code == 404
+        assert fresh.client.post(START, json=start_fresh).status_code == 204
+        assert not fresh.gateway.requests
+        assert replacement.client.post(START, json={**OPEN, "release": other_release}).status_code == 409
+        assert {k: v for k, v in shared._data.items() if k.startswith(prefix)} == {
+            k: v for k, v in spent.items() if k.startswith(prefix)
+        }
+        assert {key: shared._data[key] for key in legacy} == legacy
+    finally:
+        fresh.close()
+        replacement.close()
+        replica.close()
+        env.close()
+
+
+def test_signed_service_refuses_unscoped_control_storage():
+    env = browser_env()
+    try:
+        with pytest.raises(RuntimeError, match="Video control storage"):
+            env.service.build(env.service.settings, env.service.transport, VideoJobStore(blob(env)))
+        assert not blob(env)._data and not env.gateway.requests
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("bad", [None, "A" * 64, "1" * 63, "../foo", 1])
+def test_signed_window_refuses_invalid_or_legacy_authorization(bad):
+    window = json.loads(approved_window())
+    if bad is None:
+        del window["authorization"]
+        window["version"] = 1
+    else:
+        window["authorization"] = bad
+    with pytest.raises(RuntimeError, match="video qualification"):
+        browser_env(apps_video_qualification_window=json.dumps(window))
+
+
 @pytest.mark.parametrize("phase", ["start", "accept", "next"])
 def test_lost_gate_write_cannot_be_replayed_or_extend_the_window(phase):
     env = browser_env()
@@ -411,15 +530,17 @@ def test_lost_gate_write_cannot_be_replayed_or_extend_the_window(phase):
         owner_store = blob(env)
         original = owner_store.write_if_current
         writes = []
+        window = env.service.settings.video_qualification
+        marker = window.control_prefix + "window.json"
 
         async def lose_ack(path, data, *, etag):
             saved = await original(path, data, etag=etag)
-            if path.startswith(gates.GATE_PREFIX):
+            if path.startswith(window.control_prefix):
                 writes.append(path)
             if saved and (
-                phase == "start" and path == gates.WINDOW_PATH
-                or phase == "accept" and path == gates.gate_path(MODEL) and json.loads(data)["state"] == "accepted"
-                or phase == "next" and path == gates.gate_path(OTHERS[0])
+                phase == "start" and path == marker
+                or phase == "accept" and path == gates.gate_path(MODEL, window) and json.loads(data)["state"] == "accepted"
+                or phase == "next" and path == gates.gate_path(OTHERS[0], window)
             ):
                 raise OSError("synthetic acknowledgement lost")
             return saved
@@ -428,7 +549,7 @@ def test_lost_gate_write_cannot_be_replayed_or_extend_the_window(phase):
         if phase == "start":
             assert env.client.post(START, json=OPEN).status_code == 503
             assert env.client.post(START, json=OPEN).status_code == 409
-            assert writes == [gates.WINDOW_PATH] and not env.gateway.requests
+            assert writes == [marker] and not env.gateway.requests
         else:
             assert env.client.post(START, json=OPEN).status_code == 204
             job = pilot_submit(env).json()
@@ -469,7 +590,7 @@ def test_approved_pilot_does_not_retry_or_send_after_revocation(claim, change):
             if change == "pilot":
                 env.service.settings.apps_video_jobs_pilot_principals = None
             if change == "gate":
-                await blob(env).delete(gates.gate_path(MODEL))
+                await blob(env).delete(gates.gate_path(MODEL, env.service.settings.video_qualification))
             return TOKEN
 
         env.service.transport._token_provider = before_status
@@ -1242,6 +1363,97 @@ def test_malformed_structure_is_refused(bad):
     validate_mp4(FRAME)
     with pytest.raises(ValueError):
         validate_mp4(bad)
+
+
+def _box(kind, payload):
+    return (len(payload) + 8).to_bytes(4, "big") + kind + payload
+
+
+def _manifest(padding=0):
+    """Synthetic JUMBF framing only; no provider media, claims or credentials."""
+    def jumb(kind, label, body):
+        salted = kind == b"cbor"
+        desc = kind + bytes.fromhex("00110010800000aa00389b71") + (b"\x13" if salted else b"\x03")
+        desc += label + b"\0" + (_box(b"c2sh", bytes(16)) if salted else b"")
+        return _box(b"jumb", _box(b"jumd", desc) + body)
+
+    assertions = b"".join(
+        jumb(b"cbor", label, _box(b"cbor", b"\xa1\x01\x02"))
+        for label in (b"ai.fal.info", b"c2pa.actions.v2", b"c2pa.hash.bmff.v3")
+    )
+    manifest = jumb(b"c2ma", b"urn:c2pa:11111111-1111-4111-8111-111111111111", (
+        jumb(b"c2as", b"c2pa.assertions", assertions)
+        + jumb(b"c2cl", b"c2pa.claim.v2", _box(b"cbor", b"\xa1\x01\x02"))
+        + jumb(b"c2cs", b"c2pa.signature", _box(b"cbor", b"\xd2\x84\x40\xa0\xf6\x59"
+                                                 + padding.to_bytes(2, "big") + bytes(padding)))
+    ))
+    header = bytes.fromhex("d8fec3d61b0e483c92975828877ec481") + bytes(4) + b"manifest\0" + bytes(8)
+    return _box(b"uuid", header + jumb(b"c2pa", b"c2pa", manifest))
+
+
+def _with_metadata(metadata, *, position=32):
+    # Move the actual sample offset too, so a rejection cannot be due to stale stco.
+    offset = FRAME.index(b"mdat") + 4
+    assert FRAME.count(offset.to_bytes(4, "big")) == 1
+    frame = FRAME.replace(offset.to_bytes(4, "big"), (offset + len(metadata)).to_bytes(4, "big"))
+    return frame[:position] + metadata + frame[position:]
+
+
+def test_c2pa_survives_qualification_and_is_rechecked_on_private_reads():
+    env = browser_env()
+    try:
+        assert env.client.post(START, json=OPEN).status_code == 204
+        raw = _with_metadata(_manifest())
+        env.media = media_response(raw)
+        path = "/" + pilot_submit(env).json()["handle"]
+        env.clock.advance(5)
+        job = env.get(path).json()
+        assert job["clipAvailable"] and env.get(path + "/content").content == raw
+        assert env.get(path + "/download").content == raw
+        assert confirm(env, job, sha256=hashlib.sha256(raw).hexdigest()).status_code == 204
+        stored = blob(env)._data
+        key = f"{env.user.internal_user_id}/video-jobs{path}"
+        corrupt = raw.replace(b"manifest\0", b"external\0")
+        stored[key + ".mp4"] = corrupt
+        stored[key + ".json"] = json.dumps({
+            **json.loads(stored[key + ".json"]), "clipDigest": hashlib.sha256(corrupt).hexdigest(),
+        }).encode()
+        assert env.get(path + "/download").status_code == 409
+        assert len(env.gateway.requests) == 3
+    finally:
+        env.close()
+
+
+def test_only_one_bounded_c2pa_manifest_can_immediately_follow_ftyp():
+    box = _manifest()
+    padding = 16 * 1024 - len(box)
+    validate_mp4(_with_metadata(box))
+    validate_mp4(_with_metadata(_manifest(padding)))
+    for bad in (
+        _with_metadata(_manifest(padding + 1)), _with_metadata(box + box),
+        _with_metadata(box, position=FRAME.index(b"free") - 4), FRAME + box,
+        _with_metadata(_box(b"uuid", box[8:-1])), _with_metadata(_box(b"uuid", box[8:] + b"x")),
+        _with_metadata(box).replace(b"url \0\0\0\1", b"url \0\0\0\0"),
+        _with_metadata(box).replace(b"stco", b"co64"),
+    ):
+        with pytest.raises(ValueError):
+            validate_mp4(bad)
+
+
+@pytest.mark.parametrize(("original", "bad"), [
+    (b"\xd8\xfe\xc3\xd6", b"\0" * 4), (b"\0\0\0\0manifest", b"\1\0\0\0manifest"),
+    (b"manifest\0", b"external\0"), (b"manifest\0\0", b"manifest\0\1"),
+    (b"jumb", b"moov"), (b"jumd", b"free"), (b"c2pa\0\x11", b"fake\0\x11"),
+    (b"urn:c2pa:", b"ext:c2pa:"), (b"c2sh", b"uuid"), (b"ai.fal.info", b"ai.fal.link"),
+    (b"c2pa.claim.v2", b"c2pa.claim.v1"), (b"c2pa.signature", b"c2pa.assertion"),
+    (b"cbor\xa1", b"uuid\xa1"), (b"\0\0\0\x0bcbor", b"\0\0\0\x0acbor"),
+])
+def test_c2pa_refuses_unknown_or_malformed_boxes(original, bad):
+    box = _manifest()
+    assert original in box and len(original) == len(bad)
+    validate_mp4(_with_metadata(box))
+    with pytest.raises(ValueError):
+        validate_mp4(_with_metadata(box.replace(original, bad, 1)))
 
 
 @pytest.mark.parametrize("audio", [False, True])

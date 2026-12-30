@@ -634,7 +634,7 @@ rereads the whole history, policy, admin and token state before egress. A lost
 acknowledgement or storage failure returns 503, and nothing is retried. Only the
 operator moves a consumed gate to `accepted` (adding `acceptedAt`, by
 conditional overwrite) after verifying private playback and accounting;
-revoking or deleting a gate halts the sequence. Qualification uses the same
+revoking or deleting a gate halts the sequence. Manual qualification uses the same
 create-only ledger, one claim per model and at most five for this scope, while
 ordinary submissions stay capped at three.
 
@@ -663,10 +663,12 @@ The operator sequence for one release window is:
    method has no resume, reset or extension path.
 
 **Signed-in operator variant.** `AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW` is
-absent by default. Only the signed release profile supplies this bounded JSON
-record. It binds the release, principal digest, UTC start and exclusive end
+absent by default. Only the signed release profile supplies this bounded v2 JSON
+record. It binds the operator authorization digest, release, principal digest, UTC start and exclusive end
 (at most 30 minutes) and two explicit default-deny mappings: `models` for
-`video` and `videoModels` for exactly the five issued IDs. Both require the
+`video` and `videoModels` for the five issued IDs or Turbo alone. The paid
+model list must match. A carried avatar-only Speech profile requires the
+Turbo-only scope; the packaged five-entry grant stays intact. Both mappings require the
 same exact verified role, group or separately approved
 [release-bound subject](runbooks/deployment.md#signed-video-qualification).
 Only this window accepts `subject`: the verified Entra tenant and object ID
@@ -677,12 +679,25 @@ The sole Entra pilot must already be a configured subject and pass the app's
 admin check, complete claims, entitlement and ownership checks on every call.
 The packaged grant and regular playback permit remain independent.
 
+Signed controls use the private image container under
+`_ai4ia-control/video-jobs/qualification/v2/<authorization>/`, where `authorization`
+is the lowercase SHA-256 of UTF-8 `ai4ia.video-authorization/v2\n<authorizationId>`
+(one LF, no trailing LF). This directory contains `window.json`, `<model>.json`
+and create-only `paid/model-<model>.json` and `paid/total-<n>.json` slots
+(one per eligible model, up to five total). Replicas and replacement receipts for the same
+authorization use the same controls. A changed release cannot use the old
+marker or restart the sequence. No v1 window, manual gate or ordinary paid
+slot is read, copied or reset by the signed pilot. The owner job index stays
+shared so a new authorization cannot displace an active job.
+
 Only this operator sees `qualificationPilot` in capability. An explicit
 `POST /api/video-jobs/qualification/start` with the offered release and
 `open: true` writes a create-only `window.json` marker and opens Turbo. It never
 generates. `POST /api/video-jobs/qualify` also requires that release and fresh
 consent, the fixed prompt and no overrides. The order is Turbo, Max, LTX Fast,
-LTX Pro, Kling. Each manual status check respects the poll floor; a transport
+LTX Pro, Kling. In a Turbo-only window the client still displays the first
+check of that five-model sequence, but accepting it removes the offer without
+opening Max or reporting that all five passed. Each manual status check respects the poll floor; a transport
 error ends waiting rather than retrying. No qualification request carries
 Companion attribution headers.
 
@@ -710,6 +725,13 @@ A qualification job fetches content once from `<apps base>/video/jobs/<id>/conte
 with the same identity: no redirect or compression, one canonical
 `Content-Length` from 1 to 33,554,432 bytes, `video/mp4` only, a 45-second
 limit and structural MP4 validation of a narrow nonfragmented AVC subset.
+The original bytes may include one C2PA `uuid` box (at most 16 KiB)
+immediately after `ftyp`. Only the inline, single-manifest JUMBF layout with
+the Fal info, actions v2 and BMFF hash v3 assertions, claim v2 and signature
+is supported. Other UUIDs and malformed box framing stay held. The API
+preserves this metadata without trusting its claims, verifying its signature
+or following links. Length and digest cover the entire delivered file,
+including provenance, not an optional upstream size estimate.
 Only a job with generated audio selected may include a single self-contained
 AAC-LC track. Interleaved chunks must cover the media bytes exactly once.
 Unsupported formats stay held. The clip is stored create-only in the owner's

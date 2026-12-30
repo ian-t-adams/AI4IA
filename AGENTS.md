@@ -499,8 +499,11 @@ its rollback. See [signed video qualification](docs/runbooks/deployment.md#signe
 The scoped model and videoModels grants intersect existing policy only for
 that admin pilot. Both require the same verified role, group or explicit
 release-bound Entra tenant/OID selector. `subject` belongs only to the signed
-video window, never to group policy or an implicit admin grant. A single
-create-only window, five serial default-only
+video window, never to group policy or an implicit admin grant. The masked
+approval must include a unique operator-issued `authorizationId`. Its digest
+scopes the v2 window marker, gates and paid slots, independent of receipts
+and deployments. Never fall back to, reset or migrate spent control data.
+A single create-only window, at most five serial default-only
 paper-boat attempts and playback/usage-bound operator acceptance do not grant
 ordinary generation, change gateway quotas or authorize another attempt.
 Keep qualification free of user and item headers. The pinned five-entry
@@ -520,9 +523,15 @@ retirement accept a serving profile only while its rows equal an exact
 re-projection under current checks and the configured web domain; rollback may
 keep identical avatar settings or turn them off, never enable or change them.
 Retirement commits the profile, so later disabling needs a reviewed change.
-Never pair either with a video window:
-the script refuses any `AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or
-`AI4IA_APPS_GATEWAY_CONFIG_PATH` row and pins the live model to `gpt-realtime`.
+Never project either with a video window: an avatar candidate refuses any
+`AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or `AI4IA_APPS_GATEWAY_CONFIG_PATH`
+row and pins the live model to `gpt-realtime`. The sole pairing is a video
+window over an already-serving `avatar-text-v1` `admins` 60-second profile:
+only Turbo is eligible, once. Acceptance never opens a second gate.
+`video_avatar` keeps its rows unchanged only while the serving env needs no
+cleanup and still re-projects exactly. Other or markerless avatar rows refuse,
+as does any video candidate carrying an `AI4IA_APPS_AVATAR_*`,
+`AI4IA_APPS_SPEECH_*` or `AI4IA_SPEECH_APPS_*` name outside `AVATAR_ROWS`.
 
 The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
 `web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact
