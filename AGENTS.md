@@ -1185,7 +1185,10 @@ rejection, receipt, unknown charge and consumed claim. The distinct
 [one-shot header observation](docs/runbooks/deployment.md#one-shot-video-submit-header-observation)
 is workload-only, non-pilot and inert at startup. Keep its singleton marker
 separate, its body exactly `{}` and its transport shared with the actual submit.
-It does not reopen the proof or authorize a paid attempt.
+It does not reopen the proof or authorize a paid attempt. The later
+[one-shot cleanup verification](docs/runbooks/deployment.md#one-shot-video-cleanup-verification)
+keeps that boundary with its own fixed command and marker and accepts only the
+gateway cleanup mode's `{"result":"verified"}`; it never reuses another slot.
 Platform metrics use single-resource ARM GETs and Monitoring Reader on the app
 resource group, not the subscription batch API. Regional metrics endpoint settings
 are retained for compatibility but ignored. Preprovision naming validation

@@ -2759,6 +2759,53 @@ and that UUID. Header categories stay at the gateway. Any other result, lost
 output or timeout stops the operation; never reset the marker or repeat the
 command. The gateway owner must confirm closure even on failure.
 
+### One-shot video cleanup verification
+
+This is **not** generation, a retry, the earlier gateway state proof or the
+header observation above, and it can never satisfy or reuse any of them.
+Neither a source merge nor an image signature authorizes execution. The command
+exists only in a later signed API image delivered by the normal non-pilot,
+image-only `private-image` receipt and apps lane, with any serving
+`avatar-text-v1` `admins` profile (60-second live limit) carried unchanged. This
+section changes no release, receipt, rollback, retirement, paid window or
+ledger. It does not authorize retiring the retained fallback revision. If that
+fallback is an active, healthy `gwon-` (or the pinned exception) revision when
+such an image is rolled out, `apps-rollback` then sees two candidates and
+refuses (`rollback-target-ambiguous`); settle that separately before release.
+
+Before a separate future approval, identify the exact signed API digest and
+producer receipt, the isolated non-pilot workload with the reviewed apps
+identity and private `images` store, the one marker write, and an
+owner-controlled gateway window. In that window the gateway owner switches its
+non-forwarding policy to its separate cleanup mode: generation, job creation
+and provider dispatch are closed and nothing is forwarded. Its earlier header
+observation and pilot modes cannot produce the reply this check accepts. Agree
+the cutoff, one invocation, closure and metadata-only readback first.
+
+Only in that approved workload, the standalone command is
+`python -m ai4ia_api.video_jobs.verify_cleanup --confirm`, with no other
+argument, selector, slot, mode, target, payload, header, marker, key, user or
+window input. The strict production apps binding must be packaged, with no
+video, media or manifest-override row in any letter case, even empty. The
+command claims a create-only, single-attempt singleton private Blob in its own
+`cleanup-verification` namespace before requesting a gateway token. It never
+reads, resets or deletes it, or the earlier proof, qualification, paid or
+header observation markers. It rechecks isolation after the token and sends
+exactly `{}` (two bytes) once through the signed submit transport with a fresh
+UUIDv7 key and no attribution. There is no model, prompt, job, status or
+content request. Only HTTP 200, `application/json`, `Cache-Control: no-store`,
+exactly `{"result":"verified"}` and one valid gateway request UUID yield
+`verified` and that UUID. The body is read only after the status, headers and
+framing qualify: no length or transfer coding, one exact `Content-Length: 21`
+alone, or one `chunked` coding (any case) alone. A redirect, any other length
+or transfer-coding combination, an encoded, repeated or ambiguous header,
+`x-gw-error`, the observation's `{"result":"observed"}` or any other reply is
+`not_verified`, refused without reading the body where the headers decide it.
+Every failure, lost output or timeout still consumes the slot: never reset the
+marker or repeat the command. The gateway owner must confirm closure even on
+failure. A `verified` result reports only the gateway's cleanup state; it is not
+generation, qualification or paid-pilot evidence.
+
 ### Signed video qualification
 
 This is a **separate opt-in** to the signed apps API rollout, not an

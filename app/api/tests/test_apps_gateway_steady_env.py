@@ -239,7 +239,7 @@ def test_admin_text_target_is_non_video_and_starts(monkeypatch, release):
     from unittest.mock import patch
 
     from ai4ia_api.policy.models import parse_policy_config
-    from ai4ia_api.video_jobs import observe_headers
+    from ai4ia_api.video_jobs import observe_headers, verify_cleanup
     from ai4ia_api.video_jobs.transport import VideoGatewayError
     from tests.test_video_header_observation import AVATAR_ROWS
 
@@ -259,12 +259,15 @@ def test_admin_text_target_is_non_video_and_starts(monkeypatch, release):
     assert release.video_isolated(projected)
     # The observation's avatar fixture holds every row this exact release adds or changes.
     assert set(media["addedEnv"]) | set(media["changedEnv"]) <= AVATAR_ROWS.keys()
-    with patch.dict(os.environ, projected, clear=True):
-        asyncio.run(observe_headers._require_isolation())
+    # Both standalone one-shot checks (the observation and the cleanup verification) admit it.
+    for check in (observe_headers, verify_cleanup):
+        with patch.dict(os.environ, projected, clear=True):
+            asyncio.run(check._require_isolation())
     for name in ("AI4IA_APPS_VIDEO_JOBS_MODE", "AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES",
                  "AI4IA_APPS_GATEWAY_CONFIG_PATH"):
-        with patch.dict(os.environ, {**projected, name: ""}, clear=True), pytest.raises(VideoGatewayError):
-            asyncio.run(observe_headers._require_isolation())
+        for check in (observe_headers, verify_cleanup):
+            with patch.dict(os.environ, {**projected, name: ""}, clear=True), pytest.raises(VideoGatewayError):
+                asyncio.run(check._require_isolation())
         for value in ("", "synthetic"):
             with pytest.raises(release.Refused):
                 project({name: value})
