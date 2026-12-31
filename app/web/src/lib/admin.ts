@@ -117,6 +117,9 @@ export interface EntitlementView {
   note?: string | null;
   updatedAt?: string | null;
   updatedBy?: string | null;
+  // Server-written statements of what each set token/cost cap counts. A cost
+  // cap counts only priced turns, so it does not bound gateway-routed chat.
+  capCoverage?: string[];
 }
 
 export interface AdminUserRow {
@@ -652,8 +655,8 @@ export function entitlementLabel(
   if (ent.requestsPerMinute != null) parts.push(`${ent.requestsPerMinute}/min`);
   if (ent.tokensPerDay != null) parts.push(`${formatCompact(ent.tokensPerDay)} tok/day`);
   if (ent.tokensPerMonth != null) parts.push(`${formatCompact(ent.tokensPerMonth)} tok/mo`);
-  if (ent.costPerDayMicroUsd != null) parts.push(`${formatUsd(ent.costPerDayMicroUsd)}/day`);
-  if (ent.costPerMonthMicroUsd != null) parts.push(`${formatUsd(ent.costPerMonthMicroUsd)}/mo`);
+  if (ent.costPerDayMicroUsd != null) parts.push(`${formatUsd(ent.costPerDayMicroUsd)}/day (priced turns)`);
+  if (ent.costPerMonthMicroUsd != null) parts.push(`${formatUsd(ent.costPerMonthMicroUsd)}/mo (priced turns)`);
   if (ent.computeExecutionsPerDay != null)
     parts.push(`${formatCompact(ent.computeExecutionsPerDay)} runs/day`);
   return parts.length ? parts.join(", ") : "Limited";

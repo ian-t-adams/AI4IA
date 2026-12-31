@@ -403,15 +403,16 @@ function TopUsers({ rows, identified, canManage }: {
             <td style={{ padding: "4px 8px", textAlign: "right" }}>{u.requests}</td>
             <td style={{ padding: "4px 8px" }}>
               <span
-                title={
+                title={[
                   u.entitlement
                     ? canManage
                       ? "Managed via PUT/DELETE /api/admin/entitlements/{userId}"
                       : "Read-only entitlement. Changes require entitlement-write access."
                     : u.entitlementKnown === false
                       ? "Entitlement unavailable"
-                      : "No override — shipped unlimited default"
-                }
+                      : "No override — shipped unlimited default",
+                  ...(u.entitlement?.capCoverage ?? []),
+                ].join("\n")}
               >
                 {entitlementLabel(u.entitlement, u.entitlementKnown)}
               </span>
@@ -988,6 +989,9 @@ export function AdminDashboard() {
       {myLimits ? (
         <p style={{ ...muted, margin: "0 0 16px" }}>
           Your usage limits: {entitlementLabel(myLimits)}
+          {myLimits.capCoverage?.length ? (
+            <span style={{ display: "block" }}>{myLimits.capCoverage.join(" ")}</span>
+          ) : null}
         </p>
       ) : null}
 
