@@ -326,8 +326,8 @@ def test_create_analyzer_rejects_unsafe_base_analyzer_id(client, bad_id):
 
 
 def test_create_analyzer_accepts_base_analyzer_id_with_dot_and_at_64_chars(client):
-    # The Content Understanding analyzer-id contract allows dots and up to 64
-    # characters (ai4ia_api.content_understanding.models.ANALYZER_ID_RE).
+    # The analyzer-id contract allows dots and up to 64 characters
+    # (ai4ia_api.content_understanding.models.GATEWAY_ANALYZER_ID_RE).
     value = "a" * 63 + "."
     resp = client.post(
         "/api/library/analyzers",
@@ -356,18 +356,21 @@ def test_create_analyzer_rejects_base_analyzer_id_with_trailing_newline(client):
     assert resp.status_code == 422
 
 
-def test_create_analyzer_accepts_base_analyzer_id_not_starting_with_alnum(client):
-    # Unlike the previous validator (which required an alphanumeric first
-    # character), the CU analyzer-id contract
-    # (fullmatch(r'[A-Za-z0-9._-]{1,64}', value)) allows '.', '_' and '-' in
-    # any position, including first.
-    value = "-custom.analyzer_v2"
+@pytest.mark.parametrize("value", ["-custom.analyzer_v2", "_custom", ".custom"])
+def test_create_analyzer_rejects_base_analyzer_id_not_starting_with_alnum(client, value):
+    # docs-data B7: the apps gateway only issues analyzer ids whose first
+    # character is a letter or digit, and a stored analyzer outlives the lane
+    # selection, so creation must refuse an id the gateway client would refuse
+    # on every later upload.
     resp = client.post(
         "/api/library/analyzers",
         json={"name": "Invoices", "baseAnalyzerId": value},
     )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["baseAnalyzerId"] == value
+    assert resp.status_code == 422
+
+    from ai4ia_api.content_understanding.models import is_valid_gateway_analyzer_id
+
+    assert not is_valid_gateway_analyzer_id(value)
 
 # --- index CRUD surface ---------------------------------------------------------
 
