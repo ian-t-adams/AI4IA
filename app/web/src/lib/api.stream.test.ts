@@ -173,6 +173,65 @@ describe("streamChat", () => {
     });
   });
 
+  it.each([
+    {
+      status: 422, path: "/api/chat", definitePreAcceptance: true,
+      body: {
+        detail: "The selected source requires tools and cannot run tool-free.",
+        code: "unprocessable_entity", correlation_id: "corr-422",
+      },
+      continuation: undefined,
+    },
+    {
+      status: 409, path: "/api/chat/continue", definitePreAcceptance: true,
+      body: { detail: "This pending call expired. Send a fresh request.", code: "conflict", correlation_id: "corr-409" },
+      continuation: { messageId: "m1", requestId: "r1", grant: "g1" },
+    },
+    {
+      status: 502, path: "/api/chat", definitePreAcceptance: false,
+      body: { detail: "API upstream unavailable" },
+      continuation: undefined,
+    },
+  ])("reports the API's JSON detail, not the raw body, for a $status from $path", async (
+    { status, path, definitePreAcceptance, body, continuation },
+  ) => {
+    mockApiFetch.mockResolvedValue(new Response(JSON.stringify(body), {
+      status, headers: { "Content-Type": "application/json" },
+    }));
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    await new Promise<void>((resolve) => {
+      streamChat({ sessionId: "s1", content: "question", continuation }, {
+        onMetadata: vi.fn(),
+        onDelta: vi.fn(),
+        onDone,
+        onError: (...args) => {
+          onError(...args);
+          resolve();
+        },
+      });
+    });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(`${status}: ${body.detail}`, {
+      accepted: false, persistenceFailed: false, definitePreAcceptance,
+    });
+    expect(onDone).not.toHaveBeenCalled();
+    expect(mockApiFetch).toHaveBeenCalledExactlyOnceWith(path, expect.objectContaining({ method: "POST" }));
+  });
+
+  it("keeps a JSON error body without a string detail verbatim", async () => {
+    const raw = JSON.stringify({ code: "bad_gateway", correlation_id: "corr-1" });
+    mockApiFetch.mockResolvedValue(new Response(raw, { status: 502 }));
+    const error = await new Promise<string>((resolve) => {
+      streamChat({ sessionId: "s1", content: "question" }, {
+        onMetadata: vi.fn(),
+        onDelta: vi.fn(),
+        onDone: vi.fn(),
+        onError: resolve,
+      });
+    });
+    expect(error).toBe(`502: ${raw}`);
+  });
+
   // Audit P1-14. The span registry rides frame 0, before the model speaks, so
   // the browser can mark citations as they stream rather than showing raw
   // tokens until the durable row is refetched.
