@@ -11,6 +11,21 @@ new feature flag. They expose only capabilities already enabled by the authorita
 API settings below; disabled library, memory, voice, or telemetry sources return an
 explicit disabled/unavailable state.
 
+**Chat media tools.** Conversation overrides and user agents can select
+`generate_image` and `draft_video` for typed, tool-capable chat. Neither is a
+voice or workflow-step tool. Workflow admission and workers refuse either tool,
+including a selection inherited from an agent or a frozen schedule. The chat
+stream emits `mediaAttachment` from the private result sink, not model text;
+saved messages carry those references in `attachments`. Image generation needs the existing image flag,
+private store, eligible model, tool policy and entitlement. The store retains a
+create-only marker per owner, session and tool-call ID before generation; a
+duplicate or uncertain claim cannot spend again. A fresh model call with a new
+ID is a distinct request. Video drafts require an available ordinary submission
+profile from the authenticated video capability, not a qualification window.
+Drafting adds only an owner-message attachment, never a paid claim or consent.
+The existing video endpoint checks eligibility and explicit consent again.
+No new gateway route, grant or deployment setting is added.
+
 ## Owner-private Activity
 
 `AI4IA_ACTIVITY_ENABLED` maps to the `activityEnabled` Bicep parameter and the

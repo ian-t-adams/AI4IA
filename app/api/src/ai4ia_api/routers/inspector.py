@@ -15,6 +15,7 @@ from ..conversations.policy import default_conversation_tools, resolve_conversat
 from ..library.access import get_accessible_document, list_accessible_documents
 from ..library.repository import DocumentNotFoundError
 from ..sessions.models import ImageGenerationPreferences, ToolOverrides
+from ..video_jobs.capability import DRAFT_VIDEO_TOOL_NAME, draft_profiles
 from ..usage.models import SessionUsageSummary, UsageSummary
 from .documents import DocumentSummary
 from .library import UserDocumentSummary
@@ -173,6 +174,9 @@ async def get_inspector(
         *policy.effective_tools,
         *(name for name in default_tools if name not in policy.removed_tools),
     )))
+    effective_tools = selected_tools.copy() if session.toolsEnabled else []
+    if DRAFT_VIDEO_TOOL_NAME in effective_tools and not await draft_profiles(request.app.state, user):
+        effective_tools.remove(DRAFT_VIDEO_TOOL_NAME)
     return InspectorSnapshot(
         toolAutoApproveAvailable=tool_auto_approve_available(request.app.state),
         toolConsent=consent.consent,
@@ -215,7 +219,7 @@ async def get_inspector(
             inherited=list(dict.fromkeys((*policy.inherited_tools, *default_tools))),
             added=list(policy.added_tools),
             removed=list(policy.removed_tools),
-            effective=selected_tools if session.toolsEnabled else [],
+            effective=effective_tools,
             voiceEffective=list(policy.voice_tools),
         ),
         imagePreferences=session.imagePreferences,

@@ -1470,6 +1470,16 @@ Four rules follow:
 
 ### Add a chat tool
 
+`generate_image` is a chat-only synthetic capability. Keep the create-only,
+owner/session/call-bound image claim before generation, even on ambiguous failure.
+`draft_video` is a separate chat-only proposal, never the retired `generate_video`
+tool. Recheck ordinary video capability and profile controls; never expose a
+submit, consent, qualification or paid-claim path to the model. Drafts stay on
+owner messages. Only the editable Video composer submits with fresh Fal consent.
+Send live media from the same structured sink as saved attachments, never parse
+assistant Markdown for results. Refuse both tools in workflow steps, including
+inherited agent selections and frozen automation or schedule recovery.
+
 - For safe built-ins, add a `ToolDefinition` in
   `app/api/src/ai4ia_api/agents/tool_exec.py` with a `ToolSpec`, JSON schema, and
   handler; register it through `build_tools`.

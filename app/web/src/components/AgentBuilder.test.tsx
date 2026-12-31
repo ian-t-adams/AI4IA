@@ -9,6 +9,7 @@ import { publicationHead, publicationModels } from "@/lib/publishingTestFixtures
 import { AgentBuilder } from "./AgentBuilder";
 
 const mocks = vi.hoisted(() => ({
+  getToolCatalog: vi.fn(),
   listMyAgents: vi.fn(),
   listMcpServers: vi.fn(),
   listOfficialMcpServers: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ApiError: actual.ApiError,
     apiErrorDetail: actual.apiErrorDetail,
+    getToolCatalog: mocks.getToolCatalog,
     listMyAgents: mocks.listMyAgents,
     listMcpServers: mocks.listMcpServers,
     listOfficialMcpServers: mocks.listOfficialMcpServers,
@@ -98,6 +100,7 @@ const MCP_SERVER: UserMcpServer = {
 };
 
 beforeEach(() => {
+  mocks.getToolCatalog.mockResolvedValue({ tools: [] });
   mocks.listMyAgents.mockResolvedValue(MINE);
   mocks.listMcpServers.mockResolvedValue([]);
   mocks.listOfficialMcpServers.mockResolvedValue([]);
@@ -126,6 +129,23 @@ describe("AgentBuilder", () => {
     expect(screen.queryByRole("button", { name: "New agent" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+  it.each([true, false])("offers only eligible media tools to an agent (available=%s)", async (available) => {
+    mocks.getToolCatalog.mockResolvedValue({ tools: ["generate_image", "draft_video"].map((name) =>
+      ({ name, available, selectable: true })) });
+    const user = userEvent.setup();
+    render(<AgentBuilder agents={AGENTS} models={[]} onChanged={async () => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Helper" }));
+    await user.click(screen.getByText("Tools", { selector: "summary" }));
+    for (const name of ["Image generation", "Video generation"]) {
+      if (available) await user.click(await screen.findByRole("checkbox", { name }));
+      else expect(screen.queryByRole("checkbox", { name })).toBeNull();
+    }
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(mocks.updateAgent).toHaveBeenCalledWith("helper", expect.objectContaining({
+      tools: available ? ["generate_image", "draft_video"] : [],
+    }));
+  });
+
   it("starts with just task and name, using session defaults and no extra tools", async () => {
     mocks.listMyAgents.mockResolvedValue([]);
     mocks.createAgent.mockImplementation(async (body) => ({ ...MINE[0], ...body }));

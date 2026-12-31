@@ -17,6 +17,7 @@ import type {
   GenerationRequest,
   InitializationPage,
   Message,
+  MessageAttachment,
   ModelCatalog,
   PendingToolApprovalPrompt,
   RetrievedSource,
@@ -1085,6 +1086,7 @@ export interface StreamHandlers {
   // the UI can show "Searching the web..." while it runs. Ignored by callers that
   // don't render activity.
   onStep?: (step: ActivityStep) => void;
+  onMediaAttachment?: (attachment: MessageAttachment) => void;
   // Called when the server held one or more tool calls pending a per-invocation
   // human approval. Each prompt carries its one-time grant, delivered here and
   // nowhere else — it is not on the persisted message. Ignored by callers that
@@ -1245,6 +1247,15 @@ export function streamChat(
             }
             if (obj.step) {
               handlers.onStep?.(obj.step as ActivityStep);
+              continue;
+            }
+            if (obj.mediaAttachment) {
+              const item = obj.mediaAttachment;
+              if (sawMetadata && typeof item.id === "string" && item.id &&
+                (item.kind === "image" || (item.kind === "video_draft" && item.videoDraft?.settings &&
+                  typeof item.videoDraft.prompt === "string"))) {
+                handlers.onMediaAttachment?.(item);
+              }
               continue;
             }
             if (Array.isArray(obj.approvals)) {

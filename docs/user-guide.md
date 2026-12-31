@@ -526,6 +526,21 @@ entitlements, metering, or tool governance.
 Image, processing, and export tools create durable artifacts when enabled.
 Downloads use authenticated API routes, not anonymous Blob links.
 
+To use media tools during text chat, choose a model that supports tools, open
+**Setup > Agent & tools > Tools** and select **Image generation** or
+**Video generation**. For a reusable agent, select the same checkboxes under
+**Tools** in the agent editor, save, then select or mention the agent in chat.
+Availability depends on your access. Selecting a tool is not approval to run it.
+
+**Image generation** can spend on a request and attaches the private result to
+the reply. **Video generation** only prepares a draft. Its card shows the scene,
+profile, settings and requested estimate (or **Unknown**). Choose **Review in
+Video** to edit the draft. Review all text, including any negative prompt, and
+the current estimate. Only check the non-sensitive text and Fal processing box
+if you agree, then choose **Generate video**. Changing the request clears
+consent. The video service receives only the prompt and selected settings, not
+the conversation, attachments or memory. Actual cost can differ from the estimate.
+
 For images, open **Setup > Agent & tools > Image generation** in a saved
 conversation. Select one to three models and a size/quality they share, then
 save. **Start image in chat** or **Start comparison in chat** adds

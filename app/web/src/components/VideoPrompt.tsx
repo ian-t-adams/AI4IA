@@ -6,7 +6,7 @@ import {
   qualificationAction, qualificationProfile, videoCapability, videoClipBytes, videoEstimate,
   videoJobs, VideoRejected, videoSettings, videoStatus, type Estimate, type VideoCapability,
   type VideoControls as Controls, type VideoDuration, type VideoJob, type VideoOption, type VideoOverrides,
-  type VideoQualification,
+  type VideoDraft, type VideoQualification,
 } from "@/lib/videoJobs";
 import { useCurrentOwner, type CurrentOwner } from "./MemoryPreferenceProvider";
 
@@ -65,6 +65,40 @@ const optionalFields = [
   ["promptExpansion", "Prompt expansion"], ["cameraMotion", "Camera motion"],
 ] as const;
 type Draft = Partial<Record<keyof Controls, string>>;
+
+function draftControls(prefill: VideoDraft | undefined, controls: Controls | undefined): Draft {
+  const result: Draft = {};
+  if (!prefill || !controls) return result;
+  for (const key of Object.keys(controls) as (keyof Controls)[]) {
+    const value = key === "negativePrompt" ? prefill.negativePrompt : prefill.settings[key];
+    if (value != null) result[key] = String(value);
+  }
+  return result;
+}
+
+export function VideoDraftCard({ draft, catalog, open, disabled }: {
+  draft: VideoDraft; catalog: VideoCapability | null; open: () => void; disabled: boolean;
+}) {
+  const profile = catalog?.profiles.find((item) => item.id === draft.model);
+  const available = catalog && profile && canGenerate(catalog, profile) &&
+    profile.options?.some((item) => item.id === draft.optionId && item.submissionAllowed !== false);
+  return <section className="video-prompt" aria-label="Video draft">
+    <div className="video-details">
+      <strong>Video draft · {draft.fullName}</strong>
+      <span>{draft.prompt}</span>
+      {draft.negativePrompt && <span>Negative prompt: {draft.negativePrompt}</span>}
+      <span>{settingLabel(draft.settings)}</span>
+      <RequestedEstimate estimate={{
+        known: draft.estimatedUsd != null, usd: draft.estimatedUsd,
+        validFrom: draft.validFrom, validUntil: draft.validUntil,
+      }} />
+      <span>Nothing submitted. Review the prompt, settings and Fal processing notice before generating.</span>
+    </div>
+    {available ? <button type="button" className="btn" disabled={disabled} onClick={open}>
+      Review in Video
+    </button> : <span>Video generation is unavailable.</span>}
+  </section>;
+}
 
 function VideoControls({ options, selected, seconds, disabled, change, controls, draft, edit, seedInvalid, cfgInvalid }: {
   options: VideoOption[]; selected: VideoOption; seconds: string; disabled: boolean;
@@ -293,6 +327,8 @@ function FalNotice({ notice }: { notice: string }) {
 
 interface PromptProps {
   catalog: VideoCapability;
+  prefill?: VideoDraft;
+  onSubmit?: () => void;
   selected?: string;
   choose: (id: string) => void;
   busy: boolean;
@@ -411,14 +447,16 @@ export function VideoPrompt(props: PromptProps) {
     : <Generation {...props} />;
 }
 
-function Generation({ catalog, selected, choose, busy, refresh }: PromptProps) {
+function Generation({ catalog, selected, choose, busy, refresh, prefill, onSubmit }: PromptProps) {
   const owner = useCurrentOwner();
   const profile = catalog.profiles.find((p) => p.id === selected) ?? catalog.profiles[0];
-  const [prompt, setPrompt] = useState("");
+  const initial = prefill?.model === profile.id && profile.options?.some((o) => o.id === prefill.optionId)
+    ? prefill : undefined;
+  const [prompt, setPrompt] = useState(initial?.prompt ?? "");
   const [consent, setConsent] = useState(false);
-  const [optionId, setOptionId] = useState("default");
-  const [seconds, setSeconds] = useState(String(profile.settings.durationSeconds));
-  const [draft, setDraft] = useState<Draft>({});
+  const [optionId, setOptionId] = useState(initial?.optionId ?? "default");
+  const [seconds, setSeconds] = useState(String(initial?.settings.durationSeconds ?? profile.settings.durationSeconds));
+  const [draft, setDraft] = useState<Draft>(() => draftControls(initial, profile.controls));
   const [previous, setPrevious] = useState({ profile, catalog });
   if (previous.profile !== profile || previous.catalog !== catalog) {
     setPrevious({ profile, catalog });
@@ -482,6 +520,7 @@ function Generation({ catalog, selected, choose, busy, refresh }: PromptProps) {
     const current = () => !request.signal.aborted && owner.isCurrent();
     setSending(true);
     setSubmittedCatalog(catalog);
+    if (prefill) onSubmit?.();
     setConsent(false);
     setMessage("");
     setPrompt("");

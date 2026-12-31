@@ -42,14 +42,14 @@ def install_retirement(client):
     return automation, calls, sent
 
 
-def seed(client, selection, retired):
+def seed(client, selection, retired, tool=TOOL):
     session = client.post("/api/sessions", json={
         "model": "gpt-5.4", "libraryDocumentIds": [],
     }).json()
     agent = UserAgent(
         id="legacy-creator", name="legacy-creator", displayName="Legacy creator",
         userId=session["userId"], systemPrompt="Calculate carefully.",
-        tools=["calculator", *([TOOL] if retired and selection == "agent" else [])],
+        tools=["calculator", *([tool] if retired and selection == "agent" else [])],
     )
     workflow = Workflow(
         id="legacy-flow", name="legacy-flow", displayName="Legacy flow",
@@ -57,7 +57,7 @@ def seed(client, selection, retired):
             WorkflowStep(agent="testleaf", instruction="Calculate {input}."),
             WorkflowStep(
                 agent=agent.name, instruction="Check {previous}.",
-                extraTools=[TOOL] if retired and selection == "step" else [],
+                extraTools=[tool] if retired and selection == "step" else [],
             ),
         ],
     )
@@ -172,13 +172,13 @@ def test_automation_refuses_retired_selection_before_admission_or_schedule_activ
 
 
 @pytest.mark.parametrize("selection", ["agent", "step"])
-@pytest.mark.parametrize("retired", [False, True])
+@pytest.mark.parametrize("tool", [None, TOOL, "generate_image", "draft_video"])
 @pytest.mark.parametrize("single_step", [False, True])
-def test_worker_execution_refuses_retired_frozen_step_before_model_call(
-    client, selection, retired, single_step,
+def test_worker_execution_refuses_media_in_frozen_step_before_model_call(
+    client, selection, tool, single_step,
 ):
     _, calls, _ = install_retirement(client)
-    _, agent, workflow = seed(client, selection, retired)
+    _, agent, workflow = seed(client, selection, bool(tool), tool)
     state = client.app.state
     composed = client.portal.call(state.agent_service.catalog_for, agent.userId, state.agents)
     kwargs = dict(
@@ -195,8 +195,8 @@ def test_worker_execution_refuses_retired_frozen_step_before_model_call(
     else:
         result = client.portal.call(partial(run_workflow, workflow, **kwargs))
         ok, error = result.ok, result.text
-    if retired:
-        assert not ok and "generate_video is retired" in error
+    if tool:
+        assert not ok and ("generate_video is retired" if tool == TOOL else "requires interactive chat") in error
         assert calls == []
     else:
         assert ok and calls
@@ -226,8 +226,9 @@ def test_durable_payload_cannot_freeze_retired_tool_selection(client, selection,
 
 
 @pytest.mark.parametrize("selection", ["agent", "step"])
-def test_pre_retirement_frozen_bundle_refuses_new_admission_and_pending_schedule_recovery(
-    client, selection,
+@pytest.mark.parametrize("tool", [TOOL, "generate_image", "draft_video"])
+def test_frozen_media_bundle_refuses_new_admission_and_pending_schedule_recovery(
+    client, selection, tool,
 ):
     automation, calls, _ = install_retirement(client)
     session, agent, workflow = seed(client, selection, False)
@@ -240,11 +241,12 @@ def test_pre_retirement_frozen_bundle_refuses_new_admission_and_pending_schedule
         limits, session_id=session["id"], safe_only=False,
     ))
     if selection == "agent":
-        bundle.agents.get(agent.name).tools.append(TOOL)
+        bundle.agents.get(agent.name).tools.append(tool)
     else:
-        bundle.workflow.steps[1].extraTools.append(TOOL)
+        bundle.workflow.steps[1].extraTools.append(tool)
     key = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z") + "~" + "b" * 32
-    with pytest.raises(AutomationError, match="generate_video is retired"):
+    reason = "generate_video is retired" if tool == TOOL else "requires interactive chat"
+    with pytest.raises(AutomationError, match=reason):
         client.portal.call(partial(
             automation.start, bundle, "6*7", limits, key, user=user, session_id=session["id"],
         ))
@@ -257,10 +259,10 @@ def test_pre_retirement_frozen_bundle_refuses_new_admission_and_pending_schedule
     other, schedules, _, saved, _, other_calls = prepare(client)
     pending = saved.model_copy(update={"status": "pending"}, deep=True)
     if selection == "agent":
-        pending.bundle.agents.agents[0].tools.append(TOOL)
+        pending.bundle.agents.agents[0].tools.append(tool)
     else:
-        pending.bundle.workflow.steps[0].extraTools.append(TOOL)
+        pending.bundle.workflow.steps[0].extraTools.append(tool)
     previous_starts = list(other.host.schedules)
-    with pytest.raises(AutomationError, match="generate_video is retired"):
+    with pytest.raises(AutomationError, match=reason):
         client.portal.call(schedules.ensure_started, pending)
     assert other.host.schedules == previous_starts and other_calls == []

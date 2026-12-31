@@ -111,6 +111,7 @@ class ToolContext:
         [dict[str, Any]], Awaitable[tuple[TurnCheckpointController, frozenset[str]]],
     ] | None = None
     child_on_step: Callable[[AgentStep], Awaitable[None]] | None = None
+    tool_call_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -406,6 +407,7 @@ def build_tools(extra: Iterable[ToolDefinition] = ()) -> tuple[ToolRegistry, Too
 # below — so registering a new "safe" tool never silently makes it user-attachable
 # (it would also have to be added here on purpose).
 USER_ATTACHABLE_TOOL_NAMES: frozenset[str] = frozenset({"calculator", "get_current_time"})
+INTERACTIVE_MEDIA_TOOLS = frozenset({"generate_image", "draft_video"})
 
 
 # Synthetic, service-backed capabilities a *user* may attach to an agent. Unlike
@@ -421,7 +423,7 @@ USER_ATTACHABLE_TOOL_NAMES: frozenset[str] = frozenset({"calculator", "get_curre
 # governed by the same per-user agent validation as builtin tools.
 SELECTABLE_SYNTHETIC_TOOL_NAMES: frozenset[str] = frozenset(
     {
-        "generate_image",
+        *INTERACTIVE_MEDIA_TOOLS,
         "edit_image",
         "process_document",
         "recall_memory",
@@ -439,7 +441,7 @@ SELECTABLE_SYNTHETIC_TOOL_NAMES: frozenset[str] = frozenset(
 # synthetic tool is classified as neither chat-only nor shared.
 CHAT_ONLY_SYNTHETIC_TOOL_NAMES: frozenset[str] = frozenset(
     {
-        "generate_image",
+        *INTERACTIVE_MEDIA_TOOLS,
         "edit_image",
         "process_document",
         "run_workflow",

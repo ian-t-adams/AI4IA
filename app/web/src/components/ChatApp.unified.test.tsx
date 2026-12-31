@@ -387,6 +387,114 @@ it("lets people inspect all five pending video models in Create and Find without
   expect(mocks.createSession).not.toHaveBeenCalled();
 });
 
+it("renders private media independently of prose during SSE, after completion and on reload", async () => {
+  const user = userEvent.setup();
+  const attachments = [
+    { id: "picture", kind: "image", mimeType: "image/png", prompt: "A tree" },
+    { id: "draft", kind: "video_draft", mimeType: "application/json", videoDraft: {
+      model: "fixture-3", fullName: videoProfiles[3].fullName, prompt: "A flying kite", optionId: "default",
+      settings: videoProfiles[3].settings, estimatedUsd: null, validFrom: null, validUntil: null,
+    } },
+  ];
+  const saved = [row("1", "user", "Create"), { ...row("2", "assistant", "Finished."), attachments }];
+  mocks.listMessages.mockResolvedValueOnce([]).mockResolvedValue(saved);
+  const { streamChat } = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  mocks.streamChat.mockImplementation(streamChat);
+  let wire!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { wire = controller; } });
+  vi.mocked(apiFetch).mockImplementation(async (path) => path === "/api/chat"
+    ? new Response(stream) : new Response(null, { status: 404 }));
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn(() => "blob:private");
+    static revokeObjectURL = vi.fn();
+  });
+  mocks.fetchImageArtifact.mockResolvedValue(new Blob(["synthetic"], { type: "image/png" }));
+  const app = render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: "Session A" }));
+  await user.type(text(), "Create");
+  await user.click(button("Send"));
+  const frame = (obj: object) => wire.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(obj)}\n\n`));
+  await act(async () => {
+    frame({ metadata: { userMessageId: "1", assistantMessageId: "2" } });
+    for (const mediaAttachment of attachments) frame({ mediaAttachment });
+  });
+  async function checkMedia() {
+    expect(await screen.findByRole("img", { name: "A tree" })).toHaveAttribute("src", "blob:private");
+    expect(await screen.findByRole("region", { name: "Video draft" })).toHaveTextContent("A flying kite");
+    expect(mocks.fetchImageArtifact).toHaveBeenCalledWith("picture");
+  }
+  await checkMedia();
+  expect(screen.queryByText("Finished.")).toBeNull();
+  await act(async () => {
+    frame({ choices: [{ delta: { content: "Finished." } }] });
+    wire.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+    wire.close();
+  });
+  await screen.findByText("Finished.");
+  await checkMedia();
+  app.unmount();
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: "Session A" }));
+  await screen.findByText("Finished.");
+  await checkMedia();
+});
+
+it("opens a saved video draft for editing and sends only after fresh consent", async () => {
+  const user = userEvent.setup();
+  const posts: unknown[] = [];
+  const p = videoProfiles[3];
+  const settings = { ...p.settings, promptExpansion: null, resolution: "1080p" };
+  const proposal = {
+    model: p.id, fullName: p.fullName, prompt: "A kite", optionId: "hd",
+    settings: { ...settings, durationSeconds: 8, audio: true },
+    estimatedUsd: p.estimate.usd, validFrom: p.estimate.validFrom, validUntil: p.estimate.validUntil,
+  };
+  mocks.listMessages.mockResolvedValue([{ ...row("1", "assistant", "Please review"), attachments: [
+    { id: "draft", kind: "video_draft", videoDraft: proposal },
+  ] }]);
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === "/api/video-jobs/capability") return Response.json({
+      ...videoCapability, mode: "paid", submitAvailable: true, callerMaySubmit: true, readAvailable: true,
+      profiles: [videoProfiles[0], {
+        ...p, status: "available", submissionAllowed: true, controls: { audio: [false, true] },
+        options: [{ id: "default", settings: p.settings }, { id: "hd", settings }].map((option) => ({
+          ...option, estimate: p.estimate, rate: p.estimate, durations: { values: [6, 8] },
+        })),
+      }],
+    });
+    if (init?.method === "POST") {
+      posts.push([path, JSON.parse(String(init.body))]);
+      throw new Error("Synthetic lost response");
+    }
+    return Response.json({ jobs: [] });
+  });
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: "Session A" }));
+  const card = await screen.findByRole("region", { name: "Video draft" });
+  expect(card).toHaveTextContent("A kite");
+  expect(card).toHaveTextContent("$0.4321");
+  await user.click(within(card).getByRole("button", { name: "Review in Video" }));
+  expect(screen.getByLabelText("Video model")).toHaveValue(p.id);
+  expect(screen.getByLabelText("Video prompt")).toHaveValue("A kite");
+  expect(screen.getByLabelText("Duration (seconds)")).toHaveValue("8");
+  expect(screen.getByLabelText("Resolution")).toHaveValue("1080p");
+  expect(screen.getByLabelText("Audio")).toHaveValue("true");
+  const consent = screen.getByRole("checkbox", { name: /non-sensitive/i });
+  expect(consent).not.toBeChecked();
+  expect(button("Generate video")).toBeDisabled();
+  await user.click(consent);
+  await user.type(screen.getByLabelText("Video prompt"), " flying");
+  expect(consent).not.toBeChecked();
+  expect(posts).toEqual([]);
+  await user.click(consent);
+  await user.dblClick(button("Generate video"));
+  await screen.findByText(/outcome unknown/i);
+  expect(posts).toEqual([["/api/video-jobs", {
+    model: p.id, prompt: "A kite flying", optionId: "hd", durationSeconds: 8, audio: true,
+    consent: { version: "test-1", nonSensitiveText: true, externalProcessing: true },
+  }]]);
+});
+
 it("requires fresh text-only video consent, sends once, and never replays an uncertain submission", async () => {
   const user = userEvent.setup();
   const posts: unknown[] = [];
