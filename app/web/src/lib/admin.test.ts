@@ -444,6 +444,35 @@ describe("webSearchHint", () => {
     expect(webSearchHint(report({ totalCalls: 0 })).tone).toBe("ok");
     expect(webSearchHint(report({ totalCalls: 5, successes: 5 })).tone).toBe("ok");
   });
+
+  it("shows the server's operator action while the credential is rejected", () => {
+    const action = "Web IQ rejected the API key in the webiq-api-key Container App secret.";
+    const h = webSearchHint(
+      report({
+        readiness: "credential_rejected",
+        operatorAction: action,
+        totalCalls: 1,
+        failures: 1,
+        blockedAttempts: 4,
+        byCategory: [{ category: "auth", count: 1 }],
+      }),
+    );
+    expect(h).toEqual({ tone: "warn", text: action });
+  });
+
+  it("stops blaming the credential once Web IQ has accepted it", () => {
+    const h = webSearchHint(
+      report({
+        readiness: "ready",
+        totalCalls: 3,
+        successes: 1,
+        failures: 2,
+        byCategory: [{ category: "auth", count: 2 }],
+      }),
+    );
+    expect(h.text).not.toMatch(/API key|authorization/);
+    expect(h.text).toMatch(/some recent calls failed/);
+  });
 });
 
 describe("rankModelBuckets", () => {

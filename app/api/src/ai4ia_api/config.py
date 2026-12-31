@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, PrivateAttr, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agents.approvals import ApprovalPolicy as ToolApprovalMode
@@ -1184,6 +1184,13 @@ class Settings(BaseSettings):
             "library/access.py) before enabling multi-tenant auth, or run with a "
             "single tenant."
         )
+
+    @field_validator("webiq_api_key", mode="before")
+    @classmethod
+    def blank_webiq_key_is_unset(cls, value: object) -> object:
+        # A whitespace-only secret is no credential: report it as unconfigured
+        # (and fail validate_runtime) rather than as an API key Web IQ rejects.
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def select_apps_gateway(self) -> Settings:

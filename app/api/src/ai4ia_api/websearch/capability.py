@@ -59,11 +59,22 @@ AUTOSUGGEST_TOOL_NAME = "web_autosuggest"
 MAX_WEB_SEARCHES_PER_TURN = 5
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[dict[str, Any]]]
 
+# Without this the model tends to answer from memory as if it had searched.
+_NOT_GROUNDED = (
+    " Live web results are unavailable for this answer: tell the user, and do not "
+    "present anything as found on the web."
+)
 _ERROR_MESSAGES = {
-    ERROR_CONFIG: "web search is not available (not configured).",
-    ERROR_CREDENTIAL: "web search is not available (authentication failed).",
-    ERROR_AUTH: "web search is not available (authentication failed).",
-    ERROR_PERMISSION: "web search is not available for this account.",
+    ERROR_CONFIG: "web search is not available (not configured)." + _NOT_GROUNDED,
+    ERROR_CREDENTIAL: (
+        "web search is not available (this server could not obtain its Web IQ credential)."
+        + _NOT_GROUNDED
+    ),
+    ERROR_AUTH: (
+        "web search is not available (Web IQ rejected this server's credential)."
+        + _NOT_GROUNDED
+    ),
+    ERROR_PERMISSION: "web search is not available for this account." + _NOT_GROUNDED,
     ERROR_RATE_LIMIT: "web search is temporarily rate-limited; try again shortly.",
     ERROR_TIMEOUT: "web search timed out; try again shortly.",
     ERROR_SERVER: "web search is temporarily unavailable; try again shortly.",
@@ -100,9 +111,14 @@ def build_web_search_capability(
     )
 
     def fail(exc: WebSearchError) -> dict[str, str]:
-        if health is not None:
-            health.record_failure(exc.category, redact(exc.detail))
-        logger.warning("web search failed category=%s", exc.category)
+        if exc.blocked:
+            if health is not None:
+                health.record_blocked()
+            logger.info("web search not sent category=%s: credential rejected earlier", exc.category)
+        else:
+            if health is not None:
+                health.record_failure(exc.category, redact(exc.detail))
+            logger.warning("web search failed category=%s", exc.category)
         return {"error": _ERROR_MESSAGES.get(exc.category, _ERROR_DEFAULT)}
 
     async def meter(ctx: ToolContext) -> None:

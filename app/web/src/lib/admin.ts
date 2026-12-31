@@ -259,14 +259,22 @@ export interface WebSearchCategoryCount {
 // Mirrors ai4ia_api.websearch.health.WebSearchHealthReport. `authMode` explains
 // *why* calls fail: "managed_identity" + auth failures => the api's identity is
 // not entitled to Web IQ; "unconfigured" => no key and the Entra fallback is off.
+// `readiness` is this replica's credential state; older servers omit it.
 export interface WebSearchHealthReport {
   enabled: boolean;
   authMode: "api_key" | "managed_identity" | "unconfigured" | string;
+  readiness?: "disabled" | "unconfigured" | "unverified" | "ready" | "credential_rejected" | string;
+  credentialRejectedAt?: string | null;
+  recheckAfter?: string | null;
+  lastVerifiedAt?: string | null;
+  operatorAction?: string | null;
   startedAt: string;
   generatedAt: string;
   totalCalls: number;
   successes: number;
   failures: number;
+  // Calls this replica refused without contacting Web IQ after a rejection.
+  blockedAttempts?: number;
   lastSuccessAt?: string | null;
   lastFailureAt?: string | null;
   byCategory: WebSearchCategoryCount[];
@@ -549,7 +557,13 @@ export function webSearchHint(r: WebSearchHealthReport | null | undefined): WebS
   }
   const count = (cat: string): number =>
     r.byCategory.filter((c) => c.category === cat).reduce((n, c) => n + c.count, 0);
-  const authish = count("auth") + count("permission");
+  // Once Web IQ has accepted the credential on this replica, earlier auth
+  // failures are history, not the current diagnosis.
+  const accepted = r.readiness === "ready";
+  const authish = accepted ? 0 : count("auth") + count("permission");
+  if (r.readiness === "credential_rejected" && r.operatorAction) {
+    return { tone: "warn", text: r.operatorAction };
+  }
   if (r.authMode === "unconfigured") {
     return {
       tone: "warn",
@@ -560,7 +574,7 @@ export function webSearchHint(r: WebSearchHealthReport | null | undefined): WebS
   // A managed-identity token could not be ACQUIRED at all — a different failure
   // (and a different fix) than a token that was acquired but rejected as
   // unentitled (the `auth` case below).
-  if (count("credential") > 0 && r.authMode === "managed_identity") {
+  if (!accepted && count("credential") > 0 && r.authMode === "managed_identity") {
     return {
       tone: "warn",
       text:
