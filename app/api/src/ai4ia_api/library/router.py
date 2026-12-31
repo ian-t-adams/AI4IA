@@ -3,8 +3,7 @@
 Classifies a single chat turn against three branches the design doc's "arc" calls
 out for a ready document library:
 
-* ``qa`` — interrogate / cite / summarize. The existing Tier-1/2 RAG + streaming
-  path (11B-2) handles this and stays the **front door**.
+* ``qa`` — answer, cite or summarize through the normal retrieval and streaming path.
 * ``compute`` — run code over the document (totals, statistics, charts, tabular
   transforms) via the governed ``run_code`` Code Interpreter tool.
 * ``transform`` — "adjust & return it": produce a **new versioned artifact** via

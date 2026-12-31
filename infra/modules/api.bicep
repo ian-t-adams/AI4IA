@@ -453,14 +453,14 @@ var summarizationEnv = autoSummarizationEnabled ? [
   }
 ] : []
 
-// Document understanding settings. Default OFF: the library repo
-// + ingest pipeline are not constructed and the /api/library API refuses (404),
-// so the feature is inert. When enabled, the blob env points the ingest path at
-// the provisioned (AAD-only) storage account; the CU env is emitted only when a
-// Content Understanding endpoint is supplied (without it, enrich is a no-op and a
-// document stays at `stored` with its instant quick-text summary). The Cosmos
-// containers it uses (userDocuments, analyzers) are created unconditionally by the
-// data module — empty + harmless when the flag is off.
+// The checked-in profile enables the library; the bare module does not.
+// Outside local, the API requires Blob storage and Content Understanding.
+// The root supplies the primary Foundry endpoint when cuBaseUrl is empty.
+// The apps lane ignores AI4IA_CU_BASE_URL and requires the issued manifest's
+// Content Understanding path instead. Other deployed lanes need the direct URL.
+//
+// With the library disabled, the API does not build the ingest pipeline
+// and library routes return 404.
 var documentBlobAccountEnv = (documentUnderstandingEnabled && !empty(documentBlobAccountUrl)) ? [
   {
     name: 'AI4IA_DOCUMENT_BLOB_ACCOUNT_URL'

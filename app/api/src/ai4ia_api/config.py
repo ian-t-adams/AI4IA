@@ -437,8 +437,8 @@ class Settings(BaseSettings):
     # memory save/forget. The existing per-session upload path
     # (``/api/sessions/{id}/documents``) is independent and always available.
     document_understanding_enabled: bool = False
-    # Max bytes accepted for a single library upload (bound resource use). Reused
-    # by the 11B ingest path; declared here so the cap is one source of truth.
+    # Configured library maximum. Use document_upload_limit_bytes for admission:
+    # the apps gateway caps Content Understanding uploads at 44,040,192 bytes.
     document_max_upload_bytes: int = 50_000_000
     # Max documents retained per user in the library (0 = unlimited).
     document_max_per_user: int = 200
@@ -515,19 +515,14 @@ class Settings(BaseSettings):
     # Required for enabled document libraries outside local. An omitted endpoint
     # selects ephemeral chunks only in local mode, never in deployed dev/prod.
     search_endpoint: str | None = None
-    # Name of the document-chunk index. Created lazily (idempotently) on first use
-    # when ``search_endpoint`` is set. A single shared index, scoped per-user by a
-    # filterable ``user_id`` field, mirroring the pgvector ``doc_chunks`` table.
+    # Base name of the Search index, created on first chunk-store use.
     search_index_name: str = "ai4ia-doc-chunks"
     # Tenancy model for the chunk index. ON: each user gets their own index,
     # named ``<search_index_name>-u<hash>``. OFF: one shared index filtered by
     # ``user_id``.
     #
-    # Per-user indexes give physical isolation, but the tier's index limit then
-    # becomes a hard ceiling on *users* -- 15 on basic, 50 on standard (S1), 200
-    # on S2/S3 -- and the user past that ceiling cannot upload at all. The
-    # per-user ``user_id`` filter is retained either way, so isolation never
-    # depends on index routing alone.
+    # Both modes filter by user_id. When index slots run out, a new user's
+    # upload succeeds but enrichment fails after billable analysis.
     search_index_per_user: bool = True
     # When a query carries text (RAG retrieval always does), the Azure AI Search
     # backend issues a *hybrid* query (vector + BM25 keyword) and, when this flag is
@@ -1240,10 +1235,9 @@ class Settings(BaseSettings):
     def document_upload_limit_bytes(self) -> int:
         """Library (Content Understanding entry) upload cap; GR-6 lowers it for the gateway route.
 
-        Every library upload not sent to Mistral (already capped at 30 MB) is
-        analyzed by Content Understanding, so the gateway limit is the library limit.
-        Generic attachment capabilities and other upload paths keep
-        ``document_max_upload_bytes`` unchanged.
+        Mistral has a lower 30 MiB cap. The library summary reports this
+        effective limit, but attachment capabilities still report the raw
+        maximum, so the composer can accept files the API rejects with 413.
         """
         if self.apps_content_understanding_enabled:
             from .content_understanding.models import CU_GATEWAY_MAX_UPLOAD_BYTES
@@ -2320,11 +2314,9 @@ class Settings(BaseSettings):
             and self.env != Environment.local
             and (not self.cu_base_url or not self.document_blob_account_url)
         ):
-            # The 11B ingest path needs both the Content Understanding endpoint
-            # (the parse front door) and the blob account (raw + parsed artifacts).
-            # A deployed enable without them would accept uploads it can't store or
-            # crack, so fail closed rather than ship a half-wired feature. Local/dev
-            # may run with an in-memory blob store and CU disabled.
+            # Deployed libraries need Blob storage and a CU endpoint. On the
+            # apps lane the preceding manifest check already established that
+            # endpoint, so only a missing Blob URL can trigger this error.
             raise RuntimeError(
                 "Document understanding requires AI4IA_CU_BASE_URL and "
                 "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL outside local, or disable it with "

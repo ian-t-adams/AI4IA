@@ -181,23 +181,23 @@ cannot consume the public output contract.
 
 ### Consumed app infrastructure outputs without root exports
 
-These are also part of the source consumer contract; they must not be confused
-with gateway resource ownership.
+These current app bindings replace the historical line references for this
+table. They do not confer ownership of gateway resources.
 
 | Producer output / binding source | Destination; mode and template source |
 | --- | --- |
-| `data.documentBlobAccountUrl/documentBlobContainerName`, `infra/main.bicep:1051`–`1052` | `AI4IA_DOCUMENT_BLOB_ACCOUNT_URL` / `AI4IA_DOCUMENT_BLOB_CONTAINER`, conditional plain env `infra/modules/api.bicep:733`–`741` |
-| `data.inlineAttachmentBlobContainerName`, `infra/main.bicep:1070` | `AI4IA_INLINE_ATTACHMENT_BLOB_CONTAINER`, conditional plain env `infra/modules/api.bicep:880` |
-| `data.imageBlobAccountUrl/imageBlobContainerName`, `infra/main.bicep:1089`–`1090` | `AI4IA_IMAGE_BLOB_ACCOUNT_URL` / `AI4IA_IMAGE_BLOB_CONTAINER`, conditional plain env `infra/modules/api.bicep:900`–`906` |
-| `data.photoAvatarBlobAccountUrl/photoAvatarBlobContainerName`, `infra/main.bicep:1092`–`1093` | `AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL` / `AI4IA_PHOTO_AVATAR_BLOB_CONTAINER`, conditional plain env `infra/modules/api.bicep:918`–`924` |
-| `data.cosmosId`, `infra/main.bicep:1110` | `AI4IA_METRICS_COSMOS_RESOURCE_ID`, plain env `infra/modules/api.bicep:982` |
-| `search.searchId`, `infra/main.bicep:1107` | `AI4IA_METRICS_SEARCH_RESOURCE_ID`, conditional plain env `infra/modules/api.bicep:988` |
-| `monitoring.logAnalyticsCustomerId`, `infra/main.bicep:1109` | `AI4IA_LOG_ANALYTICS_WORKSPACE_ID`, plain env `infra/modules/api.bicep:1000` |
-| `monitoring.logAnalyticsId`, `infra/main.bicep:977` | `AI4IA_LOG_ANALYTICS_WORKSPACE_RESOURCE_ID`, plain env `infra/modules/api.bicep:1004`; also diagnostic resource inputs |
-| `durabletask.endpoint/taskHubName`, `infra/main.bicep:1079`–`1080` | `AI4IA_DURABLE_TASK_ENDPOINT` / `AI4IA_DURABLE_TASK_HUB_NAME`, conditional plain env `infra/modules/api.bicep:858`–`864` |
-| `platform.containerEnvDefaultDomain`, `infra/main.bicep:747`, `953` | Derived `AI4IA_REALTIME_ALLOWED_ORIGINS` and serving URLs, plain env `infra/modules/api.bicep:626`; not a secret |
-| API identity `resourceId/clientId`, `infra/main.bicep:978`–`979` | ACA user-assigned identity attachment / `AZURE_CLIENT_ID`, not a role grant; `infra/modules/api.bicep:1166` |
-| Web identity `resourceId`, `infra/main.bicep:1151` | ACA user-assigned identity attachment, `infra/modules/web.bicep:244`; no frontend credential env |
+| `data.documentBlobAccountUrl/documentBlobContainerName`, `infra/main.bicep:749-750` | `AI4IA_DOCUMENT_BLOB_ACCOUNT_URL` / `AI4IA_DOCUMENT_BLOB_CONTAINER`, conditional env `infra/modules/api.bicep:464-472` |
+| `data.inlineAttachmentBlobContainerName` | No binding for `AI4IA_INLINE_ATTACHMENT_BLOB_CONTAINER`. The root does not enable `deployInlineAttachmentStorage`; the apps lane disables inline compute. |
+| `data.imageBlobAccountUrl/imageBlobContainerName`, `infra/main.bicep:772-773` | `AI4IA_IMAGE_BLOB_ACCOUNT_URL` / `AI4IA_IMAGE_BLOB_CONTAINER`, conditional env `infra/modules/api.bicep:568-574` |
+| Photo avatar storage | No API template binding. The avatar profile checks `AI4IA_PHOTO_AVATAR_BLOB_ACCOUNT_URL` against the image account and `AI4IA_PHOTO_AVATAR_BLOB_CONTAINER` against `avatars` in `scripts/apps_gateway_release.py:887-888`. |
+| `data.cosmosId`, `infra/main.bicep:785` | `AI4IA_METRICS_COSMOS_RESOURCE_ID`, `infra/modules/api.bicep:619` |
+| `search.searchId`, `infra/main.bicep:782` | `AI4IA_METRICS_SEARCH_RESOURCE_ID`, conditional env `infra/modules/api.bicep:625` |
+| `monitoring.logAnalyticsCustomerId`, `infra/main.bicep:784` | `AI4IA_LOG_ANALYTICS_WORKSPACE_ID`, `infra/modules/api.bicep:637` |
+| `monitoring.logAnalyticsId`, `infra/main.bicep:711` | `AI4IA_LOG_ANALYTICS_WORKSPACE_RESOURCE_ID`, `infra/modules/api.bicep:641`; also used for diagnostics |
+| `durabletask.endpoint/taskHubName`, `infra/main.bicep:762-763` | `AI4IA_DURABLE_TASK_ENDPOINT` / `AI4IA_DURABLE_TASK_HUB_NAME`, conditional env `infra/modules/api.bicep:542-546` |
+| `platform.containerEnvDefaultDomain`, `infra/main.bicep:695` | Derives `legacyApiUrl`; no `AI4IA_REALTIME_ALLOWED_ORIGINS` binding |
+| API identity `resourceId/clientId`, `infra/main.bicep:712-713` | ACA identity attachment and `AZURE_CLIENT_ID`, not a role grant; `infra/modules/api.bicep:780-797` |
+| Web identity `resourceId`, `infra/main.bicep:826` | ACA identity attachment, `infra/modules/web.bicep:215`; no frontend credential env |
 
 Private recovery preserves optional Key Vault secret metadata through
 `RecoverySecretDescriptor.keyVaultUrl/identity` and `inheritedSecrets`

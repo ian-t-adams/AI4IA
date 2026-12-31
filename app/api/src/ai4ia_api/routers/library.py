@@ -1,14 +1,9 @@
 """Per-user document library API.
 
-Feature-flagged and default-OFF: when ``document_understanding_enabled`` is
-false the library repository is never constructed (``app.state.document_library``
-is ``None``) and every route here refuses with 404, so the app's default
-behavior is unchanged. When enabled, this exposes the user's cross-session
-document manifests (list/get/delete) and the analyzer registry (built-ins +
-per-user custom CRUD). Ownership is enforced on every operation.
-
-Content Understanding ingest (upload → blob → crack → index) lands in 11B; 11A
-ships only the storage spine so the data model and governance are settled first.
+These routes cover upload, analysis, media and timelines, index inspection
+and rebuilds, chunk purge, deletion, memory, sharing, annotations and custom
+analyzers. Version downloads also require document compute. Disabled libraries
+return 404.
 """
 from __future__ import annotations
 
@@ -257,15 +252,8 @@ class LibrarySummary(BaseModel):
     )
 
 
-# A custom analyzer's baseAnalyzerId is interpolated directly into the Content
-# Understanding request URL path (see ContentUnderstandingClient.submit_url), so
-# it is restricted to the same charset the CU service itself uses for analyzer
-# ids. This blocks "/", "?", "#", whitespace, and control characters (including
-# a trailing newline) from reaching URL construction. The rule lives in
-# ``content_understanding.models`` so this validator and the CU client's own
-# defense-in-depth check can never drift apart.
-
-
+# The library accepts a leading '.', '_' or '-'. Gateway dispatch additionally
+# requires the first character to be alphanumeric.
 class AnalyzerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=1000)

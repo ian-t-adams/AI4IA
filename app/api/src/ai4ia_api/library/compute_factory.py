@@ -3,8 +3,7 @@
 Returns ``None`` when document compute is disabled (or its prerequisites were not
 built), so the chat hot path never classifies intent, never advertises the
 ``run_code`` / ``export_document`` tools, and the version-download endpoint
-refuses — the default-OFF, zero-regression posture, layered on top of document
-understanding (11A/11B).
+refuses. Compute requires document understanding and is off on the apps lane.
 
 When enabled, the bundle reuses the ingestor's backing IO (repository + blob
 store) and the already-built retrieval consumer, exactly like

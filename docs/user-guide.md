@@ -327,8 +327,9 @@ answer. Shortened payloads retain their original redacted size and digest.
 
 ## Documents and media
 
-Choose **Attach** for a one-off file. For a reusable source, open **Document
-library**, upload it and wait for **ready**. In the conversation, open **Context**
+When **Document library** is enabled, **Attach** also saves files there.
+Otherwise, attachments stay in the current chat. For a reusable source, open
+**Document library**, upload it and wait for **ready**. Open **Context**
 and check that the document is selected before asking about it. Uploads run one
 at a time. Wait for each to finish or retry a failed upload before switching chats.
 
@@ -339,16 +340,18 @@ at a time. Wait for each to finish or retry a failed upload before switching cha
 
 Only **ready** library documents participate in retrieval, sharing, media
 deep-links, memory saves, and document tools. Upload acceptance alone does not
-mean analysis and indexing have completed.
+mean analysis and indexing have completed. The shared gateway limits library
+uploads to **42 MiB** even if the composer shows a higher limit. If an upload
+returns 413, reduce the file size and check the analyzer's limit.
 
 ### Choose an analyzer
 
 - **Automatic - Content Understanding** chooses the modality-appropriate Azure
   analyzer and is the normal default.
 - **Mistral Document AI / Mistral OCR 4** are explicit PDF/image alternatives,
-  limited to 30 pages and 30 MB per request.
+  limited to 30 pages and 30 MiB per request.
 - When enabled, **Content Understanding Read / Layout** are preview,
-  synchronous options for small files: 10 MB and the first five PDF pages.
+  synchronous options for small files: 10 MiB and the first five PDF pages.
 
 The analyzer is part of deduplication: the same bytes analyzed two ways produce
 separately attributable results. Ready Content Understanding documents can expose
@@ -368,11 +371,10 @@ to an empty selection disables library context; older sessions without a
 selection retain the all-accessible behavior. Revoked sharing is rechecked, so
 a stale selected id cannot restore access.
 
-Search is derived state. Cosmos owns the manifest and Blob owns the source
-bytes and parsed artifacts. Without a Search endpoint, the library uses an
-in-memory chunk store even outside local development. That index is replica-local
-and lost on restart; stored summaries and parsed-document reads remain available.
-It is not equivalent to shared, persistent retrieval on a scaled deployment.
+Deployed libraries require Search. Only local development can use an in-memory
+index. If Search has no room for a new per-user index, the file still uploads
+and analysis can incur charges. The document then shows **failed** with a
+quota error and is unavailable for retrieval.
 
 ### Managing the index
 

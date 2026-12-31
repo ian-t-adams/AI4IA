@@ -269,7 +269,7 @@ class DocumentIngestor:
                 decision.reason or "account is not entitled to document analysis"
             )
 
-    # Read-only accessors so the retrieval consumer (11B-2) can share the SAME
+    # Read-only accessors let retrieval share the same
     # backing IO instances the producer writes through. This matters for the
     # in-memory stores used in local/dev/tests: a document indexed into the
     # ingestor's in-process chunk/blob store would be invisible to retrieval if
@@ -1294,9 +1294,8 @@ class DocumentIngestor:
                 "no parsed artifacts remain for this document; re-upload it"
             )
 
-        # Drop first so a rebuild that fails part-way cannot leave a mix of old
-        # and new chunks behind, which would return stale text against fresh
-        # citations.
+        # Delete first to avoid mixing old and new chunks. A failed batch
+        # leaves only the chunks written so far and the previous chunkCount.
         await self._chunks.delete_document(user_id, document_id)
         batch = max(1, self._settings.document_embed_batch)
         for start in range(0, len(records), batch):

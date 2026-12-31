@@ -38,16 +38,9 @@ _PAGE_USAGE_METERS = {
     "documentPagesStandardInline": "content-understanding-document-standard",
 }
 
-# Content Understanding analyzer-id contract: 1-64 characters of letters, digits,
-# '.', '_' and '-' (matches the service's own resource-id rules). ``fullmatch`` (not
-# ``match`` + ``$``) so a trailing newline can never sneak through — ``$`` alone
-# matches just before a final "\n", which ``fullmatch`` correctly rejects.
-#
-# Shared between the request-model validator (``AnalyzerCreate.baseAnalyzerId`` in
-# routers/library.py) and :meth:`ContentUnderstandingClient.submit_url` below, so a
-# persisted/legacy analyzer id that predates or otherwise bypasses the request
-# model (the ``Analyzer`` domain model itself has no such validator) can never be
-# interpolated into a live CU request URL.
+# Library and CU path validation use fullmatch to reject trailing newlines.
+# Gateway dispatch also requires an alphanumeric first character, so IDs
+# starting with '.', '_' or '-' can pass this check but fail at dispatch.
 ANALYZER_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 

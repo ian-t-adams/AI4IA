@@ -2964,7 +2964,10 @@ only the exact production gateway peering (read-only).
    template-only PATCH copies the serving template with the receipt image, a
    deterministic `gwon-<source>-<run>` suffix (54-character app/revision name
    cap), the flag row exactly `true`, read-only ephemeral storage omitted, and
-   every row in the script's explicit `LEGACY_ENV` set removed. A remaining
+   rows in `LEGACY_ENV` removed except those retained for the avatar profile.
+   `AI4IA_DOCUMENT_COMPUTE_ENABLED`, `AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED`
+   and `AI4IA_INLINE_ATTACHMENT_BLOB_CONTAINER` are not in that set. They
+   can carry over; the apps lane forces both compute modes off. A remaining
    env `secretRef` to a retired gateway secret refuses; `configuration.secrets`
    is never touched (unreferenced secrets drop at the next Bicep reconcile).
    Multiple-mode pinned traffic gives the new revision 0%. After readiness and
@@ -3587,10 +3590,11 @@ With per-user indexes the tier's **index** limit becomes a limit on **users**:
 | S2 / S3 | 200 | 200 |
 | S3 HD | 1000 per partition | designed for this pattern |
 
-The user who would be number 51 on S1 cannot upload at all — index creation is on
-the ingest path. Azure reports it as a generic 400 that never mentions tenancy,
-so the store raises `SearchIndexQuotaError` naming both remedies: raise the tier,
-or set `AI4IA_SEARCH_INDEX_PER_USER=false`.
+When no index slots remain, a new user can still upload. Analysis runs and
+can incur charges before Search tries to create the index. The document then
+shows `failed` with a quota error and cannot be retrieved. The store maps
+Azure's 400 to `SearchIndexQuotaError`. Raise the tier or plan a switch to
+`AI4IA_SEARCH_INDEX_PER_USER=false` and reindex.
 
 Microsoft's own guidance is that a shared index with a tenant filter is the
 cheaper pattern at small and medium scale, and that dedicated indexes suit
