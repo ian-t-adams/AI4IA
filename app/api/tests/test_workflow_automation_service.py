@@ -345,6 +345,23 @@ def test_http_inbox_and_one_time_review_are_owner_scoped(client):
     assert sent == ["hello"] and len(calls) == 2
 
 
+def test_own_run_id_without_automation_history_is_not_found(client):
+    service, _, _ = install(client)
+    newcomer = {"X-Dev-User": "never-automated"}
+    session = client.post(
+        "/api/sessions",
+        json={"model": "gpt-5.4", "libraryDocumentIds": []},
+        headers=newcomer,
+    ).json()
+    owner = session["userId"]
+    assert client.portal.call(service.store.read_owner, owner) is None
+    # Same 404 as a foreign prefix, not a 503 that looks like an outage.
+    for run_id in (f"{owner}:missing", "different-owner:missing"):
+        response = client.get(f"/api/workflows/automation/runs/{run_id}", headers=newcomer)
+        assert response.status_code == 404, response.text
+        assert response.json()["code"] == "run_not_found"
+
+
 def test_http_run_rejects_blanket_approval_and_unsupported_dollar_caps(client):
     service, calls, _ = install(client)
     user, run = begin(client, service)
