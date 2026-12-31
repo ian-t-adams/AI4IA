@@ -17,7 +17,11 @@ from azure.cosmos.exceptions import CosmosAccessConditionFailedError
 from fastapi.testclient import TestClient
 
 from ai4ia_api.main import create_app
-from ai4ia_api.sessions.deletion_models import ConversationBusyError, DeletionUnavailableError
+from ai4ia_api.sessions.deletion_models import (
+    ConversationBusyError,
+    DeletionIntegrityError,
+    DeletionUnavailableError,
+)
 from ai4ia_api.sessions.models import Message, MessageRole, Session
 from ai4ia_api.sessions.repository import SessionNotFoundError
 from tests.conftest import make_settings
@@ -132,6 +136,75 @@ async def test_access_still_refuses_a_generation_it_did_not_read():
     assert state.sessions.items[KEY] == before
     assert len(state.sessions.patch_predicates) == 3
     assert all(p.endswith("c.deletionEpoch = 'older'") for p in state.sessions.patch_predicates)
+
+
+def body_of(raw: dict) -> dict:
+    return {key: value for key, value in raw.items() if not key.startswith("_")}
+
+
+TRANSITIONS = {
+    # The committed record after this request's first (lagging) observation.
+    "same_generation_edit": lambda body: body | {"title": "Edited elsewhere"},
+    "new_generation": lambda body: body | {"deletionEpoch": "newer-generation"},
+    "legacy_downgrade": lambda body: {
+        key: value for key, value in body.items()
+        if key not in {"kind", "deletionProtocol", "deletionEpoch", "ttl"}
+    },
+    "legacy_downgrade_keeping_epoch": lambda body: {
+        key: value for key, value in body.items() if key not in {"kind", "deletionProtocol"}
+    },
+}
+
+
+@pytest.mark.parametrize("operation", ["access", "mutation"])
+@pytest.mark.parametrize("transition", [*TRANSITIONS, "tombstone"])
+async def test_bounded_attempts_never_adopt_another_generation_or_a_downgrade(
+    operation, transition,
+):
+    state = CosmosState()
+    repo = await conversations(state)
+    if transition == "tombstone":
+        await repo.begin_deletion(UID, "s0")
+    else:
+        state.sessions._put(TRANSITIONS[transition](body_of(state.sessions.items[KEY])))
+    committed = dict(state.sessions.items[KEY])
+    # This request's first read still observes the active v1 generation.
+    state.sessions.lagging_reads[KEY] = 1
+    stamp = "2026-12-31T00:00:00Z"
+    run = (
+        (lambda: repo.get_session(UID, "s0")) if operation == "access" else
+        (lambda: repo._patch_session_item(
+            UID, "s0", [{"op": "set", "path": "/updatedAt", "value": stamp}],
+        ))
+    )
+    if transition == "same_generation_edit":
+        # An unrelated edit of the same generation is not a conflict.
+        await run()
+        current = state.sessions.items[KEY]
+        assert current["title"] == "Edited elsewhere"
+        assert (current["updatedAt"] == stamp) == (operation == "mutation")
+        return
+    expected = SessionNotFoundError if transition == "tombstone" else DeletionIntegrityError
+    with pytest.raises(expected):
+        await run()
+    assert state.sessions.items[KEY] == committed
+
+
+async def test_an_explicit_caller_etag_still_refuses_a_same_generation_edit():
+    state = CosmosState()
+    repo = await conversations(state)
+    observed = state.sessions.items[KEY]["_etag"]
+    await repo.touch_session(UID, "s0")
+    committed = dict(state.sessions.items[KEY])
+    state.sessions.patch_predicates.clear()
+    # The caller owns this compare-and-swap (and its retry loop); it is never
+    # relaxed into a generation predicate.
+    with pytest.raises(CosmosAccessConditionFailedError):
+        await repo._patch_session_item(
+            UID, "s0", [{"op": "set", "path": "/title", "value": "Lost update"}], etag=observed,
+        )
+    assert state.sessions.patch_predicates == []
+    assert state.sessions.items[KEY] == committed
 
 
 def api_with(state: CosmosState):

@@ -196,15 +196,28 @@ class CosmosDeletionMixin:
             raise SessionNotFoundError(session_id)
         return dict(raw)
 
+    @staticmethod
+    def _assert_same_generation(first: Mapping[str, Any] | None, raw: Mapping[str, Any]) -> None:
+        """Bounded attempts after a definitive refusal stay on the first
+        observed v1 generation: never adopt another one, never accept a
+        downgrade to an unversioned record."""
+        if first is None or first.get("deletionProtocol") != 1:
+            return
+        if raw.get("deletionProtocol") != 1 or raw.get("deletionEpoch") != first["deletionEpoch"]:
+            raise DeletionIntegrityError("Conversation generation changed")
+
     async def _active_raw(self, user_id: str, session_id: str) -> dict[str, Any]:
         from azure.cosmos.exceptions import (
             CosmosAccessConditionFailedError,
             CosmosResourceNotFoundError,
         )
 
+        first: dict[str, Any] | None = None
         for _ in range(CAS_ATTEMPTS):
             raw = await self._read_session_raw(user_id, session_id)
             self._assert_active(raw, user_id, session_id)
+            self._assert_same_generation(first, raw)
+            first = first or raw
             if raw.get("deletionProtocol") != 1:
                 return raw
             try:

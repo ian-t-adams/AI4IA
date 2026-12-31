@@ -304,8 +304,15 @@ concurrent write, so simultaneous reads of one conversation (sidebar, history,
 documents, polls) and its routine updates (touch, rename) no longer consume each
 other's attempts. Session updates without a caller-owned ETag use the same
 generation predicate. A predicate refusal writes nothing and re-reads; after
-three refusals the request is `conversation_busy`. This costs additional Cosmos
-requests/RUs and is deliberately opt-in.
+three refusals the request is `conversation_busy`. Those bounded re-reads stay
+pinned to the generation the request first observed: if the record is now
+another generation, or an unversioned (legacy-shaped) record, the request is
+refused as `conversation_integrity` and nothing is written, so a stale request
+can never adopt a newer conversation or accept a downgrade. A same-generation
+edit by someone else is not a conflict. A caller-supplied ETag (title, consent,
+fresh-claim and similar compare-and-swap writers) is never relaxed into the
+predicate; its 412 returns to the caller's own retry loop. This costs additional
+Cosmos requests/RUs and is deliberately opt-in.
 
 Refusals are reported as 503 with distinct codes, each also logged as one
 `Conversation store refused request -> 503 (category=... reason=... route=...)`

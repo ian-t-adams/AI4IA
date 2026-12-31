@@ -140,9 +140,12 @@ class CosmosSessionRepository(CosmosDeletionMixin):
             CosmosResourceNotFoundError,
         )
 
+        first: dict[str, Any] | None = None
         for _ in range(CAS_ATTEMPTS):
             raw = await self._read_session_raw(user_id, session_id)
             self._assert_active(raw, user_id, session_id)
+            self._assert_same_generation(first, raw)
+            first = first or raw
             kwargs: dict[str, Any] = {}
             if etag is not None:
                 from azure.core import MatchConditions
