@@ -212,6 +212,16 @@ describe("entitlementLabel", () => {
     } as EntitlementView;
     expect(entitlementLabel(ent)).toBe("5K tok/day, 3 runs/day");
   });
+  it("says a cost cap counts priced turns only, since gateway chat has no app price", () => {
+    const ent = {
+      isUnlimited: false,
+      disabled: false,
+      requestsPerMinute: 10,
+      costPerDayMicroUsd: 1_000_000,
+      costPerMonthMicroUsd: 20_000_000,
+    } as EntitlementView;
+    expect(entitlementLabel(ent)).toBe("10/min, $1.00/day (priced turns), $20.00/mo (priced turns)");
+  });
 });
 
 describe("shortUserId", () => {

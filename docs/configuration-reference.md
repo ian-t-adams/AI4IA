@@ -1021,7 +1021,12 @@ processing scope; region/residency constraints without supported evidence
 cannot select a route. Selected models have unknown local prices rather than inherited
 provider/SKU tariffs. Local ledger/receipt and quota machinery still runs;
 unknown usage/prices are not zero, and this supplies no gateway accounting
-or Azure bill cap. Hard-quota and finite-workflow refusals remain in force.
+or Azure bill cap. Soft cost caps (`costPerDayMicroUsd`,
+`costPerMonthMicroUsd`) count only priced turns, so these models' chat adds
+nothing toward one and is refused only after priced image, document or avatar
+turns reach it; request caps count every metered turn and token caps count
+turns whose usage was reported. Entitlement views state this in `capCoverage`.
+Hard-quota and finite-workflow refusals remain in force.
 
 Unmapped models are unavailable, not routed elsewhere. Realtime, Speech Voice
 Live/avatar, Code Interpreter, `gpt-audio`, provider-native audio/OCR/Decision,

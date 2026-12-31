@@ -208,6 +208,15 @@ describe("AdminDashboard new analytics panels", () => {
     expect(fetchMyEntitlement).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
   });
 
+  it("shows what the signed-in admin's cost cap counts", async () => {
+    const coverage = "Cost caps count only turns with a known price.";
+    vi.mocked(fetchMyEntitlement).mockResolvedValue({ userId: "alice-id", source: "override",
+      isUnlimited: false, disabled: false, costPerDayMicroUsd: 1_000_000, capCoverage: [coverage] });
+    render(<AdminDashboard />);
+    expect(await screen.findByText(coverage)).toBeVisible();
+    expect(screen.getByText(/^Your usage limits: \$1\.00\/day \(priced turns\)/)).toBeInTheDocument();
+  });
+
   it("hides the own-limits line when it can't be read, and never reads it for a refused caller", async () => {
     render(<AdminDashboard />);
     await screen.findByText("Active users");
@@ -307,6 +316,22 @@ describe("AdminDashboard new analytics panels", () => {
     expect(within(users).getByText("Disabled")).toHaveAttribute("title", write
       ? "Managed via PUT/DELETE /api/admin/entitlements/{userId}"
       : "Read-only entitlement. Changes require entitlement-write access.");
+  });
+
+  it("adds what a user's token or cost cap counts to the top-users limit tooltip", async () => {
+    const coverage = "Token caps count only turns whose token usage was reported.";
+    vi.mocked(fetchWhoAmI).mockResolvedValue({ subject: "entitlement-reader", isAdmin: true,
+      adminOperations: ["admin.usage.read", "admin.entitlements.read"] });
+    vi.mocked(fetchOverview).mockResolvedValue({ ...overview, byUser: [{
+      userId: "opaque-user", requests: 1, erroredRequests: 0, promptTokens: 1, completionTokens: 1, totalTokens: 2,
+      costMicroUsd: 0, costKnown: true, entitlementKnown: true,
+      entitlement: { userId: "opaque-user", source: "override", disabled: false, isUnlimited: false,
+        tokensPerDay: 5000, capCoverage: [coverage] },
+    }] });
+    render(<AdminDashboard />);
+    const users = await panelByHeading("Top users");
+    expect(within(users).getByText("5K tok/day")).toHaveAttribute("title",
+      `Read-only entitlement. Changes require entitlement-write access.\n${coverage}`);
   });
 
   it.each([false, true])("requires a separate MCP refresh grant (%s) and never refreshes automatically", async (refresh) => {

@@ -242,6 +242,8 @@ ledger window in a replica also serving conversations.
 
 Default entitlements read prior usage rather than atomically reserving capacity.
 Parallel admissions and missing provider meters can overshoot a budget.
+Cost caps count only priced turns, and gateway-routed models have no local
+price, so their chat never counts toward a cost cap.
 Ledger-check failures allow work; entitlement-store failures retain a cached
 disabled override or use the configured default policy. These are soft checks,
 not a hard quota or spending guarantee.
