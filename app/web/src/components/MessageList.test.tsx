@@ -566,6 +566,26 @@ describe("MessageList", () => {
     // Raw HTML is disabled, so no injected element is created from model output.
     expect(container.querySelector("b")).toBeNull();
   });
+
+  it("tells the reader when copying a reply fails, then recovers on a later copy", async () => {
+    const writeText = vi.fn()
+      .mockRejectedValueOnce(new DOMException("Write permission denied.", "NotAllowedError"))
+      .mockResolvedValueOnce(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      render(<MessageList messages={[msg({ id: "a1", role: "assistant", content: "Copy me" })]} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+      const failed = await screen.findByRole("button", { name: "Copy failed" });
+      expect(failed).toHaveTextContent("Copy failed");
+      expect(writeText).toHaveBeenCalledWith("Copy me");
+
+      fireEvent.click(failed);
+      expect(await screen.findByRole("button", { name: "Message copied" })).toHaveTextContent("Copied");
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
 });
 
 // Audit P1-14. The reader's whole protection here is that a citation the model

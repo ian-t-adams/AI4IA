@@ -576,12 +576,12 @@ function DocumentAttachmentView({ attachment }: { attachment: MessageAttachment 
 }
 
 function CopyAction({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
+    if (!result) return;
+    const timer = setTimeout(() => setResult(null), 1600);
     return () => clearTimeout(timer);
-  }, [copied]);
+  }, [result]);
   if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return null;
   return (
     <button
@@ -589,14 +589,14 @@ function CopyAction({ text }: { text: string }) {
       className="message-action"
       onClick={() => {
         void navigator.clipboard.writeText(text).then(
-          () => setCopied(true),
-          () => setCopied(false),
+          () => setResult("copied"),
+          () => setResult("failed"),
         );
       }}
-      aria-label={copied ? "Message copied" : "Copy message"}
+      aria-label={result === "copied" ? "Message copied" : result === "failed" ? "Copy failed" : "Copy message"}
     >
-      <Icon name={copied ? "check" : "copy"} size={16} />
-      {copied ? "Copied" : "Copy"}
+      <Icon name={result === "copied" ? "check" : result === "failed" ? "close" : "copy"} size={16} />
+      {result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : "Copy"}
     </button>
   );
 }
