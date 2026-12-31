@@ -5,6 +5,7 @@ a fake embedder); no network."""
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 from azure.core.exceptions import HttpResponseError
@@ -244,6 +245,34 @@ async def test_context_block_best_effort_on_repo_failure():
     assert context.status == "unavailable"
     assert "Library retrieval is unavailable" in context.block
     assert context.sources == []
+
+
+async def test_shared_lookup_failure_logs_traceback_without_caller_email(caplog):
+    class SharedLookupDown(InMemoryDocumentLibraryRepository):
+        async def list_shared_with(self, email):
+            raise RuntimeError("shared lookup down")
+
+    library = SharedLookupDown()
+    blob = InMemoryBlobStore()
+    svc = _service(library=library, blob=blob)
+    own = await _seed_doc(library, blob, user="bob-uid", filename="own.pdf")
+
+    caplog.set_level(logging.WARNING, logger="ai4ia_api.library.retrieval")
+    block = await svc.context_block("bob-uid", "q", nonce="n5", email="Bob.Private@Example.com")
+
+    # Own documents still render; shared ones are dropped best-effort as before.
+    assert f"id={own.id}" in block
+    failures = [
+        record
+        for record in caplog.records
+        if record.name == "ai4ia_api.library.retrieval"
+        and "shared-document lookup failed" in record.getMessage()
+    ]
+    assert len(failures) == 1
+    assert failures[0].levelno == logging.WARNING
+    assert failures[0].exc_info is not None
+    assert "shared lookup down" in caplog.text
+    assert "bob.private@example.com" not in caplog.text.lower()
 
 
 class _UnavailableResults(_FakeResults):

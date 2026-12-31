@@ -171,7 +171,8 @@ class DocumentRetrievalService:
         try:
             docs = await lookup(principal)
         except Exception:  # noqa: BLE001 - retrieval must never break a turn
-            logger.warning("shared-document lookup failed email=%s", principal, exc_info=True)
+            # Never log the caller's email; the traceback is enough to diagnose.
+            logger.warning("shared-document lookup failed", exc_info=True)
             return []
         ready = [d for d in docs if d.status == DocumentStatus.ready]
         ready.sort(key=lambda d: d.updatedAt, reverse=True)
