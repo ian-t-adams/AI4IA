@@ -190,6 +190,14 @@ def _indexing_failure_detail(result: Any) -> str:
     return f"key={key!r} status={status_code!r} error={str(error or '')[:200]!r}"
 
 
+class SearchIndexBatchError(RuntimeError):
+    """Azure AI Search accepted only part of a chunk batch.
+
+    A ``RuntimeError`` subclass so existing broad handlers are unaffected; the
+    single-document reindex route maps it to a retryable 503.
+    """
+
+
 def _validated_batch_count(
     operation: str,
     results: Sequence[Any],
@@ -198,7 +206,7 @@ def _validated_batch_count(
     failed = [result for result in results if not _indexing_succeeded(result)]
     if len(results) != expected or failed:
         detail = "; ".join(_indexing_failure_detail(result) for result in failed[:3])
-        raise RuntimeError(
+        raise SearchIndexBatchError(
             f"Azure AI Search {operation} "
             f"{len(results) - len(failed)}/{expected} document chunks"
             + (f": {detail}" if detail else "")
