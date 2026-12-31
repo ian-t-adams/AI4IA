@@ -559,7 +559,14 @@ egress. Members play back only their own clips; anyone else gets 404. Clearing
 the flag holds generation and playback without deleting records. Release it
 only through the [signed member profile](runbooks/deployment.md#signed-member-video-profile).
 
-Member prompts and negative prompts follow the gateway's fixed-v1 plain-text
+Members send only their own prompt for one of the five fixed-v1 profiles. The
+capability offers each profile's `default` option alone, without `durations`,
+`rate` or `controls`, so the browser shows fixed settings. A member request
+naming another `optionId` or carrying any override, including a negative
+prompt or a value equal to the default, is refused with 422 `invalid_settings`
+before anything is sent or charged.
+
+Member prompts follow the gateway's fixed-v1 plain-text
 rule, checked before anything is sent or charged: no `\`, `@`, `//`, `<<<`,
 `>>>`, `www.`, `%2f` or `%3a` (any case); no `http`, `https`, `ftp`, `file`,
 `data`, `blob`, `mailto` or `cid` followed by `:` at a word boundary; no
@@ -569,12 +576,13 @@ and words such as `metadata:` are text. The browser pre-check uses fixed-v1.
 The API still applies the stricter original rule to pilot and qualification
 prompts and can reject text that passes the browser check.
 
-Each profile advertises `options` with effective settings, `durations`, a
-per-second `rate` and a requested `estimate`. The model's `controls` lists the
-independent settings. `optionId` selects a resolution (MiniMax), resolution and
-frame rate (LTX), or audio choice (Kling). Omission selects `default`.
+Outside member access, each profile advertises `options` with effective
+settings, `durations`, a per-second `rate` and a requested `estimate`. The
+model's `controls` lists the independent settings. `optionId` selects a
+resolution (MiniMax), resolution and frame rate (LTX), or audio choice
+(Kling). Omission selects `default`.
 The original five default bodies and the operator-only qualification defaults
-are unchanged. No override is accepted by qualification.
+are unchanged. Neither qualification nor member access accepts an override.
 
 | Profile | `durationSeconds` | Other controls |
 |---|---|---|

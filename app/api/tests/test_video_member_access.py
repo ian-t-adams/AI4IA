@@ -14,6 +14,7 @@ from ai4ia_api.auth.policy_claims import verified_policy_claims
 from ai4ia_api.auth.userid import internal_user_id
 from ai4ia_api.usage.service import telemetry_identifier
 from ai4ia_api.video_jobs.contract import PAID_MAX_TOTAL
+from ai4ia_api.video_jobs.profiles import profile
 from ai4ia_api.video_jobs.service import VideoJobError, validate_member_prompt, validate_prompt
 from ai4ia_api.video_jobs.transport import HttpVideoJobsTransport
 from tests.conftest import make_settings
@@ -24,6 +25,14 @@ from tests.test_video_policy import governed, policy_for
 FEATURES = "video-create,video-status,video-content"
 OTHER_TENANT = "00000000-0000-4000-8000-000000000002"
 NO_MODEL_DOMAINS = {"domains": {}}
+# The gateway's fixed-v1 vectors: each member body is exactly model, prompt and these fields.
+GATEWAY_FIXED_V1 = {
+    "fal-minimax-h3-max": {"duration": 5, "resolution": "480P", "prompt_expansion_mode": "disabled"},
+    "fal-minimax-h3-max-turbo": {"duration": 5, "resolution": "480P", "prompt_expansion_mode": "disabled"},
+    "fal-ltx-2-5-fast": {"duration": 6, "resolution": "720p", "aspect_ratio": "16:9", "generate_audio": False},
+    "fal-ltx-2-5-pro": {"duration": 6, "resolution": "720p", "aspect_ratio": "16:9", "generate_audio": False},
+    "fal-kling-v3-pro-dz": {"duration": "3", "aspect_ratio": "16:9", "generate_audio": False},
+}
 
 
 def member(name="owner-a", tenant=TENANT) -> AuthenticatedUser:
@@ -176,21 +185,58 @@ def test_member_prompts_follow_the_fixed_v1_rule_and_pilot_prompts_keep_theirs()
             validate_prompt(text)
 
 
-def test_member_submits_apply_the_fixed_v1_rule_to_prompt_and_negative_prompt_before_any_send():
+def test_member_submits_apply_the_fixed_v1_prompt_rule_and_send_only_the_fixed_default_body():
     env = member_env()
     try:
-        kling = {"model": ALL_IDS[-1], "consent": CONSENT}
-        for body in ({"prompt": "Try example.com"}, {"prompt": "A lake", "negativePrompt": "mailto:x"}):
-            response = env.client.post("/api/video-jobs", json={**kling, **body})
-            assert response.status_code == 422 and response.json()["detail"]["code"] == "invalid_prompt"
-        assert not env.gateway.requests
-        accepted = env.client.post("/api/video-jobs", json={
-            **kling, "prompt": ACCEPTED[0], "negativePrompt": "metadata: 2.5 seconds of text",
+        rows = env.get("/capability").json()["profiles"]
+        assert [row["id"] for row in rows] == list(ALL_IDS)
+        for row in rows:
+            fixed = profile(row["id"]).option("default").settings().model_dump()
+            assert row["settings"] == fixed and row["controls"] == {} and row["submissionAllowed"]
+            assert row["options"] == [{"id": "default", "settings": fixed, "estimate": row["estimate"]}]
+
+        refused = env.client.post("/api/video-jobs", json={
+            "model": ALL_IDS[-1], "prompt": "Try example.com", "consent": CONSENT,
         })
-        assert accepted.status_code == 202, accepted.text
-        [request] = env.gateway.requests
-        wire = json.loads(request.content)
-        assert wire["prompt"] == ACCEPTED[0] and wire["negative_prompt"] == "metadata: 2.5 seconds of text"
+        assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid_prompt"
+        assert not env.gateway.requests
+        for model in ALL_IDS:
+            accepted = env.client.post("/api/video-jobs", json={
+                "model": model, "prompt": ACCEPTED[0], "consent": CONSENT,
+            })
+            assert accepted.status_code == 202, accepted.text
+            request = env.gateway.requests[-1]
+            # Canonical text keeps JSON types strict: 5 is not 5.0 and false is not 0.
+            sent = json.dumps(json.loads(request.content), sort_keys=True)
+            assert request.method == "POST" and sent == json.dumps(
+                {"model": model, "prompt": ACCEPTED[0], **GATEWAY_FIXED_V1[model]}, sort_keys=True)
+        assert env.gateway.calls("POST") == len(ALL_IDS)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize(("model", "change"), [
+    ("fal-kling-v3-pro-dz", {"optionId": "audio-on"}),
+    ("fal-ltx-2-5-fast", {"optionId": "1080p-25"}),
+    ("fal-minimax-h3-max", {"optionId": "1080p"}),
+    ("fal-minimax-h3-max", {"durationSeconds": 6}),
+    ("fal-minimax-h3-max", {"durationSeconds": 5}),
+    ("fal-minimax-h3-max-turbo", {"aspectRatio": "9:16"}),
+    ("fal-ltx-2-5-pro", {"audio": True}),
+    ("fal-minimax-h3-max", {"promptExpansion": "quality"}),
+    ("fal-minimax-h3-max", {"seed": 7}),
+    ("fal-ltx-2-5-pro", {"cameraMotion": "static"}),
+    ("fal-kling-v3-pro-dz", {"cfgScale": 0.5}),
+    ("fal-kling-v3-pro-dz", {"negativePrompt": "blur"}),
+])
+def test_member_submits_refuse_every_option_and_override_before_any_send(model, change):
+    env = member_env()
+    try:
+        response = env.client.post("/api/video-jobs", json={
+            "model": model, "prompt": ACCEPTED[0], "consent": CONSENT, **change,
+        })
+        assert response.status_code == 422 and response.json()["detail"]["code"] == "invalid_settings"
+        assert not env.gateway.requests and env.get("").json() == {"jobs": []}
     finally:
         env.close()
 
