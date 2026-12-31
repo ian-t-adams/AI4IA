@@ -1111,6 +1111,38 @@ async def test_reindex_replaces_rather_than_duplicates_chunks():
     assert len(found) == second
 
 
+async def test_reindex_failing_part_way_records_only_the_chunks_written():
+    """docs-data B3: a rebuild whose second embedding batch fails must not leave
+    the manifest claiming the old chunk count while the index holds only the
+    first batch."""
+    library = InMemoryDocumentLibraryRepository()
+    chunks = InMemoryDocChunkStore(expected_dim=3)
+    embedder = FakeEmbedder()
+    ingestor = _build(
+        cu=_CU("# T\n\n" + ("alpha beta " * 8)),
+        embedder=embedder,
+        chunks=chunks,
+        library=library,
+        document_embed_batch=1,
+    )
+    doc_id = await _ready_doc(ingestor)
+    assert (await library.get_document("u1", doc_id)).chunkCount >= 2
+
+    second_batch = embedder.calls + 2
+
+    async def _fail_second_batch():
+        if embedder.calls == second_batch:
+            raise RuntimeError("embedding unavailable")
+
+    embedder.on_embed = _fail_second_batch
+    with pytest.raises(RuntimeError, match="embedding unavailable"):
+        await ingestor.reindex("u1", doc_id)
+
+    found = await chunks.search("u1", _QUERY, 100, document_ids=[doc_id])
+    assert len(found) == 1
+    assert (await library.get_document("u1", doc_id)).chunkCount == len(found)
+
+
 async def test_reindex_is_blocked_for_a_disabled_owner():
     """Rebuilding spends on embeddings, so it takes the same gate as analysis."""
     library = InMemoryDocumentLibraryRepository()
