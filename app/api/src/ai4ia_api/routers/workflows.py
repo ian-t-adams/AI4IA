@@ -80,6 +80,28 @@ from ..publishing.refs import AssetVersionRef
 
 router = APIRouter(prefix="/api", tags=["workflows"])
 _DURABLE_SCHEDULING_LEASE_SECONDS = 30
+# Keyed by app.state.durable_workflows_unavailable_reason (set in main.lifespan).
+# Only the "disabled" case may advise turning the flag on; the others already have
+# it on (start_failed) or cannot honour it in this mode (isolated).
+_DURABLE_UNAVAILABLE_DETAIL = {
+    "disabled": (
+        "Durable workflow execution is not enabled on this deployment. "
+        "Retry without 'durable', or ask an operator to set "
+        "AI4IA_DURABLE_WORKFLOWS_ENABLED=true."
+    ),
+    "start_failed": (
+        "Durable workflow execution is enabled, but its worker failed to start, so "
+        "durable runs are refused until the API restarts. Retry without 'durable', or "
+        "ask an operator to check the durable task scheduler and restart the API."
+    ),
+    "isolated": (
+        "Durable workflow execution is not available while this instance runs in an "
+        "isolated mode. Retry without 'durable'."
+    ),
+}
+_DURABLE_UNAVAILABLE_FALLBACK = (
+    "Durable workflow execution is not available on this deployment. Retry without 'durable'."
+)
 
 
 def _utc_now() -> datetime:
@@ -552,13 +574,10 @@ async def run_workflow_endpoint(
         if durable_service is None:
             # Refuse rather than quietly running it synchronously. A caller asking
             # for durability is telling us the run must survive a restart.
+            reason = getattr(request.app.state, "durable_workflows_unavailable_reason", None) or ""
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=(
-                    "Durable workflow execution is not enabled on this deployment. "
-                    "Retry without 'durable', or ask an operator to set "
-                    "AI4IA_DURABLE_WORKFLOWS_ENABLED=true."
-                ),
+                detail=_DURABLE_UNAVAILABLE_DETAIL.get(reason, _DURABLE_UNAVAILABLE_FALLBACK),
             )
 
     if durable_service is not None:

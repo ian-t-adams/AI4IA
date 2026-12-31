@@ -53,6 +53,7 @@ from .models import (
     TERMINAL_STATES,
     CUResult,
     is_valid_analyzer_id,
+    is_valid_gateway_analyzer_id,
     parse_result,
 )
 
@@ -68,7 +69,6 @@ _MAX_RETRY_AFTER_S = 30.0
 # Apps gateway Content Understanding contract (planetexpress-gateway
 # infra/generated/ai4ia-content-understanding/contract.json).
 _GATEWAY_API_VERSIONS = frozenset({CU_GA_API_VERSION, CU_PREVIEW_API_VERSION})
-_GATEWAY_ANALYZER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _GATEWAY_RESULT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _GATEWAY_ERRORS = frozenset({
     "content_understanding_disabled", "caller_not_authorized", "operation_not_enabled",
@@ -321,7 +321,7 @@ class ContentUnderstandingClient:
         # legacy id (or any other path that builds an ``Analyzer`` directly)
         # could otherwise reach this URL unvalidated.
         if not is_valid_analyzer_id(analyzer_id) or (
-            self._gateway and _GATEWAY_ANALYZER_ID.fullmatch(analyzer_id) is None
+            self._gateway and not is_valid_gateway_analyzer_id(analyzer_id)
         ):
             raise ValueError(f"invalid content understanding analyzer id: {analyzer_id!r}")
         return analyzer_id

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 import httpx
@@ -10,6 +11,7 @@ from fastapi import Request, status
 from fastapi.applications import FastAPI
 from fastapi.telemetry import TelemetryConfig
 
+from .auth.base import IdentityProviderUnavailableError
 from .auth.factory import build_auth_provider
 from .agents.agent_catalog import load_agent_catalog
 from .agents.factory import build_user_agent_store
@@ -65,6 +67,7 @@ from .logging_setup import (
     annotate_current_span,
     configure_logging,
     configure_telemetry,
+    emit_custom_event,
     enable_gateway_tracing,
     get_correlation_id,
     new_correlation_id,
@@ -101,6 +104,7 @@ from .routers import voice as voice_router
 from .sessions.factory import build_session_repository
 from .sessions.repository import SessionNotFoundError
 from .sessions.deletion_models import (
+    ConversationBusyError,
     DeletionDisabledError,
     DeletionIntegrityError,
     DeletionMigrationRequiredError,
@@ -130,6 +134,9 @@ from .realtime_canary import realtime_canary_dispatch_guard
 _CORRELATION_HEADER = "x-correlation-id"
 
 logger = logging.getLogger(__name__)
+# Store refusal reasons are source constants ("Message ownership mismatch",
+# guard labels such as "access"); anything else is reported as "unlisted".
+_STORE_REASON = re.compile(r"[A-Za-z][A-Za-z0-9_ /-]{0,79}")
 
 # Cap the startup memory warmup so an unreachable database can't stall the app:
 # warmup is purely diagnostic (the store self-heals by retrying lazily).
@@ -154,7 +161,7 @@ FASTAPI_NATIVE_TELEMETRY: TelemetryConfig = {
 
 
 def _build_video_jobs(settings: Settings, gateway: ModelGatewayClient):
-    """Text-to-video pilot. Off (or chat-only isolation) builds no transport or Blob store."""
+    """Build pilot and member video jobs. Off or chat-only uses memory and no transport."""
     from .library.blob_store import InMemoryBlobStore
     from .video_jobs.service import VideoJobsService
     from .video_jobs.store import VideoJobStore
@@ -301,9 +308,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Best-effort by construction (record_completion never raises), and shares
         # the session store's durability (Cosmos vs in-memory) via the factory.
         usage_repo = build_usage_repository(settings)
-        # Transitional: app ledger/admission/receipt pricing remains local. An
-        # issued gateway name proves no provider SKU or tariff, so selected
-        # models retain unknown cost without disabling any quota checks.
+        # The gateway owns pricing and hard limits. Chat calls with an unknown
+        # model price do not count toward soft dollar caps. Token limits are
+        # separate and use reported usage.
         app.state.usage = UsageService(
             usage_repo,
             load_pricing().without_models(
@@ -430,11 +437,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             entitlements=app.state.entitlements,
             metering=app.state.usage,
         )
-        # Durable store for tool-generated images. Shared (single
-        # instance) so the byte written during a tool turn is readable by the
-        # later authenticated serve request. Durable AzureBlobStore when
-        # image_blob_account_url is set; an in-memory store locally/in tests.
-        # Independent of the document library (image generation ships live).
+        # Images and video jobs use separate stores backed by the same private
+        # container. Signed avatar profiles require previews in a different
+        # container on that account. Local tests can store images in memory.
         app.state.image_artifacts = ImageArtifactStore(build_image_blob_store(settings))
         # Custom photo avatars (default OFF). None while the flag is off, so every
         # route except /config answers 404 and no provider client, store or Blob
@@ -498,19 +503,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # never taken and the turn is byte-for-byte unchanged; the manual
         # ``/summarize`` command still works regardless.
         app.state.summarizer = build_summarization_service(settings)
+        app.state.workflow_automation = build_workflow_automation(app.state)
+        await check_workflow_automation_ready(app.state)
         # Durable workflow execution. Built ONLY when enabled, so a default
         # deployment constructs no gRPC channel and starts no worker thread.
         # A start failure must not take the app down: every other surface still
         # works, and the run endpoint refuses `durable: true` with a clear 422
-        # rather than accepting work nothing will execute.
-        app.state.workflow_automation = build_workflow_automation(app.state)
-        await check_workflow_automation_ready(app.state)
+        # rather than accepting work nothing will execute. The recorded reason
+        # (disabled / isolated / start_failed; None once started) lets that 422
+        # say why instead of always blaming the flag.
         app.state.durable_workflows = None
-        if (
-            settings.durable_workflows_enabled
-            and not settings.private_recovery_candidate
-            and not settings.chat_pilot_isolation_enabled
-        ):
+        if settings.private_recovery_candidate or settings.chat_pilot_isolation_enabled:
+            app.state.durable_workflows_unavailable_reason = "isolated"
+        elif not settings.durable_workflows_enabled:
+            app.state.durable_workflows_unavailable_reason = "disabled"
+        else:
             from .workflows.durable import DurableWorkflowService
 
             durable = DurableWorkflowService(
@@ -522,7 +529,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 await durable.start()
                 app.state.durable_workflows = durable
+                app.state.durable_workflows_unavailable_reason = None
             except Exception:  # noqa: BLE001 - never fail startup over it
+                app.state.durable_workflows_unavailable_reason = "start_failed"
                 logger.exception(
                     "durable workflows failed to start; durable runs will be "
                     "refused until the next restart"
@@ -668,9 +677,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
         )
 
-    @app.exception_handler(DeletionUnavailableError)
+    def _conversation_store_refused(request: Request, category: str, reason: str) -> None:
+        # Fixed vocabulary only: the route template (never ids), a category and
+        # a source-constant reason. No exception text from Azure or user data.
+        route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+        reason = reason if _STORE_REASON.fullmatch(reason) else "unlisted"
+        logger.warning(
+            "Conversation store refused request -> 503 (category=%s reason=%s route=%s %s)",
+            category, reason, request.method, route,
+        )
+        emit_custom_event("conversation_store_refusal", {
+            "category": category, "reason": reason, "route": route, "method": request.method,
+        })
+
+    @app.exception_handler(ConversationBusyError)
+    async def _conversation_busy(request: Request, exc: ConversationBusyError):
+        _conversation_store_refused(request, "busy", exc.guard)
+        return error_response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "This conversation is busy with another change. Wait a moment, then "
+                "refresh it before trying again."
+            ),
+            code="conversation_busy",
+            headers={"Retry-After": "1"},
+        )
+
     @app.exception_handler(DeletionIntegrityError)
-    async def _deletion_unavailable(_request: Request, _exc: Exception):
+    async def _conversation_integrity(request: Request, exc: Exception):
+        _conversation_store_refused(request, "integrity", str(exc))
+        return error_response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "This conversation's stored records failed a consistency check, so it "
+                "was not used or changed by this request."
+            ),
+            code="conversation_integrity",
+        )
+
+    @app.exception_handler(DeletionUnavailableError)
+    async def _deletion_unavailable(request: Request, exc: Exception):
+        _conversation_store_refused(request, "unavailable", str(exc))
         return error_response(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Conversation deletion state is unavailable; retry without assuming cleanup.",
@@ -699,6 +746,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid incomplete-creation page cursor; refresh the list.",
             code="initialization_cursor_invalid",
+        )
+
+    @app.exception_handler(IdentityProviderUnavailableError)
+    async def _identity_provider_unavailable(_request: Request, exc: Exception):
+        # The token was never judged, so this is an outage (503), not a 401.
+        cause = exc.__cause__ or exc
+        logger.warning("Identity provider keys unavailable -> 503 (%s)", type(cause).__name__)
+        return error_response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The identity provider is temporarily unavailable. Retry shortly.",
+            code="identity_provider_unavailable",
+            headers={"Retry-After": "30"},
         )
 
     # Map unhandled Azure data-plane failures (Cosmos/Blob connectivity, throttling,

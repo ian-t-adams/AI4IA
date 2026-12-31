@@ -85,19 +85,24 @@ export function apiErrorDetail(reason: unknown): string {
       : "Something went wrong.";
 }
 
-async function jsonOrThrow<T>(resp: Response): Promise<T> {
-  if (!resp.ok) {
-    let detail = resp.statusText;
-    let code: string | null = null;
-    try {
-      const body = await resp.json();
-      detail = body?.detail ?? detail;
-      if (typeof body?.code === "string") code = body.code;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(resp.status, String(detail), code);
+// Builds the ApiError for a non-2xx response from the API's JSON error body
+// (`detail`, `code`), keeping `fallback` as the detail when the body is empty,
+// not JSON or has no detail.
+async function apiErrorFrom(resp: Response, fallback: string): Promise<ApiError> {
+  let detail = fallback;
+  let code: string | null = null;
+  try {
+    const body = await resp.json();
+    detail = body?.detail ?? detail;
+    if (typeof body?.code === "string") code = body.code;
+  } catch {
+    /* non-JSON error body */
   }
+  return new ApiError(resp.status, String(detail), code);
+}
+
+async function jsonOrThrow<T>(resp: Response): Promise<T> {
+  if (!resp.ok) throw await apiErrorFrom(resp, resp.statusText);
   return (await resp.json()) as T;
 }
 
@@ -107,9 +112,7 @@ async function deleteOrThrow(
   action = "delete",
 ): Promise<void> {
   const resp = await apiFetch(path, { method: "DELETE" });
-  if (!resp.ok) {
-    throw new Error(`${resp.status}: failed to ${action} ${label}`);
-  }
+  if (!resp.ok) throw await apiErrorFrom(resp, `failed to ${action} ${label}`);
 }
 
 export async function listModels(): Promise<ModelCatalog> {
@@ -1092,8 +1095,8 @@ export interface StreamHandlers {
   // nowhere else — it is not on the persisted message. Ignored by callers that
   // don't render approvals, which simply means those calls stay unexecuted.
   onApprovals?: (prompts: PendingToolApprovalPrompt[]) => void;
-  // Called when the caller aborts the stream (e.g. Stop button). Lets the UI
-  // reconcile with the server, which persists a `cancelled` assistant message.
+  // Reconcile after Stop. The API can persist `cancelled` only if it
+  // observes the disconnect; a browser abort alone does not confirm it.
   onAbort?: (info?: {
     accepted: boolean;
     persistenceFailed: boolean;
@@ -1115,8 +1118,20 @@ export async function denyToolApproval(sessionId: string, prompt: PendingToolApp
   }));
 }
 
-// Streams a chat completion. Returns an abort function the caller can invoke
-// to cancel the in-flight request (the backend persists a cancelled status).
+// The API's error body is JSON (`detail`, `code`, `correlation_id`); report its
+// detail as jsonOrThrow does, and any other body (plain text, HTML) as sent.
+function streamErrorDetail(body: string): string {
+  try {
+    const detail: unknown = JSON.parse(body)?.detail;
+    if (typeof detail === "string") return detail;
+  } catch {
+    /* non-JSON error body */
+  }
+  return body;
+}
+
+// Streams chat and returns a browser abort function. The proxy relies on
+// response-body cancellation rather than forwarding the request's abort signal.
 export function streamChat(
   input: ChatRequestRestrictions & {
     sessionId: string;
@@ -1149,8 +1164,8 @@ export function streamChat(
         ...(options.rejectRedirects ? { redirect: "error" as const } : {}),
       });
       if (!resp.ok || !resp.body) {
-        const detail = await resp.text().catch(() => resp.statusText);
-        handlers.onError(`${resp.status}: ${detail}`, {
+        const body = await resp.text().catch(() => resp.statusText);
+        handlers.onError(`${resp.status}: ${streamErrorDetail(body)}`, {
           accepted: false,
           persistenceFailed: false,
           definitePreAcceptance: resp.status >= 400 && resp.status < 500,

@@ -47,9 +47,8 @@ export function getVoiceLiveServerConfig(): VoiceLiveConfig {
     // proxy-stamped with X-Dev-User, so it carries the dev id in a subprotocol).
     // Ignored under Entra, where a real bearer token is used instead.
     devUser: process.env.DEV_USER || "",
-    // Whether the API advertises governed tools for live sessions (mirrors the
-    // API's AI4IA_REALTIME_TOOLS_ENABLED; infra emits both from one param). Default
-    // OFF: when unset the panel never offers the tools opt-in.
+    // Match AI4IA_REALTIME_TOOLS_ENABLED manually. web.bicep does not emit
+    // this flag, and the panel hides the tools opt-in when it is unset.
     toolsAvailable: parseEnabledFlag(process.env.VOICE_LIVE_TOOLS_ENABLED),
   };
 }

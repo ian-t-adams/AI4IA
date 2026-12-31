@@ -15,7 +15,9 @@ Design goals (see package docstring):
 - **Budgets are only as strong as the ledger.** Token totals count only
   usage-known turns and cost totals only price-known turns (honesty
   model), so a model that stops reporting usage, or a missing price, makes
-  token/cost budgets under-count (fail open). Rate limits (request counts) and
+  token/cost budgets under-count (fail open). Gateway-routed models have no
+  local price at all (``main.py`` strips their token rates), so their chat
+  turns never count toward a cost cap. Rate limits (request counts) and
   ``disabled`` do not depend on usage/pricing completeness. The startup guard in
   ``Settings.validate_runtime`` additionally refuses enforcement with metering
   off, so positive limits can never silently no-op for lack of a ledger. That

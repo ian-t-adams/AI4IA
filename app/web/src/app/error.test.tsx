@@ -55,4 +55,16 @@ describe("Error boundary", () => {
     });
     expect(screen.queryByText(/Digest:/)).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["abc123", "capture the browser console and the digest shown below before retrying the action."],
+    [undefined, "capture the browser console before retrying the action."],
+  ])("asks only for details the page can show (digest=%s)", (digest, guidance) => {
+    const error = Object.assign(new Error("boom"), digest ? { digest } : {});
+    render(<ErrorBoundary error={error} reset={vi.fn()} />);
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(guidance);
+    expect(alert).not.toHaveTextContent(/correlation id/i);
+  });
 });

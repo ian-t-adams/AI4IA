@@ -13,7 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai4ia_api.auth.base import AuthCredentials
+from ai4ia_api.gateway.client import ModelGatewayError
+from ai4ia_api.library.ai_search_chunks import SearchIndexQuotaError
 from ai4ia_api.library.blob_store import ANALYSIS_NAME, blob_path
+from ai4ia_api.library.ingest import EnrichmentNotEntitledError
 from ai4ia_api.library.models import (
     BUILTIN_ANALYZERS,
     DocumentAnalysis,
@@ -323,8 +326,8 @@ def test_create_analyzer_rejects_unsafe_base_analyzer_id(client, bad_id):
 
 
 def test_create_analyzer_accepts_base_analyzer_id_with_dot_and_at_64_chars(client):
-    # The Content Understanding analyzer-id contract allows dots and up to 64
-    # characters (ai4ia_api.content_understanding.models.ANALYZER_ID_RE).
+    # The analyzer-id contract allows dots and up to 64 characters
+    # (ai4ia_api.content_understanding.models.GATEWAY_ANALYZER_ID_RE).
     value = "a" * 63 + "."
     resp = client.post(
         "/api/library/analyzers",
@@ -353,18 +356,21 @@ def test_create_analyzer_rejects_base_analyzer_id_with_trailing_newline(client):
     assert resp.status_code == 422
 
 
-def test_create_analyzer_accepts_base_analyzer_id_not_starting_with_alnum(client):
-    # Unlike the previous validator (which required an alphanumeric first
-    # character), the CU analyzer-id contract
-    # (fullmatch(r'[A-Za-z0-9._-]{1,64}', value)) allows '.', '_' and '-' in
-    # any position, including first.
-    value = "-custom.analyzer_v2"
+@pytest.mark.parametrize("value", ["-custom.analyzer_v2", "_custom", ".custom"])
+def test_create_analyzer_rejects_base_analyzer_id_not_starting_with_alnum(client, value):
+    # docs-data B7: the apps gateway only issues analyzer ids whose first
+    # character is a letter or digit, and a stored analyzer outlives the lane
+    # selection, so creation must refuse an id the gateway client would refuse
+    # on every later upload.
     resp = client.post(
         "/api/library/analyzers",
         json={"name": "Invoices", "baseAnalyzerId": value},
     )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["baseAnalyzerId"] == value
+    assert resp.status_code == 422
+
+    from ai4ia_api.content_understanding.models import is_valid_gateway_analyzer_id
+
+    assert not is_valid_gateway_analyzer_id(value)
 
 # --- index CRUD surface ---------------------------------------------------------
 
@@ -425,6 +431,67 @@ def test_reindex_is_owner_only(client):
     )
     # The stranger's own library has no such document.
     assert theirs.status_code == 404
+
+
+def _partial_batch_error() -> Exception:
+    from ai4ia_api.library.ai_search_chunks import _validated_batch_count
+
+    try:
+        _validated_batch_count("indexed", [{"succeeded": True}], 2)
+    except RuntimeError as exc:
+        return exc
+    raise AssertionError("a short batch must raise")
+
+
+@pytest.mark.parametrize(
+    ("make_error", "status_code", "code", "retry_after"),
+    [
+        (
+            lambda: ModelGatewayError(429, "upstream body", retry_after_seconds=17),
+            503,
+            "service_unavailable",
+            "17",
+        ),
+        (lambda: ModelGatewayError(503, "upstream body"), 503, "service_unavailable", "5"),
+        (lambda: ModelGatewayError(413, "upstream body"), 413, "payload_too_large", None),
+        (lambda: ModelGatewayError(500, "upstream body"), 502, "bad_gateway", None),
+        (lambda: SearchIndexQuotaError("out of index slots"), 409, "conflict", None),
+        (_partial_batch_error, 503, "service_unavailable", "5"),
+        (lambda: EnrichmentNotEntitledError("account disabled"), 403, "forbidden", None),
+    ],
+    ids=[
+        "gateway-429",
+        "gateway-503",
+        "gateway-413",
+        "gateway-500",
+        "index-quota",
+        "partial-batch",
+        "not-entitled",
+    ],
+)
+def test_reindex_maps_embedding_and_index_failures_to_standard_errors(
+    client, monkeypatch, make_error, status_code, code, retry_after
+):
+    """docs-data B2: rebuild failures from the embedder, the search index, or the
+    entitlement re-check must not surface as an unhandled 500."""
+    error = make_error()
+
+    class _FailingIngestor:
+        async def reindex(self, user_id: str, document_id: str) -> int:
+            raise error
+
+    monkeypatch.setattr(client.app.state, "document_ingestor", _FailingIngestor())
+    doc = _seed(client, _uid(client))
+
+    resp = client.post(f"/api/library/documents/{doc.id}/reindex")
+
+    assert resp.status_code == status_code, resp.text
+    body = resp.json()
+    assert body["code"] == code
+    assert "upstream body" not in body["detail"]
+    assert resp.headers.get("Retry-After") == retry_after
+    if isinstance(error, SearchIndexQuotaError):
+        assert "quota" in body["detail"].lower()
 
 
 def test_purge_chunks_is_owner_only_and_keeps_the_document(client):

@@ -6,7 +6,7 @@ versioned blob** under ``{userId}/{documentId}/versions/{n}/...`` and appends a
 original raw + parsed artifacts are never touched, so the source stays immutable
 and every adjustment is additive.
 
-Governance mirrors the retrieval consumer (11B-2):
+Export uses the same access checks as retrieval:
 
 * **Ownership + status gate.** Export and version download both resolve the
   document via ``library.get_document`` (raises :class:`DocumentNotFoundError`

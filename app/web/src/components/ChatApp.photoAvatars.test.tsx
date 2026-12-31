@@ -434,6 +434,24 @@ describe("gallery-to-voice integration", () => {
     expect(screen.getByRole("button", { name: "Start live voice conversation" })).toBeDisabled();
   });
 
+  it("announces why the Voice task cannot start talking yet", async () => {
+    enableVoice();
+    mocks.avatarRequired = true;
+    mocks.getVoiceLiveConfig.mockResolvedValue({
+      defaultProviderId: "speech_voice_live", enabledProviderIds: ["speech_voice_live"],
+      providers: [...voiceProviderCatalog.providers], avatarRequired: true, toolsAvailable: false,
+    });
+    serve({ ...ENABLED, useAvailable: true, creationEnabled: false, canDelete: false }, [READY]);
+    const user = userEvent.setup();
+    render(<ChatApp />);
+    const tasks = await screen.findByRole("group", { name: "Composer tasks" });
+    await user.click(await within(tasks).findByRole("button", { name: "Voice" }));
+    const start = screen.getByRole("button", { name: "Start talking" });
+    expect(start).toBeDisabled();
+    expect(within(start.parentElement!).getByRole("status"))
+      .toHaveTextContent("Choose a ready avatar before starting live voice.");
+  });
+
   it("uses a newly ready avatar that was absent from the initial live-voice snapshot", async () => {
     enableVoice();
     serve({ ...ENABLED, available: true, reason: "available" }, []);

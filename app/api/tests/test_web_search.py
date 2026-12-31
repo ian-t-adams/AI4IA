@@ -16,6 +16,7 @@ error mapping a fake SDK client); no network and no real key.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -31,6 +32,7 @@ from ai4ia_api.websearch.capability import (
     build_web_search_capability,
 )
 from ai4ia_api.websearch.client import (
+    CREDENTIAL_RECHECK_SECONDS,
     ERROR_AUTH,
     ERROR_BAD_REQUEST,
     ERROR_CONFIG,
@@ -686,6 +688,149 @@ async def test_wrapper_does_not_close_injected_client():
     client = WebSearchClient(_settings(), sdk_client=fake)
     await client.close()
     assert fake.aclosed is False  # caller/test-owned client is never closed
+
+
+# --------------------------------------------------------------------------- #
+# Credential hold: a credential Web IQ rejected is not resent on every call
+# --------------------------------------------------------------------------- #
+class _Clock:
+    def __init__(self):
+        self.now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += timedelta(seconds=seconds)
+
+
+def _rejected_key():
+    return __import__("webiq").AuthenticationError(401, "unauthorized")
+
+
+def _no_token():
+    return __import__(
+        "azure.core.exceptions", fromlist=["ClientAuthenticationError"]
+    ).ClientAuthenticationError("no token")
+
+
+@pytest.mark.parametrize(
+    "rejection,category", [(_rejected_key, ERROR_AUTH), (_no_token, ERROR_CREDENTIAL)],
+)
+async def test_a_rejected_credential_is_held_until_one_recheck(rejection, category):
+    clock = _Clock()
+    sent = []
+
+    async def _web(query, **kw):
+        sent.append(query)
+        if len(sent) == 1:
+            raise rejection()
+        return {"webResults": []}
+
+    client = WebSearchClient(_settings(), sdk_client=_FakeSdkClient(web=_web), now=clock)
+    with pytest.raises(WebSearchError) as first:
+        await client.web_search("q1", max_results=3)
+    assert (first.value.category, first.value.blocked) == (category, False)
+    status = client.credential_status()
+    assert (status.rejected, status.category, status.rejectedAt) == (True, category, clock.now)
+    assert status.recheckAfter == clock.now + timedelta(seconds=CREDENTIAL_RECHECK_SECONDS)
+
+    clock.advance(CREDENTIAL_RECHECK_SECONDS - 1)
+    # Every tool shares the credential; none is sent (this fake has no news resource).
+    for tool in ("web_search", "news_search"):
+        with pytest.raises(WebSearchError) as held:
+            await getattr(client, tool)("q2", max_results=3)
+        assert (held.value.category, held.value.blocked) == (category, True)
+    assert sent == ["q1"]
+
+    clock.advance(1)
+    assert await client.web_search("q3", max_results=3) == {"webResults": []}
+    status = client.credential_status()
+    assert (status.rejected, status.verifiedAt) == (False, clock.now)
+    await client.web_search("q4", max_results=3)
+    assert sent == ["q1", "q3", "q4"]
+
+
+async def test_only_one_recheck_is_sent_and_a_failed_one_restarts_the_hold():
+    clock = _Clock()
+    release = asyncio.Event()
+    sent = []
+
+    async def _web(query, **kw):
+        sent.append(query)
+        if query == "recheck":
+            await release.wait()
+        raise _rejected_key()
+
+    client = WebSearchClient(_settings(), sdk_client=_FakeSdkClient(web=_web), now=clock)
+    with pytest.raises(WebSearchError):
+        await client.web_search("first", max_results=3)
+    clock.advance(CREDENTIAL_RECHECK_SECONDS)
+    recheck = asyncio.create_task(client.web_search("recheck", max_results=3))
+    await asyncio.sleep(0)
+    with pytest.raises(WebSearchError) as concurrent:
+        await client.web_search("concurrent", max_results=3)
+    assert concurrent.value.blocked
+    release.set()
+    with pytest.raises(WebSearchError) as failed:
+        await recheck
+    assert (failed.value.category, failed.value.blocked) == (ERROR_AUTH, False)
+    assert client.credential_status().rejectedAt == clock.now
+    with pytest.raises(WebSearchError) as after:
+        await client.web_search("after", max_results=3)
+    assert after.value.blocked
+    assert sent == ["first", "recheck"]
+    # The failed recheck released its slot: the next window allows another.
+    clock.advance(CREDENTIAL_RECHECK_SECONDS)
+    with pytest.raises(WebSearchError) as second:
+        await client.web_search("second recheck", max_results=3)
+    assert not second.value.blocked
+    assert sent == ["first", "recheck", "second recheck"]
+
+
+@pytest.mark.parametrize("failure", [
+    lambda: __import__("webiq").PermissionDeniedError(403, "forbidden"),
+    lambda: __import__("webiq").RateLimitError(429, "slow down"),
+    lambda: __import__("webiq").APIStatusError(503, "unavailable"),
+    lambda: __import__("webiq").APIConnectionError("refused"),
+])
+async def test_request_level_failures_never_hold_later_calls(failure):
+    sent = []
+
+    async def _web(query, **kw):
+        sent.append(query)
+        raise failure()
+
+    client = WebSearchClient(_settings(), sdk_client=_FakeSdkClient(web=_web))
+    for query in ("a", "b"):
+        with pytest.raises(WebSearchError) as ei:
+            await client.web_search(query, max_results=3)
+        assert not ei.value.blocked
+    assert sent == ["a", "b"]
+    assert client.credential_status().rejected is False
+
+
+async def test_a_held_call_is_counted_apart_from_calls_that_reached_web_iq():
+    health = WebSearchHealth()
+    client = FakeWebClient(raise_with=WebSearchError(ERROR_AUTH, "held", blocked=True))
+    _, handlers, _, _, met = _caps(client=client, health=health)
+    res = await handlers[WEB_SEARCH_TOOL_NAME]({"query": "q"}, ctx=None)
+    assert "rejected this server's credential" in res["error"]
+    snap = health.snapshot()
+    assert (snap.totalCalls, snap.failures, snap.blockedAttempts) == (0, 0, 1)
+    assert met.calls == []
+
+
+@pytest.mark.parametrize("category", [ERROR_CONFIG, ERROR_CREDENTIAL, ERROR_AUTH, ERROR_PERMISSION])
+async def test_unavailable_search_tells_the_model_not_to_claim_web_sources(category):
+    client = FakeWebClient(raise_with=WebSearchError(category, "detail"))
+    _, handlers, _, _, _ = _caps(client=client)
+    res = await handlers[WEB_SEARCH_TOOL_NAME]({"query": "q"}, ctx=None)
+    assert "do not present anything as found on the web" in res["error"]
+
+
+def test_a_blank_api_key_is_not_a_credential():
+    assert _settings(webiq_api_key=" \n").webiq_api_key is None
 
 
 # --------------------------------------------------------------------------- #

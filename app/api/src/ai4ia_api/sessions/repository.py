@@ -31,6 +31,10 @@ class SessionConflictError(Exception):
     """Raised when a bounded session CAS mutation cannot be committed."""
 
 
+class SessionLibraryDocumentLimitError(Exception):
+    """Raised when associating a new library document would exceed the session cap."""
+
+
 @runtime_checkable
 class SessionRepository(Protocol):
     async def read_composer_intent(self, intent: ComposerIntent) -> ComposerIntent | None: ...

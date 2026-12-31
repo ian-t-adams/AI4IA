@@ -18,6 +18,7 @@ from ..conversations.policy import default_conversation_tools, resolve_conversat
 from ..images.availability import NO_IMAGE_EDIT_MODEL_DETAIL, image_generation_available, state_image_edit_availability
 from ..video_jobs.capability import DRAFT_VIDEO_TOOL_NAME, UNAVAILABLE, draft_profiles
 from ..memory.context import MemoryContextGuard
+from ..websearch.client import CredentialStatus
 from ..websearch.contracts import MAX_CONTENT_CHARS, MAX_RESULTS, WEBIQ_TOOL_NAMES, tool_schema
 from ..policy.context import current_binding, tool_allowed
 
@@ -153,6 +154,17 @@ async def list_tools(
         )
     default_tools = default_conversation_tools(request.app.state)
     web_available = bool(default_tools)
+    web_service = getattr(request.app.state, "web_search", None)
+    read_status = getattr(web_service, "credential_status", None)
+    web_status = read_status() if callable(read_status) else None
+    # Availability stays a configuration fact: this replica's rejection must not
+    # flip another replica's conversation tool choices. The detail is honest.
+    web_detail = (
+        "Web IQ rejected this server's credential. Searches return an error until "
+        "an administrator fixes it."
+        if isinstance(web_status, CredentialStatus) and web_status.rejected
+        else "On by default in chat. You can turn it off for this conversation."
+    )
     for name in sorted(WEBIQ_TOOL_NAMES):
         spec = synthetic_spec(name)
         schema = tool_schema(
@@ -173,8 +185,7 @@ async def list_tools(
             scopes=sorted(spec.scopes) if spec is not None else None,
             available=available, selectable=available, typed=True, voice=False,
             detail=(
-                "On by default in chat. You can turn it off for this conversation."
-                if available else "WebIQ is disabled or unavailable on this server."
+                web_detail if available else "WebIQ is disabled or unavailable on this server."
             ),
         ))
     mcp_service = getattr(request.app.state, "mcp_service", None)
