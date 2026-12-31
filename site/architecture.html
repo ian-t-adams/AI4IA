@@ -48,25 +48,25 @@
         <h2 class="section-title">1 · High-level request flow</h2>
         <p class="section-sub">HTTP model calls go from FastAPI to the gateway-owned shared apps gateway in strict
           mode, which routes each manifest-issued model to its Foundry deployment. AI4IA hosts no model proxy of its own.
-          Realtime, Voice Live, photo avatars and Code Interpreter are not served: strict mode refuses them.
-          Native planes (Content Understanding, WebIQ grounding, Monitor, Cosmos, Storage, Search, Key Vault) are
-          called directly with managed identity. The official MCP toolbox uses the app APIM, and only for tools,
-          never for inference.</p>
+          The gateway also serves the Foundry toolbox and Content Understanding.
+          Azure OpenAI Realtime and Code Interpreter are off. Signed avatar profiles enable
+          avatar-only Speech Voice Live through a separate private gateway WebSocket.
+          WebIQ, Monitor, Cosmos, Storage, Search and Key Vault use their own endpoints.</p>
         <figure class="diagram">
           <pre class="mermaid">
 flowchart TB
   User["Browser"] -->|"MSAL / Entra"| Web["Next.js web<br/>(Container App)"]
   Web -->|"same-origin proxy"| API["FastAPI API<br/>(Container App)"]
-  User -. "Voice Live (WebSocket)" .-> API
+  User -. "Voice Live (avatar profile only)" .-> API
   API --> Cosmos[("Cosmos DB<br/>canonical state")]
   API --> Blob[("Blob Storage<br/>documents + media")]
   API --> Search["Azure AI Search<br/>(optional retrieval)"]
-  API --> CU["Content Understanding"]
+  API -. "avatar relay" .-> Speech["Private Speech gateway"]
   API --> Mon["Azure Monitor / App Insights"]
   API -->|"apps-lane manifest"| Gw["Shared apps gateway<br/>(gateway-owned, strict)"]
   Gw --> Foundry["Foundry<br/>model deployments"]
-  API -. "official MCP key" .-> APIM["apim-mcp<br/>toolbox MCP only"]
-  APIM --> Toolbox["Curated upstream<br/>MCP servers"]
+  Gw --> CU["Content Understanding"]
+  Gw --> Toolbox["Foundry toolbox MCP"]
   API -. "SSRF-guarded" .-> BYO["User BYO<br/>MCP servers"]
           </pre>
           <figcaption>If a diagram does not render, its Mermaid source remains visible above.</figcaption>
@@ -85,8 +85,9 @@ flowchart LR
   subgraph Edge["Edge / ingress"]
     WebCA["ca-web · Next.js"]
   end
-  subgraph Gateways["API Management"]
-    ApimMcp["apim-mcp · toolbox MCP"]
+  subgraph Gateways["Gateway and tool inventory"]
+    Apps["Shared apps gateway"]
+    ApimMcp["APIM · curated MCP APIs"]
     Apic["API Center · tool catalog"]
   end
   subgraph Compute["Container Apps env + registry"]
@@ -113,8 +114,9 @@ flowchart LR
 
   end
   WebCA --> ApiCA
-  ApiCA -->|"shared apps gateway (gateway-owned)"| AI
-  ApiCA -. "official MCP key" .-> ApimMcp
+  ApiCA -->|"managed identity"| Apps
+  Apps --> AI
+  Apps --> Services["Toolbox and Content Understanding"]
   ApimMcp -. inventory .-> Apic
   ApiCA --> Data
   ApiCA --> Sec
@@ -129,8 +131,8 @@ flowchart LR
       <div class="container">
         <h2 class="section-title">3 · Identity &amp; RBAC</h2>
         <p class="section-sub">Azure service data planes use managed identities and scoped roles. The API
-          reaches the shared apps gateway as its configured caller identity; the official MCP subscription key
-          stays a Container App secret. See
+          reaches the shared apps gateway as its configured caller identity. It does not use the
+          legacy MCP subscription key on this route. See
           <a href="requirements.html">Requirements → Permissions</a> for the full map.</p>
         <figure class="diagram">
           <pre class="mermaid">
@@ -140,7 +142,7 @@ flowchart LR
   idapi -->|"Search Index + Service Contributor"| Srch["AI Search"]
   idapi -->|"Key Vault Secrets User / Officer"| Kv["Key Vault"]
 
-  idapi -->|"Monitoring Reader (sub scope)"| Mon["Azure Monitor"]
+  idapi -->|"Monitoring Reader (app resource group)"| Mon["Azure Monitor"]
   idweb["id-web"] -->|"AcrPull"| Acr["ACR"]
   idapi -->|"AcrPull"| Acr
   idapi -->|"caller identity"| Gw["Shared apps gateway<br/>(gateway-owned)"]
@@ -167,8 +169,8 @@ flowchart TB
   Turn["Chat turn executor<br/>(per-turn budget + approvals)"]
   Turn --> Official["Official plane<br/>(curated discovery)"]
   Turn --> Byo["BYO plane<br/>(user registration + SSRF guard)"]
-  Official --> ApimMcp["Shared apim-mcp APIM<br/>(Basic v2 + MCP-only product key)"]
-  ApimMcp --> Curated["Curated upstream MCP servers<br/>(infra/mcp-servers.json)"]
+  Official --> Apps["Shared apps gateway"]
+  Apps --> Curated["Foundry toolbox MCP"]
   Byo -. "SSRF guard (DNS-rebind re-check)" .-> UserSrv["Per-user MCP servers"]
   UserSrv --> Kv["Per-user secrets in Key Vault"]
           </pre>
@@ -197,7 +199,8 @@ sequenceDiagram
   A->>C: load session + inject memory/document context
   A->>G: governed model call
   G->>F: gateway-owned call to deployment
-  F-->>A: streamed tokens
+  F-->>G: model response
+  G-->>A: nonstreaming JSON
   A-->>B: stream response (via web proxy)
   A->>C: persist canonical messages (failure is surfaced)
   A-->>C: usage ledger + telemetry (best-effort; failures logged)
