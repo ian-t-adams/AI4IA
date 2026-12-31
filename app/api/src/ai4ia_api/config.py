@@ -248,6 +248,11 @@ class Settings(BaseSettings):
     apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
     apps_video_jobs_pilot_principals: str | None = Field(default=None, repr=False)
     apps_video_jobs_paid_models: str | None = None
+    # Default-off ordinary access for verified home-tenant members instead of
+    # enrolled pilots: no principal list, invite code, admin prerequisite or
+    # release ledger. It still needs group policy, entitlements, metering and all
+    # three video attribution labels; the gateway enforces rate, the app no budget.
+    apps_video_member_access: bool = False
     # Unset = no qualification. Names the one release whose operator-written,
     # per-model private gates may each admit one attempt (video_jobs/qualification).
     apps_video_qualification_release: str | None = None
@@ -1977,6 +1982,21 @@ class Settings(BaseSettings):
             )
         if self.apps_video_qualification_window is not None and self.apps_video_qualification_release is None:
             raise RuntimeError("Video qualification window requires an approved release.")
+        from .video_jobs.contract import MEMBER_FEATURES
+
+        if self.apps_video_member_access and (
+            self.apps_video_jobs_mode != "paid" or pilots or not paid
+            or self.apps_video_qualification_release is not None or self.apps_video_qualification_window is not None
+            or self.auth_provider != AuthProviderKind.entra or self.auth_provider_is_spoofable
+            or not self.entra_tenant_id or self.entra_tenant_id not in self.allowed_tenants
+            or not self.group_policy_enabled or not self.entitlements_enabled or not self.usage_metering_enabled
+            or self.apps_gateway_config_path or not MEMBER_FEATURES <= self.media_attribution_features
+        ):
+            raise RuntimeError(
+                "Video member access requires paid mode with paid models and no pilot principals or qualification, "
+                "Entra with the home tenant, group policy, entitlements, metering and the three video attribution "
+                "features."
+            )
         if self.apps_video_jobs_mode == "off":
             return
         if not (self.apps_gateway_enabled and self.shared_gateway_strict):
@@ -1994,6 +2014,8 @@ class Settings(BaseSettings):
             load_video_prices()
         except (OSError, ValueError) as exc:
             raise RuntimeError("The packaged video grant or pinned price data is invalid.") from exc
+        if self.apps_video_member_access and not paid <= {item.id for item in issued}:
+            raise RuntimeError("Video member access is limited to issued profiles.")
         if self.apps_video_qualification_window is not None:
             try:
                 window = PilotWindow.parse(self.apps_video_qualification_window)

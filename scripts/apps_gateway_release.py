@@ -54,6 +54,16 @@ VIDEO_ENV = frozenset({
     "AI4IA_APPS_VIDEO_JOBS_MODE", "AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS",
     "AI4IA_APPS_VIDEO_JOBS_PAID_MODELS", "AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE", VIDEO_WINDOW,
 })
+# Ordinary signed-in member video: no approval document, enrollment, window or app-side counter.
+MEMBER_PROFILE = "video-member-v1"
+MEMBER_FLAG = "AI4IA_APPS_VIDEO_MEMBER_ACCESS"
+MEMBER_FEATURES = "video-create,video-status,video-content"
+# Exactly the rows project_member adds; carry_member re-derives them on every ordinary release.
+MEMBER_ROWS = frozenset({
+    "AI4IA_APPS_VIDEO_JOBS_MODE", "AI4IA_APPS_VIDEO_JOBS_PAID_MODELS", MEMBER_FLAG,
+    "AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES",
+})
+MEDIA_PROFILES = (VIDEO_PROFILE, MEMBER_PROFILE, *AVATAR_PROFILES)
 # The only serving avatar profile a video window may keep, unchanged: avatar-text-v1 for the admins.
 VIDEO_AVATAR_GRANT = {"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS", "allow": ["use", "create"]}
 VIDEO_AVATAR_SECONDS = "60"
@@ -397,13 +407,16 @@ def admit_release(env: dict, *, dry_run: bool) -> None:
     action = env["AI4IA_APPS_RELEASE_ACTION"]
     binding = dispatch_binding(env, "apps-preview" if dry_run and action == "rollout" else "apps-" + action)
     if env.get("MEDIA_PROFILE"):
-        require(env["MEDIA_PROFILE"] in (VIDEO_PROFILE, *AVATAR_PROFILES)
+        # The member profile has no approval document: the reviewed source and gateway grant are the approval.
+        approval = len(env.get("MEDIA_APPROVAL", "").encode())
+        require(env["MEDIA_PROFILE"] in MEDIA_PROFILES
                 and env["AI4IA_APPS_RELEASE_ACTION"] == "rollout"
                 and env.get("AI4IA_DEPLOYMENT_ENABLED") == "false"
                 and env.get("AI4IA_PRIVATE_STEP") == "foundation" and env.get("AI4IA_RELEASE_PROVISION") == "false"
                 and env.get("MEDIA_EXTRA_RELEASE_INPUTS") == "false"
                 and env.get("AI4IA_RELEASE_SOURCE_SHA") == env.get("GITHUB_SHA")
-                and 0 < len(env.get("MEDIA_APPROVAL", "").encode()) <= 4096, "media-profile-admission")
+                and (approval == 0 if env["MEDIA_PROFILE"] == MEMBER_PROFILE else 0 < approval <= 4096),
+                "media-profile-admission")
     else:
         require(not env.get("MEDIA_APPROVAL") and not binding, "media-profile-required")
 
@@ -676,6 +689,18 @@ def retired_video_template(app: dict, rows: list, serving_template: dict) -> boo
     return matches_desired(serving_template, ordinary)
 
 
+def retired_member_template(app: dict, rows: list, serving_template: dict) -> bool:
+    """After rollback and retirement ACA's desired template stays on the retired member revision."""
+    desired = app["properties"]["template"]
+    if (MEMBER_FLAG not in env_rows(desired) or MEMBER_FLAG in env_rows(serving_template)
+            or not discarded_proof(app, rows)):
+        return False
+    ordinary = deepcopy(desired)
+    container = ordinary["containers"][0]
+    container["env"] = [row for row in container["env"] if row["name"] not in MEMBER_ROWS]
+    return matches_desired(serving_template, ordinary)
+
+
 # Settings whose workers would start in a 0% revision and consume shared work.
 BACKGROUND_WORKER_ENV = frozenset({
     "AI4IA_DURABLE_WORKFLOWS_ENABLED", "AI4IA_WORKFLOW_APPROVALS_ENABLED",
@@ -915,6 +940,8 @@ def carry_avatar(template: dict, domain: str) -> None:
     rows = env_rows(template)
     if AVATAR_ONLY not in rows:
         return
+    # Serving member video rows are carry_member's to verify; they ride along unchanged here.
+    member = {name: rows[name] for name in MEMBER_ROWS & rows.keys()} if MEMBER_FLAG in rows else {}
     try:
         values = {name: env_literal(rows, name) for name in AVATAR_ROWS}
         mappings = PROVENANCE.strict_json(
@@ -924,7 +951,7 @@ def carry_avatar(template: dict, domain: str) -> None:
                 "avatar-carry-shape")
         base = deepcopy(template)
         container = base["containers"][0]
-        container["env"] = [row for row in container["env"] if row["name"] not in AVATAR_ROWS]
+        container["env"] = [row for row in container["env"] if row["name"] not in AVATAR_ROWS | member.keys()]
         for name in ("AI4IA_VOICE_PROVIDER_ALLOWLIST", "AI4IA_VOICE_DEFAULT_PROVIDER"):
             require(env_literal(rows, name) == "speech_voice_live", "avatar-carry-shape")
             env_rows(base)[name]["value"] = "azure_openai"
@@ -934,6 +961,7 @@ def carry_avatar(template: dict, domain: str) -> None:
             voice_origin=values["AI4IA_SPEECH_APPS_REALTIME_ORIGIN"], model=values["AI4IA_SPEECH_APPS_MODEL"],
             seconds=int(values["AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS"]), domain=domain,
         )
+        container["env"].extend(deepcopy(list(member.values())))
         require(env_rows(base) == rows, "avatar-carry-drift")
     except Refused as exc:
         raise Refused(f"avatar-carry-unverified ({exc})") from None
@@ -960,6 +988,90 @@ def video_avatar(template: dict, serving: dict | None, domain: str) -> bool:
             and env_literal(rows, "AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS") == VIDEO_AVATAR_SECONDS,
             "video-avatar-profile")
     return True
+
+
+def project_member(template: dict, domain: str) -> dict:
+    """Ordinary signed-in member video: add four API settings, change no policy, identity or row.
+
+    The governed policy must define none of the models, videoModels or zones domains, so the
+    API's member grant (video category, the five issued profiles) applies unchanged. A serving
+    avatar profile must remain carry_avatar's exact re-projection. Prices must be current:
+    after they expire every projection, including carry_member, refuses until they are refreshed.
+    """
+    rows = env_rows(template)
+    require(video_isolated(rows)
+            and not any(name.startswith(AVATAR_PREFIXES) for name in rows.keys() - AVATAR_ROWS),
+            "member-isolation")
+    avatar = AVATAR_ONLY in rows
+    rows = media_rows(template, avatar=avatar)
+    policy = PROVENANCE.strict_json(env_literal(rows, "AI4IA_GROUP_POLICY_JSON").encode())
+    domains = policy.get("domains", {}) if isinstance(policy, dict) else None
+    require(isinstance(domains, dict) and not {"models", "videoModels", "zones"} & domains.keys(), "member-policy")
+    tenant = env_literal(rows, "AI4IA_ENTRA_TENANT_ID", "")
+    allowed = [item.strip() for item in env_literal(rows, "AI4IA_ENTRA_ALLOWED_TENANTS", tenant).split(",")]
+    require(re.fullmatch(GUID, tenant) is not None and tenant in allowed
+            and env_literal(rows, "AI4IA_CHAT_PILOT_ISOLATION_ENABLED", "false").lower() == "false"
+            and not env_literal(rows, "AI4IA_ADMIN_API_SECRET", ""), "member-prerequisites")
+    if avatar:
+        try:
+            carry_avatar(deepcopy(template), domain)
+        except Refused:
+            raise Refused("member-avatar-profile") from None
+    grant_bytes = video_grant_bytes()
+    require(len(grant_bytes) == 275 and hashlib.sha256(grant_bytes).hexdigest() == VIDEO_CANDIDATE_SHA256,
+            "video-grant-digest")
+    grant = PROVENANCE.strict_json(grant_bytes)
+    prices = PROVENANCE.strict_json((API_DATA / "apps_video_prices.json").read_bytes())
+    models = [row["id"] for row in prices["models"]]
+    now = datetime.fromtimestamp(time.time(), timezone.utc)
+    require(prices["schemaVersion"] == 2 and len(models) == len(set(models)) == 5
+            and grant == {"schemaVersion": 1, "models": [{"id": model} for model in models]}, "video-grant")
+    require(media_time(prices["validFrom"]) <= now < media_time(prices["validUntil"]), "member-prices-expired")
+    additions = {
+        "AI4IA_APPS_VIDEO_JOBS_MODE": "paid",
+        "AI4IA_APPS_VIDEO_JOBS_PAID_MODELS": ",".join(models),
+        MEMBER_FLAG: "true",
+        "AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES": MEMBER_FEATURES,
+    }
+    require(additions.keys() == MEMBER_ROWS, "member-rows")
+    template["containers"][0]["env"].extend({"name": k, "value": v} for k, v in additions.items())
+    return {"profile": MEMBER_PROFILE, "models": models, "pricesValidUntil": prices["validUntil"],
+            "addedEnv": sorted(additions)}
+
+
+def member_profile(template: dict, serving: dict, domain: str) -> dict:
+    """Enable member video on exactly the serving settings: legacy cleanup may remove nothing."""
+    require(isinstance(serving, dict) and env_rows(serving) == env_rows(template), "member-serving-env")
+    return project_member(template, domain)
+
+
+def carry_member(template: dict, domain: str) -> None:
+    """Ordinary releases copy serving member rows only while they are exactly a valid projection."""
+    rows = env_rows(template)
+    if MEMBER_FLAG not in rows:
+        return
+    try:
+        base = deepcopy(template)
+        container = base["containers"][0]
+        container["env"] = [row for row in container["env"] if row["name"] not in MEMBER_ROWS]
+        project_member(base, domain)
+        require(env_rows(base) == rows, "member-carry-drift")
+    except Refused as exc:
+        raise Refused(f"member-carry-unverified ({exc})") from None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise Refused("member-carry-unverified") from None
+
+
+def member_settings(rows: dict) -> dict | None:
+    """Everything a member-video rollback target must share with the serving revision."""
+    if MEMBER_FLAG not in rows:
+        return None
+    try:
+        domains = PROVENANCE.strict_json(env_literal(rows, "AI4IA_GROUP_POLICY_JSON").encode())["domains"]
+        governed = sorted({"models", "videoModels", "zones"} & domains.keys())
+    except (KeyError, TypeError, ValueError, AttributeError):
+        governed = None
+    return {"governedDomains": governed, **{name: rows.get(name) for name in sorted(MEMBER_ROWS)}}
 
 
 def avatar_settings(rows: dict) -> dict | None:
@@ -1012,13 +1124,16 @@ def media_plan(env: dict, receipt: dict, app: dict, previous: str, rows: list, t
     require(receipt["sourceCommit"] == env["GITHUB_SHA"]
             and [row["name"] for row in rows if row["properties"].get("active") is not False] == [previous],
             "media-exact-source-and-retired-lane")
-    approval = PROVENANCE.strict_json(env["MEDIA_APPROVAL"].encode())
-    require(isinstance(approval, dict) and approval.get("profile") == env["MEDIA_PROFILE"], "media-approval")
-    if env["MEDIA_PROFILE"] == VIDEO_PROFILE:
-        details = video_profile(receipt, template, approval, serving=serving,
-                                domain=env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
+    domain = env.get("AI4IA_WEB_CUSTOM_DOMAIN", "")
+    if env["MEDIA_PROFILE"] == MEMBER_PROFILE:
+        details = member_profile(template, serving, domain)
     else:
-        details = avatar_profile(receipt, template, approval, env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
+        approval = PROVENANCE.strict_json(env["MEDIA_APPROVAL"].encode())
+        require(isinstance(approval, dict) and approval.get("profile") == env["MEDIA_PROFILE"], "media-approval")
+        if env["MEDIA_PROFILE"] == VIDEO_PROFILE:
+            details = video_profile(receipt, template, approval, serving=serving, domain=domain)
+        else:
+            details = avatar_profile(receipt, template, approval, domain)
     media_main(env)
     # Only the run-specific revision suffix may differ between preview and apply.
     reviewed = media_binding(env, "apps-preview" if dry_run else "apps-rollout", {
@@ -1055,6 +1170,7 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
     require(same_template(app["properties"]["template"], props["template"])
             or stage and discarded_proof(app, rows)
             or retired_video_template(app, rows, props["template"])
+            or retired_member_template(app, rows, props["template"])
             or retired_avatar_template(app, rows, props["template"]), "desired-template-drift")
     run_id = env.get("GITHUB_RUN_ID", "")
     require(re.fullmatch(r"[1-9][0-9]{0,13}", run_id) is not None, "rollout-run-id")
@@ -1062,6 +1178,8 @@ def rollout(env: dict, azure, receipt: dict, output: Path, *, dry_run: bool, hea
     name = APP + "--" + suffix
     template = rollout_template(props["template"], receipt["image"], suffix)
     if not env.get("MEDIA_PROFILE"):
+        # Member rows first: carry_avatar sets them aside only once they are a verified projection.
+        carry_member(template, env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
         carry_avatar(template, env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
     require(not [row for row in rows if row["name"] == name], "revision-already-exists-no-replay")
     before = [{"revisionName": previous, "weight": 100}]
@@ -1348,12 +1466,17 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     require(VIDEO_WINDOW not in map(str.upper, env_rows(fresh["properties"]["template"])),
             "rollback-cannot-enable-video-pilot")
     wanted = avatar_settings(env_rows(fresh["properties"]["template"]))
-    if wanted is not None:
-        # Rolling back may keep identical avatar settings or turn them off, never enable or change them.
+    members = member_settings(env_rows(fresh["properties"]["template"]))
+    if wanted is not None or members is not None:
+        # Rolling back may keep identical avatar or member-video settings or turn them off,
+        # never enable or change them.
         live, _ = azure.get(APP_ID + "/revisions/" + current)
         serving(live, current, "serving-revision-not-healthy")
-        require(wanted["avatars"] is not None and wanted == avatar_settings(env_rows(live["properties"]["template"])),
+        live_rows = env_rows(live["properties"]["template"])
+        require(wanted is None or wanted["avatars"] is not None and wanted == avatar_settings(live_rows),
                 "rollback-cannot-enable-avatar")
+        require(members is None or members["governedDomains"] == [] and members == member_settings(live_rows),
+                "rollback-cannot-enable-member-video")
     pin_exception(azure, app, name)
     before = [{"revisionName": current, "weight": 100}]
     target = [{"revisionName": name, "weight": 100}]
@@ -1395,6 +1518,11 @@ def retire(azure, output: Path, *, dry_run: bool, domain: str = "") -> dict:
         carry_avatar(deepcopy(revision["properties"]["template"]), domain)
     except Refused:
         raise Refused("keep-avatar-rollback") from None
+    try:
+        # Likewise for member video; retire only once its operator confirms the profile is final.
+        carry_member(deepcopy(revision["properties"]["template"]), domain)
+    except Refused:
+        raise Refused("keep-member-video-rollback") from None
     targets = sorted(row["name"] for row in inventory(azure)
                      if row["name"] != current and row["properties"].get("active") is not False)
     require(all(re.fullmatch(RETIRABLE, name) is not None for name in targets), "retire-target-out-of-scope")

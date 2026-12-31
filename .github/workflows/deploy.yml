@@ -93,7 +93,7 @@ on:
         type: string
         default: ""
       media_profile:
-        description: "API: video-qualification-v1, avatar-use-v1 or avatar-text-v1. Web: avatar-web-v1. Leave empty for ordinary releases."
+        description: "API: video-qualification-v1, video-member-v1, avatar-use-v1 or avatar-text-v1. Web: avatar-web-v1. Leave empty for ordinary releases."
         type: string
         default: ""
       private_step:
@@ -379,6 +379,7 @@ jobs:
           if [ -n "${MEDIA_PROFILE:-}" ]; then
             case "${MEDIA_PROFILE}:${AI4IA_RELEASE_OPERATION:-}" in
               video-qualification-v1:apps-preview|video-qualification-v1:apps-rollout|\
+              video-member-v1:apps-preview|video-member-v1:apps-rollout|\
               avatar-use-v1:apps-preview|avatar-use-v1:apps-rollout|\
               avatar-text-v1:apps-preview|avatar-text-v1:apps-rollout|\
               avatar-web-v1:web-preview|avatar-web-v1:web-rollout) ;;

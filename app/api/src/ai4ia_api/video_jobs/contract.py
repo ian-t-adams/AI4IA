@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import json
 import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..gateway.media_attribution import MediaFeature
 
 # Required processing notice for paid video, preserved verbatim. The server
 # refuses every pilot submission without explicit per-request consent to it.
@@ -72,6 +76,10 @@ DUPLICATE_SUBMISSION_ERROR = "duplicate_submission"
 # across the release, even across all five. With no operator allowance, zero.
 PAID_MAX_PER_MODEL = 1
 PAID_MAX_TOTAL = 3
+
+# Default-off member access never uses the release ledger above; every member
+# send carries all three v2.1 labels and the gateway enforces its own rate.
+MEMBER_FEATURES: frozenset[MediaFeature] = frozenset({"video-create", "video-status", "video-content"})
 
 # Provider-free gateway proof (verify_gateway CLI only; never a user route).
 PROOF_BODY = b"{}"

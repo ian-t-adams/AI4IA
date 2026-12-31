@@ -510,6 +510,20 @@ Keep qualification free of user and item headers. The pinned five-entry
 grant leaves generation off and the provider-free CLI refused before any
 claim or egress. Never expose provider URLs or media credentials.
 
+`media_profile=video-member-v1` is the separate ordinary-member exception
+([signed member video profile](docs/runbooks/deployment.md#signed-member-video-profile)).
+It reads no approval secret (admission refuses one) and adds exactly
+`MEMBER_ROWS` to an unchanged serving env: paid mode, the five priced IDs,
+`AI4IA_APPS_VIDEO_MEMBER_ACCESS=true` and the three video attribution
+features. It requires a video-isolated serving template needing no cleanup,
+no `models`, `videoModels` or `zones` policy domain, the home tenant allowed,
+chat-pilot isolation off, current prices and any serving avatar profile to
+re-project exactly. Members never use the release ledger and the app keeps no
+spend counter; the gateway owns rate. Ordinary rollouts and retirement carry
+member rows only as an exact re-projection (prices included); rollback may
+keep identical member rows or remove them, never enable or change them.
+Do not retire while the member-off revision must remain the rollback.
+
 The separate [signed avatar profiles](docs/runbooks/deployment.md#signed-avatar-profiles)
 use the same reviewed API binding with an existing exact role or group, or the
 default-absent avatars-only `admins` selector, which names `AI4IA_ADMIN_SUBJECTS`
@@ -1181,7 +1195,8 @@ notice with no serve route or Blob configuration. Do not delete retained clips,
 records or cloud resources without separate approval. The separate apps-lane
 Fal jobs path uses owner-private media, reviewed model/option tuples and one
 consented submit. The packaged five-ID grant does not activate any caller;
-keep ordinary playback permits empty until separately issued.
+keep the pilot playback permit list empty. Only the default-off member path
+plays owner clips, under its live member checks and the fixed-v1 prompt rule.
 The pinned v2 display rates are per requested second, keyed by exact resolution
 or Kling audio; unknown rates and automatic durations never imply zero. Keep
 the five original default wire bodies and qualification fixed. Never store a

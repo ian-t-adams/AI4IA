@@ -25,15 +25,17 @@ from uuid import UUID
 
 from azure.core.exceptions import AzureError
 
-from ..auth.base import AuthenticatedUser
 from ..admin_pending import admin_pending_admitted
+from ..auth.base import AuthenticatedUser
+from ..auth.identity import verified_entra_identity
 from ..config import Settings
-from ..gateway.media_attribution import media_headers
+from ..gateway.media_attribution import MediaFeature, media_headers
 from ..policy.context import current_binding
 from ..policy.dispatch import authorize_dispatch
 from ..policy.models import ADMIN_OPERATIONS, PolicyError, PolicyRequest
 from ..policy.service import PolicyService
 from ..usage.models import APPS_VIDEO_PROVIDER
+from ..usage.service import telemetry_identifier
 from . import contract, qualification as gates
 from .allowance import PaidAllowance, PaidAllowanceExhausted, parse_paid_models
 from .idempotency import mint_idempotency_key
@@ -66,6 +68,13 @@ _REFUSED_TOKENS_RE = re.compile(r"https:|http:|ftp:|file:|blob:|data:|cid:|www\.
 _HOST_LIKE_RE = re.compile(r"(?<=[^\W_])\.(?:[^\W\d_]{2,63}|\d{1,3})\b")
 # Control, format and unpaired-surrogate characters (Unicode Cc/Cf/Cs).
 _REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
+# Gateway fixed-v1 rule for ordinary member prompts: decimals ("2.5 meters") and
+# words such as "metadata:" are text; links, schemes, hosts and handles are not.
+_MEMBER_REFUSED_RE = re.compile(r"[\\@]|//|<<<|>>>|www\.|%2f|%3a", re.IGNORECASE)
+_MEMBER_SCHEME_RE = re.compile(r"\b(?:https?|ftp|file|data|blob|mailto|cid):", re.IGNORECASE)
+# A dotted name needs a letters-only label of 2-63 after the dot, so decimals pass.
+_MEMBER_DOMAIN_RE = re.compile(r"(?<=[^\W_])\.[^\W\d_]{2,63}\b")
+_MEMBER_IPV4_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 
 Mode = Literal["off", "read_only", "paid"]
 ProfileStatus = Literal["available", "held", "not_issued"]
@@ -86,7 +95,7 @@ def prompt_units(prompt: str) -> int:
     return len(prompt.encode("utf-16-le", "surrogatepass")) // 2
 
 
-def validate_prompt(prompt: str) -> None:
+def _validate_text(prompt: str) -> None:
     if not prompt.strip():
         raise VideoJobError(422, "invalid_prompt", "Describe the video to generate.")
     if prompt_units(prompt) > MAX_PROMPT_UNITS:
@@ -95,11 +104,25 @@ def validate_prompt(prompt: str) -> None:
         raise VideoJobError(
             422, "invalid_prompt", "The prompt contains an unsupported character, such as a line break.",
         )
+
+
+_PLAIN_TEXT_ONLY = "Video generation accepts plain text only; remove links, addresses, paths, @ and \\ characters."
+
+
+def validate_prompt(prompt: str) -> None:
+    _validate_text(prompt)
     if _REFUSED_CHARS_RE.search(prompt) or _REFUSED_TOKENS_RE.search(prompt) or _HOST_LIKE_RE.search(prompt):
-        raise VideoJobError(
-            422, "invalid_prompt",
-            "Video generation accepts plain text only; remove links, addresses, paths, @ and \\ characters.",
-        )
+        raise VideoJobError(422, "invalid_prompt", _PLAIN_TEXT_ONLY)
+
+
+def validate_member_prompt(prompt: str) -> None:
+    """The gateway's fixed-v1 refusals, prechecked locally so a refused prompt is never sent or charged."""
+    _validate_text(prompt)
+    if (
+        _MEMBER_REFUSED_RE.search(prompt) or _MEMBER_SCHEME_RE.search(prompt)
+        or _MEMBER_DOMAIN_RE.search(prompt) or _MEMBER_IPV4_RE.search(prompt)
+    ):
+        raise VideoJobError(422, "invalid_prompt", _PLAIN_TEXT_ONLY)
 
 
 def _guid(value: str | None) -> str | None:
@@ -142,6 +165,8 @@ class VideoJobsService:
     pilot_principals: frozenset[tuple[str, str]] = frozenset()
     # None means zero allowance: every paid submission is refused.
     allowance: PaidAllowance | None = None
+    # Default-off member access, fixed at build: no release ledger, enrollment or window.
+    member_access: bool = False
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     mint_key: Callable[[], str] = mint_idempotency_key
 
@@ -165,6 +190,7 @@ class VideoJobsService:
             issued=load_issued_profiles(), prices=prices,
             pilot_principals=parse_pilot_principals(settings.apps_video_jobs_pilot_principals),
             allowance=PaidAllowance(models, store) if models else None,
+            member_access=settings.apps_video_member_access,
         )
 
     # --- Posture ---------------------------------------------------------
@@ -180,12 +206,20 @@ class VideoJobsService:
     def _issued(self, profile_id: str) -> VideoProfile | None:
         return next((item for item in self.issued if item.id == profile_id), None)
 
+    @property
+    def _member_mode(self) -> bool:
+        # Either half selects the strict member path; only both together, revalidated, can admit.
+        return self.member_access or self.settings.apps_video_member_access
+
     def caller_may_submit(self, user: AuthenticatedUser) -> bool:
         if user.provider != "entra":
             return False
         window = self.settings.video_qualification
         if window != self.store.window:
             return False
+        if self._member_mode:
+            # Members replace enrolled pilots: verified home-tenant identity, no list or code.
+            return window is None and self._member(user)
         if window is not None and (
             not window.active(self.clock()) or not admin_pending_admitted()
             or not self.settings.group_policy_enabled or not self.settings.usage_metering_enabled
@@ -198,6 +232,43 @@ class VideoJobsService:
             return False
         pair = (_guid(user.tid), _guid(user.oid))
         return pair[0] is not None and pair[1] is not None and pair in self.pilot_principals
+
+    def _member(self, user: AuthenticatedUser) -> bool:
+        settings = self.settings
+        tenant = settings.entra_tenant_id
+        return (
+            self.member_access and settings.apps_video_member_access and verified_entra_identity(user, settings)
+            and bool(tenant) and user.tenant_id == tenant and user.tid == tenant
+            and bool(user.oid) and user.subject == user.oid
+        )
+
+    def _member_permitted(self, model: str) -> bool:
+        """Every member invariant, rechecked on each decision rather than cached at build."""
+        settings = self.settings
+        return (
+            self.member_access and settings.apps_video_member_access and self.mode == "paid"
+            and self.allowance is not None and self.allowance.configured(model) and not self.pilot_principals
+            and settings.apps_video_qualification_release is None and settings.apps_video_qualification_window is None
+            and settings.video_qualification is None and self.store.window is None
+            and settings.group_policy_enabled and settings.entitlements_enabled and settings.usage_metering_enabled
+            and not settings.hard_quota_enabled and not settings.chat_pilot_isolation_enabled
+            and not settings.apps_gateway_config_path
+            and contract.MEMBER_FEATURES <= settings.media_attribution_features
+        )
+
+    def _delivery_headers(self, feature: MediaFeature, model: str, owner: str, handle: str) -> dict[str, str]:
+        """Pilot sends keep their optional labels; a member send must carry the complete, verified set."""
+        headers = media_headers(self.settings, feature, owner, handle)
+        if not self._member_mode:
+            return headers
+        if (
+            not self._member_permitted(model) or len(headers) != 4 or headers.get("x-gw-feature") != feature
+            or headers.get("x-gw-session") != f"vid.{handle}"
+            or headers.get("x-gw-end-user") != telemetry_identifier("user", owner)
+            or not re.fullmatch(r"00-(?!0{32}-)[0-9a-f]{32}-(?!0{16}-)[0-9a-f]{16}-01", headers.get("traceparent", ""))
+        ):
+            raise VideoJobError(403, "policy_held", "Video delivery is not available under this policy.")
+        return headers
 
     async def _authorize(
         self, user: AuthenticatedUser, model: str, *, qualification: bool, final: bool = False,
@@ -212,6 +283,7 @@ class VideoJobsService:
             or self._issued(model) != profile(model)
             or (self.settings.env == "prod" and not required)
             or (qualification != (release is not None))
+            or (not qualification and self._member_mode and not self._member_permitted(model))
             or (qualification and (
                 not required or not gates.valid_release(release) or not admin_pending_admitted()
                 or len(self.pilot_principals) != 1 or self.settings.auth_provider != "entra"
@@ -572,7 +644,8 @@ class VideoJobsService:
                 except VideoJobError:
                     policy_held = True
                 else:
-                    if await self.allowance.available(item.id):
+                    # Members use no release ledger; the gateway enforces its own rate.
+                    if self._member_mode or await self.allowance.available(item.id):
                         status = "available"
             open_ = status == "available"
             any_available = any_available or open_
@@ -670,7 +743,8 @@ class VideoJobsService:
             consent.version == CONSENT_VERSION and consent.non_sensitive_text and consent.external_processing
         ):
             raise VideoJobError(400, "consent_required", "Confirm the external processing notice to continue.")
-        validate_prompt(prompt)
+        check = validate_member_prompt if self._member_mode and not qualification else validate_prompt
+        check(prompt)
         if qualification and prompt != gates.PROMPT:
             raise VideoJobError(422, "invalid_prompt", "Qualification accepts only the approved synthetic prompt.")
         if qualification and (option_id != "default" or overrides.model_fields_set & VideoOverrides.model_fields.keys()):
@@ -680,7 +754,7 @@ class VideoJobsService:
         except ValueError as exc:
             raise VideoJobError(422, "invalid_settings", "Those settings are not available for this model.") from exc
         if overrides.negativePrompt is not None:
-            validate_prompt(overrides.negativePrompt)
+            check(overrides.negativePrompt)
         body = option.body(item.id, prompt)
         if len(encode_submit_body(body)) > contract.MAX_REQUEST_BYTES:
             raise VideoJobError(422, "invalid_prompt", "The request is too large to send.")
@@ -697,10 +771,17 @@ class VideoJobsService:
                 if qualification:
                     # Closed first: a lost or refused gate never costs the one-per-model claim.
                     window = (await self._close_gate(user, item.id, handle)).windowEndsAt
-                # Durable, create-only, before egress: consumed even if the outcome is unknown.
-                await self.allowance.claim(
-                    item.id, self.clock(), total=gates.MAX_ATTEMPTS if qualification else contract.PAID_MAX_TOTAL,
-                )
+                if self._member_mode:
+                    # No release ledger for members. Prove the whole delivery path can be
+                    # attributed before the first send; each actual send resolves its own
+                    # fresh binding and trace after the token await.
+                    for feature in sorted(contract.MEMBER_FEATURES):
+                        self._delivery_headers(feature, item.id, owner, handle)
+                else:
+                    # Durable, create-only, before egress: consumed even if the outcome is unknown.
+                    await self.allowance.claim(
+                        item.id, self.clock(), total=gates.MAX_ATTEMPTS if qualification else contract.PAID_MAX_TOTAL,
+                    )
             except PaidAllowanceExhausted as exc:
                 admission.outcome = "error"
                 raise VideoJobError(
@@ -735,7 +816,7 @@ class VideoJobsService:
                     raise VideoGatewayError("not_sent")
                 if qualification and release is None and not await self._gate_confirmed(user, record):
                     raise VideoGatewayError("not_sent")
-                return {} if qualification else media_headers(self.settings, "video-create", owner, record.handle)
+                return {} if qualification else self._delivery_headers("video-create", item.id, owner, record.handle)
 
             try:
                 job = await self.transport.submit(
@@ -872,7 +953,9 @@ class VideoJobsService:
 
         async def before_poll() -> dict[str, str]:
             await self._guard_send(user, record, version)
-            return {} if record.qualification else media_headers(self.settings, "video-status", owner, record.handle)
+            return {} if record.qualification else self._delivery_headers(
+                "video-status", record.model, owner, record.handle,
+            )
 
         try:
             job = await self.transport.status(
@@ -895,6 +978,9 @@ class VideoJobsService:
             return False
         if record.qualification:
             return qualifying and admin_pending_admitted() and self.mode == "paid"
+        if self._member_mode:
+            # Member playback is the owner's own job under the same live member permit.
+            return not qualifying and self._member_permitted(record.model)
         return not qualifying and record.model in contract.QUALIFIED_MODELS
 
     async def _fetch_clip(self, user: AuthenticatedUser, record: VideoJobRecord, version: str) -> None:
@@ -908,8 +994,8 @@ class VideoJobsService:
 
         async def before_content() -> dict[str, str]:
             await guard()
-            return {} if record.qualification else media_headers(
-                self.settings, "video-content", record.owner, record.handle,
+            return {} if record.qualification else self._delivery_headers(
+                "video-content", record.model, record.owner, record.handle,
             )
 
         try:
