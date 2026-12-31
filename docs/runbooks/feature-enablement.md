@@ -1444,6 +1444,38 @@ headline hint turns `(authMode, recent categories)` into the likely root cause a
 fix — e.g. `managed_identity` + `auth` failures means the managed identity is not
 entitled to Web IQ, so set the API key secret.
 
+**Rejected credential.** A 401 from Web IQ (`auth`), or a managed-identity token
+that cannot be obtained (`credential`), is treated as a property of the
+deployment. That replica then sends no Web IQ call for five minutes and refuses
+them locally; after that, exactly one call is sent as a recheck. Success clears the
+hold; another rejection restarts it. Request-level failures (`permission`,
+`rate_limit`, server, timeout, connection) never hold later calls. The app never
+switches to another credential: with a key present it does not try the managed
+identity. The model is told that live web results are unavailable and must not
+present an answer as found on the web. The health report adds `readiness`
+(`disabled`, `unconfigured`, `unverified`, `ready` or `credential_rejected`),
+`credentialRejectedAt`, `recheckAfter`, `lastVerifiedAt`, a fixed `operatorAction`
+and `blockedAttempts` (held calls, not counted in `totalCalls`). The tool catalog
+keeps the tools available and selectable (a per-replica signal must not change
+conversation tool choices) but says the credential was rejected. All of this is
+per replica.
+
+The operational fix is one of these, never automatic:
+
+* **API key:** store a key that is valid and entitled to Web IQ in the
+  `AI4IA_WEBIQ_API_KEY` production environment secret and redeploy, which updates
+  the `webiq-api-key` Container App secret. Updating an app secret does not create
+  a revision, so unless the same deployment also creates a new API revision,
+  restart the active revision so its replicas read the new key (an unversioned Key
+  Vault reference is instead picked up, with a restart, within 30 minutes).
+* **Managed identity:** remove the key and entitle the API's managed identity to
+  Web IQ (`AI4IA_WEBIQ_USE_ENTRA=true` is then derived). Each replica rechecks at
+  most every five minutes, so a newly granted entitlement is picked up without a
+  restart.
+
+A whitespace-only key is treated as no key (`unconfigured`), so a blank secret
+fails closed at startup outside local instead of appearing as a rejected key.
+
 ### Azure Monitor alerting baseline
 
 `enableAlerts=true` creates one action group plus two static metric alerts — api

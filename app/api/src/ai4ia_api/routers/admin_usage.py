@@ -29,7 +29,7 @@ from ..auth.dependencies import get_current_user
 from ..metrics.models import OperationalMetricsReport, ResourceMetricsReport
 from ..metrics.operations import OperationsMetricsService
 from ..metrics.service import ResourceMetricsService
-from ..websearch.health import WebSearchHealth, WebSearchHealthReport
+from ..websearch.health import WebSearchHealth, WebSearchHealthReport, apply_posture
 from ..usage.aggregate import (
     MAX_ADMIN_DAYS,
     AdminByDayReport,
@@ -490,20 +490,25 @@ async def metrics_web_search(
     ``enabled`` with ``authMode == "managed_identity"`` and a run of ``auth``
     failures means the api's managed identity is not entitled to Web IQ;
     ``authMode == "unconfigured"`` means no API key and the Entra fallback is off.
+    ``readiness`` adds this replica's credential state: ``credential_rejected``
+    (calls are held until ``recheckAfter``, with a fixed ``operatorAction``),
+    ``ready`` (Web IQ accepted it) or ``unverified`` (nothing sent yet).
     The report is de-identified (no userId) and process-local (lost on restart, not
     aggregated across replicas) — the durable, cross-replica view is App Insights.
     """
     settings = request.app.state.settings
     health: WebSearchHealth = request.app.state.web_search_health
-    report = health.snapshot()
-    report.enabled = bool(settings.web_search_enabled)
     if settings.webiq_api_key:
-        report.authMode = "api_key"
+        auth_mode = "api_key"
     elif settings.webiq_use_entra:
-        report.authMode = "managed_identity"
+        auth_mode = "managed_identity"
     else:
-        report.authMode = "unconfigured"
-    return report
+        auth_mode = "unconfigured"
+    read_status = getattr(getattr(request.app.state, "web_search", None), "credential_status", None)
+    return apply_posture(
+        health.snapshot(), enabled=bool(settings.web_search_enabled), auth_mode=auth_mode,
+        status=read_status() if callable(read_status) else None,
+    )
 
 
 @router.get("/metrics/official-mcp", response_model=OfficialMcpHealthReport)

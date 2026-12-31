@@ -596,6 +596,15 @@ function authModeLabel(mode: string): string {
   return mode;
 }
 
+function readinessLabel(readiness: string): string {
+  if (readiness === "ready") return "Credential accepted";
+  if (readiness === "unverified") return "Not yet checked on this replica";
+  if (readiness === "credential_rejected") return "Credential rejected";
+  if (readiness === "unconfigured") return "No credential";
+  if (readiness === "disabled") return "Disabled";
+  return readiness;
+}
+
 // Diagnostics for the fail-soft web-search path. The capability turns a
 // categorized upstream failure into a clean {"error": ...} and continues, so a
 // misconfiguration is otherwise invisible; this panel surfaces the categorized
@@ -630,6 +639,14 @@ function WebSearchHealthPanel({ report }: { report: WebSearchHealthReport | null
         <span>
           <strong>Auth mode:</strong> {authModeLabel(report.authMode)}
         </span>
+        {report.readiness && (
+          <span>
+            <strong>Credential:</strong> {readinessLabel(report.readiness)}
+          </span>
+        )}
+        {report.recheckAfter && (
+          <span style={muted}>Next recheck: {formatWhen(report.recheckAfter)}</span>
+        )}
         <span>
           <strong>Calls:</strong> {formatCompact(report.totalCalls)}
         </span>
@@ -639,6 +656,11 @@ function WebSearchHealthPanel({ report }: { report: WebSearchHealthReport | null
         <span>
           <strong>Failures:</strong> {formatCompact(report.failures)}
         </span>
+        {(report.blockedAttempts ?? 0) > 0 && (
+          <span>
+            <strong>Held, not sent:</strong> {formatCompact(report.blockedAttempts ?? 0)}
+          </span>
+        )}
         <span style={muted}>Last failure: {formatWhen(report.lastFailureAt)}</span>
       </div>
       {report.byCategory.length > 0 && (

@@ -8,7 +8,7 @@ so the web client can *hide* a nav entry — it never gates anything.
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +17,7 @@ from ai4ia_api.agents.mcp_servers import UserMcpServer
 from ai4ia_api.auth.base import AuthError
 from ai4ia_api.main import create_app
 from ai4ia_api.usage.models import UsageRecord
+from ai4ia_api.websearch.client import CredentialStatus
 from tests.conftest import FakeGateway, make_settings
 
 ADMIN = {"X-Dev-User": "alice"}
@@ -583,6 +584,51 @@ def test_web_search_health_authmode_managed_identity():
     try:
         body = c.get("/api/admin/metrics/web-search", headers=ADMIN).json()
         assert body["authMode"] == "managed_identity"
+    finally:
+        c.__exit__(None, None, None)
+
+
+REJECTED_AT = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("overrides,status,readiness,action", [
+    ({}, None, "disabled", None),
+    ({"web_search_enabled": True}, None, "unconfigured", "without a credential"),
+    ({"web_search_enabled": True, "webiq_api_key": " \n"}, None, "unconfigured", "without a credential"),
+    ({"web_search_enabled": True, "webiq_api_key": "secret-key"}, CredentialStatus(rejected=False),
+     "unverified", None),
+    ({"web_search_enabled": True, "webiq_api_key": "secret-key"},
+     CredentialStatus(rejected=False, verifiedAt=REJECTED_AT), "ready", None),
+    ({"web_search_enabled": True, "webiq_api_key": "secret-key"},
+     CredentialStatus(rejected=True, category="auth", rejectedAt=REJECTED_AT,
+                      recheckAfter=REJECTED_AT + timedelta(minutes=5)),
+     "credential_rejected", "rejected the API key in the webiq-api-key"),
+    ({"web_search_enabled": True, "webiq_use_entra": True},
+     CredentialStatus(rejected=True, category="auth", rejectedAt=REJECTED_AT,
+                      recheckAfter=REJECTED_AT + timedelta(minutes=5)),
+     "credential_rejected", "rejected the API's managed identity"),
+    ({"web_search_enabled": True, "webiq_use_entra": True},
+     CredentialStatus(rejected=True, category="credential", rejectedAt=REJECTED_AT,
+                      recheckAfter=REJECTED_AT + timedelta(minutes=5)),
+     "credential_rejected", "could not obtain a managed-identity token"),
+])
+def test_web_search_health_reports_readiness_and_the_operator_action(
+    overrides, status, readiness, action,
+):
+    c = _client(**overrides)
+    try:
+        if status is not None:
+            c.app.state.web_search.credential_status = lambda: status
+        response = c.get("/api/admin/metrics/web-search", headers=ADMIN)
+        body = response.json()
+        assert body["readiness"] == readiness
+        assert (body["operatorAction"] is None) == (action is None)
+        if action is not None:
+            assert action in body["operatorAction"]
+        rejected = status is not None and status.rejected
+        assert (body["recheckAfter"] is not None) == rejected
+        assert (body["credentialRejectedAt"] is not None) == rejected
+        assert "secret-key" not in response.text
     finally:
         c.__exit__(None, None, None)
 

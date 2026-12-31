@@ -918,4 +918,31 @@ describe("AdminDashboard new analytics panels", () => {
     expect(within(panel).getByText("Managed identity")).toBeInTheDocument();
     expect(within(panel).getByText(/401 not entitled/)).toBeInTheDocument();
   });
+
+  it("shows a rejected credential's operator action and the calls held back", async () => {
+    vi.mocked(fetchWebSearchHealth).mockResolvedValue({
+      enabled: true,
+      authMode: "api_key",
+      readiness: "credential_rejected",
+      credentialRejectedAt: "2024-06-30T00:00:00Z",
+      recheckAfter: "2024-06-30T00:05:00Z",
+      operatorAction: "Web IQ rejected the API key in the webiq-api-key Container App secret.",
+      startedAt: "2024-06-01T00:00:00Z",
+      generatedAt: "2024-06-30T00:01:00Z",
+      totalCalls: 1,
+      successes: 0,
+      failures: 1,
+      blockedAttempts: 6,
+      lastSuccessAt: null,
+      lastFailureAt: "2024-06-30T00:00:00Z",
+      byCategory: [{ category: "auth", count: 1 }],
+      recent: [{ category: "auth", detail: "AuthenticationError", at: "2024-06-30T00:00:00Z" }],
+    });
+    render(<AdminDashboard />);
+    const panel = await panelByHeading("Web search health");
+    expect(await within(panel).findByText(/rejected the API key in the webiq-api-key/)).toBeInTheDocument();
+    expect(within(panel).getByText("Credential rejected")).toBeInTheDocument();
+    expect(within(panel).getByText(/Next recheck:/)).toBeInTheDocument();
+    expect(within(panel).getByText("Held, not sent:").parentElement).toHaveTextContent("6");
+  });
 });
