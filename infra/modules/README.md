@@ -15,5 +15,6 @@ changing it. A reference to an existing resource does not transfer ownership.
 
 Use the [private network runbook](../../docs/runbooks/deployment.md#api-only-private-cosmos-recovery)
 for phase changes. Gateway peering and caller DNS links belong to the gateway
-connectivity owner. The app hosts no model proxy. Durable workflows use
-`durabletask.bicep`, not the retired proxy's asynchronous processing.
+connectivity owner. The app hosts no model proxy. The proxy's asynchronous
+processing, Event Hub export and hosted console modules are retired.
+Durable workflows use `durabletask.bicep`.

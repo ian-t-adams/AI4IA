@@ -371,11 +371,11 @@ resource documentContainer 'Microsoft.Storage/storageAccounts/blobServices/conta
   }
 }
 
-// Dedicated EPHEMERAL container for inline-attachment original bytes (inline code
-// interpreter; default OFF). Kept clearly apart from the durable
-// library container so the short-lived originals never mingle with the corpus, and
-// a blob lifecycle rule (below) is the durable TTL backstop in addition to the
-// app's own delete-on-document-delete / purge-on-session-delete cleanup.
+// Optional storage for the original bytes of inline attachments.
+// The root template does not enable it. The apps route disables
+// Code Interpreter, which previously consumed these originals.
+//
+// Keep short-lived originals separate from the durable library.
 resource inlineAttachmentContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (deployDocumentStorage && deployInlineAttachmentStorage) {
   parent: documentBlobService
   name: inlineAttachmentBlobContainer
@@ -384,10 +384,10 @@ resource inlineAttachmentContainer 'Microsoft.Storage/storageAccounts/blobServic
   }
 }
 
-// Lifecycle TTL: hard-expire anything left in the ephemeral container after 1 day.
-// Belt-and-suspenders behind the app's explicit cleanup — guarantees no inline
-// original lingers even if a delete is missed. Scoped by the container-name prefix
-// so it never touches the durable library container on the same account.
+// Only the optional attachment container gets a cleanup rule.
+// Block blobs become eligible for deletion more than one day
+// after creation. The lifecycle policy does not guarantee an
+// exact deletion time.
 resource documentBlobLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = if (deployDocumentStorage && deployInlineAttachmentStorage) {
   parent: documentStorage
   name: 'default'

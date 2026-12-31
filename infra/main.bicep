@@ -18,7 +18,7 @@ param environmentName string
 @description('Resource group containing the existing gateway-owned APIM service.')
 param gatewayResourceGroupName string = 'rg-${workload}-${environmentName}'
 
-@description('Existing APIM service that hosts the MCP product and APIs.')
+@description('Existing gateway-owned APIM service for MCP. Defaults to the legacy derived name; main.parameters.json provides no override.')
 param gatewayApimName string = take('apim-mcp-${workload}-${environmentName}-${uniqueString(subscription().id, environmentName)}', 50)
 
 @description('Resource group containing the gateway-owned Foundry accounts and projects.')
@@ -199,7 +199,7 @@ param cuPreviewEnabled bool = false
 @description('Existing agentic analyzer ID. Requires preview and 400K TPM or more for completions. Leave empty to hide it.')
 param cuAgenticAnalyzerId string = ''
 
-@description('Provision a paid Durable Task Scheduler and task hub for resumable workflow runs.')
+@description('Provision a paid Durable Task Scheduler and hub. Defaults off here; main.parameters.json enables it unless AI4IA_ENABLE_DURABLE_WORKFLOWS is false.')
 param enableDurableWorkflows bool = false
 
 @description('Scheduler pricing tier. Consumption bills by use.')
@@ -223,7 +223,7 @@ param imageGenerationEnabled bool = false
 @description('Request image editing. Requires image generation and an eligible model; the apps gateway forces it off.')
 param imageEditingEnabled bool = false
 
-@description('Create Azure AI Search and grant the API access for document indexing and retrieval.')
+@description('Create Azure AI Search and grant the API access. Off here by default. main.parameters.json defaults AI4IA_SEARCH_ENABLED to true and AI4IA_SEARCH_SKU to standard.')
 param searchEnabled bool = false
 
 @description('Tier for a new Azure AI Search service. Changing this does not resize an existing service.')
@@ -326,13 +326,13 @@ Retained for compatibility. This deployment does not set account policy.
 ''')
 param foundryDisableLocalAuth bool = true
 
-// A rebuild derives the same vault name from the same inputs.
-// With purge protection, restore the deleted vault or wait for
-// retention to expire before reusing that name.
+// AI4IA_KEYVAULT_PURGE_PROTECTION defaults to false so a rebuild can
+// purge a deleted vault and reuse its name. Changing the parameter
+// to false does not undo protection on an existing vault.
 
 @description('''
-Prevent permanent deletion of the vault and secrets during retention.
-Once enabled, purge protection cannot be turned off.
+Prevent permanent deletion during the seven-day soft-delete period.
+Irreversible. Restore the deleted vault or wait seven days to reuse its name.
 ''')
 param keyVaultPurgeProtection bool = false
 
@@ -495,9 +495,9 @@ module data 'modules/data.bicep' = {
   }
 }
 
-// Azure AI Search service (owner-requested, for indexing/retrieval). Always
-// declared; resources are gated internally on searchEnabled so nothing is created
-// by default. The api identity gets data-plane RBAC when provisioned.
+// The module always runs. The checked-in profile enables the service
+// and API data-plane roles. Setting searchEnabled to false skips both;
+// an enabled document library still requires Search outside local.
 module search 'modules/search.bicep' = {
   name: 'search'
   scope: rg

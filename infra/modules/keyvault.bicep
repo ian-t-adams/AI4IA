@@ -19,8 +19,8 @@ Object IDs to grant Key Vault Secrets Officer. The API needs write access for cu
 ''')
 param secretsOfficerPrincipalIds array = []
 
-@description('''Block permanent deletion during retention. This is irreversible.
-The deleted vault name stays reserved until retention expires.''')
+@description('''Block permanent deletion for seven days. Once enabled, protection cannot be turned off.
+The deleted vault name stays reserved until recovery or expiry. See the feature enablement runbook.''')
 param enablePurgeProtection bool = false
 
 @description('Resource ID of the Log Analytics workspace for diagnostics.')

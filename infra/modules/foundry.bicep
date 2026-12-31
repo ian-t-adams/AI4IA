@@ -22,15 +22,15 @@ param projectName string
 // The gateway owner verifies both before the app uses the account.
 
 @description('''
-Expected account setting: disable key authentication.
-This module does not change or verify the setting.
+Compatibility input only. The gateway owner controls local authentication.
+This module references the account without changing or verifying its settings.
 
-Keep true. Changing this value cannot fix an authorization failure.
+Changing this value cannot fix an authorization failure.
 ''')
 #disable-next-line no-unused-params
 param disableLocalAuth bool = true
 
-@description('Compatibility input. The gateway owner manages account diagnostics.')
+@description('Unused compatibility input. The gateway owner manages diagnostics; this module creates none.')
 #disable-next-line no-unused-params
 param logAnalyticsWorkspaceId string
 
