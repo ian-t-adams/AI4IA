@@ -574,7 +574,7 @@ async def run_workflow_endpoint(
         if durable_service is None:
             # Refuse rather than quietly running it synchronously. A caller asking
             # for durability is telling us the run must survive a restart.
-            reason = getattr(request.app.state, "durable_workflows_unavailable_reason", None)
+            reason = getattr(request.app.state, "durable_workflows_unavailable_reason", None) or ""
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=_DURABLE_UNAVAILABLE_DETAIL.get(reason, _DURABLE_UNAVAILABLE_FALLBACK),

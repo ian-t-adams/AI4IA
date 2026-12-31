@@ -66,7 +66,8 @@ class WebSearchService:
     def credential_status(self) -> CredentialStatus | None:
         """This replica's credential state, when the client reports one."""
         status = getattr(self._client, "credential_status", None)
-        return status() if callable(status) else None
+        result = status() if callable(status) else None
+        return result if isinstance(result, CredentialStatus) else None
 
 
 def build_web_search_service(

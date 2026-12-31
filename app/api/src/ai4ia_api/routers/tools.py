@@ -18,6 +18,7 @@ from ..conversations.policy import default_conversation_tools, resolve_conversat
 from ..images.availability import NO_IMAGE_EDIT_MODEL_DETAIL, image_generation_available, state_image_edit_availability
 from ..video_jobs.capability import DRAFT_VIDEO_TOOL_NAME, UNAVAILABLE, draft_profiles
 from ..memory.context import MemoryContextGuard
+from ..websearch.client import CredentialStatus
 from ..websearch.contracts import MAX_CONTENT_CHARS, MAX_RESULTS, WEBIQ_TOOL_NAMES, tool_schema
 from ..policy.context import current_binding, tool_allowed
 
@@ -161,7 +162,7 @@ async def list_tools(
     web_detail = (
         "Web IQ rejected this server's credential. Searches return an error until "
         "an administrator fixes it."
-        if web_status is not None and web_status.rejected
+        if isinstance(web_status, CredentialStatus) and web_status.rejected
         else "On by default in chat. You can turn it off for this conversation."
     )
     for name in sorted(WEBIQ_TOOL_NAMES):
