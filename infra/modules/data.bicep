@@ -34,13 +34,13 @@ param documentStoragePrivate bool = false
 @description('Container for library originals, parsed content and chunks.')
 param documentBlobContainer string = 'documents'
 
-@description('Add a short-lived attachment container and lifecycle policy when document storage is enabled.')
+@description('Add a temporary attachment container and lifecycle policy to document storage. main.bicep does not enable this.')
 param deployInlineAttachmentStorage bool = false
 
-@description('Container for original attachment bytes scoped to the owner and conversation.')
+@description('Container name used only when both document and inline attachment storage are enabled.')
 param inlineAttachmentBlobContainer string = 'ephemeral-attachments'
 
-@description('Create the generated-image container in the media account.')
+@description('Create the private container for generated images, video job records and clips.')
 param deployImageStorage bool = false
 
 @description('Disable public network access to media storage. Deploy its private endpoint and DNS separately.')
@@ -49,7 +49,7 @@ param mediaStoragePrivate bool = false
 @description('Container for owner-private generated images and related media.')
 param imageBlobContainer string = 'images'
 
-@description('Create the avatar records container in Cosmos and preview container in Blob storage.')
+@description('Create Cosmos avatar records and Blob preview containers. main.bicep does not enable this; signed avatar profiles require existing storage.')
 param deployPhotoAvatarStorage bool = false
 
 @description('Container for owner-private copies of avatar previews.')
@@ -454,11 +454,11 @@ resource documentStorageDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-
 }
 
 // ---------------- Generated-media blob storage ----------------
-// Generated images and current video jobs use the media account, separate
-// from the document library. Avatar previews have their own container.
-// Authenticated routes enforce ownership; clients never get a public URL.
-// Incremental deployment leaves old Sora containers in place. The app
-// neither reads those clips nor provisions the old containers.
+// Generated images ({userId}/generated/) and video jobs and clips
+// ({owner}/video-jobs/) share one private container. Avatar previews use
+// a separate container in this account only with deployPhotoAvatarStorage.
+// Authenticated routes enforce ownership. Incremental deployment retains
+// old Sora containers; the app no longer reads or provisions them.
 var imageStorageName = 'sti${uniqueString(resourceGroup().id)}'
 var deployMediaStorage = deployImageStorage || deployPhotoAvatarStorage
 

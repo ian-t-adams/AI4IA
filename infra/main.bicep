@@ -218,7 +218,7 @@ param workflowApprovalsEnabled bool = false
 @description('Allow finite schedules for safe workflows. Requires workflow approvals and does not grant consent.')
 param workflowSchedulingEnabled bool = false
 
-@description('Enable image generation in the composer and chat tools. Requires durable media storage outside local development.')
+@description('Enable the Image task, selectable generate_image tool and media storage for images, video jobs and clips. Defaults off in Bicep and on in main.parameters.json.')
 param imageGenerationEnabled bool = false
 @description('Request image editing. Requires image generation and an eligible model; the apps gateway forces it off.')
 param imageEditingEnabled bool = false
@@ -488,8 +488,8 @@ module data 'modules/data.bicep' = {
     // Turning off the library also skips the account, container and grants.
     deployDocumentStorage: documentUnderstandingEnabled
     documentStoragePrivate: apiNetworkPhase == 'private'
-    // Image generation uses a separate account. The checked-in profile
-    // enables it independently of the document library.
+    // The checked-in profile enables this account for generated images,
+    // video job records and clips, independently of the document library.
     deployImageStorage: imageGenerationEnabled
     mediaStoragePrivate: apiNetworkPhase == 'private'
   }

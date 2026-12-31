@@ -347,9 +347,10 @@ at a time. Wait for each to finish or retry a failed upload before switching cha
 
 Only **ready** library documents participate in retrieval, sharing, media
 deep-links, memory saves, and document tools. Upload acceptance alone does not
-mean analysis and indexing have completed. The shared gateway limits library
-uploads to **42 MiB** even if the composer shows a higher limit. If an upload
-returns 413, reduce the file size and check the analyzer's limit.
+mean analysis and indexing have completed. The generic attachment limit is
+**50,000,000 bytes**. Session uploads accept **10 MB**. Library uploads on the
+Content Understanding route accept up to **42 MiB** (44,040,192 bytes).
+For a 413 response, check the upload route and the analyzer's own limit.
 
 ### Choose an analyzer
 
@@ -536,7 +537,8 @@ prompt, conversation, files, memory or tools go with it. Fal processes the
 prompt outside Microsoft under [its own terms](https://fal.ai/legal).
 Microsoft customer agreements, the DPA and Microsoft certifications do not
 cover this processing. Missing or expired pricing shows **Unknown**, not free.
-An estimate is neither an invoice nor a spending limit.
+An estimate is neither an invoice nor a spending limit. You can still be
+charged when the estimate is unknown.
 
 **Stop waiting** stops status checks, not generation or billing. The app waits
 at most ten minutes. If the outcome is unknown, check recent jobs before creating
@@ -546,6 +548,8 @@ downloaded privately, for a limited time. Choose **Load private clip** to play
 the clip, then **Download MP4** to save a copy. No provider link is returned.
 **Open private job** links to that result in AI4IA. Opening the link requires
 the original account, does not start or poll a job, and never extends its expiry.
+Recent jobs shows up to 20 entries. Expiry ends access but does not delete
+the stored job or clip.
 
 ### Separate admin checks and retired tools
 

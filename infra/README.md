@@ -27,9 +27,10 @@ reference neither creates nor updates them.
 | `monitoring-reader-rg.bicep` | App resource-group-scoped Monitoring Reader for API metrics and existing workspace reads |
 | `keyvault.bicep` | RBAC-mode Key Vault and its audit diagnostics |
 | `foundry.bicep` / `models.bicep` | Foundry account/project references and `existing` (non-writing) catalog deployment references |
-| `data.bicep` | Cosmos records and optional document, attachment and media Blob storage |
-| `api-private-network.bicep` / `blob-private-network.bicep` | API environment and network, Cosmos private endpoint and optional document Blob path |
-| `media-blob` recovery packet | Standalone media endpoint and DNS zone group, outside root provisioning |
+| `data.bicep` | Cosmos records, document and generated-media storage. The root does not enable inline attachment or avatar containers. |
+| `api-private-network.bicep` | API environment, network and Cosmos private endpoint in the candidate and private phases |
+| `blob-private-network.bicep` | Document Blob private endpoint when the API network module receives a storage ID; also available as a separate repair |
+| [`media-blob` recovery packet](../docs/runbooks/deployment.md#media-blob-private-path-standalone) | Standalone media endpoint and DNS zone group, outside root provisioning |
 | `search.bicep` | Azure AI Search service and RBAC |
 | `containerapps.bicep` | Container Apps environment and ACR |
 | `api.bicep` / `web.bicep` | API and web Container Apps |
@@ -40,9 +41,12 @@ reference neither creates nor updates them.
 
 Model traffic uses the gateway-owned shared apps route
 (`AI4IA_APPS_GATEWAY_ENABLED=true`). AI4IA declares neither a model proxy nor
-an APIM model API. [Member video](../docs/runbooks/deployment.md#signed-member-video-profile)
-uses a signed API profile, not a Bicep switch. Shipping the avatar UI does not
-enable Speech Voice Live or photo avatars.
+an APIM model API. The apps route also serves the Foundry toolbox and Content
+Understanding. It disables Azure OpenAI Realtime and Code Interpreter.
+[Member video](../docs/runbooks/deployment.md#signed-member-video-profile)
+uses `video-member-v1`. The signed [avatar profiles](../docs/runbooks/deployment.md#signed-avatar-profiles)
+`avatar-use-v1` and `avatar-text-v1` enable avatar-only Speech Voice Live and
+avatar management. Root provisioning activates none of these profiles.
 
 ### Shared APIM cutover posture
 
@@ -52,7 +56,9 @@ The product key cannot call model APIs. On the apps route, the official
 toolbox uses managed identity. Preserve the unique suffix on globally named
 resources. See [gateway ownership](../docs/runbooks/gateway-ownership.md).
 
-Cosmos public network access stays disabled. Use the
+Production runs the API in the private network phase. Cosmos has no public
+access, and that phase disables public access to document and media Blob
+storage. Other services, including Search, still use public endpoints. Use the
 [private API procedure](../docs/runbooks/deployment.md#api-only-private-cosmos-recovery)
 for Cosmos and document Blob connectivity. The [media Blob endpoint](../docs/runbooks/deployment.md#media-blob-private-path-standalone)
 requires separate approval. Neither procedure restores retired proxy options

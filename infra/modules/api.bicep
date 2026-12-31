@@ -223,7 +223,7 @@ param workflowApprovalsEnabled bool = false
 @description('Allow finite schedules for safe workflows. Requires workflow approvals and does not grant consent.')
 param workflowSchedulingEnabled bool = false
 
-@description('Enable image generation in the composer and chat tools. Requires durable media storage outside local development.')
+@description('Enable the Image task and let chat models and agents opt into generate_image. Defaults off here and on in main.parameters.json. Also passes storage settings for video jobs and clips.')
 param imageGenerationEnabled bool = false
 
 @description('Request image editing. Requires image generation and an eligible model; the apps gateway forces it off.')

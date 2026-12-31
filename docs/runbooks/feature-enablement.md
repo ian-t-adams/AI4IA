@@ -675,7 +675,9 @@ to stop labeling; that neither disables authorization nor retries any work.
 Member video (`AI4IA_APPS_VIDEO_MEMBER_ACCESS`) requires all three video
 operations, so set both only through the
 [signed member profile](deployment.md#signed-member-video-profile); clearing a
-video label with member access on refuses startup.
+video label with member access on refuses startup. Each owner's recent list
+tracks at most the newest 20 jobs. Expiry removes access but does not delete
+the private job records or clips.
 
 ### Group policy and reviewed publishing
 
@@ -969,7 +971,8 @@ executes this command against a live service.
 
 ### Speech Voice Live (second voice provider)
 
-**Source only, default off.** Strict mode admits Speech Voice Live only with
+**Off by default.** The signed avatar profiles enable avatar-only sessions.
+Strict mode admits Speech Voice Live only with
 `AI4IA_SPEECH_TRANSPORT=apps_gateway`; Azure OpenAI realtime stays refused. The
 relay retains browser authentication, Origin validation, policy and metering.
 Ordinary voice-only works independently, except on an explicit avatar-only
@@ -1178,7 +1181,11 @@ See [Memory architecture](../memory.md).
 
 ### Custom photo avatars
 
-**Source only, default off.** Apps photo avatar management uses only the
+**Off by default.** The signed `avatar-use-v1` and `avatar-text-v1` profiles
+require existing API storage settings, the `photoAvatars` Cosmos container
+and the `avatars` Blob container in the image account. Root provisioning
+does not create these containers or set the avatar settings.
+Apps photo avatar management uses only the
 existing gateway lane and its app-bound home project. Runtime never creates or
 replaces that project; missing or unreadable project state makes avatars
 unavailable. Limited Access and the `CustomAvatar` capability probe still gate

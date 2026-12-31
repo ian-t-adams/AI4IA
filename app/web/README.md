@@ -78,7 +78,7 @@ read these server settings at runtime. The root layout stays auth-free so
 | `WEB_AUTH_PROVIDER` | `dev` shares the configured development identity. `entra` shows a configuration error if required settings are missing. |
 | `ENTRA_CLIENT_ID` / `ENTRA_TENANT_ID` / `ENTRA_API_SCOPE` | MSAL SPA settings (Entra mode) |
 | `ENTRA_REDIRECT_URI` | Optional MSAL redirect URI; defaults to `window.location.origin` |
-| `VOICE_LIVE_ENABLED` + `API_PUBLIC_URL` | Show Voice Live and connect the browser directly to the API ingress (the Next.js proxy cannot proxy WebSockets) |
+| `VOICE_LIVE_ENABLED` + `API_PUBLIC_URL` | Show ordinary Voice Live and connect directly to the API ingress, not the Next.js HTTP proxy. The API must also enable Voice Live with `AI4IA_SPEECH_TRANSPORT=apps_gateway`. |
 | `VOICE_LIVE_TOOLS_ENABLED` | Offer the voice tools opt-in. Match `AI4IA_REALTIME_TOOLS_ENABLED` manually; `web.bicep` does not set it. |
 | `AVATAR_LIVE_API_PUBLIC_URL` | Overrides ordinary voice even when empty. A valid app origin matching `API_BASE_URL` enables only the avatar relay without tools; invalid settings disable voice. |
 | `AI4IA_ACTIVITY_ENABLED` | Show Activity and trace links. The API checks access separately. |
@@ -88,6 +88,9 @@ read these server settings at runtime. The root layout stays auth-free so
 | `CUSTOM_TOOLS_ENABLED` | Show user MCP server management |
 | `DEV_USER` | Dev-auth identity the proxy injects as `X-Dev-User` (dev only; dropped when unset) |
 | `API_BASE_URL` | Backend base URL for the same-origin proxy (server-side only) |
+
+Under a signed avatar profile, `GET /api/voice/live/config` reports
+`avatarRequired: true`. The API requires exactly one avatar per session.
 
 ## Current gaps
 

@@ -49,9 +49,13 @@ Most uploads return a manifest before enrichment finishes. Synchronous preview
 waits for analysis. Only `ready` documents contribute to chat, retrieval, tools, media
 playback, memory save, or sharing.
 
-On the apps gateway, the library enforces the smaller of
-`AI4IA_DOCUMENT_MAX_UPLOAD_BYTES` (default 50,000,000) and **42 MiB**
-(44,040,192 bytes). Check `GET /api/library/summary` for the effective limit.
+`GET /api/attachments/capabilities` reports the configured generic limit
+(`AI4IA_DOCUMENT_MAX_UPLOAD_BYTES`, default 50,000,000 bytes). Session uploads
+accept **10 MB** (10,000,000 bytes). Only library uploads on the apps gateway's
+Content Understanding route take the smaller of the configured limit and
+**42 MiB** (44,040,192 bytes). Check `GET /api/library/summary` for that limit.
+Exceeding a route's limit returns HTTP 413. Some analyzer labels and errors
+use MB for MiB.
 Individual analyzers can impose smaller limits. The default retention limit
 is 200 documents per user (`AI4IA_DOCUMENT_MAX_PER_USER`); zero means unlimited.
 An unrestricted admin has no per-user document cap.
@@ -336,13 +340,11 @@ both modes regardless of these settings.
 
 - The web UI has no custom analyzer editor, index status, reindex, sweep,
   chunk purge, version browser or dedicated per-recipient revoke action.
-- `GET /api/attachments/capabilities` reports the configured upload limit,
-  not the lower gateway cap. The composer can accept a file that gets HTTP 413.
-  Some analyzer labels and errors say MB for the MiB limits above.
 - Session create and update limit selections to 20 library documents. The
   individual attach route does not enforce that limit.
 - Reindex deletes old chunks first. A failed rebuild can leave a partial
-  index and the previous chunk count.
+  index with the previous chunk count and document status. The index
+  endpoint reads that metadata; it does not check the actual chunks.
 - Deleting the source does not delete separate `process_document` artifacts.
 - The app does not scan uploads for malware.
 - Folder/collection-level sharing is not implemented.

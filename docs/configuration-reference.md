@@ -656,8 +656,9 @@ poll claim lasts at most 120 seconds and never outlives the ten-minute wait; an
 abandoned or uncertain claim expires to unknown instead of being replayed.
 Stop-waiting fences an in-flight poll or submit, and a stale worker cannot
 overwrite a newer state, so status and stop no longer depend on a single API
-replica. Owner reads of an expired job return 410, and expired jobs leave the
-list.
+replica. Each owner's index keeps the newest 20 job handles. Expired jobs
+disappear from the list and owner reads return 410. Neither expiry nor
+removal from the list deletes the underlying job records or clips.
 
 Ordinary media stays held: the source per-model media permit list is empty, so
 a succeeded ordinary pilot job shows content held and its clip routes refuse.

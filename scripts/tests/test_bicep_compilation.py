@@ -655,8 +655,8 @@ class BicepCompiledBehaviorTests(unittest.TestCase):
         self.assertIn("parameters('apiNetworkPhase'), 'private'", root["outputs"]["AZURE_API_URL"]["value"])
 
     def test_photo_avatar_storage_and_api_settings_are_not_activated(self) -> None:
-        # Photo avatars are not served on the apps lane. Retained storage is never
-        # deleted by an incremental deployment, but nothing new is declared.
+        # Root provisioning does not activate avatars. Signed avatar profiles
+        # use existing storage, which incremental deployment retains.
         data_module = self.template["resources"]["data"]["properties"]
         self.assertNotIn("deployPhotoAvatarStorage", data_module["parameters"])
         self.assertFalse(data_module["template"]["parameters"]["deployPhotoAvatarStorage"]["defaultValue"])

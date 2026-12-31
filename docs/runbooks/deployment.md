@@ -1121,8 +1121,9 @@ not authorize cleanup, tenant/Claude changes, capacity-profile changes or releas
 
 **History: Sora only.** The app no longer deploys Sora 2 or serves the
 `generate_video` tool. Do not restore its flag or clip container.
-[Member video](#signed-member-video-profile) uses separate Fal jobs and private
-playback. The chat tool `draft_video` proposes a scene; only the member can
+[Member video](#signed-member-video-profile) stores Fal job records and clips
+in the generated-image container, not the retired Sora containers.
+The chat tool `draft_video` proposes a scene; only the member can
 submit it from **Video** after reviewing the prompt and consenting.
 
 There is no legacy `/api/videos` route, `AI4IA_VIDEO_BLOB_*` setting or
@@ -2062,7 +2063,7 @@ consumer cannot use this VNet's private path.
 ### Media Blob private path (standalone)
 
 The private API uses the generated-media account's `images` container for
-image artifacts and the video proof ledger. On 2026-12-25 one caller-filtered
+images, video jobs, clips and the video proof ledger. On 2026-12-25 one caller-filtered
 `PutBlob` returned `403 AuthorizationFailure` during the refused proof. Public
 networking was disabled, the account had no private endpoint, and the serving
 API identity already had Blob Data Contributor. A missing network route is the
@@ -2898,9 +2899,12 @@ of the home tenant (see [member access](../configuration-reference.md)).
 Members submit only a model, a single-line prompt (up to 1,000 UTF-16 code
 units) and fresh Fal consent. Each of the five profiles uses fixed settings.
 **Review in Video** opens a draft, not a job. The packaged prices expire at
-`2027-01-27T20:57:57Z`; verify `validUntil` in `apps_video_prices.json` before
-each release. This is
-a separate opt-in to the signed apps API rollout. It needs no approval document:
+`2027-01-27T20:57:57Z`. At or after that time, the release tool refuses to
+apply or carry forward this profile with those prices. An already serving
+revision can still accept paid member requests; new estimates show **Unknown**.
+Verify `validUntil` in `apps_video_prices.json` before each release.
+
+This profile is a separate opt-in to the signed apps API rollout. It needs no approval document:
 admission refuses a nonempty `MEDIA_APPROVAL`, and the workflow never reads the
 approval secret for it. The reviewed source, the gateway's standing app grant
 and its rate limits are the controls. Activate only after the gateway owner
