@@ -263,6 +263,60 @@ def test_durable_run_is_refused_when_the_feature_is_off(client):
     assert "assistant" not in roles
 
 
+def _refused_durable_run(client, sid):
+    resp = client.post(
+        "/api/workflows/summarize/run",
+        json={
+            "sessionId": sid,
+            "input": "otters",
+            "durable": True,
+            "idempotencyKey": "unavailable-key",
+        },
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["code"] == "unprocessable_entity"
+    return resp.json()["detail"]
+
+
+def test_durable_refusal_names_a_worker_that_failed_to_start(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from ai4ia_api import main
+    from ai4ia_api.workflows import durable
+    from tests.conftest import make_settings
+
+    class FailingWorker:
+        def __init__(self, **kwargs):
+            pass
+
+        async def start(self):
+            raise RuntimeError("scheduler unreachable")
+
+    monkeypatch.setattr(durable, "DurableWorkflowService", FailingWorker)
+    app = main.create_app(
+        make_settings(
+            durable_workflows_enabled=True,
+            durable_task_endpoint="https://scheduler.test",
+            durable_task_hub_name="test",
+        )
+    )
+    with TestClient(app) as client:
+        assert app.state.durable_workflows is None
+        detail = _refused_durable_run(client, _seed(client))
+    # The flag is already on, so advising an operator to turn it on is wrong.
+    assert "failed to start" in detail
+    assert "AI4IA_DURABLE_WORKFLOWS_ENABLED" not in detail
+
+
+def test_durable_refusal_in_an_isolated_mode_omits_flag_advice(client):
+    sid = _seed(client)
+    client.app.state.durable_workflows = None
+    client.app.state.durable_workflows_unavailable_reason = "isolated"
+    detail = _refused_durable_run(client, sid)
+    assert "isolated" in detail
+    assert "AI4IA_DURABLE_WORKFLOWS_ENABLED" not in detail
+
+
 def test_durable_run_returns_202_and_does_not_run_in_request(client):
     sid = _seed(client)
     stub = _StubDurable()
