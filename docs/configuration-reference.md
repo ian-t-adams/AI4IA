@@ -13,8 +13,10 @@ explicit disabled/unavailable state.
 
 **Chat media tools.** Conversation overrides and user agents can select
 `generate_image` and `draft_video` for typed, tool-capable chat. Neither is a
-voice or workflow-step tool. Workflow admission and workers refuse either tool,
-including a selection inherited from an agent or a frozen schedule. The chat
+voice or workflow-step tool. Ordinary workflow steps can still run with saved
+or inherited selections, but report these tools as chat only and cannot invoke
+them. Tool-enabled v3 automation and nested workflows retain their existing
+chat-only selection checks. The chat
 stream emits `mediaAttachment` from the private result sink, not model text;
 saved messages carry those references in `attachments`. Image generation needs the existing image flag,
 private store, eligible model, tool policy and entitlement. The store retains a

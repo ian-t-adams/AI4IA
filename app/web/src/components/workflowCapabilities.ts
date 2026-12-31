@@ -10,7 +10,7 @@
 //     step gets them. Nothing in the product said so, so a workflow written to
 //     "remember the decisions" ran, replied that it could not save anything, and
 //     was recorded as a success.
-//   * Media generation requires interactive chat. An agent carrying `process_document`, MCP tools, or
+//   * An agent carrying `process_document`, `generate_image`, `draft_video`, MCP tools, or
 //     `delegate_to_agent` works in chat and *silently loses them* in a workflow,
 //     because those deliver results through a per-turn attachment sink that a
 //     durable activity finishes too far away from to drain.
@@ -60,8 +60,9 @@ export const NOT_IN_WORKFLOW_STEPS = new Set([
 // The tools a *step* may add to itself, DERIVED rather than hand-listed: every
 // user-attachable tool, minus the ones that cannot work in a workflow step.
 //
-// The server also rejects interactive media at admission and execution, even
-// when inherited from an agent or restored from an older frozen run.
+// The server accepts the wider agent-attachable set for saved definitions.
+// Show chat-only names on inherited agents and saved steps as chips, not
+// checkboxes: the workflow capability builder never supplies their handlers.
 export const STEP_ATTACHABLE_TOOLS: string[] = ATTACHABLE_TOOLS.filter(
   (t) => !NOT_IN_WORKFLOW_STEPS.has(t),
 );

@@ -1477,8 +1477,9 @@ tool. Recheck ordinary video capability and profile controls; never expose a
 submit, consent, qualification or paid-claim path to the model. Drafts stay on
 owner messages. Only the editable Video composer submits with fresh Fal consent.
 Send live media from the same structured sink as saved attachments, never parse
-assistant Markdown for results. Refuse both tools in workflow steps, including
-inherited agent selections and frozen automation or schedule recovery.
+assistant Markdown for results. Keep both tools chat-only: ordinary workflow
+steps report them unavailable without rejecting saved runs or building handlers.
+Preserve the stricter automation and nested workflow contract checks.
 
 - For safe built-ins, add a `ToolDefinition` in
   `app/api/src/ai4ia_api/agents/tool_exec.py` with a `ToolSpec`, JSON schema, and

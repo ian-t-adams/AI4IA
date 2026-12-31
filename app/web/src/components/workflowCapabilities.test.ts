@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ToolCatalogItem } from "@/lib/types";
-import { stepCapabilities } from "./workflowCapabilities";
+import { STEP_ATTACHABLE_TOOLS, stepCapabilities } from "./workflowCapabilities";
 
 function tool(name: string, available = true): ToolCatalogItem {
   return {
@@ -22,20 +22,21 @@ function tool(name: string, available = true): ToolCatalogItem {
 
 describe("stepCapabilities", () => {
   it("does not advertise a saved video-generation reference as a runnable capability", () => {
-    const attached = ["generate_video", "generate_image"];
+    const attached = ["generate_video", "generate_image", "draft_video"];
     const chips = stepCapabilities({
       attached,
       extra: [],
-      catalog: [tool("generate_video"), tool("generate_image")],
+      catalog: attached.map((name) => tool(name)),
       selectedDocCount: 0,
       agentLabel: "Helper",
     });
 
     expect(chips.some((chip) => chip.key === "generate_video")).toBe(false);
-    expect(chips.find((chip) => chip.key === "generate_image")).toMatchObject({
-      state: "chat-only",
-    });
-    expect(attached).toEqual(["generate_video", "generate_image"]);
+    for (const name of ["generate_image", "draft_video"]) {
+      expect(chips.find((chip) => chip.key === name)).toMatchObject({ state: "chat-only" });
+      expect(STEP_ATTACHABLE_TOOLS).not.toContain(name);
+    }
+    expect(attached).toEqual(["generate_video", "generate_image", "draft_video"]);
   });
 
   it("marks only canonical mcp:<server>/<tool> names as MCP chat-only", () => {

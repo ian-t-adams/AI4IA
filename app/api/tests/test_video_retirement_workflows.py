@@ -174,7 +174,7 @@ def test_automation_refuses_retired_selection_before_admission_or_schedule_activ
 @pytest.mark.parametrize("selection", ["agent", "step"])
 @pytest.mark.parametrize("tool", [None, TOOL, "generate_image", "draft_video"])
 @pytest.mark.parametrize("single_step", [False, True])
-def test_worker_execution_refuses_media_in_frozen_step_before_model_call(
+def test_worker_refuses_retired_video_but_omits_chat_only_media_from_frozen_steps(
     client, selection, tool, single_step,
 ):
     _, calls, _ = install_retirement(client)
@@ -195,11 +195,14 @@ def test_worker_execution_refuses_media_in_frozen_step_before_model_call(
     else:
         result = client.portal.call(partial(run_workflow, workflow, **kwargs))
         ok, error = result.ok, result.text
-    if tool:
-        assert not ok and ("generate_video is retired" if tool == TOOL else "requires interactive chat") in error
+    if tool == TOOL:
+        assert not ok and "generate_video is retired" in error
         assert calls == []
     else:
         assert ok and calls
+        offered = {t["function"]["name"] for body in calls for t in body.get("tools", [])}
+        assert "calculator" in offered
+        assert offered.isdisjoint({"generate_image", "draft_video"})
     assert_unchanged(client, agent, workflow)
 
 
@@ -226,9 +229,8 @@ def test_durable_payload_cannot_freeze_retired_tool_selection(client, selection,
 
 
 @pytest.mark.parametrize("selection", ["agent", "step"])
-@pytest.mark.parametrize("tool", [TOOL, "generate_image", "draft_video"])
-def test_frozen_media_bundle_refuses_new_admission_and_pending_schedule_recovery(
-    client, selection, tool,
+def test_pre_retirement_frozen_bundle_refuses_new_admission_and_pending_schedule_recovery(
+    client, selection,
 ):
     automation, calls, _ = install_retirement(client)
     session, agent, workflow = seed(client, selection, False)
@@ -241,12 +243,11 @@ def test_frozen_media_bundle_refuses_new_admission_and_pending_schedule_recovery
         limits, session_id=session["id"], safe_only=False,
     ))
     if selection == "agent":
-        bundle.agents.get(agent.name).tools.append(tool)
+        bundle.agents.get(agent.name).tools.append(TOOL)
     else:
-        bundle.workflow.steps[1].extraTools.append(tool)
+        bundle.workflow.steps[1].extraTools.append(TOOL)
     key = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z") + "~" + "b" * 32
-    reason = "generate_video is retired" if tool == TOOL else "requires interactive chat"
-    with pytest.raises(AutomationError, match=reason):
+    with pytest.raises(AutomationError, match="generate_video is retired"):
         client.portal.call(partial(
             automation.start, bundle, "6*7", limits, key, user=user, session_id=session["id"],
         ))
@@ -259,10 +260,10 @@ def test_frozen_media_bundle_refuses_new_admission_and_pending_schedule_recovery
     other, schedules, _, saved, _, other_calls = prepare(client)
     pending = saved.model_copy(update={"status": "pending"}, deep=True)
     if selection == "agent":
-        pending.bundle.agents.agents[0].tools.append(tool)
+        pending.bundle.agents.agents[0].tools.append(TOOL)
     else:
-        pending.bundle.workflow.steps[0].extraTools.append(tool)
+        pending.bundle.workflow.steps[0].extraTools.append(TOOL)
     previous_starts = list(other.host.schedules)
-    with pytest.raises(AutomationError, match=reason):
+    with pytest.raises(AutomationError, match="generate_video is retired"):
         client.portal.call(schedules.ensure_started, pending)
     assert other.host.schedules == previous_starts and other_calls == []

@@ -24,7 +24,7 @@ from uuid import uuid4
 from typing import TYPE_CHECKING
 
 from ..agents.agent_catalog import AgentCatalog, AgentSpec
-from ..agents.tool_exec import INTERACTIVE_MEDIA_TOOLS, RETIRED_VIDEO_TOOL
+from ..agents.tool_exec import RETIRED_VIDEO_TOOL
 from ..policy.context import current_binding
 from ..policy.models import PolicyDecision, PolicyError, PolicyRequest
 from ..publishing.store import RecordStore
@@ -54,24 +54,14 @@ if TYPE_CHECKING:
     from ..publishing.service import PublicationService
 
 
-class InteractiveToolError(WorkflowValidationError):
-    """An interactive result sink is required for this tool."""
-
-
 def validate_workflow_step_execution_tools(
     step: WorkflowStep, target: AgentSpec | None, index: int,
 ) -> None:
-    """Refuse retired or interactive generation without rewriting saved definitions."""
-    names = (*step.extraTools, *(target.tools if target is not None else ()))
-    if RETIRED_VIDEO_TOOL in names:
+    """Refuse retired generation references without rewriting saved definitions."""
+    if RETIRED_VIDEO_TOOL in (*step.extraTools, *(target.tools if target is not None else ())):
         raise WorkflowValidationError(
             f"Step {index + 1}: generate_video is retired. Remove it from the "
             "step's extra tools or its selected agent, save, and start a new run."
-        )
-    if INTERACTIVE_MEDIA_TOOLS.intersection(names):
-        raise InteractiveToolError(
-            f"Step {index + 1}: media generation requires interactive chat. "
-            "Remove it from the step or select an agent without media generation."
         )
 
 
@@ -85,7 +75,7 @@ class WorkflowService:
         self, store: WorkflowStore, *, attachable_tools: frozenset[str] = frozenset()
     ) -> None:
         self._store = store
-        self._attachable = attachable_tools - INTERACTIVE_MEDIA_TOOLS
+        self._attachable = attachable_tools
         self.publications: PublicationService | None = None
 
     @property
@@ -96,7 +86,7 @@ class WorkflowService:
     def attachable_tools(self) -> frozenset[str]:
         """Server-approved tools a step may add on top of its agent's own.
 
-        The agent allowlist minus interactive media generation —
+        Same allowlist :class:`~ai4ia_api.agents.service.AgentService` enforces —
         computed once from the seeded tools by
         :func:`~ai4ia_api.agents.tool_exec.attachable_tool_names`, so a step can
         never reach a tool a user could not attach to an agent they authored.

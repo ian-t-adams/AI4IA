@@ -26,7 +26,7 @@ from .automation_common import AutomationError, AutomationModel, ExecutionLimits
 from .automation_models import FrozenWorkflow, WorkflowCheckpoint
 from .models import Workflow, WorkflowValidationError
 from .monetary_profile import require_capped_profile
-from .service import InteractiveToolError, validate_workflow_execution_tools
+from .service import validate_workflow_execution_tools
 
 
 class WorkflowSelection(AutomationModel):
@@ -64,8 +64,6 @@ class WorkflowAccess:
     def require_current_tools(workflow: Workflow, agents: AgentCatalog) -> None:
         try:
             validate_workflow_execution_tools(workflow, agents)
-        except InteractiveToolError as exc:
-            raise AutomationError("not_workflow_compatible", str(exc), status=422) from exc
         except WorkflowValidationError as exc:
             raise AutomationError("retired_tool", str(exc), status=422) from exc
 
