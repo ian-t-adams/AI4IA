@@ -69,18 +69,21 @@ states stay distinct; styling must never change request or approval behavior.
 
 ### Server environment
 
-Server-side env in `src/app/(protected)/layout.tsx` controls auth and feature
-visibility; it is read at request time (not frozen at build), so deploy-time
-config can change without a rebuild. The root layout stays auth-free so 404 and
-error routes remain renderable. Avoid `NEXT_PUBLIC_*` for these gates.
+The protected layout and page in `src/app/(protected)` and the `/api` proxy
+read these server settings at runtime. The root layout stays auth-free so
+404 and error routes can render. Do not use `NEXT_PUBLIC_*` for these gates.
 
 | Var | Purpose |
 | --- | --- |
-| `WEB_AUTH_PROVIDER` | `dev` or `entra` |
+| `WEB_AUTH_PROVIDER` | `dev` shares the configured development identity. `entra` shows a configuration error if required settings are missing. |
 | `ENTRA_CLIENT_ID` / `ENTRA_TENANT_ID` / `ENTRA_API_SCOPE` | MSAL SPA settings (Entra mode) |
 | `ENTRA_REDIRECT_URI` | Optional MSAL redirect URI; defaults to `window.location.origin` |
 | `VOICE_LIVE_ENABLED` + `API_PUBLIC_URL` | Show Voice Live and connect the browser directly to the API ingress (the Next.js proxy cannot proxy WebSockets) |
-| `VOICE_LIVE_TOOLS_ENABLED` | Offer governed tools inside a live voice session (mirrors the API's `AI4IA_REALTIME_TOOLS_ENABLED`) |
+| `VOICE_LIVE_TOOLS_ENABLED` | Offer the voice tools opt-in. Match `AI4IA_REALTIME_TOOLS_ENABLED` manually; `web.bicep` does not set it. |
+| `AVATAR_LIVE_API_PUBLIC_URL` | Overrides ordinary voice even when empty. A valid app origin matching `API_BASE_URL` enables only the avatar relay without tools; invalid settings disable voice. |
+| `AI4IA_ACTIVITY_ENABLED` | Show Activity and trace links. The API checks access separately. |
+| `CHAT_PILOT_UI_ENABLED` | Show only the text chat pilot and restrict the proxy to pilot routes. |
+| `CHAT_PILOT_API_ALLOWED_HOST` | Pilot only: internal Container Apps hostname matching the HTTPS `API_BASE_URL`. A mismatch returns 503 on allowed routes. |
 | `DOCUMENT_LIBRARY_ENABLED` | Show the cross-session document library |
 | `CUSTOM_TOOLS_ENABLED` | Show user MCP server management |
 | `DEV_USER` | Dev-auth identity the proxy injects as `X-Dev-User` (dev only; dropped when unset) |

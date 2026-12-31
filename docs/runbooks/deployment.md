@@ -2559,8 +2559,12 @@ delivery. Do not rerun a spent check or use credential-bearing links as evidence
    temporary approval metadata after use. The relay accepts one owned avatar
    on Speech only. It never enables the legacy realtime route or changes
    ordinary voice time limits.
-5. If `VOICE_LIVE_ENABLED` and a matching `API_PUBLIC_URL` already work,
-   use the ordinary signed web image release. Otherwise use
+5. The signed web image release copies the running template. `web.bicep`
+   does not emit its voice settings, so a full template replacement does
+   not preserve them. If set, `AVATAR_LIVE_API_PUBLIC_URL` overrides ordinary
+   voice, even when invalid. If `VOICE_LIVE_ENABLED` and a matching
+   `API_PUBLIC_URL` already work, use the ordinary signed web image release.
+   Otherwise use
    `media_profile=avatar-web-v1` with `web-preview` and `web-rollout` and the
    exact pair receipt. Bind the latter to the web preview's own fresh
    `media.previewBinding`, read from `execution.json` in its retained

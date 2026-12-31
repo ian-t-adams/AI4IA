@@ -484,12 +484,12 @@ module data 'modules/data.bicep' = {
     uniqueSuffix: uniqueSuffix
     apiPrincipalId: apiIdentity.principalId
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
-    // Document library blob storage. Gated on the feature flag, so the
-    // storage account + container + RBAC are created only when enabled — default OFF.
+    // The checked-in profile enables the library and its storage.
+    // Turning off the library also skips the account, container and grants.
     deployDocumentStorage: documentUnderstandingEnabled
     documentStoragePrivate: apiNetworkPhase == 'private'
-    // Generated-image blob storage. Dedicated, independent of the
-    // library account; gated on the image-generation flag — default OFF.
+    // Image generation uses a separate account. The checked-in profile
+    // enables it independently of the document library.
     deployImageStorage: imageGenerationEnabled
     mediaStoragePrivate: apiNetworkPhase == 'private'
   }
@@ -632,10 +632,10 @@ module mcpgateway 'modules/mcpgateway.bicep' = if (enableOfficialMcp) {
 // --- Private tool catalog (Azure API Center; opt-in) ---
 var apiCenterCatalogReaderPrincipalIds = (enablePrivateToolCatalog && !empty(deploymentPrincipalId)) ? [deploymentPrincipalId] : []
 
-// Inventories the APIM-fronted official MCP servers as a discoverable/governable
-// private catalog (and integrates with Foundry private tool catalogs). Default OFF:
-// no resources unless explicitly enabled. MCP APIs, versions, environment, and
-// APIM-fronted deployments are all repeatable ARM resources in apicenter.bicep.
+// The private catalog lists official MCP servers in API Center.
+// Both switches default to false in this template and true in the
+// checked-in profile. Either switch can prevent catalog deployment.
+// The module registers APIs, versions, an environment and deployments.
 module apicenter 'modules/apicenter.bicep' = if (enablePrivateToolCatalog && enableOfficialMcp) {
   name: 'apicenter'
   scope: rg
@@ -652,9 +652,9 @@ module apicenter 'modules/apicenter.bicep' = if (enablePrivateToolCatalog && ena
 }
 
 // --- Durable Task Scheduler (durable workflow execution) ---
-// Default OFF: this is a PAID resource, so the checked-in deploy provisions no
-// scheduler and enabling it is a deliberate, approved operator action. The API
-// hosts the orchestrator and activities in-process, so no extra compute here.
+// The checked-in profile enables this paid scheduler; the bare template
+// does not. Confirm approval before provisioning. The API hosts the
+// orchestrator and activities in-process.
 module durabletask 'modules/durabletask.bicep' = if (enableDurableWorkflows) {
   name: 'durabletask'
   scope: rg
@@ -737,15 +737,15 @@ module api 'modules/api.bicep' = {
     hardQuotaEnabled: hardQuotaEnabled
     hardQuotaRolloutId: hardQuotaRolloutId
     adminApiSecret: adminApiSecret
-    // Auto-summarization (context auto-fold). Default OFF; when on, the api folds
-    // older turns into the session's running summary once the transcript exceeds
-    // the model-derived threshold. No additional infra is required.
+    // The checked-in profile enables automatic summaries. The API folds
+    // older turns into a running summary at the model-derived threshold.
+    // No additional infrastructure is required.
     autoSummarizationEnabled: autoSummarizationEnabled
-    // Document library. Default OFF; the /api/library API refuses (404).
+    // The checked-in profile enables the library. When off, routes return 404.
     documentUnderstandingEnabled: documentUnderstandingEnabled
-    // Document ingest: the blob account/container the data module
-    // provisions when enabled, and the Content Understanding endpoint. Emitted to
-    // the api env only when the feature is on (and CU only when a base URL is set).
+    // The library needs Blob storage and Content Understanding.
+    // The apps gateway uses the issued manifest path, not this direct URL.
+    // Other lanes receive the effective endpoint when the library is on.
     documentBlobAccountUrl: data.outputs.documentBlobAccountUrl
     documentBlobContainer: data.outputs.documentBlobContainerName
     cuBaseUrl: effectiveCuBaseUrl
@@ -783,7 +783,7 @@ module api 'modules/api.bicep' = {
     metricsSearchLocation: effectiveSearchLocation
     logAnalyticsWorkspaceCustomerId: monitoring.outputs.logAnalyticsCustomerId
     metricsCosmosResourceId: data.outputs.cosmosId
-    // Custom tools / BYO MCP. Default OFF. When on, the flag is emitted
+    // The checked-in profile enables custom tools. When enabled, the flag is emitted
     // and durable MCP connection secrets are stored in the shared Key Vault (the
     // api MI holds Secrets Officer on it); only a secret reference lands in Cosmos.
     customToolsEnabled: customToolsEnabled
@@ -794,19 +794,19 @@ module api 'modules/api.bicep' = {
     assetPublishingEnabled: assetPublishingEnabled
     sessionDeletionEnabled: sessionDeletionEnabled
     sessionDeletionRolloutId: sessionDeletionRolloutId
-    // Web IQ search tools (default OFF). The key is supplied externally (mirrors
-    // adminApiSecret) and only flows to the api as a Container App secret when the
-    // feature is on; otherwise nothing is emitted and the path is byte-for-byte inert.
+    // The checked-in profile enables WebIQ search tools. The operator
+    // supplies the key externally. Only an enabled deployment passes it
+    // to the API as a Container App secret.
     webSearchEnabled: webSearchEnabled
     webIqApiKey: webIqApiKey
     webIqBaseUrl: webIqBaseUrl
     webSearchMaxResults: webSearchMaxResults
     webSearchMaxContentChars: webSearchMaxContentChars
-    // Official MCP plane (default OFF). Wires the shared active APIM's
-    // base URL + subscription key into the
-    // api so OfficialMcpService can reach curated servers gated on the APIM key.
-    // Guarded by the same flag so the conditional module's outputs are only
-    // referenced when it is deployed; empty strings keep the api path inert.
+    // The checked-in profile enables official MCP. The apps lane clears
+    // these legacy APIM settings and uses the issued toolbox path and
+    // managed identity. It never falls back to the APIM subscription key.
+    // When disabled, pass empty strings rather than reference outputs
+    // from a module that may not be deployed.
     officialMcpEnabled: enableOfficialMcp
     officialMcpGatewayUrl: enableOfficialMcp ? apimcore.outputs.gatewayUrl : ''
     officialMcpSubscriptionKey: enableOfficialMcp ? apimcore.outputs.mcpSubscriptionKey : ''
@@ -836,19 +836,19 @@ module web 'modules/web.bicep' = {
     managedCertificateName: webManagedCertName
     appName: webAppName
     containerEnvName: platform.outputs.containerEnvName
-    // Browser sign-in mirrors the api: only enabled when the api enforces entra
-    // and a web client id is supplied. Scope defaults to <audience>/.default.
+    // Browser sign-in follows apiAuthProvider. Missing Entra settings
+    // show a configuration error instead of falling back to dev auth.
     authProvider: apiAuthProvider
     entraClientId: entraWebClientId
     entraTenantId: entraTenantId
     entraApiScope: !empty(entraApiScope) ? entraApiScope : (empty(entraAudience) ? '' : '${entraAudience}/.default')
-    // Document library: surface the same feature flag that drives the
-    // API ingest/retrieval path so the browser shows the library UI only when the
-    // feature is on. Default OFF -> no control, no change.
+    // The web and API share the library switch. The bare template
+    // defaults to false; main.parameters.json enables the library.
+    // The web hides the control when the switch is off.
     documentLibraryEnabled: documentUnderstandingEnabled
-    // Custom tools / BYO remote-MCP: surface the same feature flag that
-    // drives the API's MCP-server CRUD + per-turn execution so the browser shows the
-    // custom-tools UI only when the feature is on. Default OFF -> no control, no change.
+    // The web and API share the custom tools switch. The bare template
+    // defaults to false; main.parameters.json enables custom tools.
+    // The web hides the MCP editor when the switch is off.
     customToolsEnabled: customToolsEnabled
   }
 }

@@ -56,7 +56,7 @@ param containerEnvName string
 @description('Switch the web backend during private recovery without replacing certificate or diagnostic resources.')
 param recoveryCutover bool = false
 
-@description('Browser authentication method: dev or Microsoft Entra with MSAL.')
+@description('Use entra for deployments. In dev mode all visitors share the configured DEV_USER. Outside local the API rejects dev auth unless explicitly allowed.')
 @allowed([
   'dev'
   'entra'
@@ -84,7 +84,7 @@ param chatPilotUiEnabled bool = false
 @description('Show Activity and trace links. The API checks access separately.')
 param activityEnabled bool = false
 
-@description('Exact API hostname the pilot web proxy may contact.')
+@description('Required for the pilot. Match the HTTPS API_BASE_URL hostname exactly: it must contain .internal. and end in .azurecontainerapps.io. Invalid targets return 503.')
 param chatPilotApiAllowedHost string = ''
 
 // Always tell the web runtime when Entra was requested. It validates the three
@@ -121,9 +121,9 @@ var devUserEnv = injectDevUser ? [
   }
 ] : []
 
-// The document-library browser control is surfaced only when its flag is on. The
-// library API goes through the same-origin Next proxy. Default OFF -> no env, no
-// control, no change to the chat UI.
+// The bare module hides the library. The checked-in profile enables it
+// through documentUnderstandingEnabled. Requests use the same-origin proxy.
+// The API checks access independently.
 var documentLibraryEnv = documentLibraryEnabled ? [
   {
     name: 'DOCUMENT_LIBRARY_ENABLED'
@@ -131,11 +131,11 @@ var documentLibraryEnv = documentLibraryEnabled ? [
   }
 ] : []
 
-// The custom-tools / BYO remote-MCP UI is only surfaced to the browser
-// when the flag is on. The MCP-server API goes through the same-origin Next proxy
-// (no public URL needed, like the library). Default OFF -> no env, no control, no
-// change to the chat UI. Driven by the same infra flag as the API's
-// AI4IA_CUSTOM_TOOLS_ENABLED.
+// The checked-in profile enables custom tools; the bare module hides them.
+// The root passes the same flag to the API and web app.
+// The browser uses the same-origin proxy to manage MCP servers.
+// Hiding the editor does not replace the API's access checks.
+// When disabled, the module omits the flag rather than emitting false.
 var customToolsEnv = customToolsEnabled ? [
   {
     name: 'CUSTOM_TOOLS_ENABLED'

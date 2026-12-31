@@ -1103,7 +1103,7 @@ comma-separated list, empty by default) names its scope:
 | `embeddings` | `embed()` (also requires the manifest operation below) |
 | `images` | image generation for OpenAI, MAI and BFL image rows |
 | `document_ocr` | Mistral document OCR |
-| `decision` | the Decision playground |
+| `decision` | Legacy playground scope. Neither shipped catalog offers a Decision model, so the sidebar normally hides Decisions. |
 | `speech` | text-to-speech (`tts` rows), binary audio response |
 | `image_edits` | multipart image edits for `imageEditing` image rows (the row also needs `images`) |
 | `transcription` | multipart speech-to-text (`transcription` rows) |
@@ -1138,7 +1138,7 @@ operation allowlist may declare these nonstreaming paths, and only a
 | --- | --- |
 | `images` | `/deployments/{deployment}/images/generations` |
 | `document_ocr` | `/deployments/{deployment}/document/ocr` |
-| `decision` | `/deployments/{deployment}/systemone` |
+| `decision` | `/deployments/{deployment}/systemone` (legacy; not issued by the apps manifest) |
 | `speech` | `/deployments/{deployment}/audio/speech` |
 | `image_edits` | `/deployments/{deployment}/images/edits` (multipart) |
 | `transcription` | `/deployments/{deployment}/audio/transcriptions` (multipart) |
@@ -1525,12 +1525,14 @@ caller must own the record. The API
 returns `creationEnabled`, `canCreate`, `canDelete`, `useAvailable` and the
 effective `liveMaxSeconds` for display, not authority.
 
-If the ordinary web voice settings are absent, the separate signed web
-profile may supply `AVATAR_LIVE_API_PUBLIC_URL`, the exact existing public
-HTTPS origin of the app API. Web exposes only the app relay, with voice
-tools off, and requires both the API's `avatarRequired` signal and the
-authenticated owner's enabled gallery. A mismatched or noncanonical origin
-does not fall back. This is not an APIM or provider URL.
+When set, `AVATAR_LIVE_API_PUBLIC_URL` takes precedence over `VOICE_LIVE_ENABLED`
+and `API_PUBLIC_URL`. Even an empty or invalid value disables voice without
+fallback. Use the exact `API_BASE_URL`: a canonical HTTPS origin ending in
+`.azurecontainerapps.io`, with no port, path or `--` in the first hostname
+label. Leave `DEV_USER` unset and the chat pilot off. A valid setting exposes
+only the app's avatar relay, with tools off. It still requires the API's
+`avatarRequired` signal and the authenticated owner's enabled gallery.
+`web.bicep` emits neither the avatar origin nor the ordinary voice settings.
 See the [Speech enablement boundary](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Conversation and request chat restrictions

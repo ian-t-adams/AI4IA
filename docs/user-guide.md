@@ -8,7 +8,8 @@ connection. **Document library** holds sources you want to reuse.
 
 1. Sign in with Microsoft Entra ID. Choose **New chat** or reopen a conversation
    in the sidebar. On a phone, open the menu first.
-2. Choose **Text** and type a request. For example, attach a report and ask:
+2. In the composer, choose **Text** and type a request. The task row also
+   offers **Image**, **Video** and **Voice** when available. Try attaching a report and asking:
    "List the three biggest changes since last quarter and cite each page."
 3. Use **Find a model** to search by name or ID and filter by task. Selecting
    a model does not send your request. Check its processing scope.
@@ -19,11 +20,16 @@ connection. **Document library** holds sources you want to reuse.
 5. Choose **Send**. Check citations against the source and open the
    [execution receipt](#agent-activity) to see what the app supplied and ran.
 
-**Build** opens the studio, not a new chat. **Document library**, **Decisions**
+**Build** opens the studio, not a new chat. Create or edit your agents in
+**Build > Agents**. **Document library**, **Decisions**
 and **Photo avatars** are separate sidebar destinations when available. Use
 **Settings & more** for appearance, accessibility, help and account actions.
 **Workflow approvals** sits beside it. Press **Escape** to close the expanded
 menu and again to close a phone drawer.
+
+When enabled, **Settings & more > Activity** lists your recent runs. Open a
+run to see its trace. If a page fails repeatedly, note the time and the
+**Digest** shown on the error page, if present.
 
 What you see depends on the deployment, your account and the selected model.
 Changing browser settings cannot grant access.
@@ -126,7 +132,8 @@ unavailable and explains why; switch back to that account or clear the message,
 or open one of your own conversations or start a new chat, first. The message is
 kept, never deleted.
 
-For a workflow, enter a **Workflow name**, or choose a template to review first.
+Before running a workflow, choose a model with **Find a model** in the Chat
+composer. In **Build > Workflows**, enter a **Workflow name** or choose a template.
 Choose an agent and instructions for each numbered step. **Insert run input**
 adds `{input}` (required in the first step); **Insert previous result** adds
 `{previous}` in later steps. **Add step**, **Move up**, **Move down**, and **Remove**
@@ -161,8 +168,8 @@ read-only, non-recursive, and compatible with that execution path.
 
 ### Decision playground
 
-**Not currently available for live runs.** The catalog no longer includes
-Decision-1. The separate Decision-1.1 deployment does not replace it automatically.
+**Decisions is normally hidden.** Neither shipped catalog includes an eligible
+model for live runs. Decision-1.1 does not replace Decision-1 automatically.
 You can [try the offline demo](#try-decisions-locally-without-a-model-call).
 
 With an eligible model, **Decisions** appears in the sidebar. It evaluates named
@@ -542,9 +549,10 @@ the original account, does not start or poll a job, and never extends its expiry
 
 ### Separate admin checks and retired tools
 
-**Invited admin video checks** are separate from member access. During an approved window, open **Video** in
-the signed-in app. **Check availability** refreshes the offer. **Start video
-checks** opens the first check without generating anything. Review the model,
+**Invited admin video checks** are separate from member access. During an approved
+window, choose **Video** in the Chat composer. **Check availability** refreshes
+the offer. **Start video checks** opens the first check without generating
+anything. Review the model,
 fixed paper-boat prompt, settings and estimated cost. Confirm Fal processing
 for this request, then choose **Generate test video** once. **Check status**
 retrieves the finished clip when ready. Validation can take another check;
@@ -835,7 +843,8 @@ to each view. Depending on your role, you can inspect usage by model, user,
 agent, date, deployment, and request outcome, plus Azure resource metrics and
 fixed-query operations panels. Capped scans are labelled truncated; unavailable,
 partial, and stale sources remain distinguishable. Telemetry does not provide
-complete proxy queue/fairness or provider-quota forecasting.
+complete proxy queue/fairness or provider-quota forecasting. The dashboard
+shows entitlements but cannot edit them. Changes require the admin API.
 
 An unlimited admin label applies to **per-user limits only**. Anyone the deployment makes an
 admin (`AI4IA_ADMIN_SUBJECTS` or the `admin` app role) skips per-user limits:

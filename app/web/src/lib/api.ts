@@ -1092,8 +1092,8 @@ export interface StreamHandlers {
   // nowhere else — it is not on the persisted message. Ignored by callers that
   // don't render approvals, which simply means those calls stay unexecuted.
   onApprovals?: (prompts: PendingToolApprovalPrompt[]) => void;
-  // Called when the caller aborts the stream (e.g. Stop button). Lets the UI
-  // reconcile with the server, which persists a `cancelled` assistant message.
+  // Reconcile after Stop. The API can persist `cancelled` only if it
+  // observes the disconnect; a browser abort alone does not confirm it.
   onAbort?: (info?: {
     accepted: boolean;
     persistenceFailed: boolean;
@@ -1115,8 +1115,8 @@ export async function denyToolApproval(sessionId: string, prompt: PendingToolApp
   }));
 }
 
-// Streams a chat completion. Returns an abort function the caller can invoke
-// to cancel the in-flight request (the backend persists a cancelled status).
+// Streams chat and returns a browser abort function. The proxy relies on
+// response-body cancellation rather than forwarding the request's abort signal.
 export function streamChat(
   input: ChatRequestRestrictions & {
     sessionId: string;
