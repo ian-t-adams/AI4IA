@@ -1118,6 +1118,18 @@ export async function denyToolApproval(sessionId: string, prompt: PendingToolApp
   }));
 }
 
+// The API's error body is JSON (`detail`, `code`, `correlation_id`); report its
+// detail as jsonOrThrow does, and any other body (plain text, HTML) as sent.
+function streamErrorDetail(body: string): string {
+  try {
+    const detail: unknown = JSON.parse(body)?.detail;
+    if (typeof detail === "string") return detail;
+  } catch {
+    /* non-JSON error body */
+  }
+  return body;
+}
+
 // Streams a chat completion. Returns an abort function the caller can invoke
 // to cancel the in-flight request (the backend persists a cancelled status).
 export function streamChat(
@@ -1152,8 +1164,8 @@ export function streamChat(
         ...(options.rejectRedirects ? { redirect: "error" as const } : {}),
       });
       if (!resp.ok || !resp.body) {
-        const detail = await resp.text().catch(() => resp.statusText);
-        handlers.onError(`${resp.status}: ${detail}`, {
+        const body = await resp.text().catch(() => resp.statusText);
+        handlers.onError(`${resp.status}: ${streamErrorDetail(body)}`, {
           accepted: false,
           persistenceFailed: false,
           definitePreAcceptance: resp.status >= 400 && resp.status < 500,
