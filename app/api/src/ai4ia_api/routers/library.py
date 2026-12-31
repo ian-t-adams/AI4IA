@@ -42,7 +42,7 @@ from ..content_understanding.models import (
     CU_SYNC_MAX_BYTES,
     GATEWAY_TOO_LARGE_MESSAGE,
     CU_SYNC_MAX_PDF_PAGES,
-    is_valid_analyzer_id,
+    is_valid_gateway_analyzer_id,
 )
 from ..library.access import (
     can_access,
@@ -259,11 +259,12 @@ class LibrarySummary(BaseModel):
 
 # A custom analyzer's baseAnalyzerId is interpolated directly into the Content
 # Understanding request URL path (see ContentUnderstandingClient.submit_url), so
-# it is restricted to the same charset the CU service itself uses for analyzer
-# ids. This blocks "/", "?", "#", whitespace, and control characters (including
-# a trailing newline) from reaching URL construction. The rule lives in
-# ``content_understanding.models`` so this validator and the CU client's own
-# defense-in-depth check can never drift apart.
+# it is restricted to the analyzer-id charset the apps gateway issues, which
+# also requires a letter or digit first. This blocks "/", "?", "#", whitespace,
+# and control characters (including a trailing newline) from reaching URL
+# construction, and refuses ids the gateway lane would reject on every upload.
+# The rule lives in ``content_understanding.models`` so this validator and the
+# gateway client's own check can never drift apart.
 
 
 class AnalyzerCreate(BaseModel):
@@ -276,10 +277,10 @@ class AnalyzerCreate(BaseModel):
     @field_validator("baseAnalyzerId")
     @classmethod
     def validate_base_analyzer_id(cls, value: str | None) -> str | None:
-        if value is not None and not is_valid_analyzer_id(value):
+        if value is not None and not is_valid_gateway_analyzer_id(value):
             raise ValueError(
-                "baseAnalyzerId may only contain letters, digits, '.', '-' and "
-                "'_' (1-64 characters)."
+                "baseAnalyzerId must start with a letter or digit and may only "
+                "contain letters, digits, '.', '-' and '_' (1-64 characters)."
             )
         return value
 
