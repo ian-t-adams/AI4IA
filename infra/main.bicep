@@ -88,10 +88,10 @@ param budgetStartDateCurrentMonth string = utcNow('yyyy-MM-01')
 @description('Operator mailbox retained for compatibility. The gateway owner manages the APIM publisher.')
 param apimPublisherEmail string = 'ai4ia@example.com'
 
-@description('Create the curated MCP backends, APIs and policies on existing APIM and enable them in the API.')
+@description('Enable official MCP and create its APIs on existing APIM. Off by default here, on in main.parameters.json. The apps lane ignores the retained APIM URL and key.')
 param enableOfficialMcp bool = false
 
-@description('Export the existing Foundry project endpoint for separate toolbox provisioning. Does not grant access.')
+@description('Export the existing Foundry project endpoint for separate toolbox provisioning. Off by default here, on in main.parameters.json. Grants no access.')
 param enableFoundryToolbox bool = false
 
 @description('Use the regional Foundry backend with the project Host header for the toolbox MCP API.')
@@ -802,11 +802,11 @@ module api 'modules/api.bicep' = {
     webIqBaseUrl: webIqBaseUrl
     webSearchMaxResults: webSearchMaxResults
     webSearchMaxContentChars: webSearchMaxContentChars
-    // The checked-in profile enables official MCP. The apps lane clears
-    // these legacy APIM settings and uses the issued toolbox path and
-    // managed identity. It never falls back to the APIM subscription key.
-    // When disabled, pass empty strings rather than reference outputs
-    // from a module that may not be deployed.
+    // The apps lane ignores the retained APIM URL and key. It validates
+    // the issued toolbox path and uses managed identity without fallback.
+    // Disabling official MCP passes empty strings to the API. The MCP
+    // product and subscription still exist because apimcore runs
+    // independently of this flag.
     officialMcpEnabled: enableOfficialMcp
     officialMcpGatewayUrl: enableOfficialMcp ? apimcore.outputs.gatewayUrl : ''
     officialMcpSubscriptionKey: enableOfficialMcp ? apimcore.outputs.mcpSubscriptionKey : ''
@@ -918,10 +918,10 @@ output AZURE_APIM_RESOURCE_ID string = apimcore.outputs.apimId
 // Empty unless enableOfficialMcp; subscription key is intentionally NOT output
 // (it is wired module->module to the api during the runtime phase).
 output AZURE_OFFICIAL_MCP_GATEWAY_URL string = enableOfficialMcp ? apimcore.outputs.gatewayUrl : ''
-// Primary Foundry project (Agent Service data-plane) endpoint, emitted only when
-// the toolbox bridge is enabled. The provisioning scripts read this to create the
-// toolbox; the toolbox MCP URL registered in mcp-servers.json is
-// `<this>/toolboxes/<name>/mcp`. Empty otherwise so the default deploy is unchanged.
+// enableFoundryToolbox controls only this provisioning output.
+// When disabled, the output is empty. The API reaches the toolbox
+// through the apps gateway, not through this project endpoint or
+// the retained APIM API.
 output AZURE_FOUNDRY_PROJECT_ENDPOINT string = enableFoundryToolbox ? foundry[primaryFoundryIndex].outputs.projectEndpoint : ''
 // Private tool catalog (API Center) name, emitted only when both the catalog
 // and its official MCP source plane are enabled.

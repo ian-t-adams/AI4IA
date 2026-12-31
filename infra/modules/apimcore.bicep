@@ -1,5 +1,5 @@
-// Existing gateway-owned APIM with app-owned MCP-only product/subscription.
-// Legacy service provisioning inputs remain accepted. Prior adoption is required.
+// Existing gateway-owned APIM (adopt first). AI4IA keeps the MCP product and
+// subscription; the apps lane ignores the key. Legacy inputs are still accepted.
 @description('Compatibility input. The existing APIM service keeps its region.')
 #disable-next-line no-unused-params
 param location string

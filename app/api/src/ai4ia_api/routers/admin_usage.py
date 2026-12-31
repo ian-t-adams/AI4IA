@@ -517,11 +517,10 @@ async def metrics_official_mcp(
     The official-MCP plane fails *soft* by design — a server that cannot be
     discovered is simply absent from the tool list so MCP never breaks a turn.
     That softness hides a whole class of provisioning gaps, and one of them
-    shipped: the APIM MCP API, product, subscription and managed-identity policy
-    were all correct, but the upstream Foundry toolbox itself had never been
-    created, so every ``tools/list`` returned "Toolbox not found". Nothing
-    surfaced it, because the MCP ``initialize`` handshake still answered 200 —
-    only the follow-up ``tools/list`` fails. This endpoint therefore reports the
+    shipped: the upstream Foundry toolbox had never been created, so every
+    ``tools/list`` returned "Toolbox not found". Nothing surfaced it, because the
+    MCP ``initialize`` handshake still answered 200; only the follow-up
+    ``tools/list`` failed. This endpoint therefore reports the
     result of full discovery (``initialize`` + ``tools/list``), not a ping.
 
     ``toolCount == 0`` with a non-null ``lastError`` is the signature of exactly

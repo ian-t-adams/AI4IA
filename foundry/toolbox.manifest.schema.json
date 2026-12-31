@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://ai4ia/foundry/toolbox.manifest.schema.json",
   "title": "AI4IA Foundry toolbox manifest",
-  "description": "Declarative definition of the single Foundry Agent Service toolbox that AI4IA fronts through the official-MCP APIM (see docs/foundry-toolbox.md). scripts/provision-foundry-toolbox.py reads this file and calls project.toolboxes.create_version(name, tools=[typed ToolboxTool models], description, skills, policies). The checked-in foundry/toolbox.manifest.json is the CANONICAL definition of the live ai4ia-toolbox that a new tenant reproduces 1:1. Fields mirror the Foundry toolbox declarative contract; camelCase keys here map to the API's snake_case (the script translates).",
+  "description": "foundry/toolbox.manifest.json defines ai4ia-toolbox, which the app reaches through the apps gateway. scripts/provision-foundry-toolbox.py maps the manifest's camelCase fields to the Foundry API's snake_case fields. See docs/foundry-toolbox.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -2339,7 +2339,7 @@
     },
     "skills": {
       "type": "array",
-      "description": "Existing project skills to bind to the toolbox as MCP resources. AI4IA's current MCP client does not implement resources/list or resources/read, so the canonical manifest intentionally leaves this empty.",
+      "description": "Project skills exposed as MCP resources. The official toolbox advertises them through resources/list, and the API reads advertised resources through resources/read.",
       "items": {
         "type": "object",
         "additionalProperties": false,
