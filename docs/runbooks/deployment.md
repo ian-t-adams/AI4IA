@@ -1871,14 +1871,16 @@ A value containing a double quote ends the JSON string early. Deploy run
 had the same latent defect. None of the three had ever been set in CI, so it
 stayed hidden.
 
-**Current fix.** Only the group policy uses this transport. The Claude binding
-and proxy projection above are historical. `main.bicep` decodes the policy
-for the API; an unset variable still deploys an empty string. See
+**Current fix.** Group policy and the legacy shared-gateway activation
+manifest use this transport. The Claude binding and proxy projection above
+are historical. `main.bicep` decodes both inputs; an unset variable still
+deploys an empty string. The apps lane ignores the legacy manifest. See
 [JSON-valued variables](../configuration-reference.md#json-valued-variables).
 
-1. Keep raw JSON in `AI4IA_GROUP_POLICY_JSON`. Do not escape or encode it.
-2. Never set `AI4IA_GROUP_POLICY_JSON_B64` yourself. **Derive azd transports for
-   JSON-valued variables** writes it before provisioning. The hook does this for local
+1. Supply raw JSON for `AI4IA_GROUP_POLICY_JSON` and, if applicable,
+   `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST`. Do not escape or encode it.
+2. Never set either `_B64` transport yourself. **Derive azd transports for
+   JSON-valued variables** writes them before provisioning. The hook does this for local
    `azd provision`.
 3. Rerun the workflow:
 
@@ -3334,9 +3336,12 @@ Do not run the following transitions merely because the source exists:
    incremental what-if and cost. Set `AI4IA_DEPLOY_VERIFY_CANARY=false`: this
    recovery has no model-call budget. The separate acceptance check uses the
    existing deploy identity's API token with
-   `--skip-canary --decision-options`, requiring one authenticated bounded GET
-   with a nonempty catalog-backed result. A missing token, 403/503, empty or
-   malformed result fails, not skips. This replaces only the model/session
+   `--skip-canary --decision-options`. One bounded, authenticated
+   `GET /api/decisions/options` must return 200 with a well-formed `models`
+   list. With no runtime-enabled Decision rows (this release), only
+   `{"models":[]}` passes. Otherwise the list must be nonempty and contain
+   only eligible catalog IDs. Missing authentication, 403/503 or malformed
+   results fail, not skip. This replaces only the model/session
    canary: exact-image rollout, health, web and domain checks still run,
    followed by private network/runtime/phase/worker readback. No role or secret
    is added. Within `candidate`, separately preview/review/apply the eight-resource

@@ -76,26 +76,26 @@ param acrLoginServer string
 @description('API container image. The quickstart default is a placeholder, not a release.')
 param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
-@description('Stage gateway attempt metadata only. This flag does not select a route.')
+@description('Stage legacy proxy attempt metadata. This does not select an apps route or enable retries. Startup still validates legacy prerequisites when set.')
 param gatewayAttemptsV1Staged bool = false
 
-@description('Enable the separate shared gateway canary. Requires an issued manifest and approval.')
+@description('Legacy v2 canary only. With appsGatewayEnabled, the API forces shared routing regardless of this setting.')
 param sharedGatewayEnabled bool = false
 
-@description('Use deployment and SKU bindings in legacy mode or issued canonical names in thin mode.')
+@description('Select legacy or thin routing outside the apps lane. With appsGatewayEnabled, the API always uses thin mode.')
 @allowed([
   'legacy'
   'thin'
 ])
 param sharedGatewayConsumerMode string = 'legacy'
 
-@description('Block legacy routes in thin mode. Requires the shared gateway selector.')
+@description('Block legacy routes in thin mode. With appsGatewayEnabled, the API always enforces strict mode.')
 param sharedGatewayStrict bool = false
 
 @description('Route supported model calls through the shared apps gateway. Turning this off does not restore the retired proxy.')
 param appsGatewayEnabled bool = true
 
-@description('Comma-separated list of exact deployments for the shared gateway canary. Leave empty to omit the list.')
+@description('Comma-separated deployment names for the legacy v2 canary. With appsGatewayEnabled, the API clears this list.')
 param sharedGatewayDeployments string = ''
 
 @description('API revision mode. Multiple requires a named serving revision.')
@@ -109,7 +109,7 @@ param activeRevisionsMode string = 'Single'
 param trafficRevisionName string = ''
 
 @secure()
-@description('Resolved private activation manifest for the separate shared gateway selector.')
+@description('Decoded legacy activation manifest. With appsGatewayEnabled, the API ignores it and reads the issued apps manifest instead.')
 param sharedGatewayActivationManifest string = ''
 
 @description('Cosmos DB endpoint for sessions, memory and other app records.')
@@ -146,7 +146,7 @@ param apiOpenapiEnabled bool = false
 ])
 param authProvider string = 'dev'
 
-@description('Allow development identity outside local use for non-production demos only.')
+@description('Allow dev auth outside local for non-production demos only. This module defaults to true; main.bicep defaults to false and forces false in production.')
 param allowDevAuth bool = true
 
 @description('Tenant ID for Microsoft Entra authentication.')
@@ -600,11 +600,11 @@ var searchEnv = !empty(searchEndpoint) ? [
 var apiAppName = inheritsSecrets ? 'ca-api-private-${environmentName}' : appName
 var apiAppResourceId = resourceId('Microsoft.App/containerApps', apiAppName)
 
-// Admin dashboard resource-metric panels. Legacy regional endpoints are retained
-// for env compatibility but ignored by the single-resource ARM metrics client;
-// the container-app and Cosmos ids always resolve; the search id is only emitted
-// when that resource is deployed (empty -> the api leaves that env var unset and
-// the panel stays 'unavailable').
+// The admin dashboard reads ARM metrics using AI4IA_METRICS_*_RESOURCE_ID.
+// AI4IA_METRICS_ENDPOINT and AI4IA_METRICS_SEARCH_ENDPOINT are retained
+// for compatibility only. The API does not use them for metrics queries.
+// Without a Search resource ID the module omits both Search settings
+// and the dashboard marks that panel unavailable.
 var resourceMetricsEnv = concat(
   [
     {
@@ -806,8 +806,8 @@ resource apiApp 'Microsoft.App/containerApps@2024-10-02-preview' = {
       // Single mode emits no traffic block (unchanged). Multiple mode always names
       // the pinned revision so an omitted rule never defaults to the newest revision.
       ingress: union({
-        // External for v1 so the api is directly testable before the web app
-        // exists. Flip to internal once web is the only public frontend.
+        // API ingress remains external, including during private data recovery.
+        // Browser voice sessions connect directly rather than via the web proxy.
         external: true
         targetPort: 8080
         transport: 'auto'

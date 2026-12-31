@@ -61,7 +61,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    the apps lane). Startup refuses
    `AI4IA_APPS_GATEWAY_ENABLED=false` without a legacy model gateway URL, so a
    deleted path is never silently revived; flag-off is not a rollback.
-   The shared-gateway v2 selector is API-only and default-off. Enabling it
+   The apps lane forces shared routing, thin mode and strict validation. It
+   replaces the activation manifest and clears the v2 deployment and scope
+   lists. The following selector rules apply only outside the apps lane.
+   The legacy shared-gateway v2 selector is API-only and default-off. Enabling it
    requires a resolved v2 manifest validated before provisioning and at API
    startup, including exact operation/deployment/alias/SKU allowlists and a
    caller client ID matching `AZURE_CLIENT_ID`. By default an opted-in deployment
@@ -1586,18 +1589,16 @@ The fleet-owned Microsoft-Decision-1.1 external declaration is not an AI4IA-owne
 catalog binding; do not turn it into desired capacity or an automatic runtime
 replacement. Offline Decision fixtures retain the adapter contract.
 
-The Decision playground uses the non-conversational `decision` category
-and provider protocol. Its bounded native `state` / named `questions` request
-travels through the existing proxy deployment path to APIM's catalog-owned
-`/providers/microsoft/v1/systemone` on the services endpoint. Keep the exact POST
-allowlist, selected deployment body, Cognitive Services MI audience, no automatic
-API/APIM retry or proxy requeue hint, and byte-clean native success response.
-The proxy allows at most one backend attempt, refuses persistence/recovery and
-returns promptly when all matching circuits are open. Terminal errors are fixed
-safe bodies; only bounded 429 Retry-After guidance survives. This is not an
-attempts-v1 capability or a guarantee that cancellation undoes accepted work.
-It is not
-Chat Completions or Copilot's `decide` schema. `decisions.py` validates noul,
+Decision is not served in this release. `infra/models.json` has no Decision
+rows and the apps manifest issues no Decision operation. An authenticated
+`GET /api/decisions/options` returns `{"models":[]}`. A well-formed
+`POST /api/decisions/run` returns 400 before dispatch. Restoring service
+requires a gateway-issued operation and eligible catalog binding, not the
+removed proxy path.
+
+The offline adapter uses the non-conversational `decision` category and a
+bounded native `state` / named `questions` request, not Chat Completions
+or Copilot's `decide` schema. `decisions.py` validates noul,
 choice and zero-based score evidence; usage is native input/output counts and
 DataZone price is unknown. State, instructions and answers remain transient.
 The shared `decision` admission surface rejects unproven token/USD bounds;

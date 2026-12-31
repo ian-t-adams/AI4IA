@@ -833,10 +833,11 @@ Missing billing dimensions remain **Unknown**, not zero. Prompt pressure
 describes the latest token-metered turn and may be unavailable after switching
 models or when the provider omits prompt usage.
 
-Application quotas are **soft preflight checks, not hard spending caps**.
-Concurrent requests can overshoot, missing provider prices/usage can undercount,
-and ledger-check failures can allow work. Azure budget notifications are also
-alerts rather than a mechanism that stops spending.
+**The gateway owns pricing and hard limits.** When a chat model's price is
+unknown, a soft dollar cap does not cover calls to that model. Token limits
+are separate and use reported usage. Concurrent requests can exceed soft
+limits, and a failed usage check can allow work. Azure budget alerts do not
+stop spending.
 
 Authorized users can open **Settings & more > Admin**. The API checks access
 to each view. Depending on your role, you can inspect usage by model, user,

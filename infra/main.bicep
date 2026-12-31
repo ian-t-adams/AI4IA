@@ -141,23 +141,23 @@ param entraWebClientId string = ''
 @description('Entra scope requested by the web app. Leave empty to use the API audience followed by /.default.')
 param entraApiScope string = ''
 
-@description('Enable the separate shared gateway canary. Requires an issued manifest and approval.')
+@description('Legacy v2 canary only. With appsGatewayEnabled, the API forces shared routing regardless of this setting.')
 param sharedGatewayEnabled bool = false
 
-@description('Use deployment and SKU bindings in legacy mode or issued canonical names in thin mode.')
+@description('Select legacy or thin routing outside the apps lane. With appsGatewayEnabled, the API always uses thin mode.')
 @allowed([
   'legacy'
   'thin'
 ])
 param sharedGatewayConsumerMode string = 'legacy'
 
-@description('Block legacy routes in thin mode. Requires the shared gateway selector.')
+@description('Block legacy routes in thin mode. With appsGatewayEnabled, the API always enforces strict mode.')
 param sharedGatewayStrict bool = false
 
 @description('Route supported model calls through the shared apps gateway. Turning this off does not restore the retired proxy.')
 param appsGatewayEnabled bool = true
 
-@description('Comma-separated list of exact deployments for the shared gateway canary. Leave empty to omit the list.')
+@description('Comma-separated deployment names for the legacy v2 canary. With appsGatewayEnabled, the API clears this list.')
 param sharedGatewayDeployments string = ''
 
 @description('API revision mode. Use Multiple only for a reviewed traffic cutover.')
@@ -176,11 +176,11 @@ param chatPilotUiEnabled bool = false
 @description('Enable owner-only Activity views of execution metadata.')
 param activityEnabled bool = false
 
-@description('Exact API hostname the pilot web proxy may contact.')
+@description('Pilot only: internal API hostname containing .internal. and ending in .azurecontainerapps.io. Must match the HTTPS API_BASE_URL hostname.')
 param chatPilotApiAllowedHost string = ''
 
 @secure()
-@description('Issued shared gateway activation manifest encoded as UTF-8 base64. A schema alone cannot enable routing.')
+@description('Base64-encoded UTF-8 legacy activation manifest. With appsGatewayEnabled, the API ignores it and reads data/apps_gateway.json or AI4IA_APPS_GATEWAY_CONFIG_PATH.')
 @maxLength(87384)
 param sharedGatewayActivationManifestBase64 string = ''
 

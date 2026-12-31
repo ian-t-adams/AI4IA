@@ -219,9 +219,9 @@ class Settings(BaseSettings):
     gateway_provider_style: GatewayProviderStyle = GatewayProviderStyle.azure_openai_native
     gateway_api_version: str = "2025-04-01-preview"
     gateway_timeout_seconds: float = 120.0
-    # Versioned, default-OFF stateless HTTP/SSE transport. The private manifest is
-    # required and validated before the selector can be enabled; capture remains
-    # unavailable in contract v2.
+    # Outside the apps lane these selectors default to legacy routing.
+    # The checked-in profile enables the apps lane, which forces shared,
+    # thin and strict routing and loads its own manifest.
     shared_gateway_enabled: bool = False
     shared_gateway_consumer_mode: Literal["legacy", "thin"] = "legacy"
     shared_gateway_strict: bool = False
@@ -257,9 +257,9 @@ class Settings(BaseSettings):
     apps_video_qualification_window: str | None = Field(default=None, repr=False)
     _video_qualification: PilotWindow | None = PrivateAttr(default=None)
     shared_gateway_activation_manifest: str | None = None
-    # Explicit comma-separated opt-in of exact catalog deployment names for
-    # non-pilot shared routing. Unlisted deployments, and stateful Responses,
-    # deliberately stay on the legacy proxy. Must be empty when the selector is off.
+    # Legacy v2 only: opt in exact deployment names outside the pilot.
+    # The apps lane clears this list and the scope list below. It never
+    # sends unlisted deployments to a fallback proxy.
     shared_gateway_deployments: str | None = None
     # Reduction-preserving surface opt-in. Empty keeps shared routing limited to
     # the ordinary chat router's final stateless dispatch; each named scope
@@ -850,12 +850,12 @@ class Settings(BaseSettings):
 
     # Optional path override for the bundled model catalog (tests/dev).
     model_catalog_path: str | None = None
-    # Anthropic Marketplace entitlement gate. Default OFF: the packaged catalog
-    # may contain Claude, but the server removes it before any route, agent, or UI
-    # can select it. IaC uses the same switch to omit the paid deployment.
+    # Legacy Claude selectors only. The apps lane clears these flags and
+    # uses the issued Messages bindings instead. The gateway owns deployments;
+    # no flag here accepts Marketplace terms or provisions a model.
     claude_enabled: bool = False
-    # Staging/selection, not proof of target identity or entitlement. The operator
-    # preflight reads both tenants; APIM enforces the fixed binding on every call.
+    # Legacy mode requires exactly one transport when Claude is enabled.
+    # Selecting a transport does not establish entitlement.
     claude_external_enabled: bool = False
     # The API knows the mode, never the upstream gateway URL or subscription key.
     claude_gateway_enabled: bool = False

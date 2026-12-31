@@ -344,9 +344,8 @@ apps Speech transport is API-only, not an IaC feature.
 
 ### JSON-valued variables
 
-`AI4IA_GROUP_POLICY_JSON` holds JSON.
-Set it to the raw JSON,
-exactly as the runtime reads it, and never set its transport yourself.
+Supply raw JSON for group policy and, if used, the legacy gateway activation
+manifest. Never set their derived transports yourself.
 
 azd substitutes environment values into `infra/main.parameters.json` without JSON
 escaping, so a raw value that contains `"` makes the file invalid before anything
@@ -358,6 +357,7 @@ The parameters file therefore reads a transport of each variable, and
 | Setting | Raw variable (operator contract) | Transport azd reads | Bicep parameter | Decoded value reaches |
 | --- | --- | --- | --- | --- |
 | Group policy | `AI4IA_GROUP_POLICY_JSON` | `AI4IA_GROUP_POLICY_JSON_B64` | `groupPolicyJsonBase64` | API env `AI4IA_GROUP_POLICY_JSON` |
+| Legacy gateway activation manifest | `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` | `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST_B64` | `sharedGatewayActivationManifestBase64` | Container App secret referenced by `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST`; ignored by the apps lane |
 
 A transport is padded standard base64 of the raw value's UTF-8 bytes. Its
 alphabet needs no JSON, dotenv or shell escaping. An unset or empty raw variable
@@ -366,7 +366,7 @@ unchanged.
 
 - **CI.** Before `azd provision`, `deploy.yml` runs
   `python scripts/derive-json-transport.py --github-env`. It writes the
-  transport to `$GITHUB_ENV` without printing their values. The raw variable stays exported unchanged.
+  transports to `$GITHUB_ENV` without printing their values. The raw inputs stay unchanged.
 - **Local `azd provision`.** The first `preprovision` hook entry runs
   `python scripts/derive-json-transport.py --azd-env`. It stores each transport
   that no longer matches its raw variable in the azd environment through a
@@ -860,15 +860,19 @@ permission to replay. The 2512 model is deprecated December 15, 2026 and retires
 February 15, 2027. Source readiness is not deployment or live OCR acceptance;
 the separately approved AI4IA release and receipt verification remain required.
 
-The apps lane supports only nonstreaming JSON chat completions, stateless
-Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
-image generation, document OCR in the packaged manifest, and Claude Messages on an issued
-placement. Browser SSE remains an application delivery facade: one
+The packaged apps manifest issues nonstreaming chat completions, stateless
+Responses (`store:false`), embeddings, image generation (OpenAI, MAI and
+FLUX.2), OCR, transcription, speech synthesis and Claude Messages on issued
+placements. A grant does not prove runtime qualification. For example,
+members can select Mistral-Large-3, but its recorded app-origin requests
+returned 429 then 400. Browser SSE is a delivery mechanism: one
 nonstreaming model response is translated to the existing chunks, including
 tool calls, private stateless continuation, usage and incomplete state.
 There is no application retry, redirect following or cross-model fallback.
-429 retains bounded Retry-After guidance; the gateway's monthly dollar figure
-is a soft alert, not an application bill cap.
+429 retains bounded Retry-After guidance. **The gateway owns pricing and hard
+limits.** A soft dollar cap does not cover calls to a chat model whose price
+is unknown. Token limits remain separate. A monthly budget alert does not
+stop spending.
 
 The selected catalog contains only existing app models with gateway-issued
 routes. Image editing, Azure OpenAI realtime, the legacy Speech gateway, legacy Claude
@@ -939,7 +943,13 @@ Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/
 Cosmos services and toolbox MCP through APIM are not inference routing.
 
-`AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` is the unchanged default.
+**Routing precedence.** With `AI4IA_APPS_GATEWAY_ENABLED=true` (the checked-in
+default), the API forces shared, thin and strict routing. It reads
+`data/apps_gateway.json` or `AI4IA_APPS_GATEWAY_CONFIG_PATH`, ignoring the
+legacy activation manifest and clearing the deployment and scope selectors.
+Preprovision can still reject inconsistent legacy settings.
+
+**Outside the apps lane**, `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` is the default.
 `thin` additionally requires `AI4IA_SHARED_GATEWAY_ENABLED=true`, non-local
 Entra authentication, and issued consumer JSON in the existing private
 `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` setting. The existing base64
@@ -948,7 +958,7 @@ Bicep parameter is `sharedGatewayConsumerMode`; no web configuration changes.
 Thin mode refuses the pilot, legacy deployment/scope selectors and capability
 flags. It does not interpret v2/v2.4 provider or compatibility metadata.
 
-`AI4IA_SHARED_GATEWAY_STRICT=false` is the unchanged default. Set it to `true`
+Outside the apps lane, `AI4IA_SHARED_GATEWAY_STRICT` defaults to `false`. Set it to `true`
 (Bicep `sharedGatewayStrict`, deploy workflow repository variable of the same
 environment name) only with shared routing enabled and consumer mode `thin`.
 Strict mode exposes only manifest-issued chat/Responses/embedding models and
@@ -1019,6 +1029,7 @@ compatibility is inferred. See the [enablement and rollback procedure](runbooks/
 
 ### Shared gateway canary (default OFF)
 
+This section describes the legacy v2 selector, not the apps lane.
 `AI4IA_SHARED_GATEWAY_ENABLED` defaults to `false`. The private resolved
 contract is supplied as raw JSON through
 `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST`; the existing deploy/preprovision JSON
