@@ -320,7 +320,11 @@ class WorkflowAutomationService:
     async def load(self, owner: str, run_id: str) -> tuple[WorkflowCheckpoint, Message]:
         if run_id.partition(":")[0] != owner:
             raise AutomationError("run_not_found", "The run is unavailable.", status=404)
-        current = await self.owner(owner)
+        current = await self.store.read_owner(owner)
+        # A caller who never used automation has no owner record, so their own-
+        # prefixed id names no run: answer the same 404, not an outage-like 503.
+        if current is None:
+            raise AutomationError("run_not_found", "The run is unavailable.", status=404)
         handle = current.value.runs.get(run_id)
         if handle is None or run_id.partition(":")[0] != owner:
             raise AutomationError("run_not_found", "The run is unavailable.", status=404)
