@@ -518,8 +518,9 @@ It reads no approval secret (admission refuses one) and adds exactly
 features. It requires a video-isolated serving template needing no cleanup,
 no `models`, `videoModels` or `zones` policy domain, the home tenant allowed,
 chat-pilot isolation off, current prices and any serving avatar profile to
-re-project exactly. Members never use the release ledger and the app keeps no
-spend counter; the gateway owns rate. Ordinary rollouts and retirement carry
+re-project exactly. Members send only a prompt for one of the five fixed
+default bodies (no option or override), never use the release ledger, and the
+app keeps no spend counter; the gateway owns rate. Ordinary rollouts and retirement carry
 member rows only as an exact re-projection (prices included); rollback may
 keep identical member rows or remove them, never enable or change them.
 Do not retire while the member-off revision must remain the rollback.
@@ -1196,7 +1197,8 @@ records or cloud resources without separate approval. The separate apps-lane
 Fal jobs path uses owner-private media, reviewed model/option tuples and one
 consented submit. The packaged five-ID grant does not activate any caller;
 keep the pilot playback permit list empty. Only the default-off member path
-plays owner clips, under its live member checks and the fixed-v1 prompt rule.
+plays owner clips, under its live member checks, the fixed-v1 prompt rule and
+each profile's fixed default settings.
 The pinned v2 display rates are per requested second, keyed by exact resolution
 or Kling audio; unknown rates and automatic durations never imply zero. Keep
 the five original default wire bodies and qualification fixed. Never store a

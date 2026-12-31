@@ -2935,7 +2935,9 @@ isolation check, so never use it as that workload.
 ### Signed member video profile
 
 `media_profile=video-member-v1` opens **Video** to ordinary signed-in members
-of the home tenant (see [member access](../configuration-reference.md)). It is
+of the home tenant (see [member access](../configuration-reference.md)).
+Members send only their own prompt; each of the five profiles keeps its fixed
+default settings, with no option, duration or control. It is
 a separate opt-in to the signed apps API rollout. It needs no approval document:
 admission refuses a nonempty `MEDIA_APPROVAL`, and the workflow never reads the
 approval secret for it. The reviewed source, the gateway's standing app grant

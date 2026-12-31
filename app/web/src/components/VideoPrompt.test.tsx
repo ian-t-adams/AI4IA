@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/auth";
 import { deferred } from "@/lib/publishingTestFixtures";
-import { validVideoPrompt, type VideoCapability, type VideoJob } from "@/lib/videoJobs";
+import { validVideoPrompt, videoCapability, type VideoCapability, type VideoJob } from "@/lib/videoJobs";
 import { MemoryPreferenceProvider, useCurrentOwner } from "./MemoryPreferenceProvider";
 import { LinkedVideo, useVideoCatalog, VideoPrompt } from "./VideoPrompt";
 
@@ -303,6 +303,30 @@ it("uses the selected model's priced options, resets consent, and submits only t
   await tick(0);
   expect(JSON.parse(String(fetchVideo.mock.calls[1][1]?.body))).toEqual({
     model: profile.id, optionId: "long", prompt: "A kite",
+    consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
+  });
+});
+
+it("accepts a member's fixed default profile and submits only the model, prompt and consent", async () => {
+  const fixed = { ...profile, options: [{ id: "default", settings: profile.settings, estimate }], controls: {} };
+  fetchVideo.mockResolvedValueOnce(Response.json({ ...catalog, profiles: [fixed] }))
+    .mockResolvedValueOnce(Response.json({ jobs: [] }))
+    .mockResolvedValueOnce(Response.json({ ...job, settings: profile.settings }, { status: 202 }));
+  const capability = await videoCapability(new AbortController().signal);
+  expect(capability?.profiles).toEqual([fixed]);
+  render(prompt(capability!), { wrapper: MemoryPreferenceProvider });
+  await tick(0);
+  for (const label of ["Video settings", "Duration (seconds)", "Resolution", "Aspect ratio", "Audio",
+    "Prompt expansion", "Seed", "Negative prompt"]) {
+    expect(screen.queryByLabelText(label)).toBeNull();
+  }
+  expect(screen.getByText("5s · 480P · Prompt expansion off · Global Standard")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Video prompt"), { target: { value: "A kite" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(generate());
+  await tick(0);
+  expect(JSON.parse(String(fetchVideo.mock.calls[2][1]?.body))).toEqual({
+    model: profile.id, prompt: "A kite",
     consent: { version: "notice", nonSensitiveText: true, externalProcessing: true },
   });
 });
