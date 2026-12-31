@@ -565,9 +565,9 @@ rule, checked before anything is sent or charged: no `\`, `@`, `//`, `<<<`,
 `data`, `blob`, `mailto` or `cid` followed by `:` at a word boundary; no
 dotted name ending in a 2–63-letter label (`example.com`) or IPv4 address;
 and no control, format or surrogate character. Decimals such as `2.5 meters`
-and words such as `metadata:` are text. Pilot and qualification prompts keep
-the stricter original rule, and so does the browser's pre-check, so the web
-can refuse a prompt the API would accept until its own release.
+and words such as `metadata:` are text. The browser pre-check uses fixed-v1.
+The API still applies the stricter original rule to pilot and qualification
+prompts and can reject text that passes the browser check.
 
 Each profile advertises `options` with effective settings, `durations`, a
 per-second `rate` and a requested `estimate`. The model's `controls` lists the

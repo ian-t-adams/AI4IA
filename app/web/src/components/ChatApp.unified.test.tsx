@@ -439,14 +439,22 @@ it("renders private media independently of prose during SSE, after completion an
   await checkMedia();
 });
 
-it("opens a saved video draft for editing and sends only after fresh consent", async () => {
+it.each(["member", "pilot"])("reviews a saved %s video draft and sends only after fresh consent", async (mode) => {
   const user = userEvent.setup();
   const posts: unknown[] = [];
-  const p = videoProfiles[3];
+  const p = { ...videoProfiles[3], settings: { ...videoProfiles[3].settings, fps: 25 } };
   const settings = { ...p.settings, promptExpansion: null, resolution: "1080p" };
   const proposal = {
-    model: p.id, fullName: p.fullName, prompt: "A kite", settings: { ...p.settings, fps: 25 },
+    model: p.id, fullName: p.fullName, prompt: "A kite", settings: p.settings,
     estimatedUsd: p.estimate.usd, validFrom: p.estimate.validFrom, validUntil: p.estimate.validUntil,
+  };
+  const choices = mode === "member" ? {
+    controls: {}, options: [{ id: "default", settings: p.settings, estimate: p.estimate }],
+  } : {
+    controls: { audio: [false, true] },
+    options: [{ id: "default", settings: p.settings }, { id: "hd", settings }].map((option) => ({
+      ...option, estimate: p.estimate, rate: p.estimate, durations: { values: [6, 8] },
+    })),
   };
   mocks.listMessages.mockResolvedValue([{ ...row("1", "assistant", "Please review"), attachments: [
     { id: "draft", kind: "video_draft", videoDraft: proposal },
@@ -454,12 +462,7 @@ it("opens a saved video draft for editing and sends only after fresh consent", a
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === "/api/video-jobs/capability") return Response.json({
       ...videoCapability, mode: "paid", submitAvailable: true, callerMaySubmit: true, readAvailable: true,
-      profiles: [videoProfiles[0], {
-        ...p, status: "available", submissionAllowed: true, controls: { audio: [false, true] },
-        options: [{ id: "default", settings: p.settings }, { id: "hd", settings }].map((option) => ({
-          ...option, estimate: p.estimate, rate: p.estimate, durations: { values: [6, 8] },
-        })),
-      }],
+      profiles: [videoProfiles[0], { ...p, status: "available", submissionAllowed: true, ...choices }],
     });
     if (init?.method === "POST") {
       posts.push([path, JSON.parse(String(init.body))]);
@@ -473,15 +476,33 @@ it("opens a saved video draft for editing and sends only after fresh consent", a
   expect(card).toHaveTextContent("A kite");
   expect(card).toHaveTextContent("6s · 720p · 25 fps · 16:9 · Audio off");
   expect(card).toHaveTextContent("$0.4321");
-  await user.click(within(card).getByRole("button", { name: "Review in Video" }));
+  const review = within(card).getByRole("button", { name: "Review in Video" });
+  expect(Array.from(card.querySelectorAll("button, input, select, textarea"))).toEqual([review]);
+  await user.click(review);
   expect(screen.getByLabelText("Video model")).toHaveValue(p.id);
   expect(screen.getByLabelText("Video prompt")).toHaveValue("A kite");
-  expect(screen.getByLabelText("Duration (seconds)")).toHaveValue("6");
-  expect(screen.getByLabelText("Resolution")).toHaveValue("720p");
-  expect(screen.getByLabelText("Audio")).toHaveValue("false");
   const consent = screen.getByRole("checkbox", { name: /non-sensitive/i });
   expect(consent).not.toBeChecked();
   expect(button("Generate video")).toBeDisabled();
+  if (mode === "member") {
+    const composer = screen.getByRole("region", { name: "Create video" });
+    expect(composer).toHaveTextContent("6s · 720p · 25 fps · 16:9 · Audio off");
+    expect(Array.from(composer.querySelectorAll("input, select, textarea"))).toEqual([
+      screen.getByLabelText("Video model"), screen.getByLabelText("Video prompt"), consent,
+    ]);
+    expect(posts).toEqual([]);
+    await user.click(consent);
+    await user.click(button("Generate video"));
+    await screen.findByText(/outcome unknown/i);
+    expect(posts).toEqual([["/api/video-jobs", {
+      model: p.id, prompt: "A kite",
+      consent: { version: "test-1", nonSensitiveText: true, externalProcessing: true },
+    }]]);
+    return;
+  }
+  expect(screen.getByLabelText("Duration (seconds)")).toHaveValue("6");
+  expect(screen.getByLabelText("Resolution")).toHaveValue("720p");
+  expect(screen.getByLabelText("Audio")).toHaveValue("false");
   await user.click(consent);
   await user.type(screen.getByLabelText("Video prompt"), " flying");
   expect(consent).not.toBeChecked();
