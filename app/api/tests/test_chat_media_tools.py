@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -11,14 +13,17 @@ from ai4ia_api.images.artifacts import ImageArtifactStore
 from ai4ia_api.library.blob_store import InMemoryBlobStore
 from ai4ia_api.video_jobs.issuance import load_video_prices
 from tests.conftest import stream_like_gateway
-from tests.test_apps_video_jobs import CONSENT, PLACED, PRICES, PROMPT, _env
+from tests.test_apps_video_jobs import ALL_IDS, CONSENT, PLACED, PRICES, PROMPT, _env
 from tests.test_image_api import FakeImageGateway
+from tests.test_publication_execution_api import publish, published_api as published_api
+from tests.test_video_member_access import member_env
 
 
 class MediaGateway(FakeImageGateway):
     def __init__(self):
         super().__init__()
         self.offered = []
+        self.parameters = {}
         self.results = []
         self.tool = ""
         self.args = {}
@@ -27,6 +32,9 @@ class MediaGateway(FakeImageGateway):
     async def complete(self, *, messages, params=None, **kwargs):
         names = [t["function"]["name"] for t in (params or {}).get("tools", [])]
         self.offered.extend(names)
+        self.parameters.update({
+            t["function"]["name"]: t["function"]["parameters"] for t in (params or {}).get("tools", [])
+        })
         if messages[-1]["role"] == "tool":
             self.results.append(json.loads(messages[-1]["content"]))
             answer = {"role": "assistant", "content": "Finished."}
@@ -170,7 +178,11 @@ def test_video_call_only_drafts_then_requires_separate_human_consent(media, agen
 
 @pytest.mark.parametrize("extra", [
     {"consent": CONSENT}, {"prompt": "https://example.invalid"}, {"optionId": "invented"},
-    {"durationSeconds": 100}, {"negativePrompt": "not supported"}, {"audio": "false"},
+    {"prompt": "A 2.5 meter waterfall"},
+    {"optionId": "default"}, {"optionId": "1080p"}, {"durationSeconds": 6}, {"audio": False},
+    {"aspectRatio": "9:16"}, {"resolution": "480P"}, {"fps": 25}, {"seed": 42}, {"cfgScale": 0.5},
+    {"cameraMotion": "static"}, {"promptExpansion": "balanced"}, {"negativePrompt": "sky"},
+    {"unknown": None},
 ])
 def test_invalid_video_draft_has_no_effect(media, extra):
     sid = _select(media, "draft_video")
@@ -180,23 +192,95 @@ def test_invalid_video_draft_has_no_effect(media, extra):
     assert not media.gateway.requests and asyncio.run(media.service.allowance.claimed_total()) == 0
 
 
-@pytest.mark.parametrize("seconds", [8, "auto"])
-def test_profile_settings_and_packaged_price_survive_the_draft(media, seconds):
+def test_member_drafts_follow_submit_prompt_rules_without_submitting():
+    env = member_env()
+    try:
+        env.app.state.gateway = env.chat = MediaGateway()
+        sid = _select(env, "draft_video")
+        args = {"model": PLACED[-1], "prompt": "A 2.5 meter waterfall"}
+        env.chat.args = args
+        [card] = _turn(env, sid)
+        assert card["videoDraft"]["prompt"] == "A 2.5 meter waterfall"
+        for change in ({"prompt": "192.168.0.1"}, {"prompt": "https://example.com"}, {"negativePrompt": "sky"}):
+            env.chat.args = {**args, **change}
+            assert not _turn(env, sid) and "error" in env.chat.results[-1]
+        assert not env.gateway.requests and asyncio.run(env.service.allowance.claimed_total()) == 0
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize(("tool", "model", "kind"), [
+    ("generate_image", "gpt-image-2", "image"), ("draft_video", PLACED[0], "video_draft"),
+])
+def test_published_media_agent_writes_for_consumer_not_author(published_api, media, tool, model, kind):
+    client, chat_model, headers, _ = published_api
+    state = client.app.state
+    state.settings.image_generation_enabled = True
+    state.image_artifacts = media.app.state.image_artifacts
+    state.gateway = media.chat
+    state.video_jobs = SimpleNamespace(
+        mode="paid", member_access=False, capability=AsyncMock(return_value=media.get("/capability").json()),
+    )
+    media.chat.tool, media.chat.args = tool, {"prompt": PROMPT, "model": model}
+    head, source = publish(client, chat_model, headers, "agent", "artist", modes=["chat"], tool=tool)
+    response = client.post("/api/sessions", headers=headers("Consumer"), json={
+        "model": chat_model, "agentName": head["handle"], "libraryDocumentIds": [],
+    })
+    assert response.status_code == 201, response.text
+    session = response.json()
+    assert session["userId"] != source["ownerId"]
+    result = client.post("/api/chat", headers=headers("Consumer"), json={
+        "sessionId": session["id"], "stream": False, "content": "Create.",
+    })
+    assert result.status_code == 200, result.text
+    [attachment] = result.json()["message"]["attachments"]
+    assert attachment["kind"] == kind
+    path = f"/api/sessions/{session['id']}/messages"
+    assert any(m.get("attachments") == [attachment] for m in client.get(path, headers=headers("Consumer")).json())
+    assert client.get(path, headers=headers("Author")).status_code == 404
+    if kind == "image":
+        path = f"/api/images/artifacts/{attachment['id']}"
+        assert client.get(path, headers=headers("Consumer")).status_code == 200
+        assert client.get(path, headers=headers("Author")).status_code == 404
+    else:
+        assert state.video_jobs.capability.await_args.args[0].internal_user_id == session["userId"]
+
+
+@pytest.mark.parametrize(("model", "seconds", "resolution", "fps", "audio", "expansion", "cfg"), [
+    ("fal-minimax-h3-max", 5, "480P", None, True, "disabled", None),
+    ("fal-minimax-h3-max-turbo", 5, "480P", None, True, "disabled", None),
+    ("fal-ltx-2-5-fast", 6, "720p", 25, False, None, None),
+    ("fal-ltx-2-5-pro", 6, "720p", 25, False, None, None),
+    ("fal-kling-v3-pro-dz", 3, None, None, False, None, 0.5),
+])
+def test_fixed_profile_settings_and_packaged_price(media, model, seconds, resolution, fps, audio, expansion, cfg):
     sid = _select(media, "draft_video")
     media.service.prices = load_video_prices()
     media.clock.now = next(iter(media.service.prices.values())).valid_from
-    media.chat.args = {
-        "model": PLACED[1], "prompt": PROMPT, "optionId": "1080p-24",
-        "durationSeconds": seconds, "cameraMotion": "dolly_in", "audio": True,
-    }
+    media.chat.args = {"model": model, "prompt": PROMPT}
     [card] = _turn(media, sid)
+    schema = media.chat.parameters["draft_video"]
+    assert set(schema["required"]) == set(schema["properties"]) == {"prompt", "model"}
+    assert schema["additionalProperties"] is False
+    assert set(schema["properties"]["model"]["enum"]) == set(ALL_IDS)
     draft = card["videoDraft"]
-    row = next(p for p in media.get("/capability").json()["profiles"] if p["id"] == PLACED[1])
-    rate = next(o["rate"]["usd"] for o in row["options"] if o["id"] == "1080p-24")
-    assert rate > 0 and draft["estimatedUsd"] == (None if seconds == "auto" else seconds * rate)
-    assert draft["settings"]["durationSeconds"] == seconds
-    assert draft["settings"]["fps"] == 24 and draft["settings"]["resolution"] == "1080p"
-    assert draft["settings"]["cameraMotion"] == "dolly_in" and draft["settings"]["audio"]
+    row = next(p for p in media.get("/capability").json()["profiles"] if p["id"] == model)
+    assert draft["model"] == model and draft["estimatedUsd"] == row["estimate"]["usd"] > 0
+    assert draft["settings"] == {
+        "durationSeconds": seconds, "resolution": resolution, "fps": fps, "aspectRatio": "16:9",
+        "audio": audio, "promptExpansion": expansion, "seed": None, "cameraMotion": None,
+        "cfgScale": cfg, "negativePromptProvided": False,
+    }
+    assert not media.gateway.requests
+
+
+def test_draft_preserves_unknown_profile_price(media):
+    sid = _select(media, "draft_video")
+    media.service.prices = {}
+    media.chat.args = {"model": PLACED[0], "prompt": PROMPT}
+    [card] = _turn(media, sid)
+    assert card["videoDraft"]["estimatedUsd"] is None
+    assert media.chat.results[0]["estimate"]["known"] is False
     assert not media.gateway.requests
 
 

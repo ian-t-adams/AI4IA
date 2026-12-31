@@ -392,7 +392,7 @@ it("renders private media independently of prose during SSE, after completion an
   const attachments = [
     { id: "picture", kind: "image", mimeType: "image/png", prompt: "A tree" },
     { id: "draft", kind: "video_draft", mimeType: "application/json", videoDraft: {
-      model: "fixture-3", fullName: videoProfiles[3].fullName, prompt: "A flying kite", optionId: "default",
+      model: "fixture-3", fullName: videoProfiles[3].fullName, prompt: "A flying kite",
       settings: videoProfiles[3].settings, estimatedUsd: null, validFrom: null, validUntil: null,
     } },
   ];
@@ -445,8 +445,7 @@ it("opens a saved video draft for editing and sends only after fresh consent", a
   const p = videoProfiles[3];
   const settings = { ...p.settings, promptExpansion: null, resolution: "1080p" };
   const proposal = {
-    model: p.id, fullName: p.fullName, prompt: "A kite", optionId: "hd",
-    settings: { ...settings, durationSeconds: 8, audio: true },
+    model: p.id, fullName: p.fullName, prompt: "A kite", settings: { ...p.settings, fps: 25 },
     estimatedUsd: p.estimate.usd, validFrom: p.estimate.validFrom, validUntil: p.estimate.validUntil,
   };
   mocks.listMessages.mockResolvedValue([{ ...row("1", "assistant", "Please review"), attachments: [
@@ -472,19 +471,23 @@ it("opens a saved video draft for editing and sends only after fresh consent", a
   await user.click(await screen.findByRole("button", { name: "Session A" }));
   const card = await screen.findByRole("region", { name: "Video draft" });
   expect(card).toHaveTextContent("A kite");
+  expect(card).toHaveTextContent("6s · 720p · 25 fps · 16:9 · Audio off");
   expect(card).toHaveTextContent("$0.4321");
   await user.click(within(card).getByRole("button", { name: "Review in Video" }));
   expect(screen.getByLabelText("Video model")).toHaveValue(p.id);
   expect(screen.getByLabelText("Video prompt")).toHaveValue("A kite");
-  expect(screen.getByLabelText("Duration (seconds)")).toHaveValue("8");
-  expect(screen.getByLabelText("Resolution")).toHaveValue("1080p");
-  expect(screen.getByLabelText("Audio")).toHaveValue("true");
+  expect(screen.getByLabelText("Duration (seconds)")).toHaveValue("6");
+  expect(screen.getByLabelText("Resolution")).toHaveValue("720p");
+  expect(screen.getByLabelText("Audio")).toHaveValue("false");
   const consent = screen.getByRole("checkbox", { name: /non-sensitive/i });
   expect(consent).not.toBeChecked();
   expect(button("Generate video")).toBeDisabled();
   await user.click(consent);
   await user.type(screen.getByLabelText("Video prompt"), " flying");
   expect(consent).not.toBeChecked();
+  await user.selectOptions(screen.getByLabelText("Resolution"), "1080p");
+  await user.selectOptions(screen.getByLabelText("Duration (seconds)"), "8");
+  await user.selectOptions(screen.getByLabelText("Audio"), "true");
   expect(posts).toEqual([]);
   await user.click(consent);
   await user.dblClick(button("Generate video"));

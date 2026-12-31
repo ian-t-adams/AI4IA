@@ -835,8 +835,15 @@ def test_only_the_proof_cli_sends_and_it_sends_only_an_empty_object():
 
 
 def test_nothing_imports_the_proof_and_app_startup_leaves_it_unloaded():
-    # Only the default-off pilot's wiring may import the package, and never the proof modules.
-    pilot_importers = {"config.py", "main.py", "video_jobs.py"}
+    # Chat callers may import draft logic and settings only, never the submit or proof modules.
+    service_importers = {"config.py", "main.py", "routers/video_jobs.py"}
+    draft_imports = {
+        "agents/consent_service.py": "video_jobs.capability",
+        "routers/chat.py": "video_jobs.capability",
+        "routers/inspector.py": "video_jobs.capability",
+        "routers/tools.py": "video_jobs.capability",
+        "sessions/models.py": "video_jobs.profiles",
+    }
     for path in SLICE.parent.rglob("*.py"):
         if SLICE in path.parents:
             continue
@@ -846,7 +853,9 @@ def test_nothing_imports_the_proof_and_app_startup_leaves_it_unloaded():
             )
             names = [alias.name for alias in node.names] if isinstance(node, ast.ImportFrom) else []
             if any("video_jobs" in module for module in modules):
-                assert path.name in pilot_importers, path.name
+                relative = path.relative_to(SLICE.parent).as_posix()
+                if relative not in service_importers:
+                    assert relative in draft_imports and modules == [draft_imports[relative]], relative
                 assert not any(
                     "verify_gateway" in m or "proof_ledger" in m or "observe_headers" in m for m in modules + names
                 ), path.name

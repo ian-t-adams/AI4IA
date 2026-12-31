@@ -66,27 +66,16 @@ const optionalFields = [
 ] as const;
 type Draft = Partial<Record<keyof Controls, string>>;
 
-function draftControls(prefill: VideoDraft | undefined, controls: Controls | undefined): Draft {
-  const result: Draft = {};
-  if (!prefill || !controls) return result;
-  for (const key of Object.keys(controls) as (keyof Controls)[]) {
-    const value = key === "negativePrompt" ? prefill.negativePrompt : prefill.settings[key];
-    if (value != null) result[key] = String(value);
-  }
-  return result;
-}
-
 export function VideoDraftCard({ draft, catalog, open, disabled }: {
   draft: VideoDraft; catalog: VideoCapability | null; open: () => void; disabled: boolean;
 }) {
   const profile = catalog?.profiles.find((item) => item.id === draft.model);
   const available = catalog && profile && canGenerate(catalog, profile) &&
-    profile.options?.some((item) => item.id === draft.optionId && item.submissionAllowed !== false);
+    profile.options?.some((item) => item.id === "default" && item.submissionAllowed !== false);
   return <section className="video-prompt" aria-label="Video draft">
     <div className="video-details">
       <strong>Video draft · {draft.fullName}</strong>
       <span>{draft.prompt}</span>
-      {draft.negativePrompt && <span>Negative prompt: {draft.negativePrompt}</span>}
       <span>{settingLabel(draft.settings)}</span>
       <RequestedEstimate estimate={{
         known: draft.estimatedUsd != null, usd: draft.estimatedUsd,
@@ -327,7 +316,7 @@ function FalNotice({ notice }: { notice: string }) {
 
 interface PromptProps {
   catalog: VideoCapability;
-  prefill?: VideoDraft;
+  prefill?: string;
   onSubmit?: () => void;
   selected?: string;
   choose: (id: string) => void;
@@ -450,13 +439,11 @@ export function VideoPrompt(props: PromptProps) {
 function Generation({ catalog, selected, choose, busy, refresh, prefill, onSubmit }: PromptProps) {
   const owner = useCurrentOwner();
   const profile = catalog.profiles.find((p) => p.id === selected) ?? catalog.profiles[0];
-  const initial = prefill?.model === profile.id && profile.options?.some((o) => o.id === prefill.optionId)
-    ? prefill : undefined;
-  const [prompt, setPrompt] = useState(initial?.prompt ?? "");
+  const [prompt, setPrompt] = useState(profile.id === selected ? prefill ?? "" : "");
   const [consent, setConsent] = useState(false);
-  const [optionId, setOptionId] = useState(initial?.optionId ?? "default");
-  const [seconds, setSeconds] = useState(String(initial?.settings.durationSeconds ?? profile.settings.durationSeconds));
-  const [draft, setDraft] = useState<Draft>(() => draftControls(initial, profile.controls));
+  const [optionId, setOptionId] = useState("default");
+  const [seconds, setSeconds] = useState(String(profile.settings.durationSeconds));
+  const [draft, setDraft] = useState<Draft>({});
   const [previous, setPrevious] = useState({ profile, catalog });
   if (previous.profile !== profile || previous.catalog !== catalog) {
     setPrevious({ profile, catalog });

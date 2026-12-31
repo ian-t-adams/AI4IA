@@ -1,12 +1,11 @@
 import { useCallback, useState } from "react";
 import type { ChatParams, GenerationRequest } from "@/lib/types";
 import type { VoicePreferences } from "@/lib/voicePreferences";
-import type { VideoDraft } from "@/lib/videoJobs";
 
 export interface ComposerDraft {
   task: "Text" | "Image" | "Video" | "Voice";
   videoModel?: string;
-  videoPrefill?: VideoDraft;
+  videoPrefill?: string;
   text: string;
   liveText: string;
   textModel?: string;

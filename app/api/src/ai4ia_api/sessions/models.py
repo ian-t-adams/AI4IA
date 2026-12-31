@@ -68,9 +68,7 @@ class VideoDraft(BaseModel):
     model: str
     fullName: str
     prompt: str
-    optionId: str
     settings: VideoSettings
-    negativePrompt: str | None = None
     estimatedUsd: float | None
     validFrom: str | None
     validUntil: str | None

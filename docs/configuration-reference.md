@@ -24,6 +24,9 @@ create-only marker per owner, session and tool-call ID before generation; a
 duplicate or uncertain claim cannot spend again. A fresh model call with a new
 ID is a distinct request. Video drafts require an available ordinary submission
 profile from the authenticated video capability, not a qualification window.
+Only `prompt` and `model` are accepted. Profile defaults and the quote come
+from the service, never model-supplied settings. Member prompts use fixed-v1;
+the API retains the stricter pilot rule.
 Drafting adds only an owner-message attachment, never a paid claim or consent.
 The existing video endpoint checks eligibility and explicit consent again.
 No new gateway route, grant or deployment setting is added.

@@ -534,8 +534,9 @@ Availability depends on your access. Selecting a tool is not approval to run it.
 
 **Image generation** can spend on a request and attaches the private result to
 the reply. **Video generation** only prepares a draft. Its card shows the scene,
-profile, settings and requested estimate (or **Unknown**). Choose **Review in
-Video** to edit the draft. Review all text, including any negative prompt, and
+profile, fixed default settings and estimate (or **Unknown**). Choose **Review
+in Video** to copy only the scene and profile into the composer. You can edit
+the text and choose settings offered there. Review all text and
 the current estimate. Only check the non-sensitive text and Fal processing box
 if you agree, then choose **Generate video**. Changing the request clears
 consent. The video service receives only the prompt and selected settings, not

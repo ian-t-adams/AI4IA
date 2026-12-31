@@ -58,7 +58,7 @@ export const BUILT_IN_TOOL_HELP: Record<string, ToolHelpCopy> = {
   },
   draft_video: {
     what: "Prepares a private, editable video draft in chat. It cannot submit a job.",
-    when: "Use to plan a scene and choose settings before reviewing the estimate.",
+    when: "Use to plan a scene and see the estimate for a profile’s default settings.",
     tradeoffs: "Only you can agree to Fal processing and generate a paid video in the Video composer.",
     risk: "safe",
   },

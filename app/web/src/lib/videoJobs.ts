@@ -50,9 +50,7 @@ export interface VideoDraft {
   model: string;
   fullName: string;
   prompt: string;
-  optionId: string;
   settings: VideoSettings;
-  negativePrompt?: string | null;
   estimatedUsd: number | null;
   validFrom: string | null;
   validUntil: string | null;

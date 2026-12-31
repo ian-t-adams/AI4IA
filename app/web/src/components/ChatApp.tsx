@@ -3877,7 +3877,7 @@ export function ChatApp({
                 disabled={draft.task === "Video" || chatBusy || voiceSelectionLocked || settingsPending ||
                   Boolean(reviewBlocked || draft.uncertain)}
                 open={() => {
-                  if (owner.isCurrent()) updateDraft({ task: "Video", videoModel: proposal.model, videoPrefill: proposal });
+                  if (owner.isCurrent()) updateDraft({ task: "Video", videoModel: proposal.model, videoPrefill: proposal.prompt });
                 }} />}
               onChoose={chatBusy || reviewBlocked || voiceSelectionLocked || draft.uncertain || settingsPending
                 ? undefined : (comparisonId, candidate) => void run({ task: "Select", comparisonId, candidate })}
