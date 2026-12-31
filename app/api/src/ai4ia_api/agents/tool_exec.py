@@ -435,9 +435,9 @@ SELECTABLE_SYNTHETIC_TOOL_NAMES: frozenset[str] = frozenset(
 # The subset of the above that ONLY the chat router can build. Media/document tools
 # deliver through a per-turn attachment sink; ``run_workflow`` is excluded from
 # workflow steps to make recursive workflow invocation structurally impossible.
-# Split out as its own constant so `build_shared_capabilities` records them as
-# unavailable. Automation admission refuses them; direct and durable workflow
-# runs only log them at INFO. `tests/test_workflow_capabilities.py` also fails
+# `build_shared_capabilities` marks these tools unavailable. Direct and durable
+# runs log them at INFO and continue without them. Automation rejects them
+# when tools are enabled. `tests/test_workflow_capabilities.py` also fails
 # the build when a new synthetic tool is classified as neither chat-only nor shared.
 CHAT_ONLY_SYNTHETIC_TOOL_NAMES: frozenset[str] = frozenset(
     {

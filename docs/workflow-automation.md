@@ -39,7 +39,7 @@ but an owner can still wind down existing work. Paths are relative to
 | --- | --- |
 | `GET /runs`, `GET /runs/{id}`, `GET /approvals`, `GET /schedules` | `POST /runs` and `POST /runs/{id}/recover-start` |
 | `POST /runs/{id}/cancel` | `POST /runs/{id}/approvals/{draftId}/review` |
-| A `deny` decision | An `approve` decision |
+| `deny` for a pending, unexpired draft | `approve` for a pending, unexpired draft |
 | `POST /schedules/{id}/disable` | `POST /schedules`, `PUT /schedules/{id}` and `POST /schedules/{id}/recover-start` |
 
 With only `AI4IA_WORKFLOW_SCHEDULING_ENABLED=false`, manual runs continue and
