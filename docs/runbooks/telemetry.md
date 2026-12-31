@@ -1,9 +1,10 @@
 # Telemetry and admin diagnostics
 
-AI4IA's admin dashboard is read-only over existing usage, Application Insights,
-Log Analytics, and Azure Monitor data. It provisions no monitoring resource and
-never exposes prompts, document bodies, tool arguments/results, audio, or
-transcripts.
+Use the admin diagnostics panels to check usage and service health. Check each
+source's timestamp and coverage before interpreting a gap. These panels read
+existing usage, Application Insights, Log Analytics and Azure Monitor data.
+They provision nothing and exclude prompts, document bodies, tool arguments
+and results, audio and transcripts.
 
 ## Sources
 

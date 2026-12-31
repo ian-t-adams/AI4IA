@@ -1,11 +1,11 @@
 # Foundry Agent Service toolbox through the apps gateway
 
-> **Status: ACTIVATED in this repo, public preview.** The `ai4ia-toolbox` toolbox is live in the
-> primary Foundry project, registered in `infra/mcp-servers.json`, and `enableOfficialMcp` +
-> `enableFoundryToolbox` + `enablePrivateToolCatalog` are `true` in `infra/main.parameters.json`. The
-> raw Bicep parameter defaults remain `false`; the checked-in azd showcase
-> profile opts in. Consumers of that profile do not start with these features
-> off unless they override it. This integration uses preview toolbox/skill
+> **App route:** FastAPI uses `foundryToolboxMcpPath` on the shared apps gateway
+> with managed identity, not the legacy MCP URL or subscription key.
+> `infra/mcp-servers.json` registers `ai4ia-toolbox`. The checked-in azd profile
+> enables `enableOfficialMcp`, `enableFoundryToolbox` and `enablePrivateToolCatalog`;
+> the raw Bicep defaults are `false`. None of these flags proves access to the
+> existing gateway-owned project. This integration uses preview toolbox/skill
 > contracts; individual SDK tools have their own GA or preview status below.
 > In September 2026 Foundry made toolboxes GA for hosted agents, tool search and
 > the A2A tool GA, and routines GA. AI4IA is not a Foundry prompt or hosted

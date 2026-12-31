@@ -3,9 +3,10 @@
 FastAPI is the application's trust boundary: auth, user-scoped state, chat,
 agents, tools, documents, memory, usage, and admin operations. Deployed model
 calls use only the gateway-owned shared apps lane
-(`AI4IA_APPS_GATEWAY_ENABLED=true`); native service data planes are distinct
-from model inference. Realtime, Voice Live, photo avatars and Code Interpreter
-are not served (refused under apps-lane strict mode).
+(`AI4IA_APPS_GATEWAY_ENABLED=true`). The same route serves the official toolbox
+and Content Understanding. Azure OpenAI Realtime, image edits and Code
+Interpreter are not served. Speech Voice Live and photo avatars are separate,
+default-off capabilities.
 
 `AI4IA_MODEL_GATEWAY_URL` is only for local development with the apps lane off;
 startup refuses flag-off without it, so the removed app-local proxy path cannot
@@ -19,16 +20,19 @@ be silently revived.
   caps, optional rolling summarization, standing and one-turn agent routing,
   conversation tool/document selections, inspector snapshots, and slash commands.
 - Agents/tools: curated agents, user-defined agents, workflows, governed built-in
-  tools, generated image/document artifacts, legacy read-only video artifacts, Web IQ search tools when
-  enabled, and user-registered remote MCP servers. The default-off
+  tools, WebIQ search and user-registered MCP servers. The default-off
   `AI4IA_TOOL_AUTO_APPROVE_ENABLED` gate permits explicit session/run consent for
   enabled tools without bypassing execution authorization or losing activity and
   receipt evidence.
-- Memory: disabled/in-memory/Cosmos backends; catalog-driven planning and
+- Media: text chat can generate an image or draft a video. Only the video
+  composer submits a member job, with a model, prompt and fresh Fal consent.
+  Playback requires the owner and a verified private clip. Legacy video
+  attachments cannot play.
+- Memory: per-user automatic memory preference; catalog-driven planning and
   embeddings; automatic recall; owner-scoped create/edit/delete; concurrency-safe
   forget; and atomic document memory replacement.
 - Documents: per-session attachments plus the feature-gated cross-session library,
-  Content Understanding ingest, retrieval, code interpreter, annotations, sharing,
+  Content Understanding ingest, retrieval, annotations, sharing,
   media playback metadata, and processing/export tools.
 - Operations: usage ledger, entitlements, admin usage rollups, Azure Monitor
   resource panels, fixed bounded Log Analytics operations/security queries,
@@ -190,5 +194,4 @@ cover reported usage, not the cost of all attempts.
 
 ## Current gaps
 
-- Memory has no global user-facing consent/toggle.
 - Custom analyzer authoring is not surfaced.

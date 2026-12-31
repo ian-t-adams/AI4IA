@@ -199,19 +199,19 @@ before-transition inventory as a way to claim physical cleanup.
 ## Endpoint surfaces and future owner
 
 **As built:** with `AI4IA_APPS_GATEWAY_ENABLED=true`, HTTP model inference uses
-the gateway-owned apps SimpleL7Proxy route `/ai4ia/v1`. Only the operations in
-`apps_gateway.json` are served; every other model surface fails closed and is
-tracked in [`apps-gateway-requirements.json`](../apps-gateway-requirements.json).
-Realtime, Voice Live, photo avatars and Code Interpreter are **not served
-(refused under apps-lane strict mode)**, as are Claude and image edits. The
-app-local SimpleL7Proxy and its APIM `openai`, realtime, Voice Live,
-Code Interpreter, photo-avatar and Claude APIs are removed from source.
+the gateway-owned apps route `/ai4ia/v1`. Claude Messages needs an issued model
+and placement. [Member video](deployment.md#signed-member-video-profile) uses
+the separate Fal grant. Unmapped operations fail closed; see the
+[requirements](../apps-gateway-requirements.json). Azure OpenAI Realtime,
+legacy Speech routes, Code Interpreter and image edits are not served.
+Optional Speech Voice Live and avatar management use separately issued
+transports, not the retired app-local proxy.
 
-| Surface | Source route | Infrastructure future owner / AI4IA responsibility |
+| Surface | Source route | Gateway and AI4IA responsibilities |
 | --- | --- | --- |
 | HTTP chat, Responses, agents, embeddings, image generation | FastAPI -> gateway-owned apps SimpleL7Proxy `/ai4ia/v1` -> gateway APIM -> Foundry | Gateway owns proxy, APIM routing and model accounts/deployments; AI4IA adapts requests and enforces user policy. |
-| Content Understanding | FastAPI -> AIServices Content Understanding data plane; postprovision config uses the primary account | Non-model control plane. Gateway owns account, default model bindings and model access; AI4IA owns custom analyzers, document processing and authorization. |
-| Official MCP | FastAPI MCP client -> app APIM MCP APIs (including `ai4ia-toolbox-mcp`) declared in `mcpgateway.bicep` -> configured official upstream servers | Not inference. AI4IA owns its MCP APIs, tool-specific backends, products, subscriptions, policies and product associations on the existing gateway-owned APIM parent; it also keeps the catalog, protocol, approval and SSRF checks. |
+| Content Understanding | FastAPI -> manifest `contentUnderstandingPath` on the apps gateway; postprovision verifies defaults separately | Gateway owns the account, model bindings and access. AI4IA owns custom analyzers, document processing and authorization. |
+| Official MCP | FastAPI -> manifest `foundryToolboxMcpPath` with managed identity on the apps route | AI4IA retains its MCP APIs, backends, product, subscription, policies and associations on the gateway-owned APIM parent. It checks catalog, protocol, approvals and destinations. |
 | Foundry toolbox and agent tools | Official MCP client -> AI4IA Foundry toolbox endpoint/project connection; manifests/skills reconciled by the toolbox provisioner | AI4IA owns agents, toolbox, tools, skills and data/tool connections on the existing gateway-owned account/project. These app children are not transferred by default; no tool content is removed. |
 | BYO MCP and app Search | FastAPI -> approved user MCP endpoint or app Azure AI Search | App-owned; no gateway ownership inference from an external tool name or embedding dependency. Gateway owns only the embedding model endpoint. |
 

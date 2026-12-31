@@ -1,7 +1,7 @@
 # app/web — AI4IA Web
 
 Next.js App Router frontend for chat, agents, workflows, voice, document library,
-image output, MCP server management, and the admin dashboard.
+image and video creation, MCP server management, and the admin dashboard.
 
 ## Responsibilities
 
@@ -16,8 +16,11 @@ image output, MCP server management, and the admin dashboard.
 - Library/media: cross-session document library, ingest status, sharing,
   annotations, save/forget memory actions, audio/video playback, and citation
   deep-links.
-- Tools: agent builder, workflow builder, image output rendering, custom MCP
-  server management, and Web IQ tools when enabled server-side.
+- Build: save agents, workflows and custom MCP connections. In tool-capable
+  text chat, members can select image generation or video drafting directly
+  or through an agent. **Review in Video** opens a draft without submitting.
+- Memory: **Context > Memory > Automatic memory** controls automatic recall,
+  saving and memory tools across conversations without deleting records.
 - Admin: usage rollups and Azure Monitor resource panels, hidden from non-admins
   in the UI and enforced by the API, plus fixed-KQL operations/security panels
   with explicit source, freshness, partial, stale, and unavailable states.
@@ -85,6 +88,5 @@ error routes remain renderable. Avoid `NEXT_PUBLIC_*` for these gates.
 
 ## Current gaps
 
-- There is no global per-user memory enable/disable preference.
 - Exact proxy/APIM/provider stage percentiles depend on telemetry dimensions that
   are not available in every environment; unknown/freshness states are explicit.

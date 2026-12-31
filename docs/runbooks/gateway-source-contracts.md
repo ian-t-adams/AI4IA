@@ -7,11 +7,10 @@
 > shared apps lane. Remaining file/line citations predate that removal and are
 > historical; re-derive them before relying on a line number.
 
-This is a **source-only contract inventory**, not an Azure inventory, adoption
-receipt, deployment instruction, role readback, or runtime acceptance result.
-It records names and expressions, never credential values. The legacy writer
-baseline is Git commit `68aabaca`; current file/line citations describe the
-reference conversion and app-owned MCP-child restoration in this PR.
+Use [gateway ownership](gateway-ownership.md) for the current boundary and the
+[declaration inventory](infra-resource-inventory.md) for source ownership.
+This historical comparison starts at `68aabaca`. It records names and
+expressions, not credentials, live roles, adoption or runtime acceptance.
 
 Gateway owns the APIM parent, service-wide settings/diagnostics, model-serving
 APIs, Foundry account/project lifecycle, CU model bindings/access, and proxy

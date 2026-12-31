@@ -1,23 +1,26 @@
 # Runbook: Routine deployment (CI/CD to Azure)
 
-> How an already configured AI4IA environment promotes a commit from `main` to
-> Azure, proves the running digests, and rolls back failed application revisions.
->
-> **New subscription or tenant?** Start with
-> [`greenfield-standup.md`](./greenfield-standup.md). This runbook assumes its
-> identity, repository variables, Entra registrations, first provision, and
-> optional custom-domain cutover are complete.
->
-> Source of truth: `.github/workflows/deploy.yml`, `azure.yaml`,
-> `infra/main.bicep`, and `infra/main.parameters.json`.
+**Choose the release path first.** For an existing private environment, see
+[signed API releases](#steady-apps-gateway-release-lane) and
+[signed web releases](#signed-web-release). For a new tenant, start with
+[greenfield standup](greenfield-standup.md). Use the
+[private recovery procedure](#api-only-private-cosmos-recovery) only for its
+specified network and cutover steps.
+
+Member video uses [video-member-v1](#signed-member-video-profile), not
+[admin qualification](#signed-video-qualification). Check the packaged price
+window before carrying the profile forward. Publishing the web UI does not
+activate avatar services. The workflow and release scripts govern admission;
+historical revision IDs below are not rollout targets.
 
 ## TL;DR - does merging to `main` redeploy?
 
-Yes, when deployment is not explicitly disabled. A push to `main` that touches
-application, infrastructure, proxy, Foundry, deployment workflow, or directly
-executed release-script paths runs `.github/workflows/deploy.yml`.
-Documentation-only changes do not deploy; use **Actions → deploy → Run
-workflow** with the **main** branch when an explicit redeploy is needed.
+Not necessarily. A matching push starts `.github/workflows/deploy.yml`.
+Paths include `app/**`, `infra/**` (even a README), `foundry/**`, `azure.yaml`,
+the deployment workflow and selected release scripts. Root Markdown or `docs/`
+alone does not trigger it. Ordinary deployment can be disabled, and pending
+private migration can limit a push to preview. The following describes the
+ordinary release, not the separate manual API and web operations.
 
 The first admission step rejects every ref except `refs/heads/main`, including
 tags named `main`, before evaluating configuration. It has no token permissions,
@@ -52,7 +55,7 @@ preview, image-only preparation and separately approved packet admission remain
 unchanged. An app-only release follows the manual `provision=false` path: no
 provision-only principal lookup, provider registration, custom-domain
 registration/binding preflight, root provision or postprovision setup. It still
-builds and deploys **all three** service images, with the same signing, exact-image
+builds and deploys **both web and API** images, with the same signing, exact-image
 verification, health/domain checks, canary, revision capture and rollback.
 Unknown changed-file coverage stops the release rather than choosing either a
 provisioning fallback or an image-only success.
@@ -65,11 +68,9 @@ the job's `AZURE_ENV_NAME`, `AZURE_SUBSCRIPTION_ID` and `AZURE_LOCATION`, and
 writes its outputs to the local `.env`; it creates or modifies no deployment and
 runs no provision hooks. Because it succeeds even when no deployment exists, the
 step then fails closed unless the resource group, location, container registry
-endpoint and web/API/proxy app names are present, the group is
-`rg-<workload>-<environment>`, the location matches `AZURE_LOCATION` and, with
-the Claude gateway enabled, `AZURE_APIM_RESOURCE_ID` names an APIM service in
-that subscription and group. The gateway route check itself also refuses an
-empty APIM ID. Release mode reports its validated API app target, migration
+endpoint and web/API app names are present, the group is
+`rg-<workload>-<environment>` and the location matches `AZURE_LOCATION`.
+Release mode reports its validated API app target, migration
 state and execution blockers for this check. When the deployment reports
 `AZURE_API_NETWORK_PHASE`, it must equal the job's phase and its API app must
 equal that target.
@@ -181,19 +182,19 @@ push to main (app/infra/azure.yaml)             manual dispatch on main
            azd provision --no-prompt --no-state (when selected)
                                      |
                                      v
-             build/push web + api + proxy once at commit SHA
+                build/push web + api once at commit SHA
                                      |
                                      v
                   resolve and record registry digests
                                      |
                                      v
-                  scan all three digests as SPDX 2.3
+                  scan both digests as SPDX 2.3
                                      |
                                      v
            sign provenance + SPDX; publish to GitHub and ACR
                                      |
                                      v
-             verify all six current-run image attestations
+             verify all four current-run image attestations
                                      |
                                      v
        azd deploy <service> --from-package <registry>@sha256:<digest>
@@ -216,7 +217,7 @@ The workflow then builds each service once, tags it with the commit SHA, pushes
 it to the azd-managed ACR, reads the digest assigned by the registry, and deploys
 that fully qualified digest. `azd deploy --from-package` receives a registry
 reference and therefore does not rebuild or repush it. The job summary records
-all three immutable references.
+both immutable references.
 
 Other operational properties:
 
@@ -226,20 +227,16 @@ Other operational properties:
   **provision**.
 - A local `azd deploy` still builds from the workstation and does not execute the
   workflow's verification or rollback gate.
-- Rollback restores Container App revisions, not infrastructure. APIM policies,
-  fragments, named values, model deployments, and RBAC changed by provision must
-  be fixed forward or explicitly reverted and reprovisioned.
-
-A runtime-only APIM policy failure is not covered by rollback, which restores
-container revisions only: a broken policy requires a fix commit and a fresh
-provision.
+- Rollback restores Container App revisions, not infrastructure. Correct app-owned
+  MCP policies or RBAC separately. Escalate model routes, deployments and APIM
+  service changes to the gateway owner.
 
 ### Production image attestations
 
 The release workflow generates SPDX 2.3 inventories from the **exact registry
-digests** of web, API and proxy, then signs both an SPDX and a SLSA v1 provenance
-statement for each image. The scanner is Trivy 0.71.2, the same version used by
-the PR proxy image gate; these are production scans, not copied PR SBOMs.
+digests** of web and API, then signs both an SPDX and a SLSA v1 provenance
+statement for each image. Trivy 0.71.2 scans the production images; the workflow
+does not reuse PR inventories.
 `actions/attest` v4.2.2 is pinned by full commit SHA. Its explicit subject inputs
 prevent automatic discovery from signing another job's artifact.
 
@@ -258,7 +255,7 @@ with committed SHA-256 checksums **before** unpacking or putting them on PATH.
 Tool installation runs before provision. No `latest` binary, cached substitute,
 anonymous retry or unsigned fallback is used.
 
-After all six publication actions succeed,
+After all four ordinary-release publication actions succeed,
 `scripts/verify-image-provenance.py` invokes `gh attestation verify` for each exact
 `oci://` image and each action's **current-run local bundle**. The CLI reads the
 image through the authenticated registry connection and verifies the bundle's
@@ -298,13 +295,13 @@ and more than one million nodes.
 
 Only complete verification emits a proof hash. The deploy step immediately
 rechecks it against the sealed manifest, the original build-step image outputs,
-the run identity and every retained evidence file. All three images must pass
+the run identity and every retained evidence file. Both images must pass
 before the **first** `azd deploy --from-package`; the existing post-deploy
-assertions then separately require those same three references to be running.
+assertions then require those same two references to be running.
 There is no attestation skip flag.
 
 The workflow retains `production-image-evidence-<commit>-<run>-<attempt>` for
-30 days: three SPDX documents, six Sigstore bundles, six CLI verification results,
+30 days: two SPDX documents, four Sigstore bundles, four CLI verification results,
 the subject manifest and `verified-images.json`. The job summary links the
 signing run and names the verified digests/predicates. Retained files contain
 image/dependency/build metadata, not runtime prompts, environment dumps or
@@ -338,8 +335,7 @@ python scripts/check-base-image-drift.py --format json
 ```
 
 This stdlib-only check derives owned Dockerfiles from Git using the same helper
-as the existing base-pin CI contract. It excludes only the pinned vendored proxy
-Dockerfile, resolves earlier build-stage aliases, and deduplicates repeated
+as the existing base-pin CI contract. It resolves earlier build-stage aliases and deduplicates repeated
 `FROM` references while retaining every file/line source. It does not require
 Docker, an Azure login, stored registry credentials or a running daemon.
 
@@ -394,12 +390,10 @@ reach Bicep when `.github/workflows/deploy.yml` exports them and
 `infra/main.parameters.json` consumes the matching token; the configuration
 reachability test guards that contract.
 
-JSON-valued variables are the one exception to that one-to-one mapping:
-`AI4IA_GROUP_POLICY_JSON`, `AI4IA_CLAUDE_BINDING_JSON` and the secret
-`AI4IA_PROXY_PROFILE_PROJECTION_JSON`. Set each to raw JSON. azd cannot
+Set `AI4IA_GROUP_POLICY_JSON` to raw JSON. azd cannot
 substitute JSON into the parameters file, so the workflow step **Derive azd
 transports for JSON-valued variables** and the first preprovision hook entry
-derive `*_JSON_B64` transports, and Bicep decodes them. Never set a transport
+derive `AI4IA_GROUP_POLICY_JSON_B64`, and Bicep decodes it. Never set a transport
 yourself; the prerequisite check refuses one that does not decode to its raw
 variable exactly. To run the checks against a local azd environment without
 provisioning, use `azd hooks run preprovision`, which derives the transports
@@ -408,41 +402,21 @@ and [§7.18](#718-provision-infrastructure-fails-immediately-error-unmarshalling
 
 #### Claude Marketplace attestation
 
-Claude is a default-off entitlement. Set `AI4IA_CLAUDE_ENABLED=true` only after
-the subscription can complete Anthropic Marketplace fulfillment. Enabling it
-makes all three attestation variables mandatory:
+**Legacy deployment inputs, not an enablement procedure.** The app references
+existing deployments. The gateway owner handles Marketplace fulfillment.
+The retained attestation fields below do not provision or advertise Claude.
+The apps route uses [Claude Messages](../configuration-reference.md) only for
+issued models and placements. Do not restore `AI4IA_CLAUDE_ENABLED`.
 
 | Variable | Meaning |
 |---|---|
-| `AI4IA_CLAUDE_ENABLED` | Deploy and advertise Claude (`false` or unset omits it) |
 | `AI4IA_CLAUDE_ORGANIZATION_NAME` | Legal entity accepting Anthropic's Marketplace terms |
 | `AI4IA_CLAUDE_COUNTRY_CODE` | Uppercase ISO-2 country code |
 | `AI4IA_CLAUDE_INDUSTRY` | Lowercase Foundry Marketplace industry value |
 
-`modelProviderData` sends those values with each Claude deployment and
-auto-accepts the offer. The workflow and `validate-feature-prereqs.py` fail
-before `azd provision` when Claude is enabled and a value is missing, malformed,
-or placeholder-shaped. With the gate off, the preflight, Bicep deployment list,
-postprovision expected-deployment list, and runtime model catalog all omit
-Anthropic entries.
-
-Claude Opus 4.8 is pinned to Azure-hosted version 2 in East US 2. The catalog
-allocates the production subscription's measured quota: Global Standard 40K TPM
-and US Data Zone Standard 13K TPM. Re-run
-`python scripts/check-model-availability.py --region eastus2` immediately before
-provision because the counters are subscription/data-zone shared and can change.
-
-Microsoft internal/sandbox subscriptions can still reject the paid Marketplace
-fulfillment after model access/quota approval. Treat
-`This subscription is internal or sandbox` / `Marketplace purchases are
-disabled` as a Marketplace-fulfillment issue, not a quota increase. Keep
-`AI4IA_CLAUDE_ENABLED=false`, reopen the approved Anthropic Model Access case,
-and enable only after a direct deployment attempt succeeds.
-
 ### 2.2 Protect existing custom domains
 
-For an environment with vanity hostnames, every provision must receive all four
-values:
+For a custom web hostname, supply both values on every provision:
 
 | Variable | Purpose |
 |---|---|
@@ -593,7 +567,7 @@ The fleet-owned declarations include the Fal deployments and the exact
 GlobalStandard deployments in the eastus2 account. This is inventory recognition
 only, not AI4IA model exposure or capacity allocation. Sora deployments
 remain undeclared and would still fail this gate if present; this declaration
-does not authorize their deletion or restore video generation.
+does not authorize their deletion or enable member video.
 
 Capture, rollout, and rollback confirmation bind an exact, scoped revision read
 to app reads on both sides. In `Single` mode the selected revision is
@@ -619,9 +593,8 @@ after deploy so an expired token cannot roll back a healthy release.
 | Running replicas are positive where minimum replicas require them | Crash loop or failed replica startup |
 | API `/health/live` and `/health/ready` return 200 | Process failure or inability to reach the canonical session store (cached, bounded check) |
 | Web `/` returns 2xx/3xx without following redirects | Next.js failed to render |
-| Proxy ingress returns below 500 | No proxy replica is serving |
 | Configured domains remain bound and `SniEnabled` | Provision removed a binding or certificate failed |
-| Authenticated models/session/chat/cleanup turn succeeds | Entra, catalog, proxy, APIM, and Foundry path failure |
+| Authenticated models/session/chat/cleanup turn succeeds | Entra, catalog, storage or shared gateway path failure |
 
 The assertions share a 20-minute wall-clock budget inside a 30-minute step
 timeout. The canary intersects `infra/models.json` with the models the live API
@@ -650,8 +623,8 @@ The web Bicep container explicitly declares `probes: []`, matching the verified
 serving configuration with no custom web probes. A full provision exposed an
 omitted desired field versus an empty serving array; declaring the intended
 empty list keeps that representation stable without ignoring probe differences.
-API and proxy container health probes, proxy backend polling, and post-deploy
-HTTP checks are unchanged. Null, missing, and configured probes remain distinct
+API health probes and post-deploy HTTP checks are unchanged.
+Null, missing, and configured probes remain distinct
 in verification; this is not a new comparison-normalization exception.
 
 Inspect this evidence before retrying a failed release. A healthy serving image
@@ -667,7 +640,7 @@ python scripts/post-deploy-verify.py canary --api-url https://<api-fqdn>
 ```
 
 This canary-only mode authenticates, lists models, creates a Cosmos-backed
-session, completes one governed FastAPI -> proxy -> APIM -> Foundry turn, and
+session, completes one chat turn through the shared apps gateway, and
 cleans only that owner's newly created session. Empty legacy DELETE 204 remains
 best effort. V1 DELETE acceptance is not success: up to two bounded reconcile
 passes and an identical owner-status readback must establish the scoped
@@ -689,8 +662,8 @@ ownership defects. Rollback does not run after manual cancellation or the
 
 ### Anonymous uptime monitoring
 
-`.github/workflows/uptime.yml` replaces the scheduled model canary with four
-anonymous GET observations every 15 minutes: the web root, proxy `/liveness`,
+`.github/workflows/uptime.yml` makes three anonymous GET requests every
+15 minutes: the web root,
 API `/health/live`, and API `/health/ready`. It makes **no model calls**, creates
 or deletes no conversations, needs no monitoring identity or lease, and performs
 no Azure resource queries. The post-deployment authenticated chat smoke test
@@ -707,8 +680,8 @@ The observer has only repository read access. It reuses the existing
 DNS-pinned, bounded HTTPS transport and its lock-derived aiohttp runtime;
 no cookies, default credentials, auth headers, redirects, TLS bypass or ambient
 proxy configuration are used. Each health request is limited to 20 seconds;
-API/proxy bodies are limited to 4 KiB and the web page to 512 KiB. HTTP 200 HTML
-establishes web availability, proxy liveness requires its `OK` payload, and
+API bodies are limited to 4 KiB and the web page to 512 KiB. HTTP 200 HTML
+establishes web availability, and
 the API requires its expected JSON status. Readiness also requires
 `stage=session_store`. An auth challenge or redirect is not healthy.
 
@@ -853,7 +826,7 @@ first deployment. Only a healthy, genuinely unchanged app without a pending
 cutover is left unchanged.
 
 To disable only the end-to-end model turn, set
-`AI4IA_DEPLOY_VERIFY_CANARY=false`. Rollout, health, web, proxy, and domain checks
+`AI4IA_DEPLOY_VERIFY_CANARY=false`. Rollout, health, web and domain checks
 still run. An empty audience never silently disables the canary; without the
 explicit variable, preflight fails.
 
@@ -1097,7 +1070,7 @@ Retained choices are alternatives to evaluate, **not aliases or equivalent outpu
 | `gpt-audio` | `gpt-audio-1.5` |
 
 Keep `gpt-image-1.5` for its distinct DataZoneStandard image capability.
-Video generation was subsequently removed; see
+Legacy Sora generation was subsequently removed; see
 [video generation removal](#video-generation-removal).
 Content Understanding's `gpt-5.2`,
 memory/Code Interpreter's `gpt-5.4-mini`, `text-embedding-3-large` and its
@@ -1146,14 +1119,14 @@ not authorize cleanup, tenant/Claude changes, capacity-profile changes or releas
 
 ### Video generation removal
 
-Video generation is removed, not runtime-disabled. The desired catalog no longer
-contains Sora 2 `2025-12-08` in East US 2 or Sweden Central, and generated APIM
-catalogs contain no video route. The generation tool, gateway create/poll/content
-client, generation configuration and clip-container provisioning are removed.
-Do not restore the retired flag: it no longer controls anything.
+**History: Sora only.** The app no longer deploys Sora 2 or serves the
+`generate_video` tool. Do not restore its flag or clip container.
+[Member video](#signed-member-video-profile) uses separate Fal jobs and private
+playback. The chat tool `draft_video` proposes a scene; only the member can
+submit it from **Video** after reviewing the prompt and consenting.
 
-Historical clip playback is removed too: there is no `/api/videos` route, video
-artifact store, `AI4IA_VIDEO_BLOB_*` setting or root/API video Blob parameter.
+There is no legacy `/api/videos` route, `AI4IA_VIDEO_BLOB_*` setting or
+root/API video Blob parameter.
 Stored conversations keep their `kind: "video"` attachment records unchanged; the
 web app shows an inert "Video unavailable" notice for them and makes no request.
 Greenfield installs create no video container. Retained clip containers and blobs
@@ -1740,7 +1713,8 @@ The browser reports `MEDIA_ERR_SRC_NOT_SUPPORTED` even though the response carri
 valid `audio/*` `Content-Type`, so every content-type check between Foundry and the
 `<audio>` element passes and nothing logs an error.
 
-**Cause.** The APIM outbound policy sets the `TOKENPROCESSOR` response header, which
+**Historical cause, not a current diagnostic procedure.** The retired APIM
+outbound policy set the `TOKENPROCESSOR` response header, which
 tells SimpleL7Proxy to stream the body through `JsonStreamProcessor` to extract token
 usage. That processor reads the stream with a `StreamReader` and re-emits it with
 `WriteLineAsync`, which is **lossy for anything that is not text**: bytes that are not
@@ -1754,27 +1728,9 @@ additionally sniffs the container signature before labelling the response and re
 `502 ... is not valid <fmt> audio` rather than serving a payload the browser can only
 reject opaquely.
 
-**Confirm which hop is at fault** by comparing the first bytes from APIM directly against
-the same call through the proxy. mp3 must start `ID3` or `ff fx`; `ef bf bd` is the
-corruption signature:
-
-```powershell
-# through the proxy (the path the API uses)
-$dep = "gpt-4o-mini-tts-<env>-<region>-glbl"
-$h = @{ 'S7P-KEY' = $proxyKey; 'Content-Type' = 'application/json' }
-$b  = @{ input='Hi.'; voice='alloy'; response_format='mp3'; model=$dep } | ConvertTo-Json
-Invoke-WebRequest -Method POST -Headers $h -Body $b -OutFile out.bin `
-  -Uri "https://<proxy-host>/openai/deployments/$dep/audio/speech?api-version=2025-03-01-preview"
-'{0:x2} {1:x2} {2:x2}' -f [IO.File]::ReadAllBytes('out.bin')[0..2]
-```
-
-Swap the host for `https://<apim>.azure-api.net` with `Ocp-Apim-Subscription-Key` and an
-`x-LLMModel` header to isolate APIM. If APIM is clean and the proxy is not, the
-`TOKENPROCESSOR` guard has regressed — see
-`test_tokenprocessor_is_only_set_for_text_response_bodies`.
-
-Anything else routed through the proxy that returns a binary body (image or video bytes,
-file downloads) fails the same way, so fix the header rather than special-casing audio.
+**Current path.** Check the issued `/audio/speech` operation and the API's
+format error. Give the gateway owner the request ID and status, not text,
+audio or credentials. Do not replay the request against APIM or a provider.
 
 ### 7.14 A malformed request returns `429 Requeue Message` with an empty body
 
@@ -1915,17 +1871,14 @@ A value containing a double quote ends the JSON string early. Deploy run
 had the same latent defect. None of the three had ever been set in CI, so it
 stayed hidden.
 
-Fix — the parameters file now reads a base64 transport of each JSON-valued
-variable, and `main.bicep` decodes it. The API and proxy receive the same final
-values as before, and an unset variable still deploys an empty string. See
+**Current fix.** Only the group policy uses this transport. The Claude binding
+and proxy projection above are historical. `main.bicep` decodes the policy
+for the API; an unset variable still deploys an empty string. See
 [JSON-valued variables](../configuration-reference.md#json-valued-variables).
 
-1. Keep the raw JSON in the `AI4IA_GROUP_POLICY_JSON` or
-   `AI4IA_CLAUDE_BINDING_JSON` variable, or in the
-   `AI4IA_PROXY_PROFILE_PROJECTION_JSON` secret. Do not escape or encode it.
-2. Never create an `*_JSON_B64` variable or secret. **Derive azd transports for
-   JSON-valued variables** writes the transports before provisioning and masks
-   the secret-derived one, and the preprovision hook derives them for a local
+1. Keep raw JSON in `AI4IA_GROUP_POLICY_JSON`. Do not escape or encode it.
+2. Never set `AI4IA_GROUP_POLICY_JSON_B64` yourself. **Derive azd transports for
+   JSON-valued variables** writes it before provisioning. The hook does this for local
    `azd provision`.
 3. Rerun the workflow:
 
@@ -2489,7 +2442,7 @@ After source/mechanism approval, the explicit `operation=image`, `provision=fals
 candidate-phase operation builds only the API. It pushes to the existing ACR,
 generates SPDX and runs the existing signed SLSA/SPDX and local-generated-file
 parity checks. No resource provisioning, worker/traffic change, model call or
-ordinary application deployment can run in this lane. Missing web/proxy evidence
+ordinary application deployment can run in this lane. Missing web evidence
 never selects this mode implicitly.
 
 The producer retains `private-api-image.json` with the exact repository/main
@@ -2508,7 +2461,7 @@ exception, replacement verifier or rebuild is used.
 
 An apply does not build another image. A new head, substituted digest, missing
 predicate, different producer or changed original inventory refuses. Ordinary
-three-service production verification remains same-run and complete. Keep the
+web and API verification remains same-run and complete. Keep the
 image receipt and both preview/execution artifacts with the operator's review.
 
 ### Private-phase API image producer
@@ -2936,8 +2889,11 @@ isolation check, so never use it as that workload.
 
 `media_profile=video-member-v1` opens **Video** to ordinary signed-in members
 of the home tenant (see [member access](../configuration-reference.md)).
-Members send only their own prompt; each of the five profiles keeps its fixed
-default settings, with no option, duration or control. It is
+Members submit only a model, a single-line prompt (up to 1,000 UTF-16 code
+units) and fresh Fal consent. Each of the five profiles uses fixed settings.
+**Review in Video** opens a draft, not a job. The packaged prices expire at
+`2027-01-27T20:57:57Z`; verify `validUntil` in `apps_video_prices.json` before
+each release. This is
 a separate opt-in to the signed apps API rollout. It needs no approval document:
 admission refuses a nonempty `MEDIA_APPROVAL`, and the workflow never reads the
 approval secret for it. The reviewed source, the gateway's standing app grant
@@ -2975,10 +2931,9 @@ confirms its member path is ready; a preview alone changes nothing.
 
 ### Steady apps gateway release lane
 
-**As built:** the unlabeled ON revision `gwon-a0034ff-47739120631` (main
-`a0034ff`, producer run `47739120631`) serves 100% in Multiple mode. The C3 and
-`apps-off` revisions are deactivated and the hosted SimpleL7Proxy and its APIM
-`openai` API are removed from source. **Flag-off
+**History:** `gwon-a0034ff-47739120631` served the earlier cutover. Read the
+current revision and traffic before acting. The hosted app-local proxy and
+its APIM `openai` API are removed from source. **Flag-off
 (`AI4IA_APPS_GATEWAY_ENABLED=false`) is not a rollback:** the API refuses
 startup with the switch off and no legacy model gateway URL configured.
 
@@ -3262,7 +3217,8 @@ Speech Voice Live, legacy Claude admission/federation/gateway mode, photo avatar
 document compute or inline document compute is enabled. Disable those flags explicitly first.
 All provider-native operations (images/edits, TTS, transcription, OCR, Decision,
 MAI and Claude) are unavailable on the standalone selector, even with an issued
-chat target; video remains retired. The apps lane can serve nonstreaming Claude
+chat target. Member video uses the separate signed apps profile, not this
+selector. The apps lane can serve nonstreaming Claude
 Messages only for an explicitly granted model and placement under its
 [qualification rules](../configuration-reference.md).
 Tools, summarization, memory and document retrieval require issued compatible
@@ -3374,7 +3330,7 @@ Do not run the following transitions merely because the source exists:
    `--skip-canary --decision-options`, requiring one authenticated bounded GET
    with a nonempty catalog-backed result. A missing token, 403/503, empty or
    malformed result fails, not skips. This replaces only the model/session
-   canary: exact-image rollout, health, web/proxy and domain checks still run,
+   canary: exact-image rollout, health, web and domain checks still run,
    followed by private network/runtime/phase/worker readback. No role or secret
    is added. Within `candidate`, separately preview/review/apply the eight-resource
    foundation. Then observe that environment's own Consumption quota; the old
@@ -3510,7 +3466,7 @@ configured. `configuration_intent` treats this exact null as the empty list;
 nonempty and malformed values remain distinct and checked. This does not
 authorize writing configuration or secrets: neither appears in the PATCH body.
 
-It preserves the current private API and web/proxy image digests across
+It preserves the current private API and web image digests across
 reconciliation, while normal production image signing/promotion stays intact.
 An existing API-image receipt may survive a script-only source correction only
 when its producer commit is an ancestor of the current clean main checkout and
@@ -3704,11 +3660,11 @@ exhausted quota.
 
 ## APIM plane (single Basic v2 service)
 
-The model/realtime/MCP plane is the `apim-mcp-<workload>-<environmentName>-<uniqueSuffix>` Basic v2 service (capacity 1), and it is the **only** APIM service in the environment. `apimcore.bicep` owns its identity and single diagnostic setting; `mcpgateway.bicep` owns the MCP children and `gateway.bicep` adds model/realtime children through the shared contract. When `speech_voice_live` is enabled, that same service also carries its WebSocket API (`/speech/voice-live/realtime`) and distinct subscription (`ai4ia-api-speech-voice-live`) alongside the Azure OpenAI `/openai/realtime` API and subscription. MCP uses an MCP-only product/subscription, so its key cannot call model/realtime APIs; each enabled voice provider also has a distinct key. Configure APIs, policies, keys, and Foundry RBAC before caller revisions update.
-
-MCP, HTTP/SSE, Azure OpenAI Realtime, and any enabled Speech Voice Live objects
-share the service's blast radius and resilience posture. Any change that touches
-APIM still gets a **zero-delete what-if review** before it is applied.
+The gateway owns the APIM service, identity, diagnostics and model routes.
+`apimcore.bicep` references the service and writes the MCP product and
+subscription. `mcpgateway.bicep` manages enabled MCP children. The MCP key
+does not grant model access. Keep the **zero-delete what-if review** before
+applying any APIM change. See [gateway ownership](gateway-ownership.md).
 
 The superseded PR-only `apim-v2-*` design was never deployed. A what-if must contain
 no `apim-v2-*` creation. If resource inventory unexpectedly finds such a service, stop
@@ -3719,25 +3675,13 @@ and handle it through a separate explicitly approved cleanup.
 
 ### Speech Voice Live posture
 
-**Not served (refused under apps-lane strict mode).** Voice Live (both
-providers) has no apps-gateway route, and its APIM WebSocket APIs and base
-URL/key wiring are removed from source. `select_apps_gateway` forces the relay
-off, so there is no enablement procedure or canary to run. Retained Azure
-objects are not evidence of enablement; see
+Azure OpenAI Realtime and legacy Speech are **not served (refused under
+apps-lane strict mode)**. Optional Speech Voice Live uses a separately issued
+private WebSocket route. Retained resources do not prove enablement; see
 [`feature-enablement.md`](./feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Deleted APIM name reuse
 
-The retired Consumption APIM is gone from Azure and IaC; the shared Basic v2
-`apim-mcp-*` service is the only APIM plane. Migration history is in
-[`CHANGELOG.md`](../../CHANGELOG.md).
-
-**If the name must be reused,** an APIM delete leaves the service soft-deleted and
-holding its globally-unique name for 48 hours. Purge it first:
-
-```bash
-az apim deletedservice list -o table
-az apim deletedservice purge --location <region> --service-name <name>
-```
-
-This does not apply to a normal redeploy of the surviving `apim-mcp-*` service.
+The former Consumption service is historical; see
+[the changelog](../../CHANGELOG.md). A normal app release does not delete or
+purge an APIM service. Refer any name-reuse request to the gateway owner.

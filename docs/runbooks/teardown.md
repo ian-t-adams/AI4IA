@@ -1,7 +1,8 @@
 # Runbook: Teardown & Rebuild
 
-> **Destructive.** This is the break-glass teardown path for an AI4IA environment.
-> Follow the order exactly. Validate in a parallel RG **before** deleting anything.
+> **Destructive.** Validate a parallel environment and capture recovery evidence
+> before deletion. Stop if a target group contains gateway-owned resources or
+> its ownership cannot be verified. This procedure is not a release rollback.
 
 ## Context
 
@@ -129,7 +130,7 @@ azd provision
 ```
 
 For the reduced path, create the reviewed catalog/profile on a branch, regenerate
-its derived catalog and gateway policy, and retain the diff plus omitted-capability
+its derived catalog, and retain the diff plus omitted-capability
 list with the teardown evidence. Restore the canonical catalog before any real
 environment deployment. In either path, fix IaC until the claims appropriate to
 that profile are green.

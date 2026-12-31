@@ -5,11 +5,12 @@
 > first validated release, use the
 > [routine deployment runbook](./deployment.md).
 
-AI4IA is an Azure capability showcase with production-oriented governance
-controls, not a turnkey production service. A clean standup still requires
-tenant-specific identity, quota, consent, DNS, and operational decisions. Do not
-treat a successful `azd provision` as proof that sign-in, model routing, or every
-optional capability works.
+Confirm the [gateway owner's prerequisites](gateway-ownership.md) first.
+AI4IA references the APIM parent, Foundry accounts, projects and deployments;
+it does not create them. Cosmos public access is disabled. Plan the
+[private API path](deployment.md#api-only-private-cosmos-recovery) before
+expecting readiness. A successful `azd provision` does not prove sign-in,
+model routing or feature availability.
 
 ## Standup sequence
 
@@ -700,8 +701,8 @@ for every row; keep failures as failures rather than converting them to notes.
 | BYO MCP (when enabled) | Register a disposable HTTPS MCP test server exposing one no-op tool; invoke it once in interactive chat | Discovery exposes one namespaced tool; the invocation is held for exact-argument approval before dispatch | Delete the MCP registration and its Key Vault secret |
 | Web search (when enabled) | One query for a stable public fact with a source requirement | One bounded result set with source links; invocation approval follows current policy | Delete the test session |
 | Image (when enabled) | One lowest-supported-size image: `solid blue square, no text` | One completed artifact owned by the operator; usage entry records the attempt | Delete the generated artifact |
-| Azure OpenAI Voice Live | One session capped at 30 seconds; say `first release voice check`; stop immediately after transcript | Authenticated WebSocket succeeds and transcript contains the phrase | End and delete the test session; retain no audio |
-| Speech Voice Live (when enabled) | Repeat the same 30-second fixture with provider explicitly set to `speech_voice_live` | Provider switch is visible; authenticated WebSocket succeeds; transcript contains the phrase | End and delete the test session; retain no audio |
+| Azure OpenAI Realtime | No live fixture on the shared apps route | Not served (refused under apps-lane strict mode) | None |
+| Speech Voice Live (only if separately enabled and approved) | Select `speech_voice_live`, say `first release voice check` and stop after the transcript or 30 seconds | Authenticated WebSocket succeeds and transcript contains the phrase | End and delete the test session; retain no audio |
 | Admin | Open one usage rollup and one resource panel as the configured admin; repeat as a non-admin | Admin succeeds; non-admin receives the expected denial | None; read-only |
 
 Use one UUID per run so cleanup can be proved with a negative lookup. Stop after
