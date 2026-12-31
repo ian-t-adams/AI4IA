@@ -1,4 +1,4 @@
-"""Apps-lane text-to-video pilot: one submit, bounded polling, gated content.
+"""Apps video jobs for members and pilots: one submit, bounded polling, private playback.
 
 Polling is driven by the owner's status requests, never a background loop or a
 retry: the service polls at most once per request and no sooner
@@ -757,7 +757,7 @@ class VideoJobsService:
         if qualification and customized:
             raise VideoJobError(422, "invalid_settings", "Qualification uses only the default video settings.")
         if member and customized:
-            # Any override counts, even one equal to the default: members send only their own prompt.
+            # Members send only model, prompt and consent. Even a default-valued override is invalid.
             raise VideoJobError(422, "invalid_settings", "Member video uses each model's fixed default settings.")
         try:
             option = item.select(option_id, overrides)

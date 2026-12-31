@@ -2,13 +2,10 @@
 
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](#guided-deployment)
 
-This is a guided deployment rather than a raw ARM-template launch. AI4IA needs
-subscription and model quota preflight, Entra app registrations, GitHub OIDC,
-container image promotion, postprovision data-plane reconciliation, and
-post-deploy verification. A normal Azure portal **Deploy to Azure** button can
-submit an ARM template, but it cannot perform those steps; presenting one as a
-complete deployment would leave placeholder Container Apps or fail late after
-paid resources were created.
+The button opens the guide, not an ARM deployment. Confirm the gateway-owned
+APIM and Foundry resources first. A new environment also needs quota checks,
+Entra registrations, GitHub OIDC, signed web and API images, data-plane setup
+and verification. A template alone can leave placeholder apps running.
 
 Microsoft documents the ARM-only button contract at
 [Create a Deploy to Azure button](https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-to-azure-button).
@@ -47,7 +44,7 @@ failure is not a reason to refresh them.
 Frozen runtime dependencies do not establish byte-for-byte image reproducibility
 or signed provenance. Isolated package build tooling is not in the runtime lock;
 the release workflow separately generates and signs SPDX/SLSA attestations for
-all three production digests and verifies their exact subject, workflow, commit
+both production digests (API and web) and verifies their exact subject, workflow, commit
 and run identity before deployment. See the
 [image attestation gate](./deployment.md#production-image-attestations) for trust,
 retention, failure and reproducibility limits. Read-only base-index drift
@@ -449,8 +446,8 @@ enabled pool still consumes its observed allocation: omission does not delete it
 The raw evidence collector continues to report its full catalog denominator;
 do not equate that with a Claude-disabled preflight denominator.
 
-`infra/capacity.bicep` supplies the actual selected capacity to model deployment
-records. Missing production fields cause property-access failure, not a numeric
+`infra/capacity.bicep` projects the selected capacity for verification, not
+deployment writes. Missing production fields cause property-access failure, not a numeric
 fallback. The API/runtime catalog never projected allocation capacities and still
 does not: model names, versions, regions, SKUs and routing remain catalog-driven
 and allocation-independent. Baseline selection remains unchanged.

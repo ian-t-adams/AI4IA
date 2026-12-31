@@ -28,14 +28,8 @@ from .native import GatewayUsage, NativeUsageBatch, merge_native_usage
 
 UsageStatus = Literal["complete", "cancelled", "error"]
 
-#: Provider identity for an APIM-routed Code Interpreter sandbox execution. Deliberately
-#: distinct from ``azure_openai`` so admin rollups (``aggregate_by_provider``) can
-#: separate sandbox spend from chat spend rather than letting it hide inside the
-#: parent chat charge — and so the rolling ``computeExecutionsPerDay`` window has
-#: an unambiguous predicate to count. Code Interpreter is the documented
-#: exception to the SimpleL7Proxy model path (a stateful Azure-managed sandbox is
-#: not a routable chat-completions deployment), which is exactly why it needs its
-#: own identity.
+#: Keep sandbox spend distinct from chat in provider rollups and the rolling
+#: ``computeExecutionsPerDay`` count. The apps route does not serve Code Interpreter.
 CODE_INTERPRETER_PROVIDER = "azure_openai_code_interpreter"
 
 #: Provider identity for custom photo avatar creation through the photo avatar

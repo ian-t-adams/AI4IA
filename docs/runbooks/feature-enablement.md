@@ -1,13 +1,14 @@
 # Runbook: Feature Enablement
 
-Most advanced AI4IA surfaces are implemented but gated. Defaults in code/Bicep
-are safe; the checked-in showcase profile in `infra/main.parameters.json`
-enables many of them through overridable `${AI4IA_*=true}` bindings. The live
-posture is controlled by azd/repository values and Container App env. Startup validation in
-`app/api/src/ai4ia_api/config.py` fails closed for half-wired deployed features.
-Use the consolidated parameter/env map in
-[`../configuration-reference.md`](../configuration-reference.md) before changing
-feature posture.
+Start with the [flag inventory](#flag-inventory) and
+[configuration reference](../configuration-reference.md). Compare the resolved
+inputs with the running revision. `infra/main.parameters.json` enables paid
+features that raw Bicep may default off. API startup checks dependencies;
+a visible control alone does not prove a route works.
+
+Production member video uses the [signed API profile](deployment.md#signed-member-video-profile).
+Admin checks are separate. The avatar UI ships without enabling its services.
+Treat dated deployment observations below as history, not current inventory.
 
 > **Policy approval and implementation evidence are different.** The
 > [Responsible AI decision record](../rai-decision-record.md) records the
@@ -199,11 +200,12 @@ release quota.
 | Memory / semantic recall | `AI4IA_MEMORY_STORE=cosmos` | inspector create/edit/delete controls | `memoryStore` | Cosmos endpoint/database, vector capability/container, and catalog-resolved embedding/extraction models |
 | Rolling conversation summarization | `AI4IA_AUTO_SUMMARIZATION_ENABLED` | none | `autoSummarizationEnabled` | None beyond the active chat model — once the transcript exceeds the model-derived threshold, older turns fold into a running summary while the full transcript stays in storage/scrollback. Off leaves the manual `/summarize` command working but never auto-injects a summary |
 | Image generation | `AI4IA_IMAGE_GENERATION_ENABLED` | server-advertised imagery controls | `imageGenerationEnabled` | Image-capable deployment and durable media Blob storage outside local; storage presence alone does not enable generation |
+| Member video | `AI4IA_APPS_VIDEO_MEMBER_ACCESS` | **Video** and **Review in Video** | none | Default off. [Signed member profile](deployment.md#signed-member-video-profile) only. Five Fal models, fixed settings, fresh consent for each submit. A chat or agent draft does not submit. |
 | Admin video checks | `AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW` | authenticated video capability | none | Default absent. [Signed video qualification](deployment.md#signed-video-qualification) only: one existing admin, one verified selector, one preapproved window, five human-triggered requests at most. No ordinary generation or playback grant. |
 | Image editing | `AI4IA_IMAGE_EDITING_ENABLED` | server-advertised `editingEnabled` from `/api/images/options` | `imageEditingEnabled` | Default `false`. **Not served (refused under apps-lane strict mode)**; forced off while the apps gateway is selected. Requires image generation (startup and preprovision refuse otherwise) and its durable storage. Advertisement and execution check both flags, the store and a runtime-enabled `imageEditing` catalog model together. See [Image editing](#image-editing) |
 | Custom MCP tools | `AI4IA_CUSTOM_TOOLS_ENABLED` | `CUSTOM_TOOLS_ENABLED` | `customToolsEnabled` | Cosmos, Key Vault URI, Entra auth outside local |
 | Official MCP plane | `AI4IA_OFFICIAL_MCP_ENABLED` | none | `enableOfficialMcp` | Apps lane: manifest-issued toolbox route with the app's managed identity. Legacy lane: MCP-only APIM product/subscription and ≥1 catalog entry. |
-| Foundry toolbox (bridge) | consumed via the official MCP plane (no dedicated flag) | none | `enableFoundryToolbox` (+ `enableOfficialMcp`) | Provisioned toolbox in the default Foundry project + a `foundry-toolbox` entry in `infra/mcp-servers.json`; grants APIM MI the project "Foundry User" role. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
+| Foundry toolbox (bridge) | consumed via the official MCP plane | none | `enableFoundryToolbox` (+ `enableOfficialMcp`) | Requires the provisioned toolbox, `ai4ia-toolbox` catalog entry and gateway-managed Foundry access. See [toolbox](../foundry-toolbox.md). |
 | Private tool catalog (API Center) | admin/IaC only (no app-runtime env) | none | `enablePrivateToolCatalog` | Requires `enableOfficialMcp`; IaC registers each official MCP server with an APIM-fronted deployment. Preview. See [`../foundry-toolbox.md`](../foundry-toolbox.md) |
 | Web IQ search tools | `AI4IA_WEB_SEARCH_ENABLED` | none | `webSearchEnabled` | Web IQ API key or Entra managed identity outside local |
 | Session/run tool auto-approval | `AI4IA_TOOL_AUTO_APPROVE_ENABLED` | availability read from API | `toolAutoApproveEnabled` | Default `false`; explicit user consent plus Entra auth and Cosmos outside local. No new Azure resources. |
@@ -417,21 +419,18 @@ loops, workflow/summarization/memory planning, embeddings/library retrieval and
 images. Browser SSE is a nonstreaming-model facade, not gateway SSE proof.
 Azure OpenAI realtime, the legacy Speech gateway and Code Interpreter are **not served
 (refused under apps-lane strict mode)**, as are image edits, legacy Claude,
-audio chat/TTS, Cohere embeddings and MAI
-Thinking. FLUX.2 is served for generation only through the manifest-issued
-`/images/generations` operation. Required follow-up operations must be qualified by the gateway owner,
-not restored through an app escape path. The only accepted non-gateway
-exceptions are toolbox MCP through the app APIM `ai4ia-toolbox-mcp` API (not
-inference) and Content Understanding (a non-model control plane). Search, Blob,
-Cosmos, identity and telemetry planes are not inference routing. The gateway
+audio chat, Cohere embeddings and MAI Thinking. Text-to-speech uses
+`gpt-4o-mini-tts` on `/audio/speech`. FLUX.2 supports generation only via
+`/images/generations`. The official toolbox and Content Understanding use the
+issued apps routes, not a direct fallback. Search, Blob, Cosmos, identity and
+telemetry are not inference routes. The gateway
 owner deletes live gateway APIM/Foundry objects; this repository's source
 cleanup deletes nothing in Azure.
 Speech Voice Live with or without an owned avatar and photo avatar management may use the
 separately enabled apps transport; neither permits direct provider calls.
 
-Whisper transcription is currently selected by the packaged apps manifest and its
-owner-authorized snapshot operation delta. Gateway LIVE confirmation was received
-2026-12-11T21:58:13Z; app-origin acceptance is still candidate-not-qualified.
+The packaged manifest maps `gpt-transcribe` and Whisper. Route issuance is not
+proof of a successful app-origin request.
 `AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED` defaults unset and follows exact
 manifest issuance, so **no env change is needed** when releasing on the serving
 template. Explicit `false` disables catalog availability and dispatch. An issued
@@ -1004,9 +1003,9 @@ The incomplete private-network foundation, multi-application proxy projection,
 proxy durable async, Event Hub export and hosted CompanionApp console are
 removed. They are not flag-gated alternatives to the supported data tier.
 The separately reviewed [API-only private Cosmos recovery](deployment.md#api-only-private-cosmos-recovery)
-uses a new finite phase contract, not those retired switches, and creates no
-other data-service private endpoints. A real multi-application or
-private-network design needs a separately reviewed implementation.
+uses explicit phases, not those retired switches. It supports a document
+Blob path; the [media Blob endpoint](deployment.md#media-blob-private-path-standalone)
+requires a separate deployment. This is not blanket network isolation.
 
 The hosted app-local proxy itself is now removed from source; model traffic uses
 only the gateway-owned apps route. Ordinary Durable Task workflows,
@@ -1275,15 +1274,13 @@ storage and per-call approvals still apply to every server they register.
 
 ### Official MCP plane
 
-A curated, admin-defined set of MCP servers reached **through the shared active
-APIM front door** (`infra/modules/apimcore.bicep` owns the Basic v2 service;
-`infra/modules/mcpgateway.bicep` owns its MCP children), gated on an
-MCP-product-scoped app-global subscription key — distinct from
-per-user BYO MCP, which the API calls directly behind the SSRF guard. The bicep
-defaults are empty and OFF, but this repo's live parameters enable the plane and
-register the portable `ai4ia-toolbox` Foundry toolbox entry. The MCP product contains only MCP APIs, so this key cannot invoke model or realtime APIs.
+The checked-in profile enables the curated `ai4ia-toolbox` entry. The gateway
+owns the APIM service. AI4IA manages its MCP product and subscription in
+`infra/modules/apimcore.bicep` and optional APIs in `infra/modules/mcpgateway.bicep`.
+The product key covers MCP only. User-added MCP servers are separate: the API
+contacts them directly through the SSRF guard.
 
-To register a server and enable the plane:
+To register an APIM server outside the apps route (this does not issue a new apps path):
 
 1. Add an entry to `infra/mcp-servers.json`:
 
@@ -1345,10 +1342,9 @@ after `azd up`:
 3. `enableOfficialMcp` and `enableFoundryToolbox` are already `true` in
    `infra/main.parameters.json`.
 
-`enableFoundryToolbox` grants the MCP APIM managed identity the **"Foundry User"**
-role on the project (data-plane scope), so APIM's injected bearer for
-`https://ai.azure.com` can invoke the toolbox. `main.bicep` emits the project
-endpoint as `AZURE_FOUNDRY_PROJECT_ENDPOINT` for the provisioning scripts. The
+`enableFoundryToolbox` exports `AZURE_FOUNDRY_PROJECT_ENDPOINT` for provisioning.
+It does not grant access. Confirm the gateway's managed identity has **Foundry
+User** on the project for its upstream `https://ai.azure.com` bearer. The
 bridge still uses the preview `Toolboxes=V1Preview,Skills=V1Preview` contract and
 the live toolbox keeps the preview tool-search spelling, although Foundry made
 toolboxes (for hosted agents) and tool search GA in September 2026; see the
@@ -1582,14 +1578,13 @@ limit]` marker rather than a silent drop.
 
 ## Operational reminders
 
-- Private networking is not an enableable feature posture. Its incomplete
-  scaffold is removed; the [retired cleanup boundary](#retired-scaffolding-and-operational-add-ons)
-  does not authorize deleting retained resources or moving experimental apps.
+- Use the [private API procedure](deployment.md#api-only-private-cosmos-recovery),
+  not retired isolation flags. It does not authorize deleting retained
+  resources or moving experimental apps.
 - Enabling a feature is a deploy and cost action; validate in an isolated
   environment before changing a live one. A full model catalog may require a
   separate subscription; a reduced same-subscription profile proves only the
   capabilities it retains. See the [teardown validation boundary](./teardown.md#1-validate-iac-without-pretending-subscription-wide-quota-is-duplicable).
-- `infra/main.parameters.json` documents this repo's checked-in live posture, not
-  the universal defaults.
+- `infra/main.parameters.json` describes template inputs, not live state.
 - If a feature is disabled, its route/service either refuses with 404/disabled
   semantics or is never constructed.

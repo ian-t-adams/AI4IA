@@ -33,9 +33,8 @@ calls off its input. It performs no I/O, reads no clock, and resolves nothing
 from app state — everything it needs is captured in the orchestration input at
 schedule time, so a replay years later reaches the same decisions.
 
-Model calls issued from a durable run still go proxy -> APIM -> Foundry exactly
-like any other turn (the activity calls the same ``run_workflow_step``). Moving
-execution off the request path changes *where the loop runs*, not its egress.
+Activities reuse ``run_workflow_step`` and the same model gateway as synchronous
+runs. Only the execution loop moves off the request path.
 """
 from __future__ import annotations
 

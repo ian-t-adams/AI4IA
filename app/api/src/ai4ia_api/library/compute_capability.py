@@ -25,12 +25,9 @@ from tool args. Governance:
   :class:`DocumentExportService` for the write).
 * Per-turn budgets cap how many runs/exports a single turn may perform, on top of
   the runtime's global tool-call budget.
-* **Entitlement + metering on every sandbox execution** (audit P1-2). ``run_code``
-  is the documented exception to the SimpleL7Proxy model path because a stateful
-  Azure-managed sandbox is not a routable chat-completions deployment. It instead
-  uses a dedicated APIM API that fixes the model, `store=false`, and single-tool
-  request contract before authenticating with managed identity. Three additional
-  application properties make that safe:
+* **Entitlement + metering on every sandbox execution** (audit P1-2). The apps
+  route disables ``run_code``. The retained compute implementation enforces
+  three additional checks:
 
   1. :meth:`EntitlementService.check` runs with ``scope="compute"`` before **any**
      provider IO (before the raw-file upload, not just before the run), so a

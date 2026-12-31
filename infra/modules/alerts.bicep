@@ -1,22 +1,22 @@
 // Minimal Azure Monitor alerting baseline (opt-in). Wired only when main.bicep's
 // `enableAlerts` is true; default deployments never create these resources, so this
 // is purely additive and cannot fail a deploy when no email/threshold is supplied.
-@description('Tags applied to all resources.')
+@description('Tags for resources created by this module.')
 param tags object
 
-@description('Workload token (e.g. ai4ia).')
+@description('Workload identifier used in resource names.')
 param workload string
 
-@description('Environment name (e.g. ai4ia-dev).')
+@description('Environment name used in resource names.')
 param environmentName string
 
-@description('Email notified by the action group. Empty => the action group is created with no receiver (alerts still record, just no notification).')
+@description('Action group recipient. Leave empty to create the group without an email receiver.')
 param alertEmail string = ''
 
-@description('Resource ID of the api container app (scope for the 5xx alert).')
+@description('API Container App resource ID for the HTTP 5xx alert.')
 param apiContainerAppId string
 
-@description('Resource ID of the Cosmos DB account (scope for the throttling alert).')
+@description('Cosmos DB account resource ID for the throttling alert.')
 param cosmosAccountId string
 
 // Action group: the single notification target the metric alerts fan out to. The

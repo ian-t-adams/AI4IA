@@ -1,7 +1,7 @@
 // Single-resource ARM metrics reads inherit this read-only grant within the app RG.
 targetScope = 'resourceGroup'
 
-@description('Principal ID (objectId) of the API managed identity.')
+@description('Object ID of the API identity to grant Monitoring Reader on this resource group.')
 param principalId string
 
 var monitoringReaderRoleId = '43d0d8ad-25c7-4714-9337-8ba259a9fe05'

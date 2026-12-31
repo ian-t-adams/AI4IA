@@ -107,7 +107,7 @@ Issued calls under `{baseUrl}/contentunderstanding/`:
 | --- | --- | --- |
 | Submit | `POST analyzers/{id}:analyzeBinary?api-version=2025-11-01` | 202 with the gateway-rewritten `Operation-Location` |
 | Poll | `GET analyzerResults/{id}?api-version=…` | Only that exact gateway origin/path; anything else is refused before a token is sent |
-| Inline Read/Layout | `POST analyzers/{id}:analyzeBinaryInline?api-version=2026-06-01-preview[&allowInputTruncation=true\|false]` | Existing 10 MB / 5-page limits |
+| Inline Read/Layout | `POST analyzers/{id}:analyzeBinaryInline?api-version=2026-06-01-preview[&allowInputTruncation=true\|false]` | 10 MiB; first five PDF pages |
 | Analyzer get | `GET analyzers/{id}?api-version=…` | Client method only |
 
 - Analyzer IDs match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; exactly one
@@ -126,10 +126,11 @@ Issued calls under `{baseUrl}/contentunderstanding/`:
   route returns 413 "Document analysis through the AI gateway accepts files up to
   44,040,192 bytes (42 MiB)." before storage, and the client refuses again before
   egress (re-analysis of an older, larger upload). On the apps lane the library
-  cap is therefore 44,040,192 rather than 50,000,000; every non-Mistral upload is
-  analyzed by Content Understanding and Mistral is already capped at 30 MB. The
-  library summary advertises this cap; the generic attachments capability, the
-  10 MB session-upload path and all other limits are unchanged.
+  cap is the lower of 44,040,192 bytes and the configured maximum. Mistral
+  accepts at most 30 MiB (31,457,280 bytes). `GET /api/library/summary` reports
+  the effective library cap. `GET /api/attachments/capabilities` reports the
+  configured maximum (50,000,000 by default), so the composer can accept a
+  file that the API rejects with 413. Session-only limits are separate.
 - Submit is sent **once**. 502 `upstream_unavailable`, 504 `upstream_timeout` or a
   client timeout/transport failure after sending is *outcome unknown* and is never
   resent. Polls are idempotent: bounded by `AI4IA_CU_MAX_POLL_SECONDS`, honour
@@ -199,19 +200,19 @@ before-transition inventory as a way to claim physical cleanup.
 ## Endpoint surfaces and future owner
 
 **As built:** with `AI4IA_APPS_GATEWAY_ENABLED=true`, HTTP model inference uses
-the gateway-owned apps SimpleL7Proxy route `/ai4ia/v1`. Only the operations in
-`apps_gateway.json` are served; every other model surface fails closed and is
-tracked in [`apps-gateway-requirements.json`](../apps-gateway-requirements.json).
-Realtime, Voice Live, photo avatars and Code Interpreter are **not served
-(refused under apps-lane strict mode)**, as are Claude and image edits. The
-app-local SimpleL7Proxy and its APIM `openai`, realtime, Voice Live,
-Code Interpreter, photo-avatar and Claude APIs are removed from source.
+the gateway-owned apps route `/ai4ia/v1`. Claude Messages needs an issued model
+and placement. [Member video](deployment.md#signed-member-video-profile) uses
+the separate Fal grant. Unmapped operations fail closed; see the
+[requirements](../apps-gateway-requirements.json). Azure OpenAI Realtime,
+legacy Speech routes, Code Interpreter and image edits are not served.
+Optional Speech Voice Live and avatar management use separately issued
+transports, not the retired app-local proxy.
 
-| Surface | Source route | Infrastructure future owner / AI4IA responsibility |
+| Surface | Source route | Gateway and AI4IA responsibilities |
 | --- | --- | --- |
 | HTTP chat, Responses, agents, embeddings, image generation | FastAPI -> gateway-owned apps SimpleL7Proxy `/ai4ia/v1` -> gateway APIM -> Foundry | Gateway owns proxy, APIM routing and model accounts/deployments; AI4IA adapts requests and enforces user policy. |
-| Content Understanding | FastAPI -> AIServices Content Understanding data plane; postprovision config uses the primary account | Non-model control plane. Gateway owns account, default model bindings and model access; AI4IA owns custom analyzers, document processing and authorization. |
-| Official MCP | FastAPI MCP client -> app APIM MCP APIs (including `ai4ia-toolbox-mcp`) declared in `mcpgateway.bicep` -> configured official upstream servers | Not inference. AI4IA owns its MCP APIs, tool-specific backends, products, subscriptions, policies and product associations on the existing gateway-owned APIM parent; it also keeps the catalog, protocol, approval and SSRF checks. |
+| Content Understanding | FastAPI -> manifest `contentUnderstandingPath` on the apps gateway; postprovision verifies defaults separately | Gateway owns the account, model bindings and access. AI4IA owns custom analyzers, document processing and authorization. |
+| Official MCP | FastAPI -> manifest `foundryToolboxMcpPath` with managed identity on the apps route | AI4IA retains its MCP APIs, backends, product, subscription, policies and associations on the gateway-owned APIM parent. It checks catalog, protocol, approvals and destinations. |
 | Foundry toolbox and agent tools | Official MCP client -> AI4IA Foundry toolbox endpoint/project connection; manifests/skills reconciled by the toolbox provisioner | AI4IA owns agents, toolbox, tools, skills and data/tool connections on the existing gateway-owned account/project. These app children are not transferred by default; no tool content is removed. |
 | BYO MCP and app Search | FastAPI -> approved user MCP endpoint or app Azure AI Search | App-owned; no gateway ownership inference from an external tool name or embedding dependency. Gateway owns only the embedding model endpoint. |
 

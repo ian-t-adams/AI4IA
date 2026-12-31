@@ -101,11 +101,8 @@ _RUN_CODE = ToolSpec(
         "container, and read the result back into the conversation."
     ),
     risk=ToolRisk.external,
-    # NOT injection_only_risk, for two reasons that are independent of each other.
-    # The model authors the program, so there is no fixed effect to bound; and
-    # this stateful Azure-managed sandbox cannot traverse SimpleL7Proxy. It uses
-    # a dedicated APIM API that fixes the model/store/tool contract, but APIM
-    # cannot prove that arbitrary model-authored code is safe. That earns a human.
+    # Not injection_only_risk: a fixed sandbox contract does not bound the
+    # effects of model-authored code. The apps route disables this tool.
 )
 
 _ANALYZE_ATTACHMENT = ToolSpec(

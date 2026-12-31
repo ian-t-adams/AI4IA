@@ -1,21 +1,22 @@
 # infra — Azure infrastructure
 
-`azd` provisions AI4IA from [`main.bicep`](./main.bicep) at subscription scope.
-The deployment creates the resource group, shared tags, identities, observability,
-data services, `existing` model deployment references, web/API Container Apps,
-the official MCP APIM plane, and optional feature resources.
+[`main.bicep`](./main.bicep) provisions the app at subscription scope: its
+resource group, identities, monitoring, data services, web and API Container
+Apps, and selected features. The gateway owner supplies the proxy, APIM
+service, Foundry accounts, projects and model deployments. An `existing`
+reference neither creates nor updates them.
 
 ## Files
 
 - `main.bicep` — root deployment and module wiring.
 - `main.parameters.json` — azd parameter bindings from `AZURE_*` and `AI4IA_*`
   environment values.
-- `models.json` — model deployment source of truth.
+- `models.json` — app catalog and expected model deployment contracts, not capacity writes.
 - `models.schema.json` — schema for `models.json`.
 - `mcp-servers.json` / `mcp-servers.schema.json` — official MCP inventory.
 - `voice-providers.json` / `voice-providers.schema.json` — realtime provider catalog.
 - `abbreviations.json` — reference shorthand; actual names come from Bicep expressions.
-- `modules/` — Bicep modules consumed by `main.bicep`.
+- `modules/` — [root modules and standalone private network templates](modules/README.md).
 
 ## Modules
 
@@ -26,7 +27,9 @@ the official MCP APIM plane, and optional feature resources.
 | `monitoring-reader-rg.bicep` | App resource-group-scoped Monitoring Reader for API metrics and existing workspace reads |
 | `keyvault.bicep` | RBAC-mode Key Vault and its audit diagnostics |
 | `foundry.bicep` / `models.bicep` | Foundry account/project references and `existing` (non-writing) catalog deployment references |
-| `data.bicep` | Cosmos (canonical state) plus document/media/blob containers; PostgreSQL was retired and deleted |
+| `data.bicep` | Cosmos records and optional document, attachment and media Blob storage |
+| `api-private-network.bicep` / `blob-private-network.bicep` | API environment and network, Cosmos private endpoint and optional document Blob path |
+| `media-blob` recovery packet | Standalone media endpoint and DNS zone group, outside root provisioning |
 | `search.bicep` | Azure AI Search service and RBAC |
 | `containerapps.bicep` | Container Apps environment and ACR |
 | `api.bicep` / `web.bicep` | API and web Container Apps |
@@ -35,35 +38,25 @@ the official MCP APIM plane, and optional feature resources.
 | `durabletask.bicep` | Optional Durable Task Scheduler and task hub |
 | `alerts.bicep` / `cost.bicep` | Monitor alerting and budget tracking |
 
-Model traffic goes API -> gateway-owned shared apps lane -> Foundry
-(`AI4IA_APPS_GATEWAY_ENABLED=true`). AI4IA declares no model proxy and no APIM
-model API. Realtime, Voice Live, photo avatars and Code Interpreter are not
-served (refused under apps-lane strict mode).
+Model traffic uses the gateway-owned shared apps route
+(`AI4IA_APPS_GATEWAY_ENABLED=true`). AI4IA declares neither a model proxy nor
+an APIM model API. [Member video](../docs/runbooks/deployment.md#signed-member-video-profile)
+uses a signed API profile, not a Bicep switch. Shipping the avatar UI does not
+enable Speech Voice Live or photo avatars.
 
 ### Shared APIM cutover posture
 
-`apimcore.bicep` references the gateway-owned
-`apim-mcp-<workload>-<environmentName>-<uniqueSuffix>` Basic v2 service as
-`existing` and declares only the app-owned MCP product and subscription. The official MCP APIs are feature-gated inside `mcpgateway.bicep`; their
-product-scoped key is associated only with MCP APIs. It is the only AI4IA APIM
-credential and carries no model inference.
+`apimcore.bicep` references the existing APIM service and declares the MCP
+product and subscription. `mcpgateway.bicep` adds the enabled MCP children.
+The product key cannot call model APIs. On the apps route, the official
+toolbox uses managed identity. Preserve the unique suffix on globally named
+resources. See [gateway ownership](../docs/runbooks/gateway-ownership.md).
 
-The `-<uniqueSuffix>` is load-bearing, not cosmetic. APIM, API Center, and Foundry account
-names are unique across all of Azure, so the original unsuffixed names could only ever be
-deployed by the one subscription that already held them; standing the stack up in a new
-subscription failed with `ServiceAlreadyExists`. `scripts/tests/test_bicep_naming.py` now
-pins every globally unique name.
-
-`apim-mcp-*` is the only APIM service in the environment; the original Consumption APIM
-and every child were deleted once the Basic v2 plane was proven. The tradeoff is a shared
-gateway blast radius for the MCP APIs it still serves.
-
-The incomplete private-network scaffold and dormant proxy profiles, async,
-Event Hub export and hosted CompanionApp integrations are retired. The supported
-posture remains public endpoints with identity-based data-plane access, not private networking or multi-application
-onboarding. No existing resource or user record is deleted by this source change.
-Review [the retained cleanup boundary](../docs/runbooks/feature-enablement.md#retired-scaffolding-and-operational-add-ons)
-before any separately approved cleanup or migration of an experimental deployment.
+Cosmos public network access stays disabled. Use the
+[private API procedure](../docs/runbooks/deployment.md#api-only-private-cosmos-recovery)
+for Cosmos and document Blob connectivity. The [media Blob endpoint](../docs/runbooks/deployment.md#media-blob-private-path-standalone)
+requires separate approval. Neither procedure restores retired proxy options
+or authorizes [cleanup](../docs/runbooks/feature-enablement.md#retired-scaffolding-and-operational-add-ons).
 
 ## Deployment prerequisites
 
@@ -81,10 +74,9 @@ module map. A deployer needs:
 - deployment-owned Entra/OIDC, owner, cost-center, publisher, budget date, and
   alert-recipient values.
 
-The checked-in showcase profile enables many paid features, but every such flag
-is now an `AI4IA_*` azd binding. Review the
-[configuration reference](../docs/configuration-reference.md) and opt out before
-the first provision rather than editing `main.parameters.json`.
+Review the [configuration reference](../docs/configuration-reference.md)
+before provisioning. The checked-in profile enables paid features. Distinguish
+overridable azd bindings from literal parameters and API-only release settings.
 
 The azd `preprovision` hook runs catalog/feature validation and the live model
 availability, lifecycle, and quota check before submitting ARM. Azure CLI must be
@@ -135,16 +127,6 @@ MCP APIs. Use the module's `2024-06-01-preview` contract and the catalog-derived
 `<server>-mcp` resource name, and verify product membership. An omitted row from
 the older list is not evidence that the MCP route is absent.
 
-A read-only observation on **2026-09-06**, against the deployment of commit
-`95701acf`, found 34 Resource Graph rows and exact parity for 115 model deployments
-from 48 enabled catalog entries (historical retired capacity profile, Claude off). The three Container Apps
-ran registry digests; the shared Basic v2 APIM, optional Speech/MCP APIs, Cosmos
-backup/vector posture, and Search configuration matched the resolved showcase.
-See [feature posture](../docs/runbooks/feature-enablement.md#last-observed-deployment-posture).
-This is configuration evidence, not a new deployment, a fresh exercise of every
-data-plane feature, or a guarantee of future parity.
-
-Later review corrections add explicit media gates, resource-region metrics
-routing, credential stripping, and explicit OpenAPI false. Those contracts
-require a normal approved provision/deploy; the dated observation is not a
-claim that uncommitted or unreleased changes are already running.
+**History:** the [2026-09-06 observation](../docs/runbooks/feature-enablement.md#last-observed-deployment-posture)
+used an older capacity profile and three Container Apps. It is not a baseline
+for today's web and API release.

@@ -23,11 +23,9 @@ enabled document libraries outside local. Local mode can use the in-memory store
   filter still refuses the read. Set ``AI4IA_SEARCH_INDEX_PER_USER=false`` for
   one shared index filtered the same way.
 
-  The trade is explicit: an index-per-user service turns the tier's index limit
-  into a ceiling on *users* (15 basic / 50 standard S1 / 200 S2-S3), and the
-  user past it cannot upload at all. That failure is raised as
-  :class:`SearchIndexQuotaError` rather than a bare 400, because the service's
-  own message never mentions tenancy.
+  When no slots remain, users without an index can still upload. Analysis
+  can incur charges before index creation raises :class:`SearchIndexQuotaError`.
+  Enrichment then fails and the document is unavailable for retrieval.
 * **Hybrid + semantic retrieval.** When the caller passes ``query_text`` (RAG
   retrieval always does), ``search`` issues a *hybrid* query — the vector kNN
   alongside a BM25 keyword match over ``content`` — and, when ``semantic_ranking``
@@ -72,9 +70,8 @@ class SearchIndexQuotaError(RuntimeError):
 
     Index-per-user trades a per-tier ceiling on *users* for isolation: an
     Azure AI Search service allows 15 indexes on basic, 50 on standard (S1),
-    and 200 on S2/S3. The user whose index would be number 51 cannot upload at
-    all, and the raw service error ("cannot create more than N indexes") gives
-    an operator no hint that it is the tenancy model talking. This names it.
+    and 200 on S2/S3. The service reports a generic 400 on index creation,
+    not at upload. This error explains how tenancy affects that limit.
     """
 
 

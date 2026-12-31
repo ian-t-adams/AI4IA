@@ -23,14 +23,11 @@
 > implementer and stands until the owner replaces it. Change the row and the
 > triggers together; a date without triggers is the weaker half.
 >
-> **Later retirement annotation (does not rewrite the approval above).** Video
-> generation and its Sora 2 deployments were subsequently removed from the
-> application, desired IaC and gateway policy; see
-> [video generation removal](runbooks/deployment.md#video-generation-removal).
-> Video references in this record describe the originally approved scope and the
-> evidence gaps as recorded. Video output is no longer a currently served
-> generation path, and historical clip playback is also removed; stored clips
-> are retained untouched but are not served.
+> **History, not a change to the approval above.** [Sora generation and legacy
+> playback](runbooks/deployment.md#video-generation-removal) were retired.
+> Retained clips are not served. Current [member video](runbooks/deployment.md#signed-member-video-profile)
+> uses separate Fal jobs and per-request consent. The original video scope and
+> evidence here do not establish assessment coverage for that path.
 
 ## Decision
 

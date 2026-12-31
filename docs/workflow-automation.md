@@ -20,8 +20,8 @@ rollout record, modify existing data, grant roles, or deploy.
 
 The infrastructure forwards both flags explicitly, including `false`.
 Availability comes from `/api/workflows/automation/config`, not a browser flag.
-No cron service, email service, new identity or permission is introduced. Model
-requests retain the FastAPI -> SimpleL7Proxy -> APIM route.
+No cron service, email service, new identity or permission is introduced.
+Workflow steps use the same shared apps gateway as chat.
 
 Owned private workflows independent of group-derived authority can run
 unattended. A persisted JWT, email, login record or previously resolved group

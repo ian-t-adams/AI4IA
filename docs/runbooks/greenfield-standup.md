@@ -5,11 +5,12 @@
 > first validated release, use the
 > [routine deployment runbook](./deployment.md).
 
-AI4IA is an Azure capability showcase with production-oriented governance
-controls, not a turnkey production service. A clean standup still requires
-tenant-specific identity, quota, consent, DNS, and operational decisions. Do not
-treat a successful `azd provision` as proof that sign-in, model routing, or every
-optional capability works.
+Confirm the [gateway owner's prerequisites](gateway-ownership.md) first.
+AI4IA references the APIM parent, Foundry accounts, projects and deployments;
+it does not create them. Cosmos public access is disabled. Plan the
+[private API path](deployment.md#api-only-private-cosmos-recovery) before
+expecting readiness. A successful `azd provision` does not prove sign-in,
+model routing or feature availability.
 
 ## Standup sequence
 
@@ -219,14 +220,13 @@ template's subscription deployment, resource-group lifecycle, provider
 registration, and role-assignment operations; no such role is maintained here
 today.
 
-The deploy workflow resolves the identity's principal id from
-`AZURE_CLIENT_ID`, exports azd's `AZURE_PRINCIPAL_ID`, and grants the deployment
-identity **Cognitive Services Content Understanding Contributor** on the primary
-Foundry account. When the Foundry toolbox is enabled, Bicep also grants this
-provisioning identity project-scoped **Foundry User** so the foundry-assets
-workflow can reconcile canonical assets. When the private catalog is enabled,
-it receives only **Azure API Center Data Reader** at that API Center service
-scope. These are provisioning grants, not app runtime access.
+The deploy workflow resolves the principal ID from `AZURE_CLIENT_ID` and exports
+`AZURE_PRINCIPAL_ID` for azd. With the private catalog enabled, app Bicep grants
+that identity **Azure API Center Data Reader** on the catalog service.
+Confirm separate grants with the gateway owner: **Cognitive Services Content
+Understanding Contributor** on the primary account for CU setup and **Foundry
+User** on the project for toolbox reconciliation. These are provisioning
+permissions, not app runtime access.
 
 ## 3. Configure GitHub
 
@@ -587,8 +587,8 @@ to that tenant's Container Apps environment.
 
 ## 7. Complete data-plane setup and first validation
 
-When the checked-in `enableFoundryToolbox=true` parameter is deployed, Bicep
-creates the control-plane wiring but not the Foundry data-plane toolbox:
+With `enableFoundryToolbox=true`, Bicep exports the existing project endpoint.
+It does not create the project, grant access or populate the toolbox:
 
 ```powershell
 # Run from the repository root. This exact extra is provisioning-only.
@@ -604,11 +604,11 @@ python scripts/provision-foundry-toolbox.py --check-access
 ```
 
 The preflight fails closed unless the caller has project-scoped **Foundry User**.
-For GitHub reconciliation, Bicep grants that role to the nonempty
-`deploymentPrincipalId`; Azure OIDC login alone is not data-plane authorization.
+Verify that grant for the workflow identity separately. An OIDC login or a
+nonempty `deploymentPrincipalId` does not confer data-plane access.
 
-Keep the established order: the deploy workflow provisions RBAC first, then the
-Foundry-assets workflow reconciles the toolbox with the same OIDC identity. A
+Run deploy first, then let the Foundry-assets workflow reconcile the toolbox
+with the same OIDC identity. A
 successful deploy uploads its azd-produced endpoint as the
 `foundry-assets-context` artifact with 30-day retention. An unprivileged gate
 downloads it from the exact triggering run and distinguishes a successful deploy
@@ -700,8 +700,8 @@ for every row; keep failures as failures rather than converting them to notes.
 | BYO MCP (when enabled) | Register a disposable HTTPS MCP test server exposing one no-op tool; invoke it once in interactive chat | Discovery exposes one namespaced tool; the invocation is held for exact-argument approval before dispatch | Delete the MCP registration and its Key Vault secret |
 | Web search (when enabled) | One query for a stable public fact with a source requirement | One bounded result set with source links; invocation approval follows current policy | Delete the test session |
 | Image (when enabled) | One lowest-supported-size image: `solid blue square, no text` | One completed artifact owned by the operator; usage entry records the attempt | Delete the generated artifact |
-| Azure OpenAI Voice Live | One session capped at 30 seconds; say `first release voice check`; stop immediately after transcript | Authenticated WebSocket succeeds and transcript contains the phrase | End and delete the test session; retain no audio |
-| Speech Voice Live (when enabled) | Repeat the same 30-second fixture with provider explicitly set to `speech_voice_live` | Provider switch is visible; authenticated WebSocket succeeds; transcript contains the phrase | End and delete the test session; retain no audio |
+| Azure OpenAI Realtime | No live fixture on the shared apps route | Not served (refused under apps-lane strict mode) | None |
+| Speech Voice Live (only if separately enabled and approved) | Select `speech_voice_live`, say `first release voice check` and stop after the transcript or 30 seconds | Authenticated WebSocket succeeds and transcript contains the phrase | End and delete the test session; retain no audio |
 | Admin | Open one usage rollup and one resource panel as the configured admin; repeat as a non-admin | Admin succeeds; non-admin receives the expected denial | None; read-only |
 
 Use one UUID per run so cleanup can be proved with a negative lookup. Stop after

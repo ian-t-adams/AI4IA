@@ -302,9 +302,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Best-effort by construction (record_completion never raises), and shares
         # the session store's durability (Cosmos vs in-memory) via the factory.
         usage_repo = build_usage_repository(settings)
-        # Transitional: app ledger/admission/receipt pricing remains local. An
-        # issued gateway name proves no provider SKU or tariff, so selected
-        # models retain unknown cost without disabling any quota checks.
+        # The gateway owns pricing and hard limits. Chat calls with an unknown
+        # model price do not count toward soft dollar caps. Token limits are
+        # separate and use reported usage.
         app.state.usage = UsageService(
             usage_repo,
             load_pricing().without_models(

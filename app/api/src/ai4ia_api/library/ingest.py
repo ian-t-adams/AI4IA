@@ -269,7 +269,7 @@ class DocumentIngestor:
                 decision.reason or "account is not entitled to document analysis"
             )
 
-    # Read-only accessors so the retrieval consumer (11B-2) can share the SAME
+    # Read-only accessors let retrieval share the same
     # backing IO instances the producer writes through. This matters for the
     # in-memory stores used in local/dev/tests: a document indexed into the
     # ingestor's in-process chunk/blob store would be invisible to retrieval if

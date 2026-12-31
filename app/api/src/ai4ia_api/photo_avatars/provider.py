@@ -55,14 +55,12 @@ PROVIDER_ID_RULE = re.compile(r"^[A-Za-z][\w.-]{1,62}[\dA-Za-z]$")
 _ERROR_CODE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _STATE_TEXT = re.compile(r"^[A-Za-z]{1,40}$")
 
-# A create answered with one of these was not accepted, so nothing was billed.
-# 408, 412 (the proxy's attempt/TTL refusal), every 5xx and any transport
-# failure after the request may have left leave acceptance unknown.
+# Only these responses establish rejection. A 408, 412, 5xx or transport
+# failure after dispatch can leave acceptance and cost unknown.
 DEFINITE_REJECTIONS = frozenset({400, 401, 403, 404, 409, 413, 415, 422, 429})
 
 CREATE_TIMEOUT_SECONDS = 50.0
-# SimpleL7Proxy never sends a queued create after this many seconds, which
-# bounds how late an unknown create can still be accepted.
+# Legacy queue TTL, also included in the service's confirmation grace period.
 CREATE_PROXY_TTL_SECONDS = 45
 READ_TIMEOUT_SECONDS = 15.0
 FEATURES_TIMEOUT_SECONDS = 5.0

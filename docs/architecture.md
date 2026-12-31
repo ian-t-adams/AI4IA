@@ -21,11 +21,11 @@ its SVG; rendering does not send the architecture to an external drawing service
    (`AI4IA_APPS_GATEWAY_ENABLED=true`; see
    [As-built model path](#as-built-model-path-shared-apps-gateway)). Provider
    adapters do not create direct model egress, and AI4IA hosts no model proxy.
-2. Realtime, Voice Live, photo avatars and Code Interpreter are not served
-   (refused under apps-lane strict mode). Startup refuses flag-off without a
-   configured legacy gateway, so the removed path cannot be silently revived.
-3. `infra/models.json` owns the model/deployment contract. Generated runtime
-   catalogs and the packaged `apps_gateway.json` must agree with it.
+2. Azure OpenAI Realtime, legacy Speech routes, image edits and Code Interpreter
+   are not served (refused under apps-lane strict mode). Apps Speech and photo
+   avatars require separate, default-off configuration.
+3. `infra/models.json` defines the app model catalog. The gateway owns model
+   deployments. A catalog entry alone does not grant a route.
 4. Cosmos owns user records and memory text/vectors; Blob owns source documents
    and generated artifacts. Retrieval indexes are derived.
 5. The API enforces feature gates, ownership, entitlements, and tool permissions.
@@ -50,9 +50,8 @@ its SVG; rendering does not send the architecture to an external drawing service
 | App Configuration (retained, not in IaC) | No readers or sentinel writer since the app-local proxy retirement | Live store/grants are not deleted; cleanup requires separate gateway and user approval |
 | Application Insights, Log Analytics, Azure Monitor | Correlation, operational signals, fixed admin queries | Metadata-only telemetry is distinct from owner-visible execution receipts |
 
-WebIQ is a separate, feature-gated grounding service. Content Understanding is a
-native Azure analysis data plane. Neither is an alternative route for ordinary
-chat inference.
+WebIQ is a separate, feature-gated grounding service. Content Understanding
+uses the issued apps route for analysis. Neither is a chat fallback.
 
 ## Trust boundaries and request paths
 
@@ -62,6 +61,8 @@ flowchart LR
   W --> A["FastAPI<br/>user and tool authority"]
   A --> P["Shared apps gateway<br/>(gateway-owned)"]
   P --> F["Foundry"]
+  P --> U["Content Understanding"]
+  P --> V["Fal video jobs"]
   A --> C[("Cosmos")]
   A --> D[("Blob + AI Search")]
   A --> T["Governed tools"]
@@ -79,7 +80,8 @@ that header. A browser-supplied development identity is not trusted in productio
 
 ### Credential map
 
-The shared-gateway route is an explicit, default-OFF selector for opted-in
+The older shared-gateway **v2 canary** is distinct from the active apps route.
+It is an explicit, default-off selector for opted-in
 stateless HTTP/SSE chat/Responses callers and explicitly bound JSON embeddings.
 A resolved v2
 manifest binds the private HTTPS endpoint, managed-identity audience and app
@@ -131,7 +133,7 @@ User MCP credentials live in Key Vault, with opaque references in Cosmos.
 ### As-built model path (shared apps gateway)
 
 Production serves with `AI4IA_APPS_GATEWAY_ENABLED=true` (the IaC default and
-repository variable). FastAPI posts nonstreaming JSON to the gateway-owned
+repository variable). For chat, FastAPI posts nonstreaming JSON to the gateway-owned
 apps route `/ai4ia/v1` with the API's managed-identity bearer
 token. Supported operations are `/chat/completions`, `/responses`
 (`store=false`), `/embeddings`, `/images/generations` and
@@ -139,18 +141,18 @@ token. Supported operations are `/chat/completions`, `/responses`
 placement. Canonical model names come from the packaged
 `apps_gateway.json`; the gateway owns provider routing, retries and the `ai4ia`
 partition limits. The browser SSE facade is preserved over one nonstreaming
-request.
+request per model call. The same gateway also handles issued OCR,
+transcription, text-to-speech, Content Understanding and toolbox MCP operations.
 
-The lane fails closed. Image edits, realtime/Voice Live, Code Interpreter,
-photo avatars and every model without a gateway mapping are
-unavailable rather than rerouted. Open model/operation requirements are listed
-in [`apps-gateway-requirements.json`](apps-gateway-requirements.json).
+Text chat can generate a private image or save a video draft. Drafting makes
+no video request. The video composer collects the member's model, prompt and
+consent. The API applies fixed settings, submits once through the gateway and
+checks ownership before serving a verified clip. See the
+[member profile](runbooks/deployment.md#signed-member-video-profile).
 
-Accepted exceptions that do not use the apps lane:
-
-| Path | Why |
-| --- | --- |
-| Content Understanding, WebIQ, Search, Cosmos, Blob, Key Vault, Monitor | Native control/data planes, not model inference |
+Unmapped operations fail rather than reroute. See the
+[open requirements](apps-gateway-requirements.json). WebIQ, Search, Cosmos,
+Blob, Key Vault and Monitor use their own non-inference endpoints.
 
 Flag-off is not a rollback: the app-local proxy and APIM `openai` API are
 removed. Roll back by restaging a prior known-good API producer receipt (see
@@ -168,8 +170,8 @@ removed. Roll back by restaging a prior known-good API producer receipt (see
    receipts, and usage.
 
 Chat Completions is the agent loop's internal shape. Adapters translate it to
-Responses where the catalog requires it. Claude and other models without a
-gateway mapping are unavailable.
+Responses or Claude Messages as required. Claude requires an issued model
+and placement; an `admin-pending` placement also requires verified admin access.
 Responses chat uses `store=false` and resends Cosmos history rather than chaining
 provider-stored conversations. Opaque encrypted reasoning items needed within a
 tool loop remain transient and are not persisted as messages or receipts.
@@ -179,10 +181,11 @@ and owns the user-visible outcome, governance and usage accounting.
 
 ### Realtime and voice lifecycle
 
-Not served (refused under apps-lane strict mode). `select_apps_gateway` forces
-realtime, GA realtime, Voice Live and photo avatars off; the relay code remains
-but has no configured upstream. Turn-based transcription and text-to-speech use
-the apps lane only where a gateway mapping exists.
+Azure OpenAI Realtime and the legacy Speech routes are not served (refused
+under apps-lane strict mode). Optional Speech Voice Live uses a separately
+issued private WebSocket route. Photo avatar management has its own gates;
+the UI alone enables neither capability. Turn-based transcription and
+text-to-speech use the apps route independently.
 
 ### Code Interpreter
 
@@ -630,7 +633,7 @@ whatever happens to be live.
 
 | Choice or gap | Implication |
 | --- | --- |
-| Public endpoints with identity-based access | This is not private networking. The incomplete isolation scaffold is removed; any private endpoint/DNS design requires a new reviewed implementation, not a flag flip |
+| Private data paths, not blanket isolation | Cosmos public access is disabled. The API needs private connectivity and DNS. Document and media Blob paths have [separate procedures](runbooks/deployment.md#api-only-private-cosmos-recovery); public web ingress is a different boundary. |
 | One gateway-owned apps lane | Lower operational complexity; a gateway failure affects every model capability, and there is no app-local fallback |
 | Optional paid capabilities | Search, durable orchestration, model capacity, and supporting services need explicit cost/quota review; a budget alert is not a spending cap |
 | Library without an Azure Search endpoint | An in-memory chunk store is allowed outside local development, so vector retrieval becomes replica-local/restart-volatile even while manifests and source bytes remain durable |
@@ -638,8 +641,7 @@ whatever happens to be live.
 | Cosmos continuous backup; incomplete Blob recovery | Rebuildable infrastructure is not recoverable user data. Read the [recovery runbook](runbooks/teardown.md#rollback) before deletion |
 | Key Vault purge protection defaults off | Rebuild flexibility trades away irreversible-delete protection; enabling it is an irreversible operational decision |
 | Non-blocking safety assessment policy | Provider refusals still apply; missing assessments are not safe verdicts. Coverage, disclosure, monitoring, and escalation remain incomplete in the [decision record](rai-decision-record.md) |
-| No per-user memory opt-out | Users can manage active records, but cannot switch the capability off for their profile |
-| Vendored proxy source retained | Not hosted or deployed by AI4IA; kept as a provenance-bound snapshot |
+| Per-user automatic memory | Turning it off stops automatic recall, saving and model memory tools, not manual record management or reuse of transcript text |
 
 For implementation work, [AGENTS.md](../AGENTS.md) owns invariants and CI commands.
 For operations, use the [configuration reference](configuration-reference.md),

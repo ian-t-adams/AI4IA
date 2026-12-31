@@ -1,29 +1,29 @@
 // Secrets baseline: Key Vault (RBAC).
-@description('Location for the resources.')
+@description('Region for the application vault.')
 param location string
 
-@description('Tags applied to all resources.')
+@description('Tags for resources created by this module.')
 param tags object
 
-@description('Workload token (e.g. ai4ia).')
+@description('Workload identifier used in resource names.')
 param workload string
 
-@description('Deterministic alphanumeric suffix for globally-unique names.')
+@description('Stable suffix for globally unique resource names.')
 param uniqueSuffix string
 
-@description('Principal IDs granted Key Vault Secrets User. Keep empty unless a workload has a demonstrated runtime secret-read path.')
+@description('Object IDs to grant Key Vault Secrets User. Leave empty unless a workload must read secrets.')
 param keyVaultReaderPrincipalIds array = []
 
-@description('''Principal IDs granted Key Vault Secrets Officer (read/write secrets).
-The api managed identity gets this only when custom tools / BYO MCP is enabled, so
-it can persist per-user MCP connection secrets at runtime.''')
+@description('''
+Object IDs to grant Key Vault Secrets Officer. The API needs write access for custom MCP credentials.
+''')
 param secretsOfficerPrincipalIds array = []
 
-@description('''Enable Key Vault purge protection. Default false so the wipe-and-rebuild
-workflow can purge + recreate the vault with the same name. Set true for production.''')
+@description('''Block permanent deletion during retention. This is irreversible.
+The deleted vault name stays reserved until retention expires.''')
 param enablePurgeProtection bool = false
 
-@description('Central Log Analytics workspace resource id. Diagnostic settings stream vault logs/metrics there for the admin observability plane.')
+@description('Resource ID of the Log Analytics workspace for diagnostics.')
 param logAnalyticsWorkspaceId string
 
 var keyVaultPrefix = toLower('kv${replace(workload, '-', '')}')

@@ -1,25 +1,25 @@
 // Existing gateway-owned model names, driven by infra/models.json.
 // Legacy policy/attestation inputs remain accepted but perform no model writes.
-@description('Existing Foundry account name to deploy models into.')
+@description('Existing gateway-owned Foundry account containing the deployments.')
 param accountName string
 
-@description('''Flat list of deployments for this account. Each item:
-{ deploymentName: string, modelName: string, format: string, version: string, sku: string, capacity: int }''')
+@description('''Existing deployment records for this account. Only deploymentName is read.
+This module neither creates deployments nor changes capacity.''')
 param deployments array
 
-@description('Name of the Responsible AI policy applied to every deployment (annotate-only).')
+@description('Retained policy name. This module does not assign or change policies.')
 #disable-next-line no-unused-params
 param raiPolicyName string = ''
 
-@description('Legal entity name used for Anthropic Marketplace attestation.')
+@description('Retained Marketplace legal entity. This template does not accept terms or deploy models.')
 #disable-next-line no-unused-params
 param claudeOrganizationName string
 
-@description('ISO-2 country code used for Anthropic Marketplace attestation.')
+@description('Retained Marketplace country code (two uppercase letters). No model writes.')
 #disable-next-line no-unused-params
 param claudeCountryCode string
 
-@description('Lowercase industry value used for Anthropic Marketplace attestation.')
+@description('Retained lowercase Marketplace industry. No model writes.')
 #disable-next-line no-unused-params
 param claudeIndustry string
 

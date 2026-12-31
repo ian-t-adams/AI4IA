@@ -3,8 +3,7 @@
 Returns ``None`` when document compute is disabled (or its prerequisites were not
 built), so the chat hot path never classifies intent, never advertises the
 ``run_code`` / ``export_document`` tools, and the version-download endpoint
-refuses — the default-OFF, zero-regression posture, layered on top of document
-understanding (11A/11B).
+refuses. Compute requires document understanding and is off on the apps lane.
 
 When enabled, the bundle reuses the ingestor's backing IO (repository + blob
 store) and the already-built retrieval consumer, exactly like
@@ -13,12 +12,9 @@ compute and exports share one source of IO truth. The Code Interpreter client
 (Responses API) is injectable for tests; in deployments it is constructed from
 settings and closed in the app lifespan.
 
-The entitlement gate and usage meter are **required** constructor arguments
-(audit P1-2). Compute bypasses SimpleL7Proxy because its stateful sandbox is not a
-routable model deployment, but it still traverses a dedicated, contract-limiting
-APIM API. APIM has no per-user entitlement or usage ledger, so making these two
-services non-optional ensures a compute path that could spend without either
-cannot be constructed.
+The apps route disables document compute. The retained factory requires both
+the entitlement gate and the usage meter; the gateway cannot replace either
+per-user check.
 """
 from __future__ import annotations
 
@@ -101,9 +97,9 @@ class DocumentComputeService:
 def build_code_interpreter_client(settings: Settings) -> CodeInterpreterClient:
     """Construct the Responses API Code Interpreter client from settings.
 
-    Constructed lazily (no network/credential acquisition at build time), so it is
-    safe to create whenever compute is enabled; a missing base url surfaces as a
-    best-effort per-call error rather than a startup failure (local/dev).
+    Construction does not acquire credentials or make network calls. Outside
+    local development, startup checks the endpoint and deployment before
+    enabling compute. Strict routing refuses the client.
     """
     return CodeInterpreterClient(settings)
 
@@ -119,9 +115,7 @@ def build_document_compute(
 ) -> DocumentComputeService | None:
     """Construct the compute consumer.
 
-    Returns ``None`` when document compute is disabled, or when its prerequisites
-    (the ingestor's IO and the retrieval consumer) were not built — the
-    default-OFF, zero-regression posture: no router, no tools, no download path.
+    Returns ``None`` without the compute flag, ingestor or retrieval service.
     """
     if not settings.document_compute_enabled:
         return None

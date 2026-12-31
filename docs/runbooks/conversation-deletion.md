@@ -1,10 +1,9 @@
 # Resumable conversation deletion
 
-The opt-in protocol removes a conversation from normal use before cleanup and
-retains enough owner-scoped state to resume cleanup after interruption. It does
-not promise instantaneous physical erasure, provider-backup deletion, or an erase
-deadline. Source implementation, approved activation, and existing-record
-migration are separate acceptance states.
+Deletion first hides the conversation. When resumable deletion applies, the
+owner can check status and finish interrupted cleanup. An accepted request
+does not prove cleanup, immediate physical erasure or removal from backups.
+Verify activation and coverage of older records separately.
 
 ## Scope and retained evidence
 

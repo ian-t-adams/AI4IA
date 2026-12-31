@@ -1,4 +1,4 @@
-@description('Region shared by the API private VNet and document Blob endpoint.')
+@description('Region of the API virtual network and document Blob private endpoint.')
 param location string
 param tags object
 param workload string

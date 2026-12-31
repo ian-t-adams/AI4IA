@@ -38,21 +38,16 @@ flowchart LR
   S["Cosmos memory service<br/>ETags + write epochs"]
   C[("Cosmos memories<br/>partition /userId")]
   P["Memory planner + embedder"]
-  L["SimpleL7Proxy"]
-  G["Model APIM"]
-  F["Foundry models"]
+  G["Shared apps gateway"]
+  F["Issued models"]
 
   U --> W --> A --> S --> C
-  A --> P --> L --> G --> F
+  A --> P --> G --> F
   P --> S
 ```
 
-Planner and embedding calls obey the normal compatible model route:
-
-`FastAPI -> SimpleL7Proxy -> model APIM -> Foundry`
-
-Cosmos is a native Azure data plane, so FastAPI accesses it directly with the API
-managed identity.
+The planner and embedder use the shared apps gateway. FastAPI reads and writes
+Cosmos directly with its managed identity.
 
 ## Container and index
 

@@ -1,10 +1,9 @@
 # Runbook: Rotate the proxy-ingress key (retired)
 
-This procedure rotated the `S7P-KEY` credential the API presented to the
-app-local SimpleL7Proxy. That proxy, its APIM ingress subscription and the
-API's `model-gateway-api-key` secret are no longer declared by AI4IA source:
-model traffic uses only the gateway-owned shared apps lane, authenticated with
-the API managed identity. There is no AI4IA-owned model gateway key to rotate.
+**There is no AI4IA model gateway key to rotate.** The API authenticates to the
+shared apps route with managed identity. The former `S7P-KEY`, app-local proxy
+and APIM ingress subscription are not part of the current release. For service
+ownership, see [gateway ownership](gateway-ownership.md).
 
 Retained Azure resources from the retired path (the proxy Container App, its
 identity and secrets) are deleted only through a separately approved, exact
