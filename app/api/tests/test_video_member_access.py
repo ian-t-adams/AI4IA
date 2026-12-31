@@ -18,15 +18,21 @@ from ai4ia_api.video_jobs.profiles import profile
 from ai4ia_api.video_jobs.service import VideoJobError, validate_member_prompt, validate_prompt
 from ai4ia_api.video_jobs.transport import HttpVideoJobsTransport
 from tests.conftest import make_settings
-from tests.test_apps_video_jobs import (
-    ALL_IDS, BASE, CONSENT, EXPECTED_BODIES, OIDS, TENANT, _accept, _apps_settings, _job, _token,
-)
+from tests.test_apps_video_jobs import ALL_IDS, BASE, CONSENT, OIDS, TENANT, _accept, _apps_settings, _job, _token
 from tests.test_video_media import FRAME, REQUESTS, media_response
 from tests.test_video_policy import governed, policy_for
 
 FEATURES = "video-create,video-status,video-content"
 OTHER_TENANT = "00000000-0000-4000-8000-000000000002"
 NO_MODEL_DOMAINS = {"domains": {}}
+# The gateway's fixed-v1 vectors: each member body is exactly model, prompt and these fields.
+GATEWAY_FIXED_V1 = {
+    "fal-minimax-h3-max": {"duration": 5, "resolution": "480P", "prompt_expansion_mode": "disabled"},
+    "fal-minimax-h3-max-turbo": {"duration": 5, "resolution": "480P", "prompt_expansion_mode": "disabled"},
+    "fal-ltx-2-5-fast": {"duration": 6, "resolution": "720p", "aspect_ratio": "16:9", "generate_audio": False},
+    "fal-ltx-2-5-pro": {"duration": 6, "resolution": "720p", "aspect_ratio": "16:9", "generate_audio": False},
+    "fal-kling-v3-pro-dz": {"duration": "3", "aspect_ratio": "16:9", "generate_audio": False},
+}
 
 
 def member(name="owner-a", tenant=TENANT) -> AuthenticatedUser:
@@ -199,9 +205,11 @@ def test_member_submits_apply_the_fixed_v1_prompt_rule_and_send_only_the_fixed_d
                 "model": model, "prompt": ACCEPTED[0], "consent": CONSENT,
             })
             assert accepted.status_code == 202, accepted.text
-            assert json.loads(env.gateway.requests[-1].content) == {
-                "model": model, "prompt": ACCEPTED[0], **EXPECTED_BODIES[model],
-            }
+            request = env.gateway.requests[-1]
+            # Canonical text keeps JSON types strict: 5 is not 5.0 and false is not 0.
+            sent = json.dumps(json.loads(request.content), sort_keys=True)
+            assert request.method == "POST" and sent == json.dumps(
+                {"model": model, "prompt": ACCEPTED[0], **GATEWAY_FIXED_V1[model]}, sort_keys=True)
         assert env.gateway.calls("POST") == len(ALL_IDS)
     finally:
         env.close()
