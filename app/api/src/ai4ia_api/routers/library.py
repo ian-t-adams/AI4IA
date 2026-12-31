@@ -451,11 +451,9 @@ async def upload_document(
 ) -> UserDocumentSummary:
     """Ingest an upload into the user's library.
 
-    Persists the bytes + creates the manifest synchronously (status ``stored``),
-    then schedules Content Understanding enrichment as a tracked background task
-    (so a subsequent delete can cancel an in-flight crack). Identical re-uploads
-    (same bytes + analyzer) return the existing manifest without re-cracking.
-    Flag-gated: 404 when document understanding is disabled.
+    Store the bytes and manifest before analysis. Synchronous preview waits
+    for the result; other analyzers run in the background. Matching bytes
+    and analyzer can reuse a manifest or retry a failed analysis.
     """
     started = time.monotonic()
     repo = _library(request)
@@ -612,9 +610,7 @@ async def upload_document(
         analyzer_id=analyzer_id,
     )
     doc = result.document
-    # Schedule CU enrichment only for a freshly stored document (a dedupe hit is
-    # already terminal). schedule_enrich is a no-op when CU is not configured and
-    # tracks the task so a delete can cancel it mid-crack.
+    # A dedupe hit may still be in progress. Do not schedule a second analysis.
     if (
         not result.deduped
         and doc.status == DocumentStatus.stored

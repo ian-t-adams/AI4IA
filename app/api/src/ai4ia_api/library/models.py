@@ -37,11 +37,11 @@ SYSTEM_OWNER = "__system__"
 class DocumentStatus(str, Enum):
     # Manifest created; bytes not yet persisted.
     pending = "pending"
-    # Raw bytes stored (blob); not yet cracked by Content Understanding.
+    # Raw bytes stored; enrichment has not started.
     stored = "stored"
-    # Content Understanding ingest in flight.
+    # Content Understanding or Mistral OCR enrichment in progress.
     analyzing = "analyzing"
-    # Cracked + indexed; available for retrieval.
+    # Enrichment complete; available for retrieval.
     ready = "ready"
     # Ingest failed; ``error`` carries the reason.
     failed = "failed"
@@ -369,9 +369,9 @@ class DocumentAnalysis(BaseModel):
 class UserDocument(BaseModel):
     """A document in a user's cross-session library (manifest; PK ``/userId``).
 
-    Blob storage holds raw bytes and parsed artifacts. The manifest holds their
-    paths, identity, status and dedupe hash. ``userId`` is the partition key and is checked
-    on every access (defense in depth).
+    Blob storage holds raw bytes and parsed artifacts. The manifest records
+    their paths, identity, status and dedupe hash. ``userId`` is the partition
+    key and is checked on every access.
     """
 
     id: str = Field(default_factory=_new_id)

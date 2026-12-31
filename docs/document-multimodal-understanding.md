@@ -14,9 +14,11 @@ the web app hides the library.
 
 The chat composer's **Attach** uses the library when enabled, including for
 text, images, audio and video. Otherwise it uses session attachments.
-Library uploads show `stored`, `analyzing`, `ready` or `failed`. A selected ready
-library document is stored on the conversation and scopes retrieval; removing it
-from the conversation does not delete the durable library artifact.
+The app uses `pending` internally while saving the bytes. It persists a new
+manifest as `stored`. Analysis changes the status to `analyzing`, then
+`ready` or `failed`. Re-uploading the same file with the same analyzer can
+retry failed analysis.
+Removing a selection from a chat does not delete the library document.
 
 Selection is distinct from readiness: a fresh upload is associated while it is
 stored/analyzing, remains visible if processing fails, and automatically becomes
@@ -50,7 +52,9 @@ playback, memory save, or sharing.
 On the apps gateway, the library enforces the smaller of
 `AI4IA_DOCUMENT_MAX_UPLOAD_BYTES` (default 50,000,000) and **42 MiB**
 (44,040,192 bytes). Check `GET /api/library/summary` for the effective limit.
-Individual analyzers can impose smaller limits.
+Individual analyzers can impose smaller limits. The default retention limit
+is 200 documents per user (`AI4IA_DOCUMENT_MAX_PER_USER`); zero means unlimited.
+An unrestricted admin has no per-user document cap.
 
 ## Storage model
 

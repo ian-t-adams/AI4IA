@@ -97,9 +97,9 @@ class DocumentComputeService:
 def build_code_interpreter_client(settings: Settings) -> CodeInterpreterClient:
     """Construct the Responses API Code Interpreter client from settings.
 
-    Constructed lazily (no network/credential acquisition at build time), so it is
-    safe to create whenever compute is enabled; a missing base url surfaces as a
-    best-effort per-call error rather than a startup failure (local/dev).
+    Construction does not acquire credentials or make network calls. Outside
+    local development, startup checks the endpoint and deployment before
+    enabling compute. Strict routing refuses the client.
     """
     return CodeInterpreterClient(settings)
 
@@ -115,9 +115,7 @@ def build_document_compute(
 ) -> DocumentComputeService | None:
     """Construct the compute consumer.
 
-    Returns ``None`` when document compute is disabled, or when its prerequisites
-    (the ingestor's IO and the retrieval consumer) were not built — the
-    default-OFF, zero-regression posture: no router, no tools, no download path.
+    Returns ``None`` without the compute flag, ingestor or retrieval service.
     """
     if not settings.document_compute_enabled:
         return None
