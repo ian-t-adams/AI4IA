@@ -194,13 +194,13 @@ def build_shared_capabilities(
         else:
             unavailable[REMEMBER_TOOL_NAME] = "memory is not enabled"
 
-    # Chat-only capabilities. A workflow step may legitimately carry one, because
+    # Chat-only capabilities. A workflow step may carry one, because
     # `attachable_tool_names` governs what a user may attach to an *agent*, not
-    # which execution mode later runs it. Nothing here can build them, so record
-    # them: until this existed the step simply ran without the tool, the model
-    # narrated work it had not done, and the run was persisted as a success with
-    # zero server-side signal — precisely the failure `unavailable` exists to
-    # make visible. ``run_workflow`` is also chat-only to prevent recursion.
+    # which execution mode later runs it. Nothing here can build them, so they
+    # are recorded in `unavailable`. Automation admission refuses such a run.
+    # Direct and durable workflow runs only log the names at INFO: the step runs
+    # without the tool and the run can still report success.
+    # ``run_workflow`` is also chat-only to prevent recursion.
     for name in sorted(CHAT_ONLY_SYNTHETIC_TOOL_NAMES & set(attached_tool_names)):
         unavailable[name] = "chat only: results are delivered as message attachments"
 

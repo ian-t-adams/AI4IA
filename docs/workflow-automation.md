@@ -29,6 +29,33 @@ membership is not authority for a timer. Published/group-dependent execution is
 refused when a current interactive Entra consumer is required; it is never
 silently substituted with a private definition or a publisher's data.
 
+### Turning the flags off
+
+With `AI4IA_WORKFLOW_APPROVALS_ENABLED=false`, new automation work is refused
+but an owner can still wind down existing work. Paths are relative to
+`/api/workflows/automation`.
+
+| Still available | Returns 404 `feature_disabled` |
+| --- | --- |
+| `GET /runs`, `GET /runs/{id}`, `GET /approvals`, `GET /schedules` | `POST /runs` and `POST /runs/{id}/recover-start` |
+| `POST /runs/{id}/cancel` | `POST /runs/{id}/approvals/{draftId}/review` |
+| A `deny` decision | An `approve` decision |
+| `POST /schedules/{id}/disable` | `POST /schedules`, `PUT /schedules/{id}` and `POST /schedules/{id}/recover-start` |
+
+With only `AI4IA_WORKFLOW_SCHEDULING_ENABLED=false`, manual runs continue and
+schedule create, update and recover-start return 404 `feature_disabled`.
+
+When the durable worker next advances an existing run whose feature is off, it
+stops the run as `policy_revoked` with reason `feature_disabled`. An active
+schedule pauses at its next tick. Nothing advances while the durable host is
+not running.
+
+`GET /approvals` returns the same list as `GET /runs`: the owner's active runs
+(at most four), including runs that are not awaiting approval. Other
+prerequisite failures return their own errors: `hard_quota_durable_unsupported`
+when hard quota is on, and 503 `automation_unavailable` without the durable
+host or metering.
+
 ## Run and approve
 
 In the existing workflow builder, select a saved workflow and model, then use
@@ -134,7 +161,7 @@ safe-only mode. Non-bookkeeping mutations are also prohibited.
 | Overlap | An active or unresolved run of that workflow blocks another occurrence |
 | Recurrence | Wall-clock cadence, not completion-time-plus-24-hours drift |
 | Timezone changes | A changed timezone ruleset pauses for review |
-| Disable | Prevents future occurrence admission; an already admitted run has its own stop control |
+| Disable | Prevents future occurrence admission and stays available with the flags off; an already admitted run has its own stop control |
 | Edit | Creates a new immutable schedule generation; old timer events cannot launch it |
 
 Schedules have at most 366 occurrences and at most ten registered schedules per
