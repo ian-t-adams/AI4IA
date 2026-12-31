@@ -115,6 +115,7 @@ export function AgentBuilder({
   const [listUnavailable, setListUnavailable] = useState(false);
   const [toolError, setToolError] = useState<string | null>(null);
   const [officialToolError, setOfficialToolError] = useState<string | null>(null);
+  const [mediaTools, setMediaTools] = useState<string[] | null>([]);
   const nameInput = useRef<HTMLInputElement>(null);
   const instructionsInput = useRef<HTMLTextAreaElement>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(savedAgent ? formFrom(savedAgent) : blankForm());
@@ -139,6 +140,7 @@ export function AgentBuilder({
     setError(null);
     setToolError(null);
     setOfficialToolError(null);
+    setMediaTools([]);
     setListUnavailable(false);
     setLoading(true);
     setNotice(dirty ? "Unsaved agent changes were cleared because the signed-in account changed." : null);
@@ -153,6 +155,17 @@ export function AgentBuilder({
     (generation: number) => ownerGeneration.current === generation && (ownerScope?.isCurrent() ?? true),
     [ownerScope],
   );
+  useEffect(() => {
+    if (signedOut) return;
+    const generation = ownerGeneration.current;
+    api.getToolCatalog().then(({ tools }) => {
+      if (isCurrentOwner(generation)) {
+        setMediaTools(tools.filter((t) => t.available && t.selectable).map((t) => t.name));
+      }
+    }, () => {
+      if (isCurrentOwner(generation)) setMediaTools(null);
+    });
+  }, [isCurrentOwner, ownerKey, signedOut]);
   const newName = form.name || suggestedStudioName(form.displayName, [...agents, ...mine].map((a) => a.name), "agent");
   const tryUnavailable = tryDisabledReason || (error || listUnavailable
     ? "Resolve the save or refresh error above, then save again before trying this agent."
@@ -510,9 +523,15 @@ export function AgentBuilder({
           <p className="studio-help">Choose capabilities this agent may use. Selecting a tool does not approve its execution.</p>
           {toolError && <p role="alert" className="studio-alert">{toolError}</p>}
           {officialToolError && <p role="alert" className="studio-alert">{officialToolError}</p>}
+          {mediaTools === null && <p role="alert" className="studio-alert">
+            Media tools could not be checked. Reopen this editor to retry.
+          </p>}
         <fieldset style={fieldset}>
           <legend style={labelStyle}>Tools (max {MAX_TOOLS})</legend>
           {ATTACHABLE_TOOLS.map((t) => {
+            const unavailable = (t === "generate_image" || t === "draft_video") &&
+              (!mediaTools?.includes(t) || selectedModel?.supportsTools === false);
+            if (unavailable && !form.tools.includes(t)) return null;
             const help = BUILT_IN_TOOL_HELP[t];
             const label = TOOL_LABELS[t] ?? t;
             const inputId = `ag-tool-${t}`;
@@ -524,7 +543,7 @@ export function AgentBuilder({
               // tooltip as a sibling of a narrow <label htmlFor> instead.
               <span key={t} style={checkRow}>
                 <input type="checkbox" id={inputId} checked={form.tools.includes(t)} onChange={() => toggleIn("tools", t)} />
-                <label htmlFor={inputId}>{label}</label>
+                <label htmlFor={inputId}>{label}{unavailable ? " (unavailable, uncheck to remove)" : ""}</label>
                 {help && (
                   <HelpTooltip label={label} size="sm">
                     {help.what} {help.when} {help.tradeoffs}{" "}

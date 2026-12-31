@@ -82,10 +82,10 @@ def published_api():
         yield client, model.id, headers, calls
 
 
-def publish(client, model, headers, kind, name, *, tools=True, modes=None):
+def publish(client, model, headers, kind, name, *, tools=True, modes=None, tool="calculator"):
     body = (
         {"name": name, "systemPrompt": "Use arithmetic carefully.",
-         "tools": ["calculator"] if tools else []}
+         "tools": [tool] if tools else []}
         if kind == "agent" else
         {"name": name, "steps": [{"agent": "general", "instruction": "{input}", "extraTools": ["calculator"]}]}
     )

@@ -46,6 +46,16 @@ export interface VideoSettings {
   negativePromptProvided?: boolean;
 }
 
+export interface VideoDraft {
+  model: string;
+  fullName: string;
+  prompt: string;
+  settings: VideoSettings;
+  estimatedUsd: number | null;
+  validFrom: string | null;
+  validUntil: string | null;
+}
+
 export interface VideoOption {
   id: string;
   settings: VideoSettings;
@@ -189,9 +199,12 @@ export function videoEstimate(estimate: Estimate, now: number) {
 }
 
 export function validVideoPrompt(text: string, limit: number) {
-  return text.trim().length > 0 && text.length <= Math.min(limit, 1000) &&
-    !/[\p{Cc}\p{Cf}\p{Cs}@\\]|<<<|>>>|\/\/|www\.|(?:https?|ftp|file|data|blob|cid|mailto):|%2f|%3a/iu.test(text) &&
-    !/[\p{L}\p{N}]\.(?:\p{L}{2,63}|\d{1,3})(?![\p{L}\p{N}_])/u.test(text);
+  // Mirror fixed-v1's Unicode word boundaries (JS \b and \d are ASCII).
+  return text.length <= Math.min(limit, 1000) && /\P{White_Space}/u.test(text) &&
+    !/[\p{Cc}\p{Cf}\p{Cs}@\\]|<<<|>>>|\/\/|www\.|%2f|%3a/iu.test(text) &&
+    !/(?<![\p{L}\p{N}_])(?:https?|ftp|f[iİı]le|data|blob|c[iİı]d|ma[iİı]lto):/iu.test(text) &&
+    !/[\p{L}\p{N}]\.[\p{L}\p{Nl}\p{No}]{2,63}(?![\p{L}\p{N}_])/u.test(text) &&
+    !/(?<![\p{L}\p{N}_])\p{Nd}{1,3}(?:\.\p{Nd}{1,3}){3}(?![\p{L}\p{N}_])/u.test(text);
 }
 
 const root = "/api/video-jobs";

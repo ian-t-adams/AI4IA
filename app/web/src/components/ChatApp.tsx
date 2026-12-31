@@ -30,6 +30,7 @@ import type {
   ImageEditSource,
   ImageOptionsResponse,
   Message,
+  MessageAttachment,
   ModelEntry,
   PendingToolApprovalPrompt,
   RetrievedSource,
@@ -89,7 +90,7 @@ import { Composer, type UploadItem } from "./Composer";
 import { UnifiedComposer } from "./UnifiedComposer";
 import { voiceChoices } from "./ModelFinder";
 import { useComposerDraft } from "./useComposerDraft";
-import { LinkedVideo, useVideoCatalog } from "./VideoPrompt";
+import { LinkedVideo, useVideoCatalog, VideoDraftCard } from "./VideoPrompt";
 import { useComposerRun } from "./useComposerRun";
 import { runClock, type RunClock } from "./RunSummary";
 import { directModels, replayableMessages } from "@/lib/composer";
@@ -427,6 +428,7 @@ export function ChatApp({
   );
   // Live agent activity for the in-flight turn (tool steps streamed as they run).
   const [liveSteps, setLiveSteps] = useState<ActivityStep[]>([]);
+  const [liveMedia, setLiveMedia] = useState<MessageAttachment[]>([]);
   // The in-flight turn's span registry, delivered on the first stream frame
   // (audit P1-14). It exists before the model speaks, so citations can be marked
   // as they arrive instead of rendering as raw tokens until the turn settles.
@@ -1177,6 +1179,7 @@ export function ChatApp({
       streamingSessionIdRef.current = null;
       setStreaming(false);
       setLiveSteps([]);
+      setLiveMedia([]);
       setStreamingSources(null);
       discardDeletedVoiceRef.current(id);
     }
@@ -2975,6 +2978,8 @@ export function ChatApp({
       setStreamingText(continuedMessage?.content ?? "");
       setStreamMaterialized(false);
       setLiveSteps(continuedMessage?.steps ?? []);
+      let bufferedMedia = continuedMessage?.attachments ?? [];
+      setLiveMedia(bufferedMedia);
       setStreamingSources(null);
       clearReconciliationTimers();
       const turnGeneration = ++turnGenerationRef.current;
@@ -3140,6 +3145,7 @@ export function ChatApp({
             agent: null,
             createdAt: assistantCreatedAt,
             steps: finalizedSteps.length > 0 ? finalizedSteps : null,
+            attachments: bufferedMedia,
             // The span registry rides the first stream frame, so the just-
             // finished turn resolves its citations without waiting for the
             // durable row to be refetched.
@@ -3192,6 +3198,7 @@ export function ChatApp({
         setStreamingText("");
         setStreamingStartedAt(null);
         setLiveSteps([]);
+        setLiveMedia([]);
         setStreamingSources(null);
         setStreaming(false);
         setStreamMaterialized(false);
@@ -3307,6 +3314,11 @@ export function ChatApp({
             bufferedSteps = [...bufferedSteps, step];
             if (ownsTurn()) setLiveSteps(bufferedSteps);
           },
+          onMediaAttachment: (attachment) => {
+            if (!ownsTurn() || bufferedMedia.some((item) => item.id === attachment.id)) return;
+            bufferedMedia = [...bufferedMedia, attachment];
+            setLiveMedia(bufferedMedia);
+          },
           onApprovals: (prompts) => {
             if (ownsTurn()) {
               setToolApprovals(prompts.map((prompt) => ({
@@ -3405,6 +3417,7 @@ export function ChatApp({
         createdAt: streamingStartedAt ?? undefined,
         pending: true,
         steps: liveSteps,
+        attachments: liveMedia,
         sources: streamingSources,
       });
     }
@@ -3425,6 +3438,7 @@ export function ChatApp({
     streamingText,
     streamingStartedAt,
     liveSteps,
+    liveMedia,
     streamingSources,
     continuingMessageId,
     inlineVoice.messages,
@@ -3859,6 +3873,12 @@ export function ChatApp({
             ) : null}
             <MessageList
               messages={displayMessages}
+              renderVideoDraft={(proposal) => <VideoDraftCard draft={proposal} catalog={video.catalog}
+                disabled={draft.task === "Video" || chatBusy || voiceSelectionLocked || settingsPending ||
+                  Boolean(reviewBlocked || draft.uncertain)}
+                open={() => {
+                  if (owner.isCurrent()) updateDraft({ task: "Video", videoModel: proposal.model, videoPrefill: proposal.prompt });
+                }} />}
               onChoose={chatBusy || reviewBlocked || voiceSelectionLocked || draft.uncertain || settingsPending
                 ? undefined : (comparisonId, candidate) => void run({ task: "Select", comparisonId, candidate })}
               onUsage={() => {

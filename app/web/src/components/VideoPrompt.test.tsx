@@ -72,11 +72,16 @@ it("requires every independent admission gate, and expires the requested estimat
 });
 
 it("rejects links, control characters, references and prompts exceeding 1000 UTF-16 units", () => {
-  expect(validVideoPrompt("🌊".repeat(500), 1000)).toBe(true);
-  for (const input of ["🌊".repeat(500) + "x", " ", "a\nb", "a\u200bb", "a\\b", "file:readme",
-    "example.invalid", "127.0.0.1", "cid:attachment", "<<<abc", "abc>>>", "a@b", "%2fpath", "//host"]) {
-    expect(validVideoPrompt(input, 1000)).toBe(false);
+  for (const input of ["🌊".repeat(500), "a 2.5 meters tall robot", "the metadata: panel",
+    "a 3.1415 scale", "édata: text", "a.b", "a." + "b".repeat(64)]) {
+    expect(validVideoPrompt(input, 1000), input).toBe(true);
   }
+  for (const input of ["🌊".repeat(500) + "x", " ", "a\nb", "a\u200bb", "\ud800", "a\\b", "file:readme",
+    "example.com", "é.中文", "a." + "b".repeat(63), "192.168.0.1", "١.٢.٣.٤", "http:", "HTTPS:", "mailto:",
+    "cid:attachment", "<<<abc", "abc>>>", "@x", "%2Fpath", "%3a", "//", "WWW."]) {
+    expect(validVideoPrompt(input, 1000), input).toBe(false);
+  }
+  expect(validVideoPrompt("1234", 3)).toBe(false);
 });
 
 it("submits just once, respects the five-second floor and longer waits, and never loads held media", async () => {

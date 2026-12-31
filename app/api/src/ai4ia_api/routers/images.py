@@ -30,6 +30,7 @@ from ..images.artifacts import IMAGE_CONTENT_TYPE, BlobNotFoundError, ImageArtif
 from ..images.availability import (
     NO_IMAGE_EDIT_MODEL_DETAIL,
     default_image_edit_model_id,
+    image_generation_available,
     state_image_edit_availability,
 )
 from ..images.edit_capability import (
@@ -193,11 +194,8 @@ class SessionImageRequest(ComposerRequest):
 def _direct_generation(request: Request) -> bool:
     state = request.app.state
     return (
-        state.settings.image_generation_enabled
-        and not state.settings.chat_pilot_isolation_enabled
-        and getattr(state, "image_artifacts", None) is not None
+        image_generation_available(state.settings, getattr(state, "image_artifacts", None), state.catalog)
         and composer_allowed()
-        and any(m.category == "image" and state.catalog.available(m) for m in state.catalog.models)
     )
 
 

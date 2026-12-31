@@ -60,6 +60,7 @@ def test_attachable_tools_are_the_safe_builtins():
             "calculator",
             "get_current_time",
             "generate_image",
+            "draft_video",
             "edit_image",
             "process_document",
             "recall_memory",

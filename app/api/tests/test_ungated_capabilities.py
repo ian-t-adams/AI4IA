@@ -86,6 +86,7 @@ GATED_WHEN_TAINTED: dict[str, str] = {
 # the runtime's taint latch is for -- it gates the NEXT outbound call. Gating the
 # read as well would prompt on the half of the chain that cannot leak.
 UNGATED: dict[str, str] = {
+    "draft_video": "Local draft only. No provider call, consent, job or paid claim.",
     "recall_memory": "Reads durable memory into the turn.",
     "fetch_document": "Reads a stored library document into the turn.",
     "process_document": "Server-side document understanding over stored bytes.",

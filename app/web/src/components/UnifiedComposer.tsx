@@ -198,6 +198,7 @@ export function UnifiedComposer({
         update={(image) => update({ image })} run={run} />}
       {task === "Image" && reviewBlocked && <span role="status">{reviewBlocked}</span>}
       {task === "Video" && video.catalog && <VideoPrompt key={sessionId ?? ""}
+        prefill={draft.videoPrefill} onSubmit={() => update({ videoPrefill: undefined })}
         catalog={video.catalog} selected={draft.videoModel} choose={(videoModel) => update({ videoModel })}
         refresh={video.refresh} busy={locked || Boolean(draft.uncertain || reviewBlocked)} />}
       {task === "Video" && reviewBlocked && <span role="status">{reviewBlocked}</span>}

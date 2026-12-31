@@ -185,7 +185,9 @@ def test_stale_media_handler_rechecks_enabled_flag(kind, disable_at):
         assert [tool["function"]["name"] for tool in tools] == [f"generate_{kind}"]
         if disable_at == "before_handler":
             setattr(settings, f"{kind}_generation_enabled", False)
-        result = asyncio.run(handlers[f"generate_{kind}"]({"prompt": "a red bird"}, ToolContext()))
+        result = asyncio.run(handlers[f"generate_{kind}"](
+            {"prompt": "a red bird"}, ToolContext(tool_call_id="gate-check"),
+        ))
         if disable_at is None:
             assert result["status"] == "generated"
             assert gateway.paid_calls == [kind]

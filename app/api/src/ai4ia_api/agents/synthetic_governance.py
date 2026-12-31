@@ -191,6 +191,7 @@ _EXPORT_DOCUMENT = ToolSpec(
 # of the chain that cannot leak, while the half that can is already covered.
 
 _READ_ONLY_DESCRIPTIONS = {
+    "draft_video": "Check available settings and show a private video draft without submitting it.",
     "recall_memory": "Read your durable memory into this conversation.",
     "fetch_document": "Read one of your library documents into this conversation.",
     "process_document": "Extract structure from one of your stored documents.",

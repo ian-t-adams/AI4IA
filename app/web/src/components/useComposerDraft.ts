@@ -5,6 +5,7 @@ import type { VoicePreferences } from "@/lib/voicePreferences";
 export interface ComposerDraft {
   task: "Text" | "Image" | "Video" | "Voice";
   videoModel?: string;
+  videoPrefill?: string;
   text: string;
   liveText: string;
   textModel?: string;
@@ -28,7 +29,11 @@ export function useComposerDraft(owner: string | null, sessionId: string | null)
 
   const update = useCallback((patch: Partial<ComposerDraft>, target = sessionId) => {
     const id = JSON.stringify([owner, target]);
-    setDrafts((current) => new Map(current).set(id, { ...current.get(id) ?? emptyDraft, ...patch }));
+    setDrafts((current) => new Map(current).set(id, {
+      ...current.get(id) ?? emptyDraft,
+      ...(patch.task || patch.videoModel ? { videoPrefill: undefined } : {}),
+      ...patch,
+    }));
   }, [owner, sessionId]);
 
   // Move, don't copy: a later New chat must not inherit the submitted draft.

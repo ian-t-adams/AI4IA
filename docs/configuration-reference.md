@@ -11,6 +11,26 @@ new feature flag. They expose only capabilities already enabled by the authorita
 API settings below; disabled library, memory, voice, or telemetry sources return an
 explicit disabled/unavailable state.
 
+**Chat media tools.** Conversation overrides and user agents can select
+`generate_image` and `draft_video` for typed, tool-capable chat. Neither is a
+voice or workflow-step tool. Ordinary workflow steps can still run with saved
+or inherited selections, but report these tools as chat only and cannot invoke
+them. Tool-enabled v3 automation and nested workflows retain their existing
+chat-only selection checks. The chat
+stream emits `mediaAttachment` from the private result sink, not model text;
+saved messages carry those references in `attachments`. Image generation needs the existing image flag,
+private store, eligible model, tool policy and entitlement. The store retains a
+create-only marker per owner, session and tool-call ID before generation; a
+duplicate or uncertain claim cannot spend again. A fresh model call with a new
+ID is a distinct request. Video drafts require an available ordinary submission
+profile from the authenticated video capability, not a qualification window.
+Only `prompt` and `model` are accepted. Profile defaults and the quote come
+from the service, never model-supplied settings. Member prompts use fixed-v1;
+the API retains the stricter pilot rule.
+Drafting adds only an owner-message attachment, never a paid claim or consent.
+The existing video endpoint checks eligibility and explicit consent again.
+No new gateway route, grant or deployment setting is added.
+
 ## Owner-private Activity
 
 `AI4IA_ACTIVITY_ENABLED` maps to the `activityEnabled` Bicep parameter and the
@@ -552,9 +572,9 @@ rule, checked before anything is sent or charged: no `\`, `@`, `//`, `<<<`,
 `data`, `blob`, `mailto` or `cid` followed by `:` at a word boundary; no
 dotted name ending in a 2–63-letter label (`example.com`) or IPv4 address;
 and no control, format or surrogate character. Decimals such as `2.5 meters`
-and words such as `metadata:` are text. Pilot and qualification prompts keep
-the stricter original rule, and so does the browser's pre-check, so the web
-can refuse a prompt the API would accept until its own release.
+and words such as `metadata:` are text. The browser pre-check uses fixed-v1.
+The API still applies the stricter original rule to pilot and qualification
+prompts and can reject text that passes the browser check.
 
 Outside member access, each profile advertises `options` with effective
 settings, `durations`, a per-second `rate` and a requested `estimate`. The
