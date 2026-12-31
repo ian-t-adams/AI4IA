@@ -60,9 +60,16 @@ async def get_current_user(
         user = await provider.authenticate(credentials)
     except AuthError as exc:
         emit_security_block("http_auth", "authentication_failed", "auth_dependency")
+        if exc.public_detail is not None:
+            # The validator's reason stays in the server log; never the token.
+            logger.info(
+                "bearer token rejected (%s): %s",
+                type(exc.__cause__ or exc).__name__,
+                exc,
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
+            detail=exc.public_detail or str(exc),
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
     if is_proof_request(request.scope):
