@@ -482,8 +482,9 @@ export contract intact.
 
 ## Explicitly unsupported
 
-The panels do not establish gateway queue depth, fairness, requeues or
-circuit-breaker state. Missing data does not mean zero.
+The gateway owner holds the telemetry for queue depth, fairness, requeues
+and circuit breakers. The app panels cannot establish those values.
+Missing data does not mean zero.
 
 With `enableAlerts=true`, the app template defines two severity 2 alerts:
 API `Requests` filtered to 5xx and Cosmos `TotalRequests` filtered to 429.

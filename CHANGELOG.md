@@ -59,7 +59,7 @@ repository change, not a claim that it is deployed.
   Code Interpreter tool, preserves multipart Files bodies, strips caller
   credentials, and authenticates to the primary Foundry account with managed
   identity. The FastAPI UAMI no longer receives account-wide OpenAI inference
-  permission.
+  permission. **Superseded:** strict apps routing now disables Code Interpreter.
 - **APIM child entity names derive from `${workload}`** rather than a literal
   `ai4ia-*` prefix. APIM children share one flat namespace per service, so
   hardcoded product and subscription names meant a second workload on the shared

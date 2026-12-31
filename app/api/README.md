@@ -5,8 +5,9 @@ agents, tools, documents, memory, usage, and admin operations. Deployed model
 calls use only the gateway-owned shared apps lane
 (`AI4IA_APPS_GATEWAY_ENABLED=true`). The same route serves the official toolbox
 and Content Understanding. Azure OpenAI Realtime, image edits and Code
-Interpreter are not served. Speech Voice Live and photo avatars are separate,
-default-off capabilities.
+Interpreter are not served. Speech Voice Live and photo avatars default off.
+The signed avatar profiles select `AI4IA_SPEECH_TRANSPORT=apps_gateway`
+and require exactly one authorized avatar per live session.
 
 `AI4IA_MODEL_GATEWAY_URL` is only for local development with the apps lane off;
 startup refuses flag-off without it, so the removed app-local proxy path cannot
@@ -33,7 +34,8 @@ be silently revived.
   forget; and atomic document memory replacement.
 - Documents: per-session attachments plus the feature-gated cross-session library,
   Content Understanding ingest, retrieval, annotations, sharing,
-  media playback metadata, and processing/export tools.
+  media playback metadata and document processing. Library compute and
+  `export_document` are unavailable on the apps route.
 - Operations: usage ledger, entitlements, admin usage rollups, Azure Monitor
   resource panels, fixed bounded Log Analytics operations/security queries,
   structured metadata events, correlation ids, and Application Insights export

@@ -92,7 +92,9 @@ session/run tool consent. The owner-scoped `GET` / `PATCH
 generation in the existing per-user Cosmos memory state. Historical absent
 fields default on; no new resource, RBAC, index, migration, or azd variable is
 required. `AI4IA_MEMORY_STORE=disabled` still prevents automatic memory regardless
-of the per-user setting.
+of the per-user setting. With Cosmos memory, a missing Cosmos endpoint or
+unresolved embedding or extraction deployment also disables memory. The
+factory logs a warning and preference requests return 404.
 
 Off preserves explicit record management and historical messages/receipts while
 fencing automatic recall and planner/model-tool mutations. Storage failures are
@@ -1489,7 +1491,9 @@ only app-declared children are the toolbox MCP APIs (not inference).
 
 ### Speech Voice Live (second voice provider)
 
-API-only settings; no azd/IaC propagation is provided:
+These API settings do not come from azd or Bicep. An `apps-rollout` with a
+signed avatar `media_profile` writes the avatar and Speech settings into the
+API revision. See the [signed avatar profiles](runbooks/deployment.md#signed-avatar-profiles).
 
 | Variable | Contract |
 |---|---|

@@ -48,7 +48,7 @@ Browser -> Next.js -> FastAPI -> shared apps gateway (/ai4ia/v1)
 FastAPI enforces identity, ownership, feature settings and tool permissions.
 All model traffic uses the gateway-owned shared apps route
 (`AI4IA_APPS_GATEWAY_ENABLED=true`), including Claude Messages. Content
-Understanding also uses the gateway. AI4IA authenticates with managed identity;
+Understanding and the Foundry toolbox also use the gateway. AI4IA authenticates with managed identity;
 the gateway owns the proxy, APIM, model deployments, routing, retries and quotas.
 There is no direct provider fallback. Turning off the flag is not a rollback.
 See the [route requirements](docs/apps-gateway-requirements.json) and
@@ -56,7 +56,9 @@ See the [route requirements](docs/apps-gateway-requirements.json) and
 
 Only verified app admins can try models marked `admin-pending`. Azure OpenAI
 Realtime, image edits and Code Interpreter are not served on this route.
-Speech Voice Live and photo avatars have separate controls and are off by default.
+Speech Voice Live and photo avatars are off by default. The
+[signed avatar profiles](docs/runbooks/deployment.md#signed-avatar-profiles)
+use the apps Speech transport and require an avatar for each session.
 
 ## Design implications
 
@@ -72,7 +74,9 @@ Speech Voice Live and photo avatars have separate controls and are off by defaul
 - **Unknown means unknown.** Missing usage, cost, telemetry, or safety
   assessments must not be shown as zero, healthy, or safe.
 
-You can [turn automatic memory off](docs/user-guide.md#memory) without deleting
+Production uses the [private API network phase](docs/runbooks/deployment.md#api-only-private-cosmos-recovery).
+This protects data connections, not browser ingress. In **Context > Memory**
+you can [turn automatic memory off](docs/user-guide.md#memory) without deleting
 saved records or past conversations. The [Responsible AI record](docs/rai-decision-record.md)
 explains non-blocking assessments and coverage gaps.
 

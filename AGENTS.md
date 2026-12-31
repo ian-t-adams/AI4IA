@@ -1315,8 +1315,8 @@ deployment and speech diagnostics need no extra HTTP runtime install.
 
 `security-scan` runs Trivy filesystem/config scans and gitleaks over the
 repository. `.trivyignore.yaml` carries no suppressions. `.gitleaksignore` keeps
-one exact fingerprint for a historical upstream placeholder in the removed
-vendored proxy source, because gitleaks scans full Git history.
+two exact fingerprints for historical findings because gitleaks scans
+the full Git history.
 
 The vendored `microsoft/SimpleL7Proxy` source (`proxy/`), its .NET tests,
 provenance generator and NuGet/Docker Dependabot entries are removed, as are the

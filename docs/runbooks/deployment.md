@@ -213,9 +213,9 @@ provision could lose the prior rollback target once the placeholder becomes read
 Capture reads the exact selected revision's image and scale, not the app's
 desired template: while a replacement is pending, those templates can differ.
 
-The workflow then builds each service once, tags it with the commit SHA, pushes
-it to the azd-managed ACR, reads the digest assigned by the registry, and deploys
-that fully qualified digest. `azd deploy --from-package` receives a registry
+The workflow builds the web and API images once each. It tags both with the
+commit SHA, pushes them to the azd-managed ACR and deploys each image by
+its registry digest. `azd deploy --from-package` receives a registry
 reference and therefore does not rebuild or repush it. The job summary records
 both immutable references.
 
@@ -890,9 +890,10 @@ date cannot be more than the current period in the past).
 
 ### 7.3 Speech Voice Live fails startup or handshake
 
-**Not served (refused under apps-lane strict mode).** This troubleshooting entry described the retired hosted SimpleL7Proxy or
-realtime path. Model errors now come from the shared apps gateway; see
-[strict gateway-only thin consumer](#strict-gateway-only-thin-consumer).
+The retired realtime path cannot serve Speech. Check the
+[signed avatar profiles](#signed-avatar-profiles), the configured private
+WebSocket origin and the owner's avatar grant. Publishing the web image
+alone does not enable Speech.
 
 ### 7.4 `Provision infrastructure` fails: Cosmos "Container Vector Policy ... capability has not been enabled"
 
@@ -3148,10 +3149,10 @@ it needs separate approval.
 
 #### MAI first proof (historical)
 
-MAI-Thinking-1 (Preview) retired 2027-03-02 with no successor, and AI4IA
-dropped MAI chat entirely after the gateway withdrew `mai/chat/completions`;
-the model, its catalog rows and `mai/chat/completions` are no longer part of
-AI4IA's app catalog. This worked example is retained only as the historical
+MAI-Thinking-1 (Preview) is scheduled to retire on 2027-03-02 with no
+successor. The gateway plans to withdraw `mai/chat/completions` after
+2027-02-23. AI4IA has already removed the model and route from its catalog.
+This worked example is retained only as the historical
 record of the first staged proof (#765/#766/#767); it is not a repeatable
 procedure and must not be used as a template for a model that is still issued.
 

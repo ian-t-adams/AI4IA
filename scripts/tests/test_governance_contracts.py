@@ -148,7 +148,7 @@ class DeployableSurfaceTests(unittest.TestCase):
         self.assertIn("output AZURE_APIM_RESOURCE_ID string", main_bicep)
 
     def test_security_policy_names_the_only_direct_model_exception(self) -> None:
-        """The gateway-first rule has exactly one documented carve-out."""
+        """The security policy must address Code Interpreter and direct calls."""
         security = read("SECURITY.md")
         self.assertIn("Responses-API Code Interpreter", security)
         self.assertIn(
