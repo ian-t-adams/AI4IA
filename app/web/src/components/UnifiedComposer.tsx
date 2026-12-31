@@ -204,7 +204,7 @@ export function UnifiedComposer({
       {task === "Video" && reviewBlocked && <span role="status">{reviewBlocked}</span>}
       {task === "Voice" && <div className="task-actions">
         <span>Live voice · {voice.provider === "speech_voice_live" ? voice.speechModel : voice.model ?? "Provider default"}
-          {" "}· Estimate: Unknown. {startBlocked}</span>
+          {" "}· Estimate: Unknown.{startBlocked && <>{" "}<span role="status">{startBlocked}</span></>}</span>
         <button className="btn btn-primary" type="button" disabled={locked || Boolean(startBlocked)} onClick={start}>
           Start talking
         </button>
