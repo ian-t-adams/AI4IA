@@ -1274,15 +1274,13 @@ storage and per-call approvals still apply to every server they register.
 
 ### Official MCP plane
 
-A curated, admin-defined set of MCP servers reached **through the shared active
-APIM front door** (`infra/modules/apimcore.bicep` owns the Basic v2 service;
-`infra/modules/mcpgateway.bicep` owns its MCP children), gated on an
-MCP-product-scoped app-global subscription key — distinct from
-per-user BYO MCP, which the API calls directly behind the SSRF guard. The bicep
-defaults are empty and OFF, but this repo's live parameters enable the plane and
-register the portable `ai4ia-toolbox` Foundry toolbox entry. The MCP product contains only MCP APIs, so this key cannot invoke model or realtime APIs.
+The checked-in profile enables the curated `ai4ia-toolbox` entry. The gateway
+owns the APIM service. AI4IA manages its MCP product and subscription in
+`infra/modules/apimcore.bicep` and optional APIs in `infra/modules/mcpgateway.bicep`.
+The product key covers MCP only. User-added MCP servers are separate: the API
+contacts them directly through the SSRF guard.
 
-To register a server and enable the plane:
+To register an APIM server outside the apps route (this does not issue a new apps path):
 
 1. Add an entry to `infra/mcp-servers.json`:
 
@@ -1344,10 +1342,9 @@ after `azd up`:
 3. `enableOfficialMcp` and `enableFoundryToolbox` are already `true` in
    `infra/main.parameters.json`.
 
-`enableFoundryToolbox` grants the MCP APIM managed identity the **"Foundry User"**
-role on the project (data-plane scope), so APIM's injected bearer for
-`https://ai.azure.com` can invoke the toolbox. `main.bicep` emits the project
-endpoint as `AZURE_FOUNDRY_PROJECT_ENDPOINT` for the provisioning scripts. The
+`enableFoundryToolbox` exports `AZURE_FOUNDRY_PROJECT_ENDPOINT` for provisioning.
+It does not grant access. Confirm the gateway's managed identity has **Foundry
+User** on the project for its upstream `https://ai.azure.com` bearer. The
 bridge still uses the preview `Toolboxes=V1Preview,Skills=V1Preview` contract and
 the live toolbox keeps the preview tool-search spelling, although Foundry made
 toolboxes (for hosted agents) and tool search GA in September 2026; see the

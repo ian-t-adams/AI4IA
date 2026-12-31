@@ -1722,8 +1722,8 @@ valid UTF-8 become U+FFFD (`ef bf bd`) and raw `0x0D`/`0x0A` bytes are consumed 
 terminators and rewritten as the platform newline. Applied to an mp3 this produces UTF-8
 mojibake of roughly double the original size while the `Content-Type` survives intact.
 
-The policy now gates that header on a text content type (`application/json` or `text/*`),
-so binary bodies fall through to the proxy's byte-clean pass-through processor. The API
+The historical fix limited that header to text (`application/json` or `text/*`),
+so binary bodies went through unchanged. The API
 additionally sniffs the container signature before labelling the response and returns
 `502 ... is not valid <fmt> audio` rather than serving a payload the browser can only
 reject opaquely.

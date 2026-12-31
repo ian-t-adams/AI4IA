@@ -44,7 +44,7 @@ failure is not a reason to refresh them.
 Frozen runtime dependencies do not establish byte-for-byte image reproducibility
 or signed provenance. Isolated package build tooling is not in the runtime lock;
 the release workflow separately generates and signs SPDX/SLSA attestations for
-all three production digests and verifies their exact subject, workflow, commit
+both production digests (API and web) and verifies their exact subject, workflow, commit
 and run identity before deployment. See the
 [image attestation gate](./deployment.md#production-image-attestations) for trust,
 retention, failure and reproducibility limits. Read-only base-index drift

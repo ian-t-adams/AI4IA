@@ -220,14 +220,13 @@ template's subscription deployment, resource-group lifecycle, provider
 registration, and role-assignment operations; no such role is maintained here
 today.
 
-The deploy workflow resolves the identity's principal id from
-`AZURE_CLIENT_ID`, exports azd's `AZURE_PRINCIPAL_ID`, and grants the deployment
-identity **Cognitive Services Content Understanding Contributor** on the primary
-Foundry account. When the Foundry toolbox is enabled, Bicep also grants this
-provisioning identity project-scoped **Foundry User** so the foundry-assets
-workflow can reconcile canonical assets. When the private catalog is enabled,
-it receives only **Azure API Center Data Reader** at that API Center service
-scope. These are provisioning grants, not app runtime access.
+The deploy workflow resolves the principal ID from `AZURE_CLIENT_ID` and exports
+`AZURE_PRINCIPAL_ID` for azd. With the private catalog enabled, app Bicep grants
+that identity **Azure API Center Data Reader** on the catalog service.
+Confirm separate grants with the gateway owner: **Cognitive Services Content
+Understanding Contributor** on the primary account for CU setup and **Foundry
+User** on the project for toolbox reconciliation. These are provisioning
+permissions, not app runtime access.
 
 ## 3. Configure GitHub
 
@@ -588,8 +587,8 @@ to that tenant's Container Apps environment.
 
 ## 7. Complete data-plane setup and first validation
 
-When the checked-in `enableFoundryToolbox=true` parameter is deployed, Bicep
-creates the control-plane wiring but not the Foundry data-plane toolbox:
+With `enableFoundryToolbox=true`, Bicep exports the existing project endpoint.
+It does not create the project, grant access or populate the toolbox:
 
 ```powershell
 # Run from the repository root. This exact extra is provisioning-only.
@@ -605,11 +604,11 @@ python scripts/provision-foundry-toolbox.py --check-access
 ```
 
 The preflight fails closed unless the caller has project-scoped **Foundry User**.
-For GitHub reconciliation, Bicep grants that role to the nonempty
-`deploymentPrincipalId`; Azure OIDC login alone is not data-plane authorization.
+Verify that grant for the workflow identity separately. An OIDC login or a
+nonempty `deploymentPrincipalId` does not confer data-plane access.
 
-Keep the established order: the deploy workflow provisions RBAC first, then the
-Foundry-assets workflow reconciles the toolbox with the same OIDC identity. A
+Run deploy first, then let the Foundry-assets workflow reconcile the toolbox
+with the same OIDC identity. A
 successful deploy uploads its azd-produced endpoint as the
 `foundry-assets-context` artifact with 30-day retention. An unprivileged gate
 downloads it from the exact triggering run and distinguishes a successful deploy

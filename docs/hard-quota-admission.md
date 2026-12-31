@@ -111,11 +111,10 @@ The trusted server integration surface is `ai4ia_api.gateway.attempts`:
 | `ModelGatewayClient.attempt_capability` / `attempt_capability_for(api)` | Read-only general/provider-aware availability for preflight/display, never a per-request grant or sufficient admission evidence. Both remain unavailable with staging off or the shipping absent verifier; unsupported provider APIs are refused. Controller-wide `AdmissionController.attempts` remains a deterministic-test seam. |
 
 V1 supports synchronous and SSE **stateless plain-text** Chat Completions,
-Responses and text-only embedding input lists. **Claude is explicitly unsupported
-on this versioned route**, even though its ordinary adapter shares a generic
-proxy-facing chat path. Both selected API and catalog-provider checks refuse it;
-workflow preflight refuses before creating a capped run. Ordinary Claude,
-including SSE cleanup in a different task, is unchanged. V1 also refuses
+Responses and text-only embedding input lists. **Claude is unsupported on this
+versioned route.** Its normal apps Messages route is separate. Both selected API
+and catalog-provider checks refuse it; workflow preflight refuses before
+creating a capped run. V1 also refuses
 all tool declarations and tool/opaque reasoning continuations, provider-hosted
 tools, async/background requests, stateful IDs, media, multimodal input, unknown
 parameters and multiple outputs. Responses retention stays `store=false`.
@@ -128,14 +127,12 @@ complete meter bound.
 
 #### Versioned route staging and construction contract
 
-`AI4IA_GATEWAY_ATTEMPTS_V1_STAGED=false` is an infrastructure staging switch,
-**not a runtime selector or proof**. Separately approved staging would add six
-conditional children to the **existing** APIM: one API, three operations, one
-API policy and one API-scoped subscription. It also adds a secret and Host2
-configuration to the existing proxy Container App and passes the staging posture
-to FastAPI. False creates none of those children or proxy additions. No new
-APIM/Foundry account, role assignment, model deployment, capacity, user balance,
-bootstrap, live probe or activation is part of this source change.
+**Historical design, not a deployment procedure.** The proxy, APIM policies,
+operations and compatibility matrices below describe the earlier one-attempt
+design, not the shared apps gateway. The app no longer provisions that proxy
+or those APIs. The API module still passes `AI4IA_GATEWAY_ATTEMPTS_V1_STAGED`
+(default `false`). It is **not a runtime selector or proof**. Do not infer
+support for monetary caps from this flag or the historical tests.
 
 | Method | API prefix | Exact operation |
 | --- | --- | --- |

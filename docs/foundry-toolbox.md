@@ -194,11 +194,11 @@ requires. The general, reusable fix (already in the schema and the gateway modul
 
 | Concern | How it's wired |
 | --- | --- |
-| **Who can call the toolbox** | The MCP APIM system-assigned managed identity. |
-| **Who reconciles canonical assets** | The OIDC deployment/foundry-assets identity supplied as `deploymentPrincipalId`; this is provisioning-only and is not an app runtime identity. |
+| **Who calls the toolbox** | FastAPI authenticates to the apps gateway. The gateway uses its own identity with Foundry. |
+| **Who reconciles canonical assets** | The deployment workflow's OIDC identity, not the runtime API identity. |
 | **What grant they need** | The **"Foundry User"** role (`53ca6127-db72-4b80-b1b0-d745d6d5456d`, formerly "Azure AI User") at **project** scope — data-plane, not the account-scope Cognitive Services roles. |
 | **Where it's granted** | Gateway-owned. AI4IA IaC authors no Foundry role assignment and passes no principal list to `infra/modules/foundry.bicep`, which only references the existing account and project. |
-| **How each identity is gated** | `main.bicep` adds the APIM MI only under `enableOfficialMcp && enableFoundryToolbox`; it separately adds the nonempty deployment **principal/object ID** under `enableFoundryToolbox` so the asset workflow can reconcile the manifest. |
+| **What the app flags control** | `enableOfficialMcp` enables the curated APIs. `enableFoundryToolbox` exports the project endpoint. `deploymentPrincipalId` selects an API Center reader, not a Foundry user. |
 | **Project endpoint for scripts** | `main.bicep` output `AZURE_FOUNDRY_PROJECT_ENDPOINT`, composed by `foundry.bicep` as `https://{toLower(accountName)}.services.ai.azure.com/api/projects/{project.name}`. |
 
 The Agent Service host (`*.services.ai.azure.com`) is deliberately **not** the account's
@@ -561,8 +561,8 @@ API currently does not support private-network-only projects. See Microsoft's
 5. **Automated reconciliation.** Foundry asset and provisioner changes trigger
    `.github/workflows/deploy.yml` first. After that named workflow completes successfully for a
    push to `main`, `.github/workflows/foundry-assets.yml` checks out the exact deployed
-   `workflow_run.head_sha` and reconciles assets. It has no direct push trigger, so it cannot race
-   ahead of project creation or Foundry User role propagation. Manual dispatch remains available.
+   `workflow_run.head_sha` and reconciles assets. It has no direct push trigger.
+   Manual dispatch remains available.
    Both paths authenticate with OIDC. The deploy workflow uploads its
    azd-produced endpoint as a 30-day `foundry-assets-context` artifact. An
    unprivileged gate verifies the triggering deploy job really ran, downloads the
@@ -571,8 +571,8 @@ API currently does not support private-network-only projects. See Microsoft's
    dispatch requires an explicit `project_endpoint` input. The protected job
    receives the validated endpoint as `AZURE_FOUNDRY_PROJECT_ENDPOINT`, first
    verifies project-scoped Foundry User, then ensures the manifest's skills and
-   `ai4ia-toolbox`. `main.bicep` includes `deploymentPrincipalId` in the primary project's
-   assignments; the preflight still fails with remediation if that grant has not reconciled.
+   `ai4ia-toolbox`. If access is missing, confirm the grant with the gateway owner.
+   Redeploying the app does not grant project access.
    No merged GitHub `vars` endpoint can redirect the automatic path. Unchanged
    runs are no-ops.
 
@@ -583,15 +583,14 @@ API currently does not support private-network-only projects. See Microsoft's
    python scripts/gen-mcp-catalog.py
    ```
 
-7. **Flip the flags and deploy:** `enableOfficialMcp=true` **and** `enableFoundryToolbox=true`,
-   then `azd up`. The toolbox surfaces in the agent tool picker as the `foundry-toolbox`
-   official MCP server; the grant lets APIM's MI bearer invoke it.
+7. **Verify the release.** Confirm `enableOfficialMcp=true`, `enableFoundryToolbox=true`
+   and an issued apps toolbox path, then follow the [deployment runbook](runbooks/deployment.md).
+   Check for the registered `ai4ia-toolbox` in the agent tool picker.
 
-To stop serving the toolbox, set `enableFoundryToolbox=false` and/or remove the
-entry and regenerate the catalog. To stop serving every official MCP endpoint,
-set `enableOfficialMcp=false`. These flags stop runtime wiring and stop declaring
-the corresponding Bicep resources, but **do not delete** previously deployed
-RBAC assignments or APIM children under ARM incremental mode. Full removal is a
+To disable all official MCP servers, deploy with `enableOfficialMcp=false`
+and `enablePrivateToolCatalog=false`. Turning off `enableFoundryToolbox` alone
+only suppresses the exported endpoint. Incremental deployment **does not delete**
+existing APIM children, project grants or assets. Full removal is a
 separately approved, scope-by-scope teardown; verify the literal resource and
 principal IDs afterward.
 
@@ -609,8 +608,8 @@ creates or updates an MCP-kind API, preview version, Streamable HTTP definition,
 APIM environment, and active deployment. Deployment `environmentId` and `definitionId` values are
 API-Center-scoped (`/workspaces/default/...`), as required by the API Center contract rather than
 full ARM IDs. Each deployment carries the **APIM consumer URL**
-(`https://<shared-apim>/<name>/mcp`), never the raw upstream, so discovery and governance stay on the
-same authenticated front door the app consumes. The MCP inventory and registry integration remain
+(`https://<shared-apim>/<name>/mcp`), never the raw upstream. This inventory URL
+is not the apps gateway path used by FastAPI. The MCP inventory and registry integration remain
 public preview. When the catalog is enabled and `deploymentPrincipalId` is nonempty, that
 provisioning/operator identity receives only **Azure API Center Data Reader** at the API Center
 service scope; no app runtime identity or subscription-wide reader is granted. Existing
