@@ -472,6 +472,16 @@ class WorkflowAutomationService:
                 owner, run_id, "acceptance_unknown", "scheduler_ack_unknown",
                 only_from=frozenset({"pending", "acceptance_unknown"}),
             )
+        except DurableScheduleRejectedError:
+            failed = await self.set_status(
+                owner,
+                run_id,
+                "failed",
+                "schedule_rejected",
+                only_from=frozenset({"pending", "acceptance_unknown"}),
+            )
+            if failed.status == "failed" and failed.reason == "schedule_rejected":
+                await self.finish_handle(owner, run_id)
         return (await self.load(owner, run_id))[0]
 
     async def review(
