@@ -19,7 +19,10 @@ from ai4ia_api.workflows.automation_access import WorkflowAccess, WorkflowSelect
 from ai4ia_api.workflows.automation_common import AutomationError, ExecutionLimits
 from ai4ia_api.workflows.automation_service import WorkflowAutomationService
 from ai4ia_api.workflows.automation_store import InMemoryAutomationStore
-from ai4ia_api.workflows.durable import DurableScheduleAcceptanceUnknownError
+from ai4ia_api.workflows.durable import (
+    DurableScheduleAcceptanceUnknownError,
+    DurableScheduleRejectedError,
+)
 from tests.test_agent_runtime import _assistant_text, _assistant_tool_call
 
 
@@ -249,6 +252,38 @@ def test_start_ack_cannot_overwrite_a_worker_approval_wait(client):
         service.review, user.internal_user_id, run.runId, run.draft.id, user,
     )
     assert reviewed.draft.state == "pending"
+
+
+@pytest.mark.parametrize("via", ["service", "http"])
+def test_recover_start_maps_a_definite_rejection_like_start(client, via):
+    service, calls, _ = install(client)
+
+    async def lost(state):
+        raise DurableScheduleAcceptanceUnknownError("ack lost")
+
+    service.host.start_run = lost
+    user, run = begin(client, service)
+    owner = user.internal_user_id
+    handle = client.portal.call(service.owner, owner).value.runs[run.runId]
+    assert run.status == "acceptance_unknown" and handle.active and not handle.terminal
+
+    async def rejected(state):
+        raise DurableScheduleRejectedError("permission denied")
+
+    service.host.start_run = rejected
+    if via == "service":
+        result = client.portal.call(service.recover_start, owner, run.runId)
+        status, reason = result.status, result.reason
+    else:
+        response = client.post(f"/api/workflows/automation/runs/{run.runId}/recover-start")
+        assert response.status_code == 202, response.text
+        status, reason = response.json()["status"], response.json()["reason"]
+    assert (status, reason) == ("failed", "schedule_rejected")
+    state, _ = client.portal.call(service.load, owner, run.runId)
+    assert (state.status, state.reason) == ("failed", "schedule_rejected")
+    handle = client.portal.call(service.owner, owner).value.runs[run.runId]
+    assert handle.terminal and not handle.active
+    assert calls == []
 
 
 def test_rejected_legacy_session_does_not_poison_workflow_admission(client):
