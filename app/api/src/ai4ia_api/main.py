@@ -498,19 +498,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # never taken and the turn is byte-for-byte unchanged; the manual
         # ``/summarize`` command still works regardless.
         app.state.summarizer = build_summarization_service(settings)
+        app.state.workflow_automation = build_workflow_automation(app.state)
+        await check_workflow_automation_ready(app.state)
         # Durable workflow execution. Built ONLY when enabled, so a default
         # deployment constructs no gRPC channel and starts no worker thread.
         # A start failure must not take the app down: every other surface still
         # works, and the run endpoint refuses `durable: true` with a clear 422
-        # rather than accepting work nothing will execute.
-        app.state.workflow_automation = build_workflow_automation(app.state)
-        await check_workflow_automation_ready(app.state)
+        # rather than accepting work nothing will execute. The recorded reason
+        # (disabled / isolated / start_failed; None once started) lets that 422
+        # say why instead of always blaming the flag.
         app.state.durable_workflows = None
-        if (
-            settings.durable_workflows_enabled
-            and not settings.private_recovery_candidate
-            and not settings.chat_pilot_isolation_enabled
-        ):
+        if settings.private_recovery_candidate or settings.chat_pilot_isolation_enabled:
+            app.state.durable_workflows_unavailable_reason = "isolated"
+        elif not settings.durable_workflows_enabled:
+            app.state.durable_workflows_unavailable_reason = "disabled"
+        else:
             from .workflows.durable import DurableWorkflowService
 
             durable = DurableWorkflowService(
@@ -522,7 +524,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 await durable.start()
                 app.state.durable_workflows = durable
+                app.state.durable_workflows_unavailable_reason = None
             except Exception:  # noqa: BLE001 - never fail startup over it
+                app.state.durable_workflows_unavailable_reason = "start_failed"
                 logger.exception(
                     "durable workflows failed to start; durable runs will be "
                     "refused until the next restart"
