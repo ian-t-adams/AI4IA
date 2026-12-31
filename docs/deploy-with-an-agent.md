@@ -130,20 +130,21 @@ reserve adoption and rollout still require the owner.
 
 ## Phase 2 — Deployment identity and OIDC
 
-Ask before running. Creates one user-assigned managed identity and two federated
-credentials.
+Ask before running. Deployment and Pages use different managed identities.
 
 ```powershell
 $subscriptionId = az account show --query id -o tsv
 
 az group create -n rg-ai4ia-cicd -l eastus2
 az identity create -g rg-ai4ia-cicd -n id-ai4ia-deploy --location eastus2
+az identity create -g rg-ai4ia-cicd -n id-ai4ia-read --location eastus2
 
 $clientId    = az identity show -g rg-ai4ia-cicd -n id-ai4ia-deploy --query clientId -o tsv
+$readClientId = az identity show -g rg-ai4ia-cicd -n id-ai4ia-read --query clientId -o tsv
 $principalId = az identity show -g rg-ai4ia-cicd -n id-ai4ia-deploy --query principalId -o tsv
 ```
 
-**Both** federated credentials are required on the same identity:
+Create one federated credential per identity:
 
 ```powershell
 # deploy.yml runs with `environment: production`, so its subject is environment-scoped.
@@ -156,17 +157,19 @@ az identity federated-credential create `
 
 # pages.yml has no environment on its build job, so it uses the main-branch subject.
 az identity federated-credential create `
-  --identity-name id-ai4ia-deploy -g rg-ai4ia-cicd `
+  --identity-name id-ai4ia-read -g rg-ai4ia-cicd `
   --name github-ai4ia-main `
   --issuer https://token.actions.githubusercontent.com `
   --subject "repo:<owner>/<repo>:ref:refs/heads/main" `
   --audiences api://AzureADTokenExchange
 ```
 
-Do not create a second Azure identity for Pages, and do not add an `environment:`
-to the Pages build job — that changes its subject and breaks the trust.
+Pages uses `AI4IA_READ_CLIENT_ID` and refuses the deployment identity.
+After provisioning, obtain approval to grant `id-ai4ia-read` **Reader** only
+on the app resource group. Do not add `environment:` to the Pages build job:
+that would change its OIDC subject.
 
-RBAC (ask again — this is subscription-scoped):
+Deployment identity only (ask again; these roles are subscription-scoped):
 
 ```powershell
 az role assignment create --assignee-object-id $principalId `
@@ -187,12 +190,12 @@ Verify by scope, never by assignee — see [Traps](#traps-that-cost-real-time).
 
 ## Phase 3 — Configure GitHub
 
-Set repository variables with `gh`. These are the ones a deploy refuses to run
-without:
+Set repository variables with `gh`. The reader client ID is for Pages only:
 
 ```powershell
 gh variable set AI4IA_DEPLOYMENT_ENABLED --body true
 gh variable set AZURE_CLIENT_ID           --body $clientId
+gh variable set AI4IA_READ_CLIENT_ID      --body $readClientId
 gh variable set AZURE_TENANT_ID           --body <tenant-guid>
 gh variable set AZURE_SUBSCRIPTION_ID     --body $subscriptionId
 gh variable set AZURE_ENV_NAME            --body <3-20 lowercase chars>
@@ -386,8 +389,9 @@ tokens, so a literal that works in one environment is wrong in the next.
 Content Understanding and toolbox MCP use their own paths on that route.
 Azure OpenAI Realtime and Responses-API Code Interpreter are unavailable.
 
-The Code Interpreter APIM migration can expose stale direct API-identity roles
-from an older incremental deployment. The deploy workflow fails closed and
+The deployment gate's "APIM-only" message refers to a retired Code Interpreter
+path. It checks for direct Foundry inference roles that an older incremental
+deployment left on the API identity. The deploy workflow fails closed and
 prints their literal assignment IDs. Treat the `az role assignment delete --ids
 ...` remediation as a human-owned RBAC change: inspect the account scope,
 principal ID, and role ID before approving it; an agent must not execute it

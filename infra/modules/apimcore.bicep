@@ -44,9 +44,9 @@ resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = {
 }
 
 
-// Always narrow the pre-existing MCP credential before model/realtime APIs are
-// attached to this shared service. This must not depend on enableOfficialMcp:
-// otherwise an older all-APIs subscription could authorize the new model APIs.
+// Scope the subscription to the MCP product even when enableOfficialMcp
+// is false. Otherwise an older all-APIs subscription could authorize
+// unrelated APIs on the shared service.
 resource mcpProduct 'Microsoft.ApiManagement/service/products@2024-05-01' = {
   parent: apim
   name: mcpProductName
@@ -87,6 +87,6 @@ output principalId string = apim.identity.principalId
 // Keep both ends secure:
 //   - mcpSubscriptionKey here
 //   - officialMcpSubscriptionKey in api.bicep
-// The shared apps route uses managed identity instead.
+// The shared apps route ignores this key and uses managed identity.
 @secure()
 output mcpSubscriptionKey string = mcpSubscription.listSecrets().primaryKey

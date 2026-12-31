@@ -3521,7 +3521,7 @@ class DeployWorkflowWiringTests(unittest.TestCase):
         )
 
     def test_the_preflight_discards_its_token_and_verify_acquires_a_fresh_one(self) -> None:
-        """A three-image deploy plus a retried rollout can outlive an access token,
+        """Deploying web and API plus a retried rollout can outlive an access token,
         and an expired one presents as a 401 -- i.e. rolls back a healthy release."""
         preflight = self.step("Preflight the post-deploy canary token").get("run", "")
         fresh = self.step("Acquire the canary token").get("run", "")

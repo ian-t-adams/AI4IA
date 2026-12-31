@@ -92,7 +92,9 @@ session/run tool consent. The owner-scoped `GET` / `PATCH
 generation in the existing per-user Cosmos memory state. Historical absent
 fields default on; no new resource, RBAC, index, migration, or azd variable is
 required. `AI4IA_MEMORY_STORE=disabled` still prevents automatic memory regardless
-of the per-user setting.
+of the per-user setting. With Cosmos memory, a missing Cosmos endpoint or
+unresolved embedding or extraction deployment also disables memory. The
+factory logs a warning and preference requests return 404.
 
 Off preserves explicit record management and historical messages/receipts while
 fencing automatic recall and planner/model-tool mutations. Storage failures are
@@ -656,8 +658,9 @@ poll claim lasts at most 120 seconds and never outlives the ten-minute wait; an
 abandoned or uncertain claim expires to unknown instead of being replayed.
 Stop-waiting fences an in-flight poll or submit, and a stale worker cannot
 overwrite a newer state, so status and stop no longer depend on a single API
-replica. Owner reads of an expired job return 410, and expired jobs leave the
-list.
+replica. Each owner's index keeps the newest 20 job handles. Expired jobs
+disappear from the list and owner reads return 410. Neither expiry nor
+removal from the list deletes the underlying job records or clips.
 
 Ordinary media stays held: the source per-model media permit list is empty, so
 a succeeded ordinary pilot job shows content held and its clip routes refuse.
@@ -1488,7 +1491,9 @@ only app-declared children are the toolbox MCP APIs (not inference).
 
 ### Speech Voice Live (second voice provider)
 
-API-only settings; no azd/IaC propagation is provided:
+These API settings do not come from azd or Bicep. An `apps-rollout` with a
+signed avatar `media_profile` writes the avatar and Speech settings into the
+API revision. See the [signed avatar profiles](runbooks/deployment.md#signed-avatar-profiles).
 
 | Variable | Contract |
 |---|---|

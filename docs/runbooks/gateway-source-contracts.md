@@ -1,11 +1,9 @@
-# Gateway source contracts
+# Gateway source contracts (archive)
 
-> **Superseded in part.** The app-local SimpleL7Proxy, its identity, the APIM
-> `openai` model API, the realtime/Voice Live/Code Interpreter/photo-avatar
-> APIs, the Claude target units and the former gateway module are no longer
-> in source; their rows were removed. Model traffic uses only the gateway-owned
-> shared apps lane. Remaining file/line citations predate that removal and are
-> historical; re-derive them before relying on a line number.
+> **Historical record, not an operating procedure.** The original tables
+> describe the gateway handoff. Their line numbers, outputs and role names
+> do not describe the released templates. The [app binding table](#consumed-app-infrastructure-outputs-without-root-exports)
+> is a later cross-check. Use the current templates for operational decisions.
 
 Use [gateway ownership](gateway-ownership.md) for the current boundary and the
 [declaration inventory](infra-resource-inventory.md) for source ownership.
@@ -181,7 +179,7 @@ cannot consume the public output contract.
 
 ### Consumed app infrastructure outputs without root exports
 
-These current app bindings replace the historical line references for this
+These app bindings replace the historical line references for this
 table. They do not confer ownership of gateway resources.
 
 | Producer output / binding source | Destination; mode and template source |
@@ -233,7 +231,7 @@ writer are removed from source. Incremental deployment does not delete the live
 is a separate, held, gateway- and user-approved live step. Monitoring resources
 remain app-owned.
 
-### Current app-owned Bicep role writers
+### App-owned Bicep role writers at handoff
 
 Built-in Azure role IDs below are public source constants, not credentials.
 For Azure Authorization assignments, the role definition expression is

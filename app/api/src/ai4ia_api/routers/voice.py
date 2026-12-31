@@ -1,10 +1,10 @@
-"""Voice endpoints: speech-to-text and text-to-speech.
+"""Voice configuration, speech-to-text and text-to-speech.
 
-Both ride the same model gateway as chat and share its governance: the caller is
-authenticated, the entitlement gate runs (a disabled user is blocked; an admin
-rate/budget limit applies), and every successful request is metered into the
-per-user usage ledger so voice traffic counts toward rolling rate windows.
+Both POST routes use the chat model gateway, authenticate the caller, check
+entitlements and record successful requests in the user's usage ledger.
 
+- ``GET /api/voice/live/config`` — unauthenticated, read-only provider catalog
+  and browser switches, including whether an avatar is required. No user data.
 - ``POST /api/voice/transcriptions`` — multipart audio upload -> ``{text}``
   using a catalog-selected model. Audio bytes are size-capped and never logged.
 - ``POST /api/voice/speech`` — JSON ``{input, voice, format}`` -> audio bytes

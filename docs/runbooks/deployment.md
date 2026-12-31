@@ -213,9 +213,9 @@ provision could lose the prior rollback target once the placeholder becomes read
 Capture reads the exact selected revision's image and scale, not the app's
 desired template: while a replacement is pending, those templates can differ.
 
-The workflow then builds each service once, tags it with the commit SHA, pushes
-it to the azd-managed ACR, reads the digest assigned by the registry, and deploys
-that fully qualified digest. `azd deploy --from-package` receives a registry
+The workflow builds the web and API images once each. It tags both with the
+commit SHA, pushes them to the azd-managed ACR and deploys each image by
+its registry digest. `azd deploy --from-package` receives a registry
 reference and therefore does not rebuild or repush it. The job summary records
 both immutable references.
 
@@ -890,9 +890,10 @@ date cannot be more than the current period in the past).
 
 ### 7.3 Speech Voice Live fails startup or handshake
 
-**Not served (refused under apps-lane strict mode).** This troubleshooting entry described the retired hosted SimpleL7Proxy or
-realtime path. Model errors now come from the shared apps gateway; see
-[strict gateway-only thin consumer](#strict-gateway-only-thin-consumer).
+The retired realtime path cannot serve Speech. Check the
+[signed avatar profiles](#signed-avatar-profiles), the configured private
+WebSocket origin and the owner's avatar grant. Publishing the web image
+alone does not enable Speech.
 
 ### 7.4 `Provision infrastructure` fails: Cosmos "Container Vector Policy ... capability has not been enabled"
 
@@ -1121,8 +1122,9 @@ not authorize cleanup, tenant/Claude changes, capacity-profile changes or releas
 
 **History: Sora only.** The app no longer deploys Sora 2 or serves the
 `generate_video` tool. Do not restore its flag or clip container.
-[Member video](#signed-member-video-profile) uses separate Fal jobs and private
-playback. The chat tool `draft_video` proposes a scene; only the member can
+[Member video](#signed-member-video-profile) stores Fal job records and clips
+in the generated-image container, not the retired Sora containers.
+The chat tool `draft_video` proposes a scene; only the member can
 submit it from **Video** after reviewing the prompt and consenting.
 
 There is no legacy `/api/videos` route, `AI4IA_VIDEO_BLOB_*` setting or
@@ -2062,7 +2064,7 @@ consumer cannot use this VNet's private path.
 ### Media Blob private path (standalone)
 
 The private API uses the generated-media account's `images` container for
-image artifacts and the video proof ledger. On 2026-12-25 one caller-filtered
+images, video jobs, clips and the video proof ledger. On 2026-12-25 one caller-filtered
 `PutBlob` returned `403 AuthorizationFailure` during the refused proof. Public
 networking was disabled, the account had no private endpoint, and the serving
 API identity already had Blob Data Contributor. A missing network route is the
@@ -2898,9 +2900,12 @@ of the home tenant (see [member access](../configuration-reference.md)).
 Members submit only a model, a single-line prompt (up to 1,000 UTF-16 code
 units) and fresh Fal consent. Each of the five profiles uses fixed settings.
 **Review in Video** opens a draft, not a job. The packaged prices expire at
-`2027-01-27T20:57:57Z`; verify `validUntil` in `apps_video_prices.json` before
-each release. This is
-a separate opt-in to the signed apps API rollout. It needs no approval document:
+`2027-01-27T20:57:57Z`. At or after that time, the release tool refuses to
+apply or carry forward this profile with those prices. An already serving
+revision can still accept paid member requests; new estimates show **Unknown**.
+Verify `validUntil` in `apps_video_prices.json` before each release.
+
+This profile is a separate opt-in to the signed apps API rollout. It needs no approval document:
 admission refuses a nonempty `MEDIA_APPROVAL`, and the workflow never reads the
 approval secret for it. The reviewed source, the gateway's standing app grant
 and its rate limits are the controls. Activate only after the gateway owner
@@ -3144,10 +3149,10 @@ it needs separate approval.
 
 #### MAI first proof (historical)
 
-MAI-Thinking-1 (Preview) retired 2027-03-02 with no successor, and AI4IA
-dropped MAI chat entirely after the gateway withdrew `mai/chat/completions`;
-the model, its catalog rows and `mai/chat/completions` are no longer part of
-AI4IA's app catalog. This worked example is retained only as the historical
+MAI-Thinking-1 (Preview) is scheduled to retire on 2027-03-02 with no
+successor. The gateway plans to withdraw `mai/chat/completions` after
+2027-02-23. AI4IA has already removed the model and route from its catalog.
+This worked example is retained only as the historical
 record of the first staged proof (#765/#766/#767); it is not a repeatable
 procedure and must not be used as a template for a model that is still issued.
 

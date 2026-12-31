@@ -34,13 +34,13 @@ param documentStoragePrivate bool = false
 @description('Container for library originals, parsed content and chunks.')
 param documentBlobContainer string = 'documents'
 
-@description('Add a short-lived attachment container and lifecycle policy when document storage is enabled.')
+@description('Add a temporary attachment container and lifecycle policy to document storage. main.bicep does not enable this.')
 param deployInlineAttachmentStorage bool = false
 
-@description('Container for original attachment bytes scoped to the owner and conversation.')
+@description('Container name used only when both document and inline attachment storage are enabled.')
 param inlineAttachmentBlobContainer string = 'ephemeral-attachments'
 
-@description('Create the generated-image container in the media account.')
+@description('Create the private container for generated images, video job records and clips.')
 param deployImageStorage bool = false
 
 @description('Disable public network access to media storage. Deploy its private endpoint and DNS separately.')
@@ -49,7 +49,7 @@ param mediaStoragePrivate bool = false
 @description('Container for owner-private generated images and related media.')
 param imageBlobContainer string = 'images'
 
-@description('Create the avatar records container in Cosmos and preview container in Blob storage.')
+@description('Create Cosmos avatar records and Blob preview containers. main.bicep does not enable this; signed avatar profiles require existing storage.')
 param deployPhotoAvatarStorage bool = false
 
 @description('Container for owner-private copies of avatar previews.')
@@ -371,11 +371,11 @@ resource documentContainer 'Microsoft.Storage/storageAccounts/blobServices/conta
   }
 }
 
-// Dedicated EPHEMERAL container for inline-attachment original bytes (inline code
-// interpreter; default OFF). Kept clearly apart from the durable
-// library container so the short-lived originals never mingle with the corpus, and
-// a blob lifecycle rule (below) is the durable TTL backstop in addition to the
-// app's own delete-on-document-delete / purge-on-session-delete cleanup.
+// Optional storage for the original bytes of inline attachments.
+// The root template does not enable it. The apps route disables
+// Code Interpreter, which previously consumed these originals.
+//
+// Keep short-lived originals separate from the durable library.
 resource inlineAttachmentContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (deployDocumentStorage && deployInlineAttachmentStorage) {
   parent: documentBlobService
   name: inlineAttachmentBlobContainer
@@ -384,10 +384,10 @@ resource inlineAttachmentContainer 'Microsoft.Storage/storageAccounts/blobServic
   }
 }
 
-// Lifecycle TTL: hard-expire anything left in the ephemeral container after 1 day.
-// Belt-and-suspenders behind the app's explicit cleanup — guarantees no inline
-// original lingers even if a delete is missed. Scoped by the container-name prefix
-// so it never touches the durable library container on the same account.
+// Only the optional attachment container gets a cleanup rule.
+// Block blobs become eligible for deletion more than one day
+// after creation. The lifecycle policy does not guarantee an
+// exact deletion time.
 resource documentBlobLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = if (deployDocumentStorage && deployInlineAttachmentStorage) {
   parent: documentStorage
   name: 'default'
@@ -454,11 +454,11 @@ resource documentStorageDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-
 }
 
 // ---------------- Generated-media blob storage ----------------
-// Generated images and current video jobs use the media account, separate
-// from the document library. Avatar previews have their own container.
-// Authenticated routes enforce ownership; clients never get a public URL.
-// Incremental deployment leaves old Sora containers in place. The app
-// neither reads those clips nor provisions the old containers.
+// Generated images ({userId}/generated/) and video jobs and clips
+// ({owner}/video-jobs/) share one private container. Avatar previews use
+// a separate container in this account only with deployPhotoAvatarStorage.
+// Authenticated routes enforce ownership. Incremental deployment retains
+// old Sora containers; the app no longer reads or provisions them.
 var imageStorageName = 'sti${uniqueString(resourceGroup().id)}'
 var deployMediaStorage = deployImageStorage || deployPhotoAvatarStorage
 

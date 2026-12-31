@@ -155,7 +155,7 @@ FASTAPI_NATIVE_TELEMETRY: TelemetryConfig = {
 
 
 def _build_video_jobs(settings: Settings, gateway: ModelGatewayClient):
-    """Text-to-video pilot. Off (or chat-only isolation) builds no transport or Blob store."""
+    """Build pilot and member video jobs. Off or chat-only uses memory and no transport."""
     from .library.blob_store import InMemoryBlobStore
     from .video_jobs.service import VideoJobsService
     from .video_jobs.store import VideoJobStore
@@ -431,11 +431,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             entitlements=app.state.entitlements,
             metering=app.state.usage,
         )
-        # Durable store for tool-generated images. Shared (single
-        # instance) so the byte written during a tool turn is readable by the
-        # later authenticated serve request. Durable AzureBlobStore when
-        # image_blob_account_url is set; an in-memory store locally/in tests.
-        # Independent of the document library (image generation ships live).
+        # Images and video jobs use separate stores backed by the same private
+        # container. Signed avatar profiles require previews in a different
+        # container on that account. Local tests can store images in memory.
         app.state.image_artifacts = ImageArtifactStore(build_image_blob_store(settings))
         # Custom photo avatars (default OFF). None while the flag is off, so every
         # route except /config answers 404 and no provider client, store or Blob

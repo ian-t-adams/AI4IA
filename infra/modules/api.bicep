@@ -1,6 +1,6 @@
 // FastAPI backend (app/api) running on Container Apps.
-// azd builds app/api/Dockerfile, pushes to ACR, and deploys into this app
-// (matched by the `azd-service-name: api` tag).
+// The ordinary deploy workflow builds and scans the API image once.
+// azd deploy api --from-package deploys the pinned registry digest.
 @description('Region for the API Container App.')
 param location string
 
@@ -73,7 +73,7 @@ param apiIdentityClientId string
 @description('Registry hostname for pulling the application image.')
 param acrLoginServer string
 
-@description('API container image. The quickstart default is a placeholder, not a release.')
+@description('Initial API image. The quickstart default is a placeholder. The deploy workflow promotes the scanned image by digest.')
 param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
 @description('Stage legacy proxy attempt metadata. This does not select an apps route or enable retries. Startup still validates legacy prerequisites when set.')
@@ -223,7 +223,7 @@ param workflowApprovalsEnabled bool = false
 @description('Allow finite schedules for safe workflows. Requires workflow approvals and does not grant consent.')
 param workflowSchedulingEnabled bool = false
 
-@description('Enable image generation in the composer and chat tools. Requires durable media storage outside local development.')
+@description('Enable the Image task and let chat models and agents opt into generate_image. Defaults off here and on in main.parameters.json. Also passes storage settings for video jobs and clips.')
 param imageGenerationEnabled bool = false
 
 @description('Request image editing. Requires image generation and an eligible model; the apps gateway forces it off.')
@@ -357,10 +357,10 @@ var sharedGatewayEnv = concat([
     value: sharedGatewayDeployments
   }
 ] : [])
-// Web IQ search (default-OFF). The API key is held as a Container App secret and
-// referenced by env only when web search is enabled AND a key is supplied;
-// otherwise the api falls back to EntraID (managed identity) when the feature is
-// on, or stays fully dormant when off (no secret, no env — byte-for-byte inert).
+// The checked-in profile enables WebIQ. The API uses a supplied or
+// inherited key from a Container App secret, or managed identity
+// if neither is available. Disabling search omits its environment
+// settings without removing inherited secrets.
 var hasWebIqKey = webSearchEnabled && (!empty(webIqApiKey) || contains(inheritedSecretNames, 'webiq-api-key'))
 var webIqSecrets = hasWebIqKey ? [
   {
@@ -437,15 +437,15 @@ var memoryEnv = [
   }
 ]
 
-// Auto-summarization (context auto-fold). Default OFF: with the flag unset the
-// chat assembler never folds older turns, so the default chat path is
-// byte-for-byte unchanged and the manual /summarize command is unaffected. When
-// enabled, the api folds the oldest turns into the session's running summary once
-// the assembled transcript would exceed the model-derived threshold; only the
-// newest turns are sent verbatim alongside the summary, while the full transcript
-// is always retained in storage + the UI scrollback. The fold shaping
-// (recent-turns kept, threshold ratio, fallback chars, max output) keeps its
-// config defaults unless separately overridden.
+// The checked-in profile enables automatic summarization.
+// When the conversation exceeds the model's context threshold,
+// the API sends a running summary alongside the most recent turns.
+// The original messages stay in storage and in the conversation.
+//
+// Manual /summarize works even when automatic summarization is off.
+// This flag does not change the API settings
+// for the context threshold, the number of recent turns to keep,
+// the fallback character count or the maximum summary length.
 var summarizationEnv = autoSummarizationEnabled ? [
   {
     name: 'AI4IA_AUTO_SUMMARIZATION_ENABLED'
@@ -517,11 +517,11 @@ var documentEnv = documentUnderstandingEnabled ? concat([
   }
 ], documentBlobEnv, documentCuEnv, documentCuPreviewEnv) : []
 
-// Durable workflow execution (default OFF). Emitted only when the scheduler was
-// actually provisioned AND its endpoint is non-empty: an enable flag without an
-// endpoint would fail startup validation, which is correct but a worse failure
-// than simply not claiming the feature is on. The task hub is the isolation
-// boundary, so both values must travel together.
+// The checked-in profile enables durable workflows. The API needs both
+// the scheduler endpoint and the hub name, which isolates the workflow state.
+// Emit durable settings only when enabled with a nonempty endpoint.
+// Approval and scheduling flags below are separate: enabling the scheduler
+// alone grants neither permission.
 var workflowAutomationEnv = [
   {
     name: 'AI4IA_WORKFLOW_APPROVALS_ENABLED'
@@ -643,10 +643,10 @@ var logAnalyticsEnv = empty(logAnalyticsWorkspaceCustomerId) ? [] : [
   }
 ]
 
-// Custom tools / BYO MCP. Default OFF: nothing is emitted, so the api
-// keeps the feature dormant (404). When enabled, emit the flag and — for durable
-// connection secrets (12B) — the Key Vault URI; the api MI holds Secrets Officer
-// on that vault. An empty URI leaves the api on its in-memory secret store.
+// The checked-in profile enables custom MCP tools. Outside local
+// development, the API requires a Key Vault URI for connection secrets.
+// Only local development can use an in-memory secret store.
+// Disabling the feature omits its settings.
 var customToolsVaultEnv = !empty(customToolsKeyVaultUri) ? [
   {
     name: 'AI4IA_CUSTOM_TOOLS_SECRET_VAULT_URI'

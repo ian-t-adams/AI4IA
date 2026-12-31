@@ -15,7 +15,7 @@ model routing or feature availability.
 ## Standup sequence
 
 1. Preflight the subscription, providers, model access, lifecycle, and quota.
-2. Create one deployment identity and two GitHub OIDC federated credentials.
+2. Set up separate deployment and Pages reader identities, each with its own GitHub OIDC subject.
 3. Grant Azure RBAC and configure GitHub variables/secrets.
 4. Create the API and SPA Entra registrations.
 5. Select the environment posture and naming tokens.
@@ -140,19 +140,20 @@ created.
 
 ## 2. Create the deployment identity and OIDC trust
 
-Create a user-assigned managed identity in the target tenant:
+Use separate user-assigned managed identities in the target tenant:
 
 ```powershell
 $subscriptionId = az account show --query id -o tsv
 
 az group create -n rg-ai4ia-cicd -l eastus2
 az identity create -g rg-ai4ia-cicd -n id-ai4ia-deploy --location eastus2
+az identity create -g rg-ai4ia-cicd -n id-ai4ia-read --location eastus2
 
 $clientId = az identity show -g rg-ai4ia-cicd -n id-ai4ia-deploy --query clientId -o tsv
 $principalId = az identity show -g rg-ai4ia-cicd -n id-ai4ia-deploy --query principalId -o tsv
 ```
 
-Create **both** federated credentials:
+Federate each identity with its own subject:
 
 ```powershell
 # deploy.yml uses environment: production, so its OIDC subject is environment-scoped.
@@ -165,17 +166,17 @@ az identity federated-credential create `
 
 # pages.yml has no environment on its build job; live status refresh uses main's ref subject.
 az identity federated-credential create `
-  --identity-name id-ai4ia-deploy -g rg-ai4ia-cicd `
+  --identity-name id-ai4ia-read -g rg-ai4ia-cicd `
   --name github-ai4ia-main `
   --issuer https://token.actions.githubusercontent.com `
   --subject "repo:<owner>/<repo>:ref:refs/heads/main" `
   --audiences api://AzureADTokenExchange
 ```
 
-Both subjects are required on the same deployment identity. The
-production-environment subject authorizes `deploy.yml`; the main-branch subject
-separately authorizes the Azure-backed status refresh in
-`.github/workflows/pages.yml`. Do not create a second Azure identity for Pages.
+The production-environment subject authorizes `deploy.yml`. Pages uses the
+dedicated reader identity (`AI4IA_READ_CLIENT_ID`) with the main-branch subject.
+Once the app resource group exists, grant **Reader** only on that group to
+`id-ai4ia-read`. Pages refuses to reuse the deployment identity.
 Adding an environment to the Pages build job would change its subject and break
 this trust. Missing branch federation makes Azure login fail, and the workflow
 intentionally refuses to publish stale seed data.
@@ -238,6 +239,7 @@ Set repository variables under **Settings → Secrets and variables → Actions*
 |---|---|
 | `AI4IA_DEPLOYMENT_ENABLED` | `true`; use `false` only when the repository intentionally has no Azure deployment target |
 | `AZURE_CLIENT_ID` | Deployment identity client id |
+| `AI4IA_READ_CLIENT_ID` | Pages only: client ID of `id-ai4ia-read`, not the deployment identity |
 | `AZURE_TENANT_ID` | Target Entra tenant GUID |
 | `AZURE_SUBSCRIPTION_ID` | Target subscription GUID |
 | `AZURE_ENV_NAME` | 3-20 lowercase letters/digits with internal hyphens, such as `prod` or `ai4ia-prod` |
@@ -324,7 +326,7 @@ Referencing the environment in the workflow creates it but does not add
 protection automatically.
 
 Under **Settings → Pages**, select **GitHub Actions** as the source. The Pages
-build uses the main-branch federated credential from section 2 to refresh live
+build uses the reader's main-branch federated credential from section 2 to refresh
 status before publishing. Its repository-variable check, Azure login, and status
 refresh are mandatory: any failure stops artifact upload rather than republishing
 an old snapshot.
@@ -446,6 +448,7 @@ Environment-specific values are centralized:
 | Resource environment | `AZURE_ENV_NAME` | Feeds the resource group and most resource names |
 | Subscription/tenant/region | `AZURE_*` repository variables | Must target the new environment |
 | Deployment identity | `AZURE_CLIENT_ID` | Recreate in every tenant |
+| Pages reader | `AI4IA_READ_CLIENT_ID` | Separate Reader on the app resource group |
 | User authentication | `AI4IA_ENTRA_*` | Recreate registrations in every tenant |
 | Admin identities | `AI4IA_ADMIN_SUBJECTS` | User object ids change across tenants |
 | Model deployment token | `infra/models.json` `naming.subscriptionToken` | Stamped into deployment names and runtime catalog |
@@ -683,13 +686,14 @@ for every row; keep failures as failures rather than converting them to notes.
    vanity hostname; perform one model-backed chat.
 5. Verify the authenticated API path reaches the shared apps gateway → Foundry.
 6. Exercise each enabled capability with the bounded fixtures below; the
-   deployment canary proves only one non-streaming chat turn. Realtime, Voice
-   Live, photo avatars and Code Interpreter are not served (refused under
-   apps-lane strict mode); do not attempt to enable them.
+   deployment canary proves only one non-streaming chat turn. Azure OpenAI
+   Realtime and Code Interpreter are not served (refused under apps-lane
+   strict mode). Fresh provisioning does not enable Speech Voice Live or
+   photo avatars. See the [signed avatar profiles](deployment.md#signed-avatar-profiles).
 7. Confirm the expected admin user can reach `/api/admin/*`.
 8. Confirm Web search health reports the intended auth mode.
-9. If Pages is enabled, run/publish it and confirm the status snapshot names the
-   new subscription, resource group, and endpoints.
+9. If Pages is enabled, verify the reader's scope and the published snapshot's
+   timestamp and service health. Public output omits resource identifiers.
 
 | Capability | Bounded fixture | Expected result | Cleanup |
 | --- | --- | --- | --- |
@@ -701,7 +705,7 @@ for every row; keep failures as failures rather than converting them to notes.
 | Web search (when enabled) | One query for a stable public fact with a source requirement | One bounded result set with source links; invocation approval follows current policy | Delete the test session |
 | Image (when enabled) | One lowest-supported-size image: `solid blue square, no text` | One completed artifact owned by the operator; usage entry records the attempt | Delete the generated artifact |
 | Azure OpenAI Realtime | No live fixture on the shared apps route | Not served (refused under apps-lane strict mode) | None |
-| Speech Voice Live (only if separately enabled and approved) | Select `speech_voice_live`, say `first release voice check` and stop after the transcript or 30 seconds | Authenticated WebSocket succeeds and transcript contains the phrase | End and delete the test session; retain no audio |
+| Speech Voice Live (only if separately enabled and approved) | For an avatar-only profile select one authorized avatar. Say `first release voice check` and stop after the transcript or 30 seconds | Authenticated WebSocket succeeds and transcript contains the phrase | End and delete the test session; retain no audio |
 | Admin | Open one usage rollup and one resource panel as the configured admin; repeat as a non-admin | Admin succeeds; non-admin receives the expected denial | None; read-only |
 
 Use one UUID per run so cleanup can be proved with a negative lookup. Stop after
@@ -739,7 +743,7 @@ A tenant migration is a parallel standup, not an in-place retarget:
 
 Do not carry these values across unchanged:
 
-- The deployment identity and both federated credentials.
+- The deployment and Pages reader identities and their federated credentials.
 - API/SPA Entra application ids and service principals.
 - `AI4IA_ADMIN_SUBJECTS`; the same person has a different object id in the new
   tenant.

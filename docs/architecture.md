@@ -122,12 +122,12 @@ See [the canary configuration and rollback boundary](configuration-reference.md#
 
 | Credential | Holder and allowed use |
 | --- | --- |
-| API managed identity | FastAPI calls the apps lane (models and toolbox MCP) with an Entra bearer token for the gateway audience |
+| API managed identity | FastAPI calls the apps lane (models, toolbox MCP and Content Understanding) with an Entra bearer token for the gateway audience |
 | Legacy official MCP key | Used only outside the apps lane; FastAPI calls only that APIM product's APIs |
 
 Application credentials are scoped and are not reused across hops. The gateway
-authenticates to Foundry with its own identity. FastAPI has no direct
-model-inference role; its native Content Understanding permission is separate.
+authenticates to Foundry with its own identity. FastAPI does not call
+Foundry directly for inference or Content Understanding.
 User MCP credentials live in Key Vault, with opaque references in Cosmos.
 
 ### As-built model path (shared apps gateway)
@@ -183,7 +183,9 @@ and owns the user-visible outcome, governance and usage accounting.
 
 Azure OpenAI Realtime and the legacy Speech routes are not served (refused
 under apps-lane strict mode). Optional Speech Voice Live uses a separately
-issued private WebSocket route. Photo avatar management has its own gates;
+issued private WebSocket route. The [signed avatar profiles](runbooks/deployment.md#signed-avatar-profiles)
+require the apps Speech transport and one authorized avatar per session.
+Photo avatar management has its own gates;
 the UI alone enables neither capability. Turn-based transcription and
 text-to-speech use the apps route independently.
 
@@ -633,10 +635,10 @@ whatever happens to be live.
 
 | Choice or gap | Implication |
 | --- | --- |
-| Private data paths, not blanket isolation | Cosmos public access is disabled. The API needs private connectivity and DNS. Document and media Blob paths have [separate procedures](runbooks/deployment.md#api-only-private-cosmos-recovery); public web ingress is a different boundary. |
+| Private data paths, not blanket isolation | Production uses the private API network phase. Cosmos and both Blob accounts disable public access. Search and API ingress still use public endpoints. See [private connectivity](runbooks/deployment.md#api-only-private-cosmos-recovery). |
 | One gateway-owned apps lane | Lower operational complexity; a gateway failure affects every model capability, and there is no app-local fallback |
 | Optional paid capabilities | Search, durable orchestration, model capacity, and supporting services need explicit cost/quota review; a budget alert is not a spending cap |
-| Library without an Azure Search endpoint | An in-memory chunk store is allowed outside local development, so vector retrieval becomes replica-local/restart-volatile even while manifests and source bytes remain durable |
+| Library without an Azure Search endpoint | Only local development permits an in-memory chunk store. Outside local, an enabled library requires a Search endpoint at startup. |
 | Cross-container conversation deletion | A writer authorized before deletion can insert a child after the deletion scan. Transactional co-location or durable orphan reconciliation needs a separate data/retention design |
 | Cosmos continuous backup; incomplete Blob recovery | Rebuildable infrastructure is not recoverable user data. Read the [recovery runbook](runbooks/teardown.md#rollback) before deletion |
 | Key Vault purge protection defaults off | Rebuild flexibility trades away irreversible-delete protection; enabling it is an irreversible operational decision |

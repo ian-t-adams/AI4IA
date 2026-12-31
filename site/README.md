@@ -140,7 +140,9 @@ site/
 
 [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) publishes `site/` to GitHub
 Pages on every push to `main` (and twice daily). Every publish refreshes the status snapshot
-using the existing deploy identity's required `ref:refs/heads/main` federated credential.
+using the dedicated reader (`AI4IA_READ_CLIENT_ID`) with a `ref:refs/heads/main`
+federated credential and Reader only on the app resource group. The build
+refuses to reuse the deployment identity.
 Missing repository variables or failed Azure authentication stop that publication rather than
 shipping committed seed data as if it were current.
 
@@ -155,7 +157,6 @@ neither cadence silently overwrites the other's evidence.
 Both entry workflows pass existing repository variables as explicit
 `workflow_call` secrets to local publisher workflows. This masks configuration
 before the runner displays step inputs/environment, including Azure login.
-There is no new credential, role, variable migration, schedule or identity.
 Azure CLI login output is disabled. Reader errors expose only fixed diagnostics,
 not resource identifiers or provider response text.
 

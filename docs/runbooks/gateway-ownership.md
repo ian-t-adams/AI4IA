@@ -167,8 +167,8 @@ Bicep Azure resource declaration, its type, symbol, file and line, ownership,
 original writer status and current reference status. The source of this inventory
 is `infra/resource-ownership.json`, consumed by
 `scripts/check-infra-ownership.py` and the existing infra CI job.
-[Source contracts](gateway-source-contracts.md) trace Speech/CU homes, every
-consumed output and secret-delivery name, and project/operational role expressions.
+The [source contracts archive](gateway-source-contracts.md) preserves the
+handoff comparison, not the current deployment contract.
 
 The guard rejects gateway-owned APIM and Cognitive Services writes anywhere
 under `infra`, gateway-supporting writes in the dedicated reference modules,
@@ -205,13 +205,14 @@ and placement. [Member video](deployment.md#signed-member-video-profile) uses
 the separate Fal grant. Unmapped operations fail closed; see the
 [requirements](../apps-gateway-requirements.json). Azure OpenAI Realtime,
 legacy Speech routes, Code Interpreter and image edits are not served.
-Optional Speech Voice Live and avatar management use separately issued
-transports, not the retired app-local proxy.
+The [signed avatar profiles](deployment.md#signed-avatar-profiles) use the
+apps Speech transport for avatar management and avatar-only Voice Live,
+not the retired app-local proxy.
 
 | Surface | Source route | Gateway and AI4IA responsibilities |
 | --- | --- | --- |
 | HTTP chat, Responses, agents, embeddings, image generation | FastAPI -> gateway-owned apps SimpleL7Proxy `/ai4ia/v1` -> gateway APIM -> Foundry | Gateway owns proxy, APIM routing and model accounts/deployments; AI4IA adapts requests and enforces user policy. |
-| Content Understanding | FastAPI -> manifest `contentUnderstandingPath` on the apps gateway; postprovision verifies defaults separately | Gateway owns the account, model bindings and access. AI4IA owns custom analyzers, document processing and authorization. |
+| Content Understanding | FastAPI -> manifest `contentUnderstandingPath` on the apps gateway. The API ignores the direct URL and key; postprovision verifies defaults separately. | Gateway owns the account, model bindings and access. AI4IA owns custom analyzers, document processing and authorization. |
 | Official MCP | FastAPI -> manifest `foundryToolboxMcpPath` with managed identity on the apps route | AI4IA retains its MCP APIs, backends, product, subscription, policies and associations on the gateway-owned APIM parent. It checks catalog, protocol, approvals and destinations. |
 | Foundry toolbox and agent tools | Official MCP client -> AI4IA Foundry toolbox endpoint/project connection; manifests/skills reconciled by the toolbox provisioner | AI4IA owns agents, toolbox, tools, skills and data/tool connections on the existing gateway-owned account/project. These app children are not transferred by default; no tool content is removed. |
 | BYO MCP and app Search | FastAPI -> approved user MCP endpoint or app Azure AI Search | App-owned; no gateway ownership inference from an external tool name or embedding dependency. Gateway owns only the embedding model endpoint. |

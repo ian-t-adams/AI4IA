@@ -476,7 +476,7 @@ class VoiceLiveCanaryTests(unittest.TestCase):
 
 
 class VoiceLiveDocumentationContractTests(unittest.TestCase):
-    """Voice Live has no apps-gateway route, so operator docs must not enable it."""
+    """Distinguish signed avatar profiles from retired realtime enablement."""
 
     NOT_SERVED = "not served (refused under apps-lane strict mode)"
 
@@ -495,6 +495,7 @@ class VoiceLiveDocumentationContractTests(unittest.TestCase):
         for name, text in documents.items():
             with self.subTest(document=name):
                 self.assertIn(self.NOT_SERVED, " ".join(text.lower().split()))
+                self.assertIn("signed avatar profiles", " ".join(text.lower().split()))
                 self.assertNotIn("AI4IA_SPEECH_VOICE_LIVE_ENABLED=true", text)
                 self.assertNotIn("AI4IA_VOICE_PROVIDER_ALLOWLIST=azure_openai,speech_voice_live", text)
                 self.assertNotIn("--url $voiceUrl", text)

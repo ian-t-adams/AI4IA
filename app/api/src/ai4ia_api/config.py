@@ -239,10 +239,10 @@ class Settings(BaseSettings):
     shared_gateway_video_jobs_enabled: bool = False
     apps_media_attribution_features: str = ""
     _media_attribution_features: frozenset[str] = PrivateAttr(default=frozenset())
-    # Apps video jobs are separate from legacy clips and the provider-free CLI.
-    # read_only never submits. Paid submissions require an issued profile and
-    # consent. Enrolled pilots use release allowances; members use fixed settings
-    # and verified home-tenant access instead. Qualification is a separate gate.
+    # read_only never submits. Paid jobs need an issued model on the paid
+    # list and fresh consent. Pilots need a release allowance and a separate
+    # permit for ordinary playback. Members use fixed settings and verified
+    # home-tenant access instead. Qualification is a separate gate.
     apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
     apps_video_jobs_pilot_principals: str | None = Field(default=None, repr=False)
     apps_video_jobs_paid_models: str | None = None
@@ -310,7 +310,7 @@ class Settings(BaseSettings):
     # ``/v1/realtime?model=`` instead); 2025-04-01-preview is verified against the
     # deployed gpt-realtime (version 2025-08-28) on Microsoft Learn.
     realtime_api_version: str = "2025-04-01-preview"
-    # Legacy realtime endpoint, not the apps Speech WebSocket origin.
+    # Legacy realtime endpoint. IaC does not set it; the apps lane disables Azure OpenAI realtime.
     realtime_base_url: str | None = None
     # Scoped APIM realtime subscription. It must never reuse the proxy ingress key.
     realtime_gateway_api_key: str | None = None
@@ -593,13 +593,13 @@ class Settings(BaseSettings):
     # Editing requires image generation. The apps route disables editing.
     image_editing_enabled: bool = False
 
-    # Current images and video jobs use private media storage, independent of
-    # the document library. Clients read through owner-checked API endpoints.
+    # Images, video job records and clips share a private container. Signed
+    # avatar profiles require the same account with a separate avatars container.
     image_blob_account_url: str | None = None
     image_blob_container: str = "images"
 
-    # On the apps route, avatar access requires the Speech transport. Text
-    # creation and deletion have separate gates; existing access grants neither.
+    # Signed avatar-use-v1 and avatar-text-v1 profiles require apps Speech.
+    # Only avatar-text-v1 enables creation. Both keep deletion off.
     photo_avatars_enabled: bool = False
     apps_avatar_text_create_enabled: bool = False
     apps_avatar_delete_enabled: bool = False
@@ -1233,11 +1233,11 @@ class Settings(BaseSettings):
 
     @property
     def document_upload_limit_bytes(self) -> int:
-        """Library (Content Understanding entry) upload cap; GR-6 lowers it for the gateway route.
+        """Library admission limit on the Content Understanding route.
 
-        Mistral has a lower 30 MiB cap. The library summary reports this
-        effective limit, but attachment capabilities still report the raw
-        maximum, so the composer can accept files the API rejects with 413.
+        The library summary reports the effective limit. Generic attachment
+        capabilities report the configured maximum instead. Session uploads
+        have a separate 10 MB limit. Mistral OCR accepts at most 30 MiB.
         """
         if self.apps_content_understanding_enabled:
             from .content_understanding.models import CU_GATEWAY_MAX_UPLOAD_BYTES
