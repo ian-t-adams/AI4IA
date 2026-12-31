@@ -239,12 +239,10 @@ class Settings(BaseSettings):
     shared_gateway_video_jobs_enabled: bool = False
     apps_media_attribution_features: str = ""
     _media_attribution_features: frozenset[str] = PrivateAttr(default=frozenset())
-    # Default-off apps-lane text-to-video pilot, separate from the retired legacy
-    # video generation and from the provider-free proof CLI. ``read_only`` serves
-    # only the owner's existing jobs; ``paid`` also admits submissions, but only
-    # for verified pilot principals, issued profiles and an explicit per-model
-    # allowance (empty = zero; three in total). Ordinary playback also requires
-    # a separate per-model permit.
+    # Apps video jobs are separate from legacy clips and the provider-free CLI.
+    # read_only never submits. Paid submissions require an issued profile and
+    # consent. Enrolled pilots use release allowances; members use fixed settings
+    # and verified home-tenant access instead. Qualification is a separate gate.
     apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
     apps_video_jobs_pilot_principals: str | None = Field(default=None, repr=False)
     apps_video_jobs_paid_models: str | None = None
@@ -302,29 +300,21 @@ class Settings(BaseSettings):
     # SDKs retry internally. See ai4ia_api.http_retry.
     outbound_retry_max_attempts: int = 3
     outbound_retry_deadline_seconds: float = 20.0
-    # --- Voice Live: real-time speech-to-speech relay ---
-    # Feature-flagged and default-OFF: with realtime_enabled=False the
-    # ``/api/voice/live`` WebSocket refuses (closes immediately), so the app's
-    # default behavior is byte-for-byte unchanged. When enabled, the browser
-    # connects to the API's external ingress (the Next.js HTTP proxy can't proxy
-    # WebSockets) and the relay opens the upstream realtime socket through APIM,
-    # bypassing the HTTP/SSE-only SimpleL7Proxy. The browser never sees the
-    # deployment or gateway credential. Governance (auth + entitlement gate +
-    # metering + Origin/auth validation) is enforced in the relay.
+    # The apps route disables Azure OpenAI Realtime. Speech Voice Live has a
+    # separate transport and can use the relay even when realtime_enabled is false.
+    # The browser connects to the API, which checks the origin and caller and
+    # keeps the upstream gateway credential server-side.
     realtime_enabled: bool = False
     # Azure OpenAI realtime preview api-version. The preview surface is reached at
     # ``{base}/realtime?api-version=<v>&deployment=<dep>`` (the GA surface uses
     # ``/v1/realtime?model=`` instead); 2025-04-01-preview is verified against the
     # deployed gpt-realtime (version 2025-08-28) on Microsoft Learn.
     realtime_api_version: str = "2025-04-01-preview"
-    # Upstream APIM base for the realtime WebSocket. Deployed IaC sets this
-    # separately from the SimpleL7Proxy model gateway URL. Local-only setups may
-    # omit it and use the model-gateway fallback. http(s) is converted to ws(s).
+    # Legacy realtime endpoint, not the apps Speech WebSocket origin.
     realtime_base_url: str | None = None
     # Scoped APIM realtime subscription. It must never reuse the proxy ingress key.
     realtime_gateway_api_key: str | None = None
-    # Staging provisions a separate, scoped APIM WebSocket API; it does NOT
-    # select GA. Selection is server-only and stays preview until approved.
+    # Retained GA selector. The apps route clears it and resets the protocol.
     realtime_ga_enabled: bool = False
     realtime_protocol: RealtimeProtocol = RealtimeProtocol.preview
     realtime_ga_base_url: str = ""
@@ -350,14 +340,8 @@ class Settings(BaseSettings):
     voice_default_provider: str = "azure_openai"
     speech_voice_live_base_url: str = ""
     speech_voice_live_gateway_api_key: str = ""
-    # Server-side governed tool calling inside a live session. Default OFF and, like
-    # every realtime knob, inert unless ``realtime_enabled`` is also true — so the
-    # app's default behavior stays byte-for-byte unchanged. When BOTH are on, the
-    # relay injects the safe built-in tools (calculator, get_current_time) into the
-    # client's ``session.update`` and executes the model's function calls in-process
-    # through the same governed registry/executor as chat (authorize -> validate ->
-    # run), so the browser never gains a new capability surface. Disabling this
-    # leaves the relay a transparent pump.
+    # The relay advertises eligible tools only when both this flag and the
+    # caller's per-session opt-in are set. The server still authorizes each call.
     realtime_tools_enabled: bool = False
     # Override the chat-completions path template (placeholders: {deployment}).
     # When unset, a sensible default is derived from the provider style.
@@ -506,16 +490,9 @@ class Settings(BaseSettings):
     # revocable session or workflow-run tool-contract snapshot.
     tool_auto_approve_enabled: bool = False
 
-    # --- Official MCP plane (curated servers behind the shared active APIM) ---
-    # Distinct from BYO custom tools above. These are admin-curated MCP servers
-    # reached **through the shared active APIM front door** (service owned by
-    # ``apimcore.bicep``; MCP children by ``mcpgateway.bicep``) and gated on an APIM subscription key,
-    # so MCP egress is governed by APIM auth rather than called directly. The
-    # catalog is packaged (``official_mcp_catalog.json``, projected from
-    # ``infra/mcp-servers.json``). This repo's packaged catalog contains the
-    # activated ``ai4ia-toolbox`` entry, while the code flag still defaults OFF so
-    # no official server is wired unless enabled. Startup requires a manifest
-    # route on the apps lane, or both legacy APIM settings off it.
+    # Official MCP uses the packaged catalog, not user connections. The apps
+    # route requires the issued toolbox path and managed identity. It clears
+    # both legacy APIM settings below; they are required only off that route.
     official_mcp_enabled: bool = False
     # Base URL of the MCP APIM gateway, e.g. ``https://apim-mcp-….azure-api.net``.
     # The per-server endpoint is composed as ``<url>/<catalog path>`` at call time.
@@ -618,28 +595,16 @@ class Settings(BaseSettings):
 
     # --- Media generation and retained artifacts ---
     image_generation_enabled: bool = False
-    # Image editing reads and writes generated-image artifacts, so it requires
-    # image generation (and therefore its durable storage outside local).
+    # Editing requires image generation. The apps route disables editing.
     image_editing_enabled: bool = False
 
-    # --- Generated-image blob storage ---
-    # Durable home for images produced by the ``generate_image`` agent tool. Each
-    # artifact lives under ``{userId}/generated/{id}.png`` and is reached ONLY via
-    # the api managed identity (AAD) — the browser fetches it through an
-    # authenticated serve endpoint, never a public blob URL. Unset locally/in
-    # tests, where a process-local in-memory store is used instead. Independent of
-    # the document library: image generation ships live, so its storage is not
-    # gated on the document-understanding flag.
+    # Current images and video jobs use private media storage, independent of
+    # the document library. Clients read through owner-checked API endpoints.
     image_blob_account_url: str | None = None
     image_blob_container: str = "images"
 
-    # --- Legacy video blob storage (read-only) ---
-    # --- Custom photo avatars (Phase 1, default OFF) ---
-    # Create, status, preview, list, delete and report for avatars generated
-    # from a text description. The home account, api-version, attribute enums
-    # and the Limited Access feature name come from the ``photoAvatars`` block
-    # of the voice catalog (docs/photo-avatars.md). While off, every route
-    # except ``GET /api/photo-avatars/config`` answers 404 and nothing is built.
+    # On the apps route, avatar access requires the Speech transport. Text
+    # creation and deletion have separate gates; existing access grants neither.
     photo_avatars_enabled: bool = False
     apps_avatar_text_create_enabled: bool = False
     apps_avatar_delete_enabled: bool = False
@@ -681,15 +646,9 @@ class Settings(BaseSettings):
     # unchanged. Requires document_understanding_enabled (enforced in
     # validate_runtime), since compute reads the same ready library.
     document_compute_enabled: bool = False
-    # Code Interpreter rides the Azure OpenAI **Responses API** built-in
-    # ``code_interpreter`` tool (a sandboxed Azure-managed Python container), NOT
-    # an APIM/chat-completions deployment. Verified on Microsoft Learn: ``POST
-    # {code_interpreter_base_url}/openai/v1/responses`` with
-    # ``tools:[{type:"code_interpreter",container:{type:"auto"}}]``. The v1 GA
-    # surface omits ``api-version``; set ``preview`` to opt into latest preview
-    # features. Base url is the bare resource endpoint, e.g.
-    # ``https://<resource>.openai.azure.com`` (``/openai/v1`` is appended by the
-    # client). Required (with the model) when compute is enabled outside local.
+    # The apps route disables both document compute paths. Legacy validation
+    # outside local requires the dedicated HTTPS /code-interpreter APIM endpoint
+    # and scoped key. A direct Foundry resource URL is never a fallback.
     code_interpreter_base_url: str | None = None
     # Deployment/model name that serves the Responses API CI tool (e.g. gpt-4.1).
     code_interpreter_model: str | None = None
@@ -786,8 +745,7 @@ class Settings(BaseSettings):
     #
     # Durable Task Scheduler is compute-decoupled (it is NOT Azure Functions), so
     # the worker runs inside this same Container App and needs no new compute.
-    # Model calls issued from a durable run still go proxy -> APIM -> Foundry like
-    # every other turn; durability changes where the loop runs, not its egress.
+    # Durable runs use the same model gateway as interactive requests.
     durable_workflows_enabled: bool = False
     # gRPC endpoint of the scheduler, e.g.
     # ``https://<name>.<region>.durabletask.io``. Managed identity is the only
@@ -1959,7 +1917,7 @@ class Settings(BaseSettings):
         return self._video_qualification
 
     def validate_apps_video_jobs(self) -> None:
-        """The text-to-video pilot needs the strict apps lane and durable private storage."""
+        """Validate the video transport, storage and mutually exclusive access modes."""
         from .video_jobs.allowance import parse_paid_models
         from .video_jobs.qualification import PILOT_ORDER, PilotWindow, SubjectRule, principal_digest, valid_release
         from .video_jobs.service import parse_pilot_principals

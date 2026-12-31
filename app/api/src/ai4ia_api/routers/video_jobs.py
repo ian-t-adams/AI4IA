@@ -1,11 +1,8 @@
-"""Default-off apps-lane text-to-video pilot (separate from retired video generation).
+"""Owner-private apps video jobs, separate from legacy clips.
 
-Every route requires an authenticated caller whose account is not disabled.
-Capability is readable in every mode so the browser can show pending profiles;
-submission additionally needs a verified pilot principal, per-request consent,
-an issued placed profile and an unclaimed per-model allowance. Jobs, status and
-clips are addressed only by an app-owned opaque handle and are re-checked
-against the authenticated owner on every read.
+Seeing a profile does not authorize a submission. Members use fixed settings;
+pilots need a release allowance. Each paid submission requires explicit consent.
+Reads check the authenticated owner, not just the opaque job handle.
 """
 from __future__ import annotations
 

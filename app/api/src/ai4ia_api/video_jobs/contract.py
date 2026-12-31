@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from ..gateway.media_attribution import MediaFeature
 
 # Required processing notice for paid video, preserved verbatim. The server
-# refuses every pilot submission without explicit per-request consent to it.
+# requires explicit consent for each paid submission, including member jobs.
 # The provider-free proof below sends no prompt and is not paid video.
 PAID_VIDEO_PROCESSING_NOTICE = (
     "Video generation is processed by Fal, a third-party provider outside Microsoft, "

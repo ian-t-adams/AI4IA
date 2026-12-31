@@ -1,4 +1,4 @@
-"""HTTP/SSE model gateway client (SimpleL7Proxy -> APIM -> Foundry)."""
+"""HTTP and SSE client for the configured model gateway."""
 
 from .client import (
     ChatChunk,

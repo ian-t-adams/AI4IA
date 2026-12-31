@@ -1645,9 +1645,9 @@ The shipped Balanced pool is Astra/Sol/Luna, not a restriction on other app choi
 7. Route Claude only through the issued nonstreaming apps Messages bridge.
    Catalog rows (`deploymentTarget: external-claude`) retain provider profiles,
    but the legacy target/identity/access Bicep units, binding checks and
-   app gateway hop are removed. `validate-feature-prereqs.py` still
-   refuses an enabled Claude gate without explicit `modelProviderData`; never
-   infer the legal entity, country or industry from tags. Adaptive profiles
+   app gateway hop are removed. For Anthropic deployment rows, `validate-feature-prereqs.py`
+   validates all three retained Marketplace fields if any is supplied. App Bicep
+   does not submit terms. Never infer legal details from tags. Adaptive profiles
    never surface thinking blocks, and missing cache evidence stays cost-unknown.
 
 DeepSeek V4 Flash's initial single-region profile is text-only with native
@@ -2203,8 +2203,8 @@ Two rules:
 
 ## Red flags: stop and ask a human
 
-- You are about to bypass the approved HTTP/SSE proxy → APIM path, bypass APIM for
-  realtime, or introduce a direct deployment name.
+- You are about to bypass the issued apps gateway route or the approved Speech
+  WebSocket origin, or introduce a direct deployment name.
 - A feature would be enabled only in the UI, or a deployed feature lacks durable
   storage/auth/prerequisites.
 - You need new Azure resources, RBAC, production secrets, custom domains, or a
