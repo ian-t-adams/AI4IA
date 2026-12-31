@@ -64,3 +64,11 @@ class AuthProvider(Protocol):
     """Validates credentials and returns a canonical user (or raises AuthError)."""
 
     async def authenticate(self, credentials: AuthCredentials) -> AuthenticatedUser: ...
+
+
+class IdentityProviderUnavailableError(Exception):
+    """The identity provider's signing keys could not be fetched.
+
+    Deliberately not an :class:`AuthError`: the token was never judged, so this
+    is an availability failure (HTTP 503), not an authentication failure (401).
+    """

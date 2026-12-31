@@ -12,18 +12,22 @@ import json
 import logging
 import time
 
+import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
 from starlette.requests import Request
 
 from ai4ia_api.auth.base import AuthCredentials, AuthError
 from ai4ia_api.auth.dependencies import get_current_user
 from ai4ia_api.auth.entra import EntraAuthProvider, EntraPilotAdmission
+from ai4ia_api.main import create_app
+from tests.conftest import make_settings
 
 TENANT = "6907d2a4-685a-4aea-92ab-d930217467f1"
 ISSUER = f"https://login.microsoftonline.com/{TENANT}/v2.0"
@@ -572,3 +576,54 @@ async def test_concurrent_unknown_kid_rotation_is_single_flight(keypair):
     assert len(users) == 20
     assert all(user.tenant_id == TENANT for user in users)
     assert http.calls == 1
+
+
+def _unreachable(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize(
+    "jwks_endpoint",
+    [
+        pytest.param(_unreachable, id="unreachable"),
+        pytest.param(lambda _request: httpx.Response(503), id="http-503"),
+        pytest.param(
+            lambda _request: httpx.Response(200, text="<html>maintenance</html>"),
+            id="non-json",
+        ),
+        pytest.param(lambda _request: httpx.Response(200, json=[]), id="json-not-object"),
+    ],
+)
+def test_jwks_outage_is_a_503_with_the_standard_error_body(keypair, jwks_endpoint):
+    private_pem, _ = keypair
+    calls = []
+
+    def endpoint(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return jwks_endpoint(request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(endpoint))
+    with TestClient(create_app(make_settings()), raise_server_exceptions=False) as client:
+        client.app.state.auth_provider = EntraAuthProvider(
+            audience=BARE_GUID,
+            allowed_tenants=[TENANT],
+            http_client=http,
+        )
+        response = client.get(
+            "/api/sessions",
+            headers={
+                "Authorization": f"Bearer {_mint(private_pem, aud=BARE_GUID)}",
+                "x-correlation-id": "jwks-outage-1",
+            },
+        )
+        client.portal.call(http.aclose)
+
+    assert calls == [f"/{TENANT}/discovery/v2.0/keys"]
+    assert response.status_code == 503
+    assert response.headers["x-correlation-id"] == "jwks-outage-1"
+    assert response.headers["Retry-After"] == "30"
+    assert response.json() == {
+        "detail": "The identity provider is temporarily unavailable. Retry shortly.",
+        "code": "identity_provider_unavailable",
+        "correlation_id": "jwks-outage-1",
+    }
