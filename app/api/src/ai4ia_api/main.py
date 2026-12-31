@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 import httpx
@@ -66,6 +67,7 @@ from .logging_setup import (
     annotate_current_span,
     configure_logging,
     configure_telemetry,
+    emit_custom_event,
     enable_gateway_tracing,
     get_correlation_id,
     new_correlation_id,
@@ -102,6 +104,7 @@ from .routers import voice as voice_router
 from .sessions.factory import build_session_repository
 from .sessions.repository import SessionNotFoundError
 from .sessions.deletion_models import (
+    ConversationBusyError,
     DeletionDisabledError,
     DeletionIntegrityError,
     DeletionMigrationRequiredError,
@@ -131,6 +134,9 @@ from .realtime_canary import realtime_canary_dispatch_guard
 _CORRELATION_HEADER = "x-correlation-id"
 
 logger = logging.getLogger(__name__)
+# Store refusal reasons are source constants ("Message ownership mismatch",
+# guard labels such as "access"); anything else is reported as "unlisted".
+_STORE_REASON = re.compile(r"[A-Za-z][A-Za-z0-9_ /-]{0,79}")
 
 # Cap the startup memory warmup so an unreachable database can't stall the app:
 # warmup is purely diagnostic (the store self-heals by retrying lazily).
@@ -671,9 +677,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
         )
 
-    @app.exception_handler(DeletionUnavailableError)
+    def _conversation_store_refused(request: Request, category: str, reason: str) -> None:
+        # Fixed vocabulary only: the route template (never ids), a category and
+        # a source-constant reason. No exception text from Azure or user data.
+        route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+        reason = reason if _STORE_REASON.fullmatch(reason) else "unlisted"
+        logger.warning(
+            "Conversation store refused request -> 503 (category=%s reason=%s route=%s %s)",
+            category, reason, request.method, route,
+        )
+        emit_custom_event("conversation_store_refusal", {
+            "category": category, "reason": reason, "route": route, "method": request.method,
+        })
+
+    @app.exception_handler(ConversationBusyError)
+    async def _conversation_busy(request: Request, exc: ConversationBusyError):
+        _conversation_store_refused(request, "busy", exc.guard)
+        return error_response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "This conversation is busy with another change. Wait a moment, then "
+                "refresh it before trying again."
+            ),
+            code="conversation_busy",
+            headers={"Retry-After": "1"},
+        )
+
     @app.exception_handler(DeletionIntegrityError)
-    async def _deletion_unavailable(_request: Request, _exc: Exception):
+    async def _conversation_integrity(request: Request, exc: Exception):
+        _conversation_store_refused(request, "integrity", str(exc))
+        return error_response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "This conversation's stored records failed a consistency check, so it "
+                "was not used or changed by this request."
+            ),
+            code="conversation_integrity",
+        )
+
+    @app.exception_handler(DeletionUnavailableError)
+    async def _deletion_unavailable(request: Request, exc: Exception):
+        _conversation_store_refused(request, "unavailable", str(exc))
         return error_response(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Conversation deletion state is unavailable; retry without assuming cleanup.",
