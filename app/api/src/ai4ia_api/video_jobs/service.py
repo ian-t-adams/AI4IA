@@ -613,11 +613,13 @@ class VideoJobsService:
             return UNKNOWN_ESTIMATE, UNKNOWN_ESTIMATE
         return price, UNKNOWN_ESTIMATE
 
-    def _option_view(self, model: VideoProfile, option: VideoOption, now: datetime) -> dict[str, Any]:
+    def _option_view(
+        self, model: VideoProfile, option: VideoOption, now: datetime, *, fixed: bool = False,
+    ) -> dict[str, Any]:
         settings = option.settings()
         price, rate = self._quote(model, option, settings.durationSeconds, now)
         result: dict[str, Any] = {"id": option.id, "settings": settings.model_dump(), "estimate": price.public()}
-        if option.durations is not None:
+        if option.durations is not None and not fixed:
             durations = option.durations
             result["durations"] = (
                 {"min": durations.min, "max": durations.max, "step": durations.step}
@@ -633,6 +635,8 @@ class VideoJobsService:
         any_available = False
         policy_held = False
         qualifying = self.settings.apps_video_qualification_release is not None
+        # fixed-v1: members get each profile's default settings, with no option, duration or control.
+        fixed = self._member_mode
         for item in PROFILES:
             status: ProfileStatus = "not_issued" if self._issued(item.id) is None else "held"
             if (
@@ -649,7 +653,8 @@ class VideoJobsService:
                         status = "available"
             open_ = status == "available"
             any_available = any_available or open_
-            options = [self._option_view(item, option, now) for option in item.options]
+            offered = (item.option("default"),) if fixed else item.options
+            options = [self._option_view(item, option, now, fixed=fixed) for option in offered]
             default = next(row for row in options if row["id"] == "default")
             profiles.append({
                 "id": item.id,
@@ -657,7 +662,7 @@ class VideoJobsService:
                 "fullName": item.full_name,
                 "dataBoundary": item.data_boundary,
                 "options": options,
-                "controls": dict(item.controls),
+                "controls": {} if fixed else dict(item.controls),
                 "settings": default["settings"],
                 "status": status,
                 "submissionAllowed": open_ and may_submit,
@@ -743,12 +748,17 @@ class VideoJobsService:
             consent.version == CONSENT_VERSION and consent.non_sensitive_text and consent.external_processing
         ):
             raise VideoJobError(400, "consent_required", "Confirm the external processing notice to continue.")
-        check = validate_member_prompt if self._member_mode and not qualification else validate_prompt
+        member = self._member_mode and not qualification
+        check = validate_member_prompt if member else validate_prompt
         check(prompt)
         if qualification and prompt != gates.PROMPT:
             raise VideoJobError(422, "invalid_prompt", "Qualification accepts only the approved synthetic prompt.")
-        if qualification and (option_id != "default" or overrides.model_fields_set & VideoOverrides.model_fields.keys()):
+        customized = option_id != "default" or bool(overrides.model_fields_set & VideoOverrides.model_fields.keys())
+        if qualification and customized:
             raise VideoJobError(422, "invalid_settings", "Qualification uses only the default video settings.")
+        if member and customized:
+            # Any override counts, even one equal to the default: members send only their own prompt.
+            raise VideoJobError(422, "invalid_settings", "Member video uses each model's fixed default settings.")
         try:
             option = item.select(option_id, overrides)
         except ValueError as exc:
