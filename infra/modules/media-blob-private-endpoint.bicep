@@ -8,10 +8,10 @@
 // Blob DNS zone, its link to the API VNet and the non-delegated endpoint subnet)
 // as `existing` references, so it can neither rewrite them nor the storage
 // account, containers, RBAC, networking, identity or app settings.
-@description('Region of the API virtual network and media Blob private endpoint.')
+@description('Region shared by the API private VNet and the media Blob endpoint.')
 param location string
 
-@description('Copy the document Blob endpoint tags. Do not add policy exemptions.')
+@description('Tags for the endpoint; use the document Blob endpoint\'s tags and never a policy exemption.')
 param tags object
 param workload string
 param environmentName string

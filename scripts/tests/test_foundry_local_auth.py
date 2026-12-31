@@ -1,14 +1,19 @@
-"""Check the retained identity-only defaults and read-only Foundry references.
+"""Pins identity-only auth on the Foundry accounts.
 
-The gateway owns the actual account setting. Source checks always run.
-The compiled check runs only if infra/main.json exists; the infrastructure
-workflow does not build that file before these tests.
+Gateway-first routing is the repo's first non-negotiable rule, but with account
+keys live it is a *convention*, not a boundary: anything holding a Cognitive
+Services account key can call a Foundry deployment directly and skip APIM's rate
+limiting, residency policy, usage metering and priority routing. Setting
+`disableLocalAuth: true` is what makes ARM enforce it.
 
-On the apps route FastAPI calls Content Understanding through the issued
-gateway path, not directly. Strict mode disables Code Interpreter. The deploy
-gate checks for retained inference roles without removing them.
+The failure mode this guards is quiet in both directions. Flipping the default
+back to `false` restores the bypass with no error anywhere, and adding a new
+Foundry account module that simply omits the parameter would inherit whatever the
+module default happens to be. So this asserts on the *compiled* template when one
+is available, and on the source in either case.
 
-Historical evidence only (2026-08-06, before the flip):
+Evidence gathered before the flip (2026-08-06), recorded here because it is what
+a future reader will want when something 401s:
 
 * APIM reaches Foundry with its managed identity -- 37 `auth: MI` entries in the
   generated gateway catalog and zero `api-key`.
@@ -89,7 +94,7 @@ class FoundryLocalAuthStaysDisabled(unittest.TestCase):
 
 
 class TheEvidenceForTheFlipStaysTrue(unittest.TestCase):
-    """Pin the CU authentication default and the retired Code Interpreter route."""
+    """Pin the remaining direct data plane and the retired Code Interpreter route."""
 
     def test_content_understanding_defaults_to_managed_identity(self) -> None:
         config = (REPO / "app" / "api" / "src" / "ai4ia_api" / "config.py").read_text(

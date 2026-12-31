@@ -4,28 +4,28 @@
 // disabled) so the api reaches the data plane via its managed identity + RBAC —
 // no account keys, mirroring the keyless posture of Cosmos and the document
 // storage account. Semantic ranker plan is a parameter (see semanticSearch).
-@description('Region for Azure AI Search.')
+@description('Location for the search service.')
 param location string
 
-@description('Tags for resources created by this module.')
+@description('Tags applied to all resources.')
 param tags object
 
-@description('Workload identifier used in resource names.')
+@description('Workload token (e.g. ai4ia).')
 param workload string
 
-@description('Stable suffix for globally unique resource names.')
+@description('Deterministic alphanumeric suffix for globally-unique names.')
 param uniqueSuffix string
 
-@description('Object ID of the API managed identity for data access.')
+@description('Principal ID (objectId) of the api identity granted data-plane access.')
 param apiPrincipalId string
 
-@description('Create the search service and grant the API access.')
+@description('Provision the Azure AI Search service + RBAC. Gated so nothing is created by default — zero regression when off.')
 param deploySearch bool = false
 
-@description('Resource ID of the Log Analytics workspace for diagnostics.')
+@description('Central Log Analytics workspace resource id. When the service is provisioned, diagnostic settings stream its operation logs/metrics there for the admin observability plane.')
 param logAnalyticsWorkspaceId string
 
-@description('Azure AI Search pricing tier for a new service.')
+@description('Search service SKU. standard (S1) is the production default; basic is cheaper but caps partitions and vector index size. An existing service can move between basic and standard S1/S2/S3 in place, but drive that with `az search service update --sku` rather than assuming a provision run does it (see docs/runbooks/deployment.md).')
 @allowed([
   'free'
   'basic'
@@ -35,7 +35,7 @@ param logAnalyticsWorkspaceId string
 ])
 param sku string = 'standard'
 
-@description('Semantic ranking plan: free has a monthly limit; standard charges per query.')
+@description('Semantic ranker plan. "free" is capped at 1,000 semantic queries/month, after which every semantic query fails and retrieval silently degrades to plain hybrid; "standard" is billed per query (~$1 per 1,000). "disabled" turns the L2 reranker off at the service.')
 @allowed([
   'disabled'
   'free'
@@ -43,10 +43,10 @@ param sku string = 'standard'
 ])
 param semanticSearch string = 'standard'
 
-@description('Number of replicas for query throughput and availability.')
+@description('Replica count (query throughput / availability). 1 is fine for a demo index.')
 param replicaCount int = 1
 
-@description('Number of partitions for index storage and write throughput.')
+@description('Partition count (index size / write throughput).')
 param partitionCount int = 1
 
 // Globally-unique, lowercase, 2-60 chars, alphanumeric + single dashes, no

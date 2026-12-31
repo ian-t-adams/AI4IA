@@ -4,8 +4,9 @@ Thanks for improving AI4IA. Start with the canonical agent/contributor guide in 
 
 ## Ground rules
 
-- Keep model traffic on the gateway-owned shared apps route. Azure OpenAI
-  Realtime and Code Interpreter are not served. Do not add a direct model path.
+- Keep compatible HTTP/SSE model traffic on the gateway-owned shared apps route. Realtime
+  WebSockets and Responses-API Code Interpreter are the two explicit exceptions
+  in `AGENTS.md`; do not invent a third.
 - Keep models catalog-driven from `infra/models.json`; do not hardcode deployment names.
 - Keep feature gates server-authoritative and fail closed.
 - Preserve per-user ownership, Cosmos canonical data, and tool SSRF/scope/approval checks.

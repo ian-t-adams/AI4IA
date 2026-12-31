@@ -1,14 +1,10 @@
 # Configuration Reference
 
-Start with the input, then check its binding in `infra/main.parameters.json`,
-the Bicep parameter and the emitted runtime setting. A template default is not
-evidence of what is running. See [feature enablement](runbooks/feature-enablement.md)
-for prerequisites and [deployment](runbooks/deployment.md) for rollout steps.
-
-**Current release:** the [shared apps route](#thin-gateway-consumer-as-built-default-on)
-serves model traffic. [Member video](#member-video-and-operator-checks) is a
-signed API profile, not an azd parameter. Shipping avatar controls does not
-enable avatar creation or live use.
+This is the operator map from deployment inputs to Bicep parameters and runtime
+settings. Input variables, generated outputs, raw module defaults, and the
+showcase profile are different authorities; do not treat any of them as a live
+inventory. Use [feature enablement](runbooks/feature-enablement.md) for rollout
+prerequisites and dated observations.
 
 The Conversation Inspector and its session/tool/memory/usage endpoints require no
 new feature flag. They expose only capabilities already enabled by the authoritative
@@ -92,9 +88,7 @@ session/run tool consent. The owner-scoped `GET` / `PATCH
 generation in the existing per-user Cosmos memory state. Historical absent
 fields default on; no new resource, RBAC, index, migration, or azd variable is
 required. `AI4IA_MEMORY_STORE=disabled` still prevents automatic memory regardless
-of the per-user setting. With Cosmos memory, a missing Cosmos endpoint or
-unresolved embedding or extraction deployment also disables memory. The
-factory logs a warning and preference requests return 404.
+of the per-user setting.
 
 Off preserves explicit record management and historical messages/receipts while
 fencing automatic recall and planner/model-tool mutations. Storage failures are
@@ -130,11 +124,11 @@ assignment is created.
 | Auth provider | `AI4IA_AUTH_PROVIDER` | `apiAuthProvider` | `entra` or `dev`; **defaults to `dev`**. `dev` derives identity from the client-supplied `X-Dev-User` header, so it is only ever safe locally. Any deployed environment wants `entra`, which additionally requires `AI4IA_ENTRA_TENANT_ID`, `AI4IA_ENTRA_AUDIENCE`, and `AI4IA_ENTRA_WEB_CLIENT_ID`. The API refuses to start when its Entra values are incomplete, and the web renders a configuration-error screen rather than falling back to dev auth when its tenant, scope, or client ID is missing. |
 | Permit dev auth outside local | `AI4IA_ALLOW_DEV_AUTH` | `apiAllowDevAuth` | **Defaults to `false`, and leave it there.** Setting it `true` lets a *deployed* environment accept `X-Dev-User` client-asserted identity — any caller can name itself, so admin checks and per-user isolation stop meaning anything. It exists only for a throwaway demo with no Entra tenant. `AI4IA_APP_ENVIRONMENT=prod` ignores it outright. With both this and `AI4IA_AUTH_PROVIDER` left at their defaults, a fresh deploy **fails at startup** rather than serving insecurely; that is deliberate. |
 | Cost center tag | `AI4IA_COST_CENTER` | `costCenter` | Defaults to `genai-demo`; override for real chargeback. |
-| Identity-only auth on Foundry | `AI4IA_FOUNDRY_DISABLE_LOCAL_AUTH` | `foundryDisableLocalAuth` | Keep `true`. This retained input does not change account settings. Verify key authentication is disabled with the gateway owner. |
-| Claude legal entity | `AI4IA_CLAUDE_ORGANIZATION_NAME` | `claudeOrganizationName` | Retained Marketplace field, not a deployment or access grant. Never infer a legal entity from tags. |
-| Claude country | `AI4IA_CLAUDE_COUNTRY_CODE` | `claudeCountryCode` | Retained Marketplace field: uppercase two-letter country code. |
-| Claude industry | `AI4IA_CLAUDE_INDUSTRY` | `claudeIndustry` | Retained lowercase Marketplace industry. The gateway owns fulfillment and model writes. |
-| APIM publisher email | `AI4IA_APIM_PUBLISHER_EMAIL` | `apimPublisherEmail` | Supply an operator mailbox. The app does not update the existing APIM service. |
+| Identity-only auth on Foundry | `AI4IA_FOUNDRY_DISABLE_LOCAL_AUTH` | `foundryDisableLocalAuth` | **Defaults to `true`, and leave it there.** It is what makes gateway-only model routing an IAM boundary instead of a convention: with account keys live, anything holding one can call a Foundry deployment directly and skip APIM's rate limiting, residency policy, usage metering and priority routing. Nothing in this repo needs a Foundry account key — APIM authenticates with managed identity, Content Understanding uses its narrow managed-identity role, and Voice Live/Code Interpreter reach dedicated APIM APIs. Set `false` only to recover from a proven key dependency a live deploy uncovered, and record why. |
+| Claude legal entity | `AI4IA_CLAUDE_ORGANIZATION_NAME` | `claudeOrganizationName` | Required for direct federation/target provisioning, not for consuming an already deployed upstream APIM. Legal entity sent in Anthropic `modelProviderData`; never derive it from `AI4IA_OWNER` or use a placeholder. |
+| Claude country | `AI4IA_CLAUDE_COUNTRY_CODE` | `claudeCountryCode` | Required for direct federation/target provisioning. Uppercase ISO-2 country code accurately describing the organization accepting Anthropic terms. |
+| Claude industry | `AI4IA_CLAUDE_INDUSTRY` | `claudeIndustry` | Required for direct federation/target provisioning. Lowercase Foundry Marketplace industry value accurately describing the organization. |
+| APIM publisher email | `AI4IA_APIM_PUBLISHER_EMAIL` | `apimPublisherEmail` | Required by API Management. Use an operator-owned mailbox, not a person. |
 | Monthly budget amount | `AI4IA_BUDGET_AMOUNT` | `budgetAmount` | Defaults to `1500` in the subscription billing currency. Set this to an approved envelope before provisioning. |
 | Budget start date | `AI4IA_BUDGET_START_DATE` | `budgetStartDate` | Required by the real-provision gate in `yyyy-MM-01` form. Pin it to the environment's creation month; Azure rejects changing an existing budget start date. |
 | Budget and alert recipient | `AI4IA_ALERT_EMAIL` | `alertEmail` (also the fallback for `budgetAlertEmails`) | Required by the real-provision gate so the unconditionally created budget cannot track thresholds without notifying anyone. |
@@ -308,10 +302,10 @@ the container — those names are *outputs*, not knobs you set.
 | Document library / Content Understanding | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED` | `documentUnderstandingEnabled` | `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED`, `DOCUMENT_LIBRARY_ENABLED` | Profile default `true`. Outside local, requires Cosmos, Blob, CU, configured Search and a catalog-resolved embedding deployment. Preprovision requires `searchEnabled=true`. CU endpoint defaults to the primary Foundry endpoint unless overridden. On the apps lane the packaged `contentUnderstandingPath` replaces that endpoint and any CU key with the apps route and lane identity, and caps library uploads at 44,040,192 bytes; see the [Content Understanding contract](runbooks/gateway-ownership.md#content-understanding-contract). |
 | Content Understanding preview | `AI4IA_CU_PREVIEW_ENABLED` | `cuPreviewEnabled` | `AI4IA_CU_PREVIEW_ENABLED` | Profile default `true`. Enables only explicitly selected `2026-06-01-preview` capabilities. Production keeps the automatic/default analyzer on GA `2025-11-01`; synchronous Read/Layout are the preview choices exposed when this is true. `AI4IA_CU_API_VERSION` is **not** the preview switch: it pins the automatic path and `validate_runtime` fails startup if it is set to anything but `2025-11-01`, because preview analyzers carry their own API version. Turning preview off while a preview-analyzed document is awaiting enrichment fails that document (`The selected analyzer is not currently available.`) rather than silently re-analyzing it with the default analyzer. |
 | Content Understanding Agentic analyzer | `AI4IA_CU_AGENTIC_ANALYZER_ID` | `cuAgenticAnalyzerId` | `AI4IA_CU_AGENTIC_ANALYZER_ID` | Existing, operator-created analyzer whose resolved `config.workflow` is `agentic.*`. Empty means unavailable. Provision validation requires preview and at least 400K TPM on the effective primary GPT-5.2 deployment. The portable 50K baseline is insufficient; source capacity metadata is not a substitute for configuring and validating the analyzer. |
-| Azure AI Search | `AI4IA_SEARCH_ENABLED`, `AI4IA_SEARCH_LOCATION`, `AI4IA_SEARCH_SKU`, `AI4IA_SEARCH_SEMANTIC_PLAN`, `AI4IA_SEARCH_INDEX_PER_USER` | `searchEnabled`, `searchLocation`, `searchSku`, `searchSemanticPlan`, `searchIndexPerUser` | `AI4IA_SEARCH_ENDPOINT` and `AI4IA_SEARCH_INDEX_PER_USER` when provisioned | Profile defaults: enabled, `eastus` (empty Bicep value uses the primary location), `standard` S1, paid `standard` semantic plan and per-user indexes. Check regional capacity. With `AI4IA_SEARCH_INDEX_PER_USER=true`, each index is named `<AI4IA_SEARCH_INDEX_NAME>-u<hash>`. When slots run out (15 basic, 50 S1, 200 S2/S3), uploads still succeed. Analysis can incur charges before index creation fails. The document shows a quota error and never becomes ready for retrieval. `false` selects one shared index. Both modes filter by `user_id`. Switching modes **requires reindexing**; see [index tenancy](runbooks/deployment.md#switching-the-search-index-tenancy-model). The API defaults `AI4IA_SEARCH_INDEX_NAME` to `ai4ia-doc-chunks` and `AI4IA_SEARCH_SEMANTIC_RANKING` to `true`; Bicep emits neither. `false` keeps vector + BM25 retrieval without reranking. The standard plan bills per query without a monthly cap. `AI4IA_SEARCH_SEMANTIC_PLAN=free` allows 1,000 semantic queries/month. Service failures fall back to hybrid and pause reranking for 5 minutes, doubling up to an hour until success. Request-specific rejections affect only that query. `azd provision` does not change an existing service's SKU. [Change the tier](runbooks/deployment.md#changing-the-azure-ai-search-tier) before aligning `AI4IA_SEARCH_SKU`. |
-| Durable workflow execution | `AI4IA_ENABLE_DURABLE_WORKFLOWS` | `enableDurableWorkflows`, `durableTaskSkuName`, `durableWorkflowTimeoutSeconds` | `AI4IA_DURABLE_WORKFLOWS_ENABLED`, `AI4IA_DURABLE_TASK_ENDPOINT`, `AI4IA_DURABLE_TASK_HUB_NAME`, `AI4IA_DURABLE_WORKFLOW_TIMEOUT_SECONDS` (default 1800) | Requires approval for a paid scheduler and task hub. Use `AI4IA_SESSION_STORE=cosmos` so another replica can resume the session. Outside `local`, startup requires both endpoint and hub. When disabled, a run with `"durable": true` returns **422** instead of running synchronously. |
+| Azure AI Search | `AI4IA_SEARCH_ENABLED`, `AI4IA_SEARCH_LOCATION`, `AI4IA_SEARCH_SKU`, `AI4IA_SEARCH_SEMANTIC_PLAN`, `AI4IA_SEARCH_INDEX_PER_USER` | `searchEnabled`, `searchLocation`, `searchSku`, `searchSemanticPlan`, `searchIndexPerUser` | `AI4IA_SEARCH_ENDPOINT` and `AI4IA_SEARCH_INDEX_PER_USER` when provisioned | Profile default `true`; `AI4IA_SEARCH_LOCATION` profile default `eastus` (the raw Bicep default is empty, meaning "use the primary location"), and the region must have Search SKU capacity. Retrieval is hybrid vector + BM25, with the L2 semantic reranker on top when semantic ranking is on. `AI4IA_SEARCH_INDEX_NAME` (default `ai4ia-doc-chunks`) and `AI4IA_SEARCH_SEMANTIC_RANKING` (default `true`) are **API-side defaults that Bicep does not emit** — change them in code, not by setting a container env var, which a deploy would replace. **`AI4IA_SEARCH_INDEX_PER_USER=true` gives each user their own index** (`<AI4IA_SEARCH_INDEX_NAME>-u<hash>`), so the index name is a *prefix* in that mode; the per-user `user_id` filter is applied on every query either way, so isolation never rests on index routing alone. The trade is that the tier's index limit becomes a ceiling on **users** — 15 basic / **50 standard S1** / 200 S2-S3 — and the user past it cannot upload; that is raised as a named quota error, not a bare 400. Set `AI4IA_SEARCH_INDEX_PER_USER=false` for one shared index. Switching this value **strands existing chunks in the previous index** and needs a reindex (see [deployment runbook](runbooks/deployment.md#switching-the-search-index-tenancy-model)). Defaults are SKU `standard` (S1) and the **`standard` semantic plan**, which is billed per query (~$1 per 1,000) and has no monthly cap. Setting `AI4IA_SEARCH_SEMANTIC_PLAN=free` reverts to the free plan's 1,000 semantic queries/month, past which every semantic query fails, retrieval degrades to plain hybrid, and the store suppresses further semantic attempts for a cooldown that starts at 5 minutes, doubles per consecutive failure to a 1-hour cap, and clears on the first success. That breaker is retained on the paid plan too — only service-level failures (403/408/429/5xx/transport) open it; a request-specific rejection falls back for that query alone. Set `AI4IA_SEARCH_SEMANTIC_RANKING=false` to force plain hybrid. **`AI4IA_SEARCH_SKU` is not applied to an existing service by `azd provision`** — re-tier it explicitly with `az search service update --sku`, then align this value (see [deployment runbook](runbooks/deployment.md#changing-the-azure-ai-search-tier)). |
+| Durable workflow execution | `AI4IA_ENABLE_DURABLE_WORKFLOWS` | `enableDurableWorkflows`, `durableTaskSkuName`, `durableWorkflowTimeoutSeconds` | `AI4IA_DURABLE_WORKFLOWS_ENABLED`, `AI4IA_DURABLE_TASK_ENDPOINT`, `AI4IA_DURABLE_TASK_HUB_NAME`, `AI4IA_DURABLE_WORKFLOW_TIMEOUT_SECONDS` (default 1800) | **Provisions a paid Azure resource** (Durable Task Scheduler + task hub), so enabling it needs an approved deploy; the azd token is retained for per-environment opt-out. Requires `AI4IA_SESSION_STORE=cosmos` — durability without shared storage is theatre, since a resumed orchestration on another replica must see the same session state. Both the endpoint and hub name are required outside `local`; `validate_runtime` fails closed if either is missing. When off, `POST /api/workflows/{name}/run` with `"durable": true` returns **422**, never a silent synchronous fallback. |
 | Image generation | `AI4IA_IMAGE_GENERATION_ENABLED` | `imageGenerationEnabled` | `AI4IA_IMAGE_GENERATION_ENABLED` plus `AI4IA_IMAGE_BLOB_ACCOUNT_URL` when provisioned | Raw API/module default `false`; profile default `true`. The Boolean gates advertisement and generation, independently of storage presence. Enabled nonlocal generation requires durable media storage. |
-| Image editing | `AI4IA_IMAGE_EDITING_ENABLED` | `imageEditingEnabled` | `AI4IA_IMAGE_EDITING_ENABLED` | Default `false`; forced off on the apps route. The retained editor requires generation, durable storage and an eligible `imageEditing` model. Its API-only `AI4IA_GATEWAY_IMAGE_EDIT_API_VERSION` defaults to `2025-04-01-preview`. Edit cost is unknown. See [image editing](runbooks/feature-enablement.md#image-editing). |
+| Image editing | `AI4IA_IMAGE_EDITING_ENABLED` | `imageEditingEnabled` | `AI4IA_IMAGE_EDITING_ENABLED` | **Default `false`** in the API, Bicep and the profile. Requires image generation (API startup and preprovision validation refuse otherwise) and reuses its durable image store. `edit_image`, `/edit_image` and the edit endpoints are offered only while a runtime-enabled `imageEditing` catalog model exists; `gpt-image-2.5-sunburst` is the preferred default. The API-only `AI4IA_GATEWAY_IMAGE_EDIT_API_VERSION` defaults to `2025-04-01-preview`, the dated inference version that documents `images/edits`. Edits stay cost-unknown. See [image editing](runbooks/feature-enablement.md#image-editing). |
 | Custom MCP tools | `AI4IA_CUSTOM_TOOLS_ENABLED` | `customToolsEnabled` | `AI4IA_CUSTOM_TOOLS_ENABLED`, `CUSTOM_TOOLS_ENABLED` | Profile default `true`; requires Cosmos + Key Vault and Entra auth outside local/dev. Each user may register up to 20 servers. The API-only `AI4IA_CUSTOM_TOOLS_MAX_SERVERS_PER_USER` overrides that limit; its default `0` means the module default of 20, not no cap. Unrestricted admins (see admin identities above) skip it for their own servers; the SSRF egress check, Key Vault secret storage and per-call approvals still apply to them. |
 | Session/run tool auto-approval | `AI4IA_TOOL_AUTO_APPROVE_ENABLED` | `toolAutoApproveEnabled` | `AI4IA_TOOL_AUTO_APPROVE_ENABLED`; availability read from the API | Default `false` in code, Bicep, and the profile. Allows explicit user consent; does not itself approve calls. Requires Entra auth and Cosmos outside local, preserves execution authorization and receipts, and creates no new Azure resources. |
 | Application group policy | `AI4IA_GROUP_POLICY_ENABLED` | `groupPolicyEnabled` | `AI4IA_GROUP_POLICY_ENABLED` | Default `false`. Applies operator mappings to already-validated Entra role/group claims. Numeric restrictions remain per-user soft limits, not a pooled quota or Azure bill cap. |
@@ -319,7 +313,7 @@ the container — those names are *outputs*, not knobs you set.
 | Reviewed asset publishing | `AI4IA_ASSET_PUBLISHING_ENABLED` | `assetPublishingEnabled` | `AI4IA_ASSET_PUBLISHING_ENABLED`; availability read from the API | Default `false`. Requires group policy, Entra, one tenant, and Cosmos outside local. Uses existing owner partitions; no migration, container, role assignment or publication is created by enabling the source gate. |
 | Resumable conversation deletion | `AI4IA_SESSION_DELETION_ENABLED`, `AI4IA_SESSION_DELETION_ROLLOUT_ID` | `sessionDeletionEnabled`, `sessionDeletionRolloutId` | Same API env names; status read from the API | Defaults `false` and empty. New conversations only; no automatic enrollment or background cleanup. Outside local requires Entra, Cosmos, an approved durable cutover/recovery record, single-write-region semantics and compatible no-TTL partitions. A flag/id is not proof that old workers drained. See the [deletion runbook](runbooks/conversation-deletion.md) before activation. |
 | Official MCP plane | `AI4IA_ENABLE_OFFICIAL_MCP` | `enableOfficialMcp` | `AI4IA_OFFICIAL_MCP_ENABLED`; legacy only: `AI4IA_OFFICIAL_MCP_GATEWAY_URL`, `AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY` (secret) | Profile default `true`. The apps lane requires the packaged `foundryToolboxMcpPath` and `ai4ia-toolbox` catalog entry, uses the existing apps managed identity, and ignores both legacy settings. Outside the apps lane, the legacy APIM URL and key are required when enabled. |
-| Foundry toolbox (bridge) | `AI4IA_ENABLE_FOUNDRY_TOOLBOX` | `enableFoundryToolbox` (+ `enableOfficialMcp`) | `AZURE_FOUNDRY_PROJECT_ENDPOINT` feeds `scripts/provision-foundry-toolbox.py` | Profile default `true`. Provision the toolbox separately. The flag does not grant Foundry access. See [toolbox](foundry-toolbox.md) and [gateway ownership](runbooks/gateway-ownership.md). |
+| Foundry toolbox (bridge) | `AI4IA_ENABLE_FOUNDRY_TOOLBOX` | `enableFoundryToolbox` (+ `enableOfficialMcp`) | consumed via the official MCP plane; `AZURE_FOUNDRY_PROJECT_ENDPOINT` output feeds `scripts/provision-foundry-toolbox.py` | Profile default `true`, but the toolbox asset itself is provisioned separately. The flag grants project-scoped Foundry User to the MCP APIM identity and deployment principal. See [`foundry-toolbox.md`](foundry-toolbox.md). |
 | Private tool catalog (API Center) | `AI4IA_ENABLE_PRIVATE_TOOL_CATALOG`, `AI4IA_API_CENTER_LOCATION` | `enablePrivateToolCatalog`, `apiCenterLocation` | IaC creates MCP APIs, versions, definitions, an APIM environment, and active deployments | Profile default `true`; requires `enableOfficialMcp`. Every deployment uses the APIM consumer URL, never a raw upstream. Preview. |
 | WebIQ search and retrieval | `AI4IA_WEB_SEARCH_ENABLED`, `AI4IA_WEBIQ_API_KEY` (secret), `AI4IA_WEBIQ_BASE_URL` | `webSearchEnabled`, `webIqApiKey`, `webIqBaseUrl` | Same names; `AI4IA_WEBIQ_USE_ENTRA=true` is derived when enabled without a key | Profile default `true`. Eleven tools use fixed WebIQ v3 routes through the official SDK's public auth/transport. Empty base URL uses `https://api.microsoft.ai/v3`. API key or entitled managed identity required; individual endpoints, especially beta autosuggest, may require additional upstream access. No new Azure resources. |
 | WebIQ output limits | `AI4IA_WEB_SEARCH_MAX_RESULTS`, `AI4IA_WEB_SEARCH_MAX_CONTENT_CHARS` | `webSearchMaxResults`, `webSearchMaxContentChars` | Same names, emitted only when WebIQ is enabled | Defaults 5 results per collection and 6000 characters per content field; ranges 1-50 and 1-500000, further clamped by provider and shared output limits. Five calls per turn; each complete WebIQ response is bounded to 8192 bytes, including JSON escaping and nonce fences. The additional 100000-character turn ceiling cannot widen those limits. Safe search stays strict; no automatic retries or crawl polling. |
@@ -346,8 +340,9 @@ apps Speech transport is API-only, not an IaC feature.
 
 ### JSON-valued variables
 
-Supply raw JSON for group policy and, if used, the legacy gateway activation
-manifest. Never set their derived transports yourself.
+`AI4IA_GROUP_POLICY_JSON` holds JSON.
+Set it to the raw JSON,
+exactly as the runtime reads it, and never set its transport yourself.
 
 azd substitutes environment values into `infra/main.parameters.json` without JSON
 escaping, so a raw value that contains `"` makes the file invalid before anything
@@ -359,7 +354,6 @@ The parameters file therefore reads a transport of each variable, and
 | Setting | Raw variable (operator contract) | Transport azd reads | Bicep parameter | Decoded value reaches |
 | --- | --- | --- | --- | --- |
 | Group policy | `AI4IA_GROUP_POLICY_JSON` | `AI4IA_GROUP_POLICY_JSON_B64` | `groupPolicyJsonBase64` | API env `AI4IA_GROUP_POLICY_JSON` |
-| Legacy gateway activation manifest | `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` | `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST_B64` | `sharedGatewayActivationManifestBase64` | Container App secret referenced by `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST`; ignored by the apps lane |
 
 A transport is padded standard base64 of the raw value's UTF-8 bytes. Its
 alphabet needs no JSON, dotenv or shell escaping. An unset or empty raw variable
@@ -368,7 +362,7 @@ unchanged.
 
 - **CI.** Before `azd provision`, `deploy.yml` runs
   `python scripts/derive-json-transport.py --github-env`. It writes the
-  transports to `$GITHUB_ENV` without printing their values. The raw inputs stay unchanged.
+  transport to `$GITHUB_ENV` without printing their values. The raw variable stays exported unchanged.
 - **Local `azd provision`.** The first `preprovision` hook entry runs
   `python scripts/derive-json-transport.py --azd-env`. It stores each transport
   that no longer matches its raw variable in the azd environment through a
@@ -504,14 +498,12 @@ fallback. Apps-lane transcription has a 240-second minimum read timeout.
 Both bindings remain `candidate-not-qualified` pending separate app-origin
 acceptance. See the [transcription contract and provenance](runbooks/gateway-ownership.md#apps-lane-transcription-contract).
 
-#### Member video and operator checks
-
-Production uses the [signed member profile](runbooks/deployment.md#signed-member-video-profile).
-New environments default to off. The five packaged IDs alone grant no access.
-[Signed qualification](runbooks/deployment.md#signed-video-qualification) is a
-separate, time-limited operator procedure. Neither path restores Sora or the
-retired `generate_video` tool.
-
+The API-only, default-off apps-lane text-to-video pilot is separate from the
+retired video generation surface and from the provider-free gateway proof CLI.
+**Off by default.** The five packaged IDs are held, not callable merely
+because they appear in the grant. These are API settings, not azd parameters.
+The [signed qualification profile](runbooks/deployment.md#signed-video-qualification)
+can project them only for a separately approved operator window.
 `AI4IA_APPS_VIDEO_JOBS_MODE` is `off` (default), `read_only` or `paid`. Any
 non-off mode requires the strict apps lane and durable private Blob storage, and
 refuses startup under hard quota or chat-pilot isolation. In every mode an
@@ -521,18 +513,14 @@ Turbo, LTX 2.5 Fast and LTX 2.5 Pro in Global Standard; Kling v3 Pro in the US
 Data Zone) as not issued, held or available. Submission additionally requires
 `paid` mode, the profile in the packaged `apps_video_models.json` grant,
 a confirmed data boundary (a profile without one stays
-held) and that profile ID in
+held), the caller's validated Entra tenant/object pair in
+`AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS` (`<tenantGuid>/<objectGuid>`, comma
+separated; unset admits nobody), and that profile ID in
 `AI4IA_APPS_VIDEO_JOBS_PAID_MODELS` (comma-separated profile IDs; unset is a zero
-allowance).
-
-**Pilot only.** `AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS` lists validated
-`<tenantGuid>/<objectGuid>` pairs, separated by commas. An empty list admits
-no pilots. Each listed model ID is claimed once, durably and create-only, across
+allowance). For pilots each listed ID is claimed once, durably and create-only, across
 every identity before egress, and the release is capped at three submissions in
 total even if all five are listed; an unknown outcome still consumes the claim.
-This counts submissions only and holds no money.
-
-**All modes.** Every submission needs explicit
+This counts submissions only and holds no money. Every submission needs explicit
 per-request consent to the external-provider notice. The service sends exactly
 one POST with a server-minted UUIDv7 key and never retries or resubmits; an
 uncertain outcome is shown as unknown. Estimates come only from the separately
@@ -571,9 +559,9 @@ egress. Members play back only their own clips; anyone else gets 404. Clearing
 the flag holds generation and playback without deleting records. Release it
 only through the [signed member profile](runbooks/deployment.md#signed-member-video-profile).
 
-Members submit **model, prompt and consent only**. The capability offers
-each fixed-v1 profile's `default` option alone, with no duration or rate
-choices and an empty `controls` object. A member request
+Members send only their own prompt for one of the five fixed-v1 profiles. The
+capability offers each profile's `default` option alone, without `durations`,
+`rate` or `controls`, so the browser shows fixed settings. A member request
 naming another `optionId` or carrying any override, including a negative
 prompt or a value equal to the default, is refused with 422 `invalid_settings`
 before anything is sent or charged.
@@ -588,7 +576,7 @@ and words such as `metadata:` are text. The browser pre-check uses fixed-v1.
 The API still applies the stricter original rule to pilot and qualification
 prompts and can reject text that passes the browser check.
 
-**Pilot settings, not member controls.** Outside member access, each profile advertises `options` with effective
+Outside member access, each profile advertises `options` with effective
 settings, `durations`, a per-second `rate` and a requested `estimate`. The
 model's `controls` lists the independent settings. `optionId` selects a
 resolution (MiniMax), resolution and frame rate (LTX), or audio choice
@@ -658,9 +646,8 @@ poll claim lasts at most 120 seconds and never outlives the ten-minute wait; an
 abandoned or uncertain claim expires to unknown instead of being replayed.
 Stop-waiting fences an in-flight poll or submit, and a stale worker cannot
 overwrite a newer state, so status and stop no longer depend on a single API
-replica. Each owner's index keeps the newest 20 job handles. Expired jobs
-disappear from the list and owner reads return 410. Neither expiry nor
-removal from the list deletes the underlying job records or clips.
+replica. Owner reads of an expired job return 410, and expired jobs leave the
+list.
 
 Ordinary media stays held: the source per-model media permit list is empty, so
 a succeeded ordinary pilot job shows content held and its clip routes refuse.
@@ -863,26 +850,22 @@ permission to replay. The 2512 model is deprecated December 15, 2026 and retires
 February 15, 2027. Source readiness is not deployment or live OCR acceptance;
 the separately approved AI4IA release and receipt verification remain required.
 
-The packaged apps manifest issues nonstreaming chat completions, stateless
-Responses (`store:false`), embeddings, image generation (OpenAI, MAI and
-FLUX.2), OCR, transcription, speech synthesis and Claude Messages on issued
-placements. A grant does not prove runtime qualification. For example,
-members can select Mistral-Large-3, but its recorded app-origin requests
-returned 429 then 400. Browser SSE is a delivery mechanism: one
+The apps lane supports only nonstreaming JSON chat completions, stateless
+Responses (`store:false`), embeddings, Azure OpenAI image generation and MAI
+image generation, document OCR in the packaged manifest, and Claude Messages on an issued
+placement. Browser SSE remains an application delivery facade: one
 nonstreaming model response is translated to the existing chunks, including
 tool calls, private stateless continuation, usage and incomplete state.
 There is no application retry, redirect following or cross-model fallback.
-429 retains bounded Retry-After guidance. **The gateway owns pricing and hard
-limits.** A soft dollar cap does not cover calls to a chat model whose price
-is unknown. Token limits remain separate. A monthly budget alert does not
-stop spending.
+429 retains bounded Retry-After guidance; the gateway's monthly dollar figure
+is a soft alert, not an application bill cap.
 
 The selected catalog contains only existing app models with gateway-issued
 routes. Image editing, Azure OpenAI realtime, the legacy Speech gateway, legacy Claude
 and Code Interpreter are **not served (refused under apps-lane strict mode)**.
-The official toolbox and Content Understanding use `foundryToolboxMcpPath`
-and `contentUnderstandingPath` on the apps gateway with managed identity.
-The retained APIM subscription and direct CU endpoint are not fallbacks.
+The only accepted non-gateway exceptions are toolbox MCP through the app APIM
+`ai4ia-toolbox-mcp` API (not inference) and Content Understanding (a non-model
+control plane).
 Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
 `AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
 their off-state defaults in that process so they cannot refuse startup, except
@@ -946,13 +929,7 @@ Canonical records and previously stored artifacts remain; model disablement
 does not authorize deleting resources or user data. Non-model CU/Search/Blob/
 Cosmos services and toolbox MCP through APIM are not inference routing.
 
-**Routing precedence.** With `AI4IA_APPS_GATEWAY_ENABLED=true` (the checked-in
-default), the API forces shared, thin and strict routing. It reads
-`data/apps_gateway.json` or `AI4IA_APPS_GATEWAY_CONFIG_PATH`, ignoring the
-legacy activation manifest and clearing the deployment and scope selectors.
-Preprovision can still reject inconsistent legacy settings.
-
-**Outside the apps lane**, `AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` is the default.
+`AI4IA_SHARED_GATEWAY_CONSUMER_MODE=legacy` is the unchanged default.
 `thin` additionally requires `AI4IA_SHARED_GATEWAY_ENABLED=true`, non-local
 Entra authentication, and issued consumer JSON in the existing private
 `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST` setting. The existing base64
@@ -961,7 +938,7 @@ Bicep parameter is `sharedGatewayConsumerMode`; no web configuration changes.
 Thin mode refuses the pilot, legacy deployment/scope selectors and capability
 flags. It does not interpret v2/v2.4 provider or compatibility metadata.
 
-Outside the apps lane, `AI4IA_SHARED_GATEWAY_STRICT` defaults to `false`. Set it to `true`
+`AI4IA_SHARED_GATEWAY_STRICT=false` is the unchanged default. Set it to `true`
 (Bicep `sharedGatewayStrict`, deploy workflow repository variable of the same
 environment name) only with shared routing enabled and consumer mode `thin`.
 Strict mode exposes only manifest-issued chat/Responses/embedding models and
@@ -1021,12 +998,7 @@ processing scope; region/residency constraints without supported evidence
 cannot select a route. Selected models have unknown local prices rather than inherited
 provider/SKU tariffs. Local ledger/receipt and quota machinery still runs;
 unknown usage/prices are not zero, and this supplies no gateway accounting
-or Azure bill cap. Soft cost caps (`costPerDayMicroUsd`,
-`costPerMonthMicroUsd`) count only priced turns, so these models' chat adds
-nothing toward one and is refused only after priced image, document or avatar
-turns reach it; request caps count every metered turn and token caps count
-turns whose usage was reported. Entitlement views state this in `capCoverage`.
-Hard-quota and finite-workflow refusals remain in force.
+or Azure bill cap. Hard-quota and finite-workflow refusals remain in force.
 
 Unmapped models are unavailable, not routed elsewhere. Realtime, Speech Voice
 Live/avatar, Code Interpreter, `gpt-audio`, provider-native audio/OCR/Decision,
@@ -1037,7 +1009,6 @@ compatibility is inferred. See the [enablement and rollback procedure](runbooks/
 
 ### Shared gateway canary (default OFF)
 
-This section describes the legacy v2 selector, not the apps lane.
 `AI4IA_SHARED_GATEWAY_ENABLED` defaults to `false`. The private resolved
 contract is supplied as raw JSON through
 `AI4IA_SHARED_GATEWAY_ACTIVATION_MANIFEST`; the existing deploy/preprovision JSON
@@ -1122,7 +1093,7 @@ comma-separated list, empty by default) names its scope:
 | `embeddings` | `embed()` (also requires the manifest operation below) |
 | `images` | image generation for OpenAI, MAI and BFL image rows |
 | `document_ocr` | Mistral document OCR |
-| `decision` | Legacy playground scope. Neither shipped catalog offers a Decision model, so the sidebar normally hides Decisions. |
+| `decision` | the Decision playground |
 | `speech` | text-to-speech (`tts` rows), binary audio response |
 | `image_edits` | multipart image edits for `imageEditing` image rows (the row also needs `images`) |
 | `transcription` | multipart speech-to-text (`transcription` rows) |
@@ -1157,7 +1128,7 @@ operation allowlist may declare these nonstreaming paths, and only a
 | --- | --- |
 | `images` | `/deployments/{deployment}/images/generations` |
 | `document_ocr` | `/deployments/{deployment}/document/ocr` |
-| `decision` | `/deployments/{deployment}/systemone` (legacy; not issued by the apps manifest) |
+| `decision` | `/deployments/{deployment}/systemone` |
 | `speech` | `/deployments/{deployment}/audio/speech` |
 | `image_edits` | `/deployments/{deployment}/images/edits` (multipart) |
 | `transcription` | `/deployments/{deployment}/audio/transcriptions` (multipart) |
@@ -1496,9 +1467,7 @@ only app-declared children are the toolbox MCP APIs (not inference).
 
 ### Speech Voice Live (second voice provider)
 
-These API settings do not come from azd or Bicep. An `apps-rollout` with a
-signed avatar `media_profile` writes the avatar and Speech settings into the
-API revision. See the [signed avatar profiles](runbooks/deployment.md#signed-avatar-profiles).
+API-only settings; no azd/IaC propagation is provided:
 
 | Variable | Contract |
 |---|---|
@@ -1546,14 +1515,12 @@ caller must own the record. The API
 returns `creationEnabled`, `canCreate`, `canDelete`, `useAvailable` and the
 effective `liveMaxSeconds` for display, not authority.
 
-When set, `AVATAR_LIVE_API_PUBLIC_URL` takes precedence over `VOICE_LIVE_ENABLED`
-and `API_PUBLIC_URL`. Even an empty or invalid value disables voice without
-fallback. Use the exact `API_BASE_URL`: a canonical HTTPS origin ending in
-`.azurecontainerapps.io`, with no port, path or `--` in the first hostname
-label. Leave `DEV_USER` unset and the chat pilot off. A valid setting exposes
-only the app's avatar relay, with tools off. It still requires the API's
-`avatarRequired` signal and the authenticated owner's enabled gallery.
-`web.bicep` emits neither the avatar origin nor the ordinary voice settings.
+If the ordinary web voice settings are absent, the separate signed web
+profile may supply `AVATAR_LIVE_API_PUBLIC_URL`, the exact existing public
+HTTPS origin of the app API. Web exposes only the app relay, with voice
+tools off, and requires both the API's `avatarRequired` signal and the
+authenticated owner's enabled gallery. A mismatched or noncanonical origin
+does not fall back. This is not an APIM or provider URL.
 See the [Speech enablement boundary](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Conversation and request chat restrictions
@@ -1701,13 +1668,17 @@ checks cross-parameter contradictions that Bicep syntax validation does not
 catch: prod with dev auth, Entra without tenant/audience/client ID, Voice Live
 tools without Voice Live, Speech Voice Live enabled without Voice Live or without
 its allowlist/URL/key prerequisites, document compute without document
-understanding, broken custom-domain/cert combinations, retired configuration
-and personal ownership defaults. It also
+understanding, broken custom-domain/cert combinations, proxy scale/priority
+errors, retired configuration, and personal ownership defaults. It also
 decodes each [JSON transport](#json-valued-variables) and refuses one that does
 not carry its raw variable exactly. CI also
-checks the voice provider catalog
+regenerates and tests the HTTP/SSE endpoint fragment and realtime routing policy
+against `infra/models.json`, and the voice provider catalog
 (`scripts/gen-voice-provider-catalog.py --check`) against
 `infra/voice-providers.json`.
+The proxy Container App also uses the upstream listener on port `8080` for
+startup, liveness, and readiness. The public, identity-gated data tier and the
+existing durable workflow scheduler are unchanged.
 
 ### Gateway credential boundaries
 

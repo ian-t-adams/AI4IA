@@ -25,13 +25,13 @@ regenerating catalogs, and reporting findings.
 
 | Action | Why it needs a human |
 | --- | --- |
-| `azd provision`, `azd up`, or running the deploy workflow | Can create billed resources or change live traffic. The gateway and Foundry resources must already exist. |
+| `azd provision`, `azd up`, or running the deploy workflow | Creates billed resources. APIM alone takes ~45 minutes to create and cannot be cheaply undone. |
 | `az role assignment create` | Subscription-scoped RBAC. A wrong assignee id silently grants nothing (see [Traps](#traps-that-cost-real-time)). |
 | `scripts/provision-entra-apps.ps1 -Apply` | Creates directory objects in the tenant. |
 | Granting admin consent | Requires a privileged directory role and affects every user in the tenant. |
 | Any DNS or custom-domain change | Affects live traffic and certificate issuance. |
 | `scripts/teardown.ps1`, `scripts/purge-soft-deleted.ps1` | Destroys data. |
-| Changing capacity expectations | The gateway owner controls deployment writes. A catalog edit is not a quota grant. |
+| Editing `infra/models.json` capacity upward | Can consume the subscription's entire model quota. |
 | Assigning production criticality, bounds or reserves; selecting `production` | These are owner decisions, not an inference from recent usage. Offline recommendations never authorize adoption or rollout. |
 
 **Never do these.** Do not commit secrets. Do not put a value the human gave you
@@ -107,9 +107,9 @@ models can need a Marketplace offer), **lifecycle** (a `Deprecating` version can
 keep serving an existing deployment while refusing a new one), and **quota**
 (requested capacity summed by the scope Azure actually enforces).
 
-If availability or quota fails, stop and reconcile the catalog with the
-gateway owner. Never bypass the check. After an approved catalog change,
-regenerate and verify:
+If a model is unavailable or lacks quota, the fix is to request access/quota or
+remove it from `infra/models.json` — never to skip the check. After any catalog
+edit, regenerate and verify:
 
 ```powershell
 python scripts/gen-model-catalog.py
@@ -130,21 +130,20 @@ reserve adoption and rollout still require the owner.
 
 ## Phase 2 — Deployment identity and OIDC
 
-Ask before running. Deployment and Pages use different managed identities.
+Ask before running. Creates one user-assigned managed identity and two federated
+credentials.
 
 ```powershell
 $subscriptionId = az account show --query id -o tsv
 
 az group create -n rg-ai4ia-cicd -l eastus2
 az identity create -g rg-ai4ia-cicd -n id-ai4ia-deploy --location eastus2
-az identity create -g rg-ai4ia-cicd -n id-ai4ia-read --location eastus2
 
 $clientId    = az identity show -g rg-ai4ia-cicd -n id-ai4ia-deploy --query clientId -o tsv
-$readClientId = az identity show -g rg-ai4ia-cicd -n id-ai4ia-read --query clientId -o tsv
 $principalId = az identity show -g rg-ai4ia-cicd -n id-ai4ia-deploy --query principalId -o tsv
 ```
 
-Create one federated credential per identity:
+**Both** federated credentials are required on the same identity:
 
 ```powershell
 # deploy.yml runs with `environment: production`, so its subject is environment-scoped.
@@ -157,19 +156,17 @@ az identity federated-credential create `
 
 # pages.yml has no environment on its build job, so it uses the main-branch subject.
 az identity federated-credential create `
-  --identity-name id-ai4ia-read -g rg-ai4ia-cicd `
+  --identity-name id-ai4ia-deploy -g rg-ai4ia-cicd `
   --name github-ai4ia-main `
   --issuer https://token.actions.githubusercontent.com `
   --subject "repo:<owner>/<repo>:ref:refs/heads/main" `
   --audiences api://AzureADTokenExchange
 ```
 
-Pages uses `AI4IA_READ_CLIENT_ID` and refuses the deployment identity.
-After provisioning, obtain approval to grant `id-ai4ia-read` **Reader** only
-on the app resource group. Do not add `environment:` to the Pages build job:
-that would change its OIDC subject.
+Do not create a second Azure identity for Pages, and do not add an `environment:`
+to the Pages build job — that changes its subject and breaks the trust.
 
-Deployment identity only (ask again; these roles are subscription-scoped):
+RBAC (ask again — this is subscription-scoped):
 
 ```powershell
 az role assignment create --assignee-object-id $principalId `
@@ -190,12 +187,12 @@ Verify by scope, never by assignee — see [Traps](#traps-that-cost-real-time).
 
 ## Phase 3 — Configure GitHub
 
-Set repository variables with `gh`. The reader client ID is for Pages only:
+Set repository variables with `gh`. These are the ones a deploy refuses to run
+without:
 
 ```powershell
 gh variable set AI4IA_DEPLOYMENT_ENABLED --body true
 gh variable set AZURE_CLIENT_ID           --body $clientId
-gh variable set AI4IA_READ_CLIENT_ID      --body $readClientId
 gh variable set AZURE_TENANT_ID           --body <tenant-guid>
 gh variable set AZURE_SUBSCRIPTION_ID     --body $subscriptionId
 gh variable set AZURE_ENV_NAME            --body <3-20 lowercase chars>
@@ -262,10 +259,12 @@ domain will ever be used.
 ## Phase 5 — First provision
 
 The first standup **must** go through the GitHub workflow, not a local
-`azd up`. The workflow exports the deployment identity's object ID as
-`AZURE_PRINCIPAL_ID`. Never substitute a local user ID. Confirm gateway-owned
-resources, grants and [private connectivity prerequisites](runbooks/greenfield-standup.md)
-before provisioning. App Bicep does not grant access to Foundry.
+`azd up`. The workflow resolves the deployment identity's principal id, exports
+it as `AZURE_PRINCIPAL_ID`, and Bicep grants that service principal the narrow
+roles the postprovision hook needs. A local operator is neither the API managed
+identity nor that service principal, and the role-assignment template declares
+`principalType: 'ServicePrincipal'`, so substituting a user object id is not a
+supported workaround.
 
 Leave both custom-domain variables empty for this run
 (`AI4IA_WEB_CUSTOM_DOMAIN`, `AI4IA_WEB_MANAGED_CERT_NAME`).
@@ -277,7 +276,9 @@ gh workflow run deploy.yml -f provision=true --ref main
 gh run watch
 ```
 
-There is no previous revision on a first run. Correct the failure before rerunning.
+Expect roughly an hour on a greenfield subscription; APIM dominates. There are no
+prior revisions on a first run, so a failure must be corrected and rerun rather
+than rolled back.
 
 When it succeeds, record the hostnames and rerun the Entra script to add the real
 web origin:
@@ -297,8 +298,7 @@ Confirm browser sign-in at `https://$($web.fqdn)` before touching DNS.
 
 ## Phase 6 — Data plane and validation
 
-Bicep exports the existing project endpoint. The assets workflow reconciles the
-toolbox; use manual dispatch only if needed and approved.
+Bicep creates the Foundry control-plane wiring but not the data-plane toolbox.
 
 ```powershell
 python -m pip install -e "app/api[foundry]"    # provisioning-only extra
@@ -336,21 +336,21 @@ A green workflow is not proof the app works. Assert these:
 
 ```powershell
 # 1. Running revisions carry the digests this run pushed (the job summary lists them).
-az containerapp show -g rg-ai4ia-<env> -n <serving-api-app> `
+az containerapp show -g rg-ai4ia-<env> -n ca-api-<env> `
   --query "properties.template.containers[].image" -o tsv
 
-# 2. Compare the web digest with the same release.
-az containerapp show -g rg-ai4ia-<env> -n ca-web-<env> `
-  --query "properties.template.containers[].image" -o tsv
+# 2. Every model deployment succeeded.
+az cognitiveservices account deployment list -g rg-ai4ia-<env> -n <foundry-account> `
+  --query "[].{name:name,state:properties.provisioningState}" -o table
 
 # 3. Custom domain bindings are SniEnabled, not just present.
 az containerapp show -g rg-ai4ia-<env> -n ca-web-<env> `
   --query "properties.configuration.ingress.customDomains[].{name:name,binding:bindingType}"
 ```
 
-Compare the serving revisions and traffic weights with the intended release.
-Neither the latest template nor a green build proves model routing. Leave any
-billable end-to-end check to the authorized operator.
+Then have the human sign in and send one chat message. Model routing depends on
+APIM policy, the proxy, Foundry RBAC, and the catalog agreeing — nothing short of
+a real turn proves all four.
 
 ## Traps that cost real time
 
@@ -377,28 +377,32 @@ The workflow runs `az containerapp hostname add` as a preflight; a local
 provision must do that step manually.
 
 **Never copy certificate names between tenants.** Managed certificates belong to
-one Container Apps environment. Keep `AI4IA_WEB_CUSTOM_DOMAIN` and the issued
-`AI4IA_WEB_MANAGED_CERT_NAME` on later provisions. Omitting the hostname removes
-the binding.
+one Container Apps environment. Once issued, record the actual names in
+`AI4IA_WEB_MANAGED_CERT_NAME` / `AI4IA_PROXY_MANAGED_CERT_NAME`. Every later
+provision must pass all four domain values — omitting a hostname removes its
+binding.
 
 **Do not hardcode a model deployment name.** `infra/models.json` is the source of
 truth and generates the packaged runtime catalog. Names carry subscription
 tokens, so a literal that works in one environment is wrong in the next.
 
-**Do not add a direct Foundry model call.** Use the issued shared apps route.
-Content Understanding and toolbox MCP use their own paths on that route.
-Azure OpenAI Realtime and Responses-API Code Interpreter are unavailable.
+**Do not add a direct Foundry model call.** Compatible HTTP/SSE traffic goes
+SimpleL7Proxy → APIM → Foundry. Realtime WebSockets and Responses-API Code
+Interpreter bypass only SimpleL7Proxy and use separately scoped APIM APIs.
+Content Understanding is a non-model data plane with its own narrow role.
+Anything else is a security architecture change.
 
-The deployment gate's "APIM-only" message refers to a retired Code Interpreter
-path. It checks for direct Foundry inference roles that an older incremental
-deployment left on the API identity. The deploy workflow fails closed and
+The Code Interpreter APIM migration can expose stale direct API-identity roles
+from an older incremental deployment. The deploy workflow fails closed and
 prints their literal assignment IDs. Treat the `az role assignment delete --ids
 ...` remediation as a human-owned RBAC change: inspect the account scope,
 principal ID, and role ID before approving it; an agent must not execute it
 automatically.
 
-**A rollback restores container revisions only.** It does not revert app
-infrastructure, role assignments, MCP policies or gateway-side changes.
+**A rollback restores container revisions only.** Nothing reverts what
+`azd provision` changed — APIM policy and fragments, named values, model
+deployments, RBAC. A bad generated gateway policy survives rollback and re-fails
+every later deploy. Treat a policy change as higher risk than a code change.
 
 ## When you get stuck
 

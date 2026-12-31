@@ -715,8 +715,8 @@ class VoiceProviderCatalogTests(unittest.TestCase):
         self.gen.build_catalog(self.raw, unlisted)
 
     def test_retired_gateway_policies_are_not_generated(self) -> None:
-        # Signed avatar profiles use the apps Speech transport, not the
-        # retired Voice Live and photo avatar policies on the app APIM.
+        # Speech Voice Live and photo avatars are not served on the apps lane; the
+        # generator no longer renders their app APIM policies.
         self.assertFalse((REPO_ROOT / "infra" / "policies").exists())
         self.assertFalse(hasattr(self.gen, "render_speech_voice_live_policy"))
         self.assertFalse(hasattr(self.gen, "render_photo_avatar_policy"))

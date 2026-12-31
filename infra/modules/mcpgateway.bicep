@@ -1,15 +1,15 @@
 // App-owned official MCP children on the existing gateway-owned APIM.
 // The conditional module preserves the catalog-owned routes and protocol policy.
-@description('Existing gateway-owned APIM service for the app\'s MCP APIs.')
+@description('Name of the shared active APIM service that owns the MCP children.')
 param apimName string
 
-@description('Base URL of the existing APIM gateway.')
+@description('Gateway base URL of the shared active APIM service.')
 param gatewayBaseUrl string
 
-@description('Official MCP servers to expose through APIM, from infra/mcp-servers.json.')
+@description('Curated MCP servers to expose, loaded by main.bicep from infra/mcp-servers.json.')
 param servers array
 
-@description('MCP product from apimcore.bicep to associate with these APIs.')
+@description('Name of the MCP product on the shared APIM, emitted by apimcore.bicep. Passed in rather than re-derived so both modules agree on the shared plane\'s child namespace.')
 param mcpProductName string
 
 resource apim 'Microsoft.ApiManagement/service@2024-06-01-preview' existing = {

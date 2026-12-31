@@ -1,10 +1,9 @@
 # Telemetry and admin diagnostics
 
-Use the admin diagnostics panels to check usage and service health. Check each
-source's timestamp and coverage before interpreting a gap. These panels read
-existing usage, Application Insights, Log Analytics and Azure Monitor data.
-They provision nothing and exclude prompts, document bodies, tool arguments
-and results, audio and transcripts.
+AI4IA's admin dashboard is read-only over existing usage, Application Insights,
+Log Analytics, and Azure Monitor data. It provisions no monitoring resource and
+never exposes prompts, document bodies, tool arguments/results, audio, or
+transcripts.
 
 ## Sources
 
@@ -287,7 +286,8 @@ is preserved rather than overwritten by the recovery snapshot.
   to general container stdout. Raw internal ids remain in the owner-scoped Cosmos
   ledger only. Admin directory enrichment is a separate, explicitly enabled
   admin-plane lookup.
-- Correlation IDs may cross the API and gateway. They are not credentials.
+- Correlation ids may cross API, SimpleL7Proxy, APIM, and Foundry; they are not
+  credentials.
 
 ## Request spans and application factory wiring
 
@@ -482,14 +482,14 @@ export contract intact.
 
 ## Explicitly unsupported
 
-The gateway owner holds the telemetry for queue depth, fairness, requeues
-and circuit breakers. The app panels cannot establish those values.
-Missing data does not mean zero.
-
-With `enableAlerts=true`, the app template defines two severity 2 alerts:
-API `Requests` filtered to 5xx and Cosmos `TotalRequests` filtered to 429.
-Check `alertEmail` before relying on notifications. An empty address creates
-an action group with no email receiver.
+The current first release does not claim exact SimpleL7Proxy admission queue depth,
+profile fairness, requeue, or circuit-breaker panels because the pinned proxy does
+not expose stable queryable event dimensions for all of them. Quota forecasting,
+shared realtime presence, and Workbooks remain backlog. A baseline **is deployed**:
+API Container App `Requests` filtered to 5xx and Cosmos `TotalRequests` filtered
+to 429, both severity 2, email the configured alert recipient. Additional APIM,
+CU, no-ready-replica, and synthetic-path alerting remains open. Do not infer zero
+for any unsupported dimension.
 
 Do not add RBAC, a workspace, alerts, or a workbook during incident response without
 separate approval and an infrastructure what-if.

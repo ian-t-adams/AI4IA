@@ -1,7 +1,7 @@
 # `foundry/` — Foundry Agent Service toolbox (ACTIVATED, preview)
 
 This directory holds the **declarative, operator-owned** definition of the single Azure AI
-Foundry **Agent Service toolbox** that AI4IA reaches through the gateway-owned apps route.
+Foundry **Agent Service toolbox** that AI4IA fronts through its existing official-MCP APIM.
 `toolbox.manifest.json` is the canonical `ai4ia-toolbox` definition (live in the primary project);
 the toolbox is a data-plane resource created by the provisioning scripts (not `azd up`), and the
 feature flags are on in `infra/main.parameters.json`.
@@ -11,10 +11,12 @@ Full design + runbook: [`docs/foundry-toolbox.md`](../docs/foundry-toolbox.md).
 ## The bridge, in one line
 
 A Foundry toolbox *is itself an MCP endpoint*
-(`{project_endpoint}/toolboxes/{name}/mcp?api-version=v1`). FastAPI uses
-the issued `foundryToolboxMcpPath` on the shared apps gateway with managed
-identity. The official server registration in `infra/mcp-servers.json`
-does not make the legacy APIM URL or subscription key a fallback.
+(`{project_endpoint}/toolboxes/{name}/mcp?api-version=v1`). We register that endpoint as one
+"official MCP server" in `infra/mcp-servers.json`, so the app consumes the
+toolbox's tools and progressively disclosed skills through the APIM front door.
+APIM injects the managed-identity bearer, the static
+`Foundry-Features: Toolboxes=V1Preview,Skills=V1Preview` header, and the
+`api-version=v1` query.
 
 ## Files
 

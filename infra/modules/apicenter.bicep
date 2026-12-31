@@ -11,28 +11,28 @@
 // Provisioned only when enablePrivateToolCatalog is true. The param DEFAULT is
 // false (a fresh consumer of this template provisions no API Center); this repo
 // enables it in main.parameters.json.
-@description('Supported region for the API Center service.')
+@description('Location for the API Center. API Center is available in a subset of regions; override if the deployment region is unsupported.')
 param location string
 
-@description('Tags for resources created by this module.')
+@description('Tags applied to all resources.')
 param tags object
 
-@description('Workload identifier used in resource names.')
+@description('Workload token (e.g. ai4ia).')
 param workload string
 
-@description('Environment name used in resource names.')
+@description('Environment name (e.g. ai4ia-dev).')
 param environmentName string
 
-@description('Stable suffix for globally unique resource names.')
+@description('Per-subscription uniqueness suffix. API Center service names are globally unique across Azure, so this must be part of the name or a redeploy into a *different* subscription collides with the environment that already holds the unsuffixed name.')
 param uniqueSuffix string
 
-@description('Official MCP servers to register in the private catalog.')
+@description('Curated official MCP servers exposed by the shared APIM gateway.')
 param servers array
 
-@description('APIM base URL for catalog deployments. Each route appends /<server>/mcp.')
+@description('Shared APIM gateway base URL. Catalog deployments append /<server>/mcp.')
 param gatewayBaseUrl string
 
-@description('Object IDs to grant API Center Data Reader on this service.')
+@description('Principal/object IDs granted Azure API Center Data Reader at this API Center service scope. Use operator or catalog-reconciliation identities only; never app runtime identities.')
 param dataReaderPrincipalIds array = []
 
 var normalizedGatewayBaseUrl = endsWith(gatewayBaseUrl, '/') ? substring(gatewayBaseUrl, 0, max(length(gatewayBaseUrl) - 1, 0)) : gatewayBaseUrl
@@ -139,8 +139,8 @@ resource mcpDeployments 'Microsoft.ApiCenter/services/workspaces/apis/deployment
   ]
 }]
 
-@description('Name of the private API Center catalog.')
+@description('API Center (private tool catalog) resource name.')
 output apiCenterName string = apiCenter.name
 
-@description('Resource ID of the private API Center catalog.')
+@description('API Center resource ID.')
 output apiCenterId string = apiCenter.id

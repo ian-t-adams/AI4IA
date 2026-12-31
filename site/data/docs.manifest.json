@@ -5,7 +5,6 @@
     ".github/**",
     ".azure/**",
     "site/README.md",
-    "docs/runbooks/gateway-source-contracts.md",
     "PRODUCT.md",
     "DESIGN.md",
     "foundry/skills/**"
@@ -33,7 +32,7 @@
         { "path": "docs/behavioral-evaluations.md", "title": "Offline behavioral evaluations", "desc": "Synthetic behavioral regression commands, executed app seams, complete coverage reports, compatible comparisons, and retained identity/privacy boundaries after live-client retirement." },
         { "path": "docs/naming-and-tagging.md", "title": "Naming & tagging", "desc": "Resource naming tokens and the tag scheme applied across the deployment." },
         { "path": "docs/foundry-toolbox.md", "title": "Foundry toolbox", "desc": "The official MCP plane: toolbox tools, progressively disclosed Foundry skills, A2A, and the private tool catalog." },
-        { "path": "docs/aca-sandboxes-evaluation.md", "title": "ACA Sandboxes evaluation", "desc": "Evaluation of customizable ACA Sandboxes. Code Interpreter is not served on the apps route." },
+        { "path": "docs/aca-sandboxes-evaluation.md", "title": "ACA Sandboxes evaluation", "desc": "Decision record and PoC contract for evaluating customizable ACA Sandboxes without replacing the APIM-fronted production Code Interpreter." },
         { "path": "docs/foundry-platform-evaluation.md", "title": "Foundry platform updates evaluation", "desc": "Decision record for Microsoft Foundry announcements: what is already adopted, what is blocked by AI4IA's governance seams, and the smallest approved next step for each." },
         { "path": "docs/photo-avatars.md", "title": "Custom photo avatars", "desc": "Design, source contracts and recorded activation for text-created photo avatars and Voice Live; rendered video remains unimplemented." },
         { "path": "docs/document-multimodal-understanding.md", "title": "Document & multimodal understanding", "desc": "Content Understanding ingest, retrieval, compute and the library." },
@@ -47,6 +46,7 @@
       "docs": [
         { "path": "docs/runbooks/deployment.md", "title": "Routine deployment", "desc": "Exact-digest promotion, capture-before-provision ordering, verification, rollback limits, and current deployment troubleshooting." },
         { "path": "docs/runbooks/gateway-ownership.md", "title": "Gateway ownership", "desc": "Source-only one-writer boundary, endpoint responsibilities and adoption blockers." },
+        { "path": "docs/runbooks/gateway-source-contracts.md", "title": "Gateway source contracts", "desc": "Source bindings, output and secret-delivery names, and principal/role/scope expressions for adoption review." },
         { "path": "docs/runbooks/infra-resource-inventory.md", "title": "Infrastructure resource inventory", "desc": "Complete app/gateway declaration classification with before/current source lines." },
         { "path": "docs/runbooks/feature-enablement.md", "title": "Feature enablement", "desc": "The authoritative flag list and how to safely turn features on/off." },
         { "path": "docs/runbooks/conversation-deletion.md", "title": "Resumable conversation deletion", "desc": "Opt-in new-conversation lifecycle, transactional write fences, explicit owner resumptions, uncertain uploads, retention and approved rollout boundaries." },

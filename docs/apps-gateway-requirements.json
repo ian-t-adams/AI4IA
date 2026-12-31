@@ -6,7 +6,7 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "Unissued operations have no direct, legacy proxy or APIM fallback. Mistral-Large-3 is member-callable but not runtime-qualified: AI4IA-origin requests returned 429 then 400 (gateway_discovery.py:40). Both OCR models, gpt-transcribe, Whisper, gpt-4o-mini-tts and both FLUX.2 image models are callable candidates, not runtime-qualified. Saved tts-hd choices use gpt-4o-mini-tts. The optional GPT-6 chat choices gpt-6-1-terra, gpt-6-2-sol-dz, gpt-6-2-astra-dz and gpt-6-3-astra are issued, not open requirements. The bare gpt-6-2-sol and gpt-6-2-astra names are not granted. Only Claude Sonnet 5 Global is qualified by default on the apps Messages bridge. Claude Sonnet 5.5, Opus 5.5 and Haiku 5.5 Global, Claude Opus 5 US Data Zone and the four optional GPT-6 choices are admin-pending. Only verified app admins can list or call them until a later release promotes each proven name. Each uses one placement without fallback. The other four granted US Data Zone placements remain behind the default-off API gate. Strict apps routing disables Azure OpenAI Realtime, document compute and image editing. Avatar-only Speech Voice Live and avatar management require the apps Speech transport and a signed avatar-use-v1 or avatar-text-v1 profile. Member video uses video-member-v1. Discovery annotations never grant execution.",
+  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. The two OCR entries, gpt-transcribe and Whisper transcription, gpt-4o-mini-tts speech and the two FLUX.2 image-generation entries are source-callable candidates, not runtime-qualified: live app-origin acceptance remains open. The optional GPT-6 chat choices gpt-6-1-terra, gpt-6-2-sol-dz, gpt-6-2-astra-dz and gpt-6-3-astra are issued, mapped by exact name and likewise candidate-not-qualified; they are not open requirements, and the bare gpt-6-2-sol/gpt-6-2-astra names remain not granted. tts-hd is retired as an AI4IA speech choice (see retiredRequirements); a saved tts-hd choice is served by gpt-4o-mini-tts. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default. Claude Sonnet 5.5, Opus 5.5 and Haiku 5.5 Global and Claude Opus 5 US Data Zone (its only placement), like the four optional GPT-6 choices, are admin-pending, not qualified: pending proof; admin-only until promoted with recorded evidence. Only a verified app admin can list or call them, and promotion happens per proven name in a later release. Each is bound to exactly one placement with no Global/Data Zone fallback; the other four granted US Data Zone placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
@@ -770,14 +770,14 @@
       "status": "not-served",
       "supported": false,
       "catalogId": null,
-      "catalogNote": "No infra/models.json row. AI4IA_CODE_INTERPRETER_MODEL selects a deployment (config.py:649). Usage is recorded as code-interpreter (usage/models.py:70), not a catalog ID. IaC sets no Code Interpreter settings.",
-      "currentState": "The apps lane forces document and inline compute off (config.py:1162-1168). Strict validation rejects both flags (config.py:1262-1274) and the client refuses strict mode (code_interpreter/client.py:136-137). No run_code, export_document, analyze_attachment or fallback.",
+      "catalogNote": "No infra/models.json row. The model is the configured AI4IA_CODE_INTERPRETER_MODEL deployment (config.py:629); usage is metered as code-interpreter (usage/models.py:74), not a catalog id. No IaC sets the code_interpreter_* settings.",
+      "currentState": "Refused. The apps lane forces document_compute_enabled and inline_document_compute_enabled false (config.py:1139-1144), strict validation refuses them (config.py:1160-1170), and CodeInterpreterClient raises in strict mode (code_interpreter/client.py:136-137). run_code and analyze_attachment are therefore never advertised; there is no direct or legacy fallback.",
       "callers": [
-        "app/api/src/ai4ia_api/library/compute_capability.py:298 (run_code raw-file upload), :369 (run), :388 (cleanup)",
+        "app/api/src/ai4ia_api/library/compute_capability.py:301 (run_code raw-file upload), :372 (run), :391 (cleanup)",
         "app/api/src/ai4ia_api/documents/analyze_capability.py:220 (analyze_attachment upload), :254 (run), :275 (cleanup)",
-        "app/api/src/ai4ia_api/library/compute_factory.py:104 (client construction)"
+        "app/api/src/ai4ia_api/library/compute_factory.py:108 (client construction)"
       ],
-      "legacyIdentity": "Legacy bearer mode uses DefaultAzureCredential with code_interpreter_aad_scope (default https://ai.azure.com/.default, config.py:657; client.py:104-108, :142, :202). Legacy api_key mode sends an api-key header (client.py:189-190). Neither is the apps gateway caller contract.",
+      "legacyIdentity": "Default bearer: DefaultAzureCredential token for code_interpreter_aad_scope https://ai.azure.com/.default (config.py:633-637, client.py:104-108, :193-195); api_key mode sends an api-key header (client.py:189-190). Neither is the gateway caller contract.",
       "lifecycle": [
         {
           "step": "file upload (optional)",

@@ -1,9 +1,5 @@
 # Microsoft Foundry platform updates evaluation
 
-> **Historical evaluation.** The flags, provider routes and availability below
-> describe September 2026. For current behavior, see the [gateway contract](runbooks/gateway-ownership.md)
-> and [feature guide](runbooks/feature-enablement.md).
-
 > **Decision (2026-09-24): September 2026 Foundry announcements — record, do
 > not activate.** This record adds no model deployment, Azure resource,
 > identity, role, APIM policy, toolbox version or runtime capability. The GPT-6
@@ -22,8 +18,9 @@
 > default-off, and no Claude model is activated.
 
 AI4IA's FastAPI runtime owns agents, tools, approvals, receipts, memory and
-scheduling. At review time, the app used a local model proxy, separate Voice
-Live relay and APIM-hosted MCP entry. A Foundry capability is adoptable only when it runs inside
+scheduling. Foundry supplies model deployments behind SimpleL7Proxy → APIM,
+Voice Live behind the FastAPI relay → APIM, and one toolbox MCP endpoint behind
+the official-MCP APIM. A Foundry capability is adoptable only when it runs inside
 those seams, or when a separately approved design moves a seam. Public
 availability is not subscription entitlement or quota. A catalog or `foundry/`
 change that reaches `main` runs `deploy.yml`, so model additions need explicit

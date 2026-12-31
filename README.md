@@ -1,17 +1,21 @@
 # AI4IA
 
-AI4IA lets you ask questions, compare models, work with documents and create
-images and videos in one conversation. You can see which model answered, what
-context it received and which tools ran. The API checks access before use.
+AI4IA is a governed AI workspace for conversations, agents, documents, memory,
+voice, and generated media. Users can choose among catalogued models without
+moving their history or granting each provider direct access to their tools.
+The application makes effective settings, tool permissions, execution evidence,
+and usage visible alongside the work.
 
-The app also demonstrates how to run a multi-model workspace on Azure. Its
-[design limits](#design-implications) matter when evaluating it for production.
+It is also an **Azure architecture showcase**, not a production-complete
+platform. Its value is the integration: identity, model gateways, durable data,
+retrieval, orchestration, and observability working together with explicit
+boundaries and documented limitations.
 
 ## Start here
 
 | Goal | Read |
 | --- | --- |
-| Use chat, media, documents, agents and tools | [User guide](docs/user-guide.md) |
+| Use chat, agents, documents, voice, and tools | [User guide](docs/user-guide.md) |
 | Understand the design and its Azure tradeoffs | [Architecture](docs/architecture.md) |
 | Understand regions, processing location, and model capacity | [Region and capability map](docs/region-capability-matrix.md) |
 | Deploy into your own tenant | [Guided Azure deployment](docs/runbooks/deploy-to-azure.md) |
@@ -20,45 +24,49 @@ The app also demonstrates how to run a multi-model workspace on Azure. Its
 
 ## What the workspace does
 
-| To... | Start here |
-| --- | --- |
-| Ask a question | **New chat** → **Text**. Use **Find a model** to switch models or **Compare** to review two answers. |
-| Work from sources | **Attach** a file for one chat or reuse a ready source from **Document library**. Check selections and automatic memory in **Context**. |
-| Make an image | Choose **Image** and describe it. The **Image generation** tool can also create a private image in a chat reply. |
-| Make a video | Choose **Video** or open a tool draft with **Review in Video**. Review the fixed settings and estimate, then consent to Fal processing before **Generate video**. A draft never starts a job. |
-| Reuse instructions or tools | **Build** opens the studio for agents, workflows and custom tools. Try an agent in chat or run a workflow from its editor. |
-| Try structured questions | [Decisions](docs/user-guide.md#decision-playground) has an offline demo. The current catalog has no live Decision model. |
-| Check use and access | Open **Usage** in the conversation inspector. Authorized operators can also open **Settings & more** → **Admin**. |
+Use plain chat for one-off questions, an agent for a reusable persona and tool
+bundle, or a workflow for repeatable steps. Documents can be temporary chat
+attachments or reusable library sources. Memory carries selected personal
+context between conversations. Live voice, photo avatars and sandbox
+computation are not served in the current shared-gateway deployment.
 
-Tools depend on the model, deployment and your permissions. Selecting one does
-not approve a call. Review the destination and arguments before approving.
-[Execution receipts](docs/user-guide.md#agent-activity) show what ran, not the
-model's private reasoning.
+Tools can search the web, read documents and
+create artifacts when the environment enables those capabilities. External
+calls may require approval. Optional session/run auto-approval is explicit,
+bounded, and revocable; it does not grant new tools or bypass authorization.
+Execution receipts record what was supplied and executed, **not hidden model
+reasoning**.
 
 ## How it fits together
 
 ```text
-Browser -> Next.js -> FastAPI -> shared apps gateway (/ai4ia/v1)
+Browser -> Next.js -> FastAPI -> shared apps S7P (/ai4ia/v1) -> gateway APIM -> Foundry
                         |
                         +-> Cosmos: records and memory text/vectors
                         +-> Blob: source documents and generated artifacts
                         +-> AI Search: rebuildable document retrieval
 ```
 
-FastAPI enforces identity, ownership, feature settings and tool permissions.
-All model traffic uses the gateway-owned shared apps route
-(`AI4IA_APPS_GATEWAY_ENABLED=true`), including Claude Messages. Content
-Understanding and the Foundry toolbox also use the gateway. AI4IA authenticates with managed identity;
-the gateway owns the proxy, APIM, model deployments, routing, retries and quotas.
-There is no direct provider fallback. Turning off the flag is not a rollback.
-See the [route requirements](docs/apps-gateway-requirements.json) and
-[ownership boundary](docs/runbooks/gateway-ownership.md).
+FastAPI owns identity, user isolation, feature gates, tool authorization, and
+usage. As built (`AI4IA_APPS_GATEWAY_ENABLED=true`), model calls go to the
+shared, gateway-owned apps lane with a managed-identity bearer
+token, using canonical gateway model names from the packaged
+`apps_gateway.json`. That gateway owns routing, retries, quotas and Foundry
+access. Models it does not yet serve are unavailable, not routed elsewhere;
+they are tracked in [`docs/apps-gateway-requirements.json`](docs/apps-gateway-requirements.json).
+The Claude Messages adapter uses the same gateway, with nonstreaming upstream
+requests and an explicit placement. Only Claude Sonnet 5 Global is qualified by default.
+Sonnet 5.5, Opus 5.5 and Haiku 5.5 Global, Claude Opus 5 US Data Zone and four
+optional GPT-6 choices are admin-pending: only verified app admins can see or call
+them until each is promoted with recorded evidence.
+AI4IA hosts no model proxy; startup refuses the flag off without a configured
+legacy gateway, so flag-off is not a rollback.
 
-Only verified app admins can try models marked `admin-pending`. Azure OpenAI
-Realtime, image edits and Code Interpreter are not served on this route.
-Speech Voice Live and photo avatars are off by default. The
-[signed avatar profiles](docs/runbooks/deployment.md#signed-avatar-profiles)
-use the apps Speech transport and require an avatar for each session.
+Realtime, Voice Live, photo avatars and Code Interpreter are not served
+(refused under apps-lane strict mode). The only non-inference APIM use is
+AI4IA's official MCP toolbox API.
+Native service data planes, including Cosmos, Blob, Search, Content
+Understanding, and WebIQ, are separate from this model-inference path.
 
 ## Design implications
 
@@ -74,11 +82,10 @@ use the apps Speech transport and require an avatar for each session.
 - **Unknown means unknown.** Missing usage, cost, telemetry, or safety
   assessments must not be shown as zero, healthy, or safe.
 
-Production uses the [private API network phase](docs/runbooks/deployment.md#api-only-private-cosmos-recovery).
-This protects data connections, not browser ingress. In **Context > Memory**
-you can [turn automatic memory off](docs/user-guide.md#memory) without deleting
-saved records or past conversations. The [Responsible AI record](docs/rai-decision-record.md)
-explains non-blocking assessments and coverage gaps.
+The [Responsible AI record](docs/rai-decision-record.md) records the owner's
+non-blocking assessment policy and remaining coverage/monitoring gaps. There is
+no served private-network mode and no per-user memory opt-out switch. These are
+limitations, not capabilities implied by the showcase.
 
 ## Run or deploy
 

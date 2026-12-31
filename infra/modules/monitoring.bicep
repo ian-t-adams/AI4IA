@@ -1,17 +1,17 @@
 // Observability baseline: Log Analytics + workspace-based Application Insights.
-@description('Region for Log Analytics and Application Insights.')
+@description('Location for monitoring resources.')
 param location string
 
-@description('Tags for resources created by this module.')
+@description('Tags applied to all resources.')
 param tags object
 
-@description('Workload identifier used in resource names.')
+@description('Workload token (e.g. ai4ia).')
 param workload string
 
-@description('Environment name used in resource names.')
+@description('Environment name (e.g. ai4ia-dev).')
 param environmentName string
 
-@description('Number of days to retain Log Analytics data.')
+@description('Log Analytics retention in days.')
 param retentionInDays int = 30
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -62,5 +62,5 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
 output logAnalyticsId string = logAnalytics.id
 output logAnalyticsName string = logAnalytics.name
 output logAnalyticsCustomerId string = logAnalytics.properties.customerId
-@description('Application Insights connection string for application telemetry.')
+@description('App Insights connection string (non-secret; safe to surface to apps).')
 output appInsightsConnectionString string = appInsights.properties.ConnectionString

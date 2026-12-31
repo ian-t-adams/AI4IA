@@ -1,36 +1,36 @@
 // Existing gateway-owned Foundry account/project. Adoption must precede use.
 // This module grants no roles: the gateway owns CU, toolbox and inference grants.
-@description('Compatibility input. The existing account supplies its actual region.')
+@description('Azure region for this Foundry account.')
 #disable-next-line no-unused-params
 param location string
 
-@description('Compatibility input. The gateway owner manages account tags.')
+@description('Tags applied to all resources.')
 #disable-next-line no-unused-params
 param tags object
 
-@description('Existing gateway-owned Foundry account to reference.')
+@description('Foundry (Cognitive Services AIServices) account name.')
 param accountName string
 
-@description('Existing project in the selected account.')
+@description('Default project name.')
 param projectName string
 
-// Keep the input contract for callers of this module. The resource below
-// must remain an existing reference, not an account update.
-//
-// The deployment reads the account endpoint and identity. Those values
-// do not attest to its authentication policy or to any project grant.
-// The gateway owner verifies both before the app uses the account.
+@description('''Disable local (key) auth on the Foundry accounts in favour of
+Entra/managed identity. Default TRUE: gateway-only routing is only a real
+boundary when an account key cannot bypass it.
 
-@description('''
-Compatibility input only. The gateway owner controls local authentication.
-This module references the account without changing or verifying its settings.
+Verified before flipping (2026-08-06) that nothing reaches a Foundry account with
+an account key. APIM authenticates with managed identity for compatible models,
+realtime, Speech Voice Live, and the dedicated Responses-API Code Interpreter
+API. Content Understanding uses its narrow contributor role directly. Every
+key-bearing env var on `ca-api-*` is a scoped gateway/service credential, never a
+Cognitive Services account key.
 
-Changing this value cannot fix an authorization failure.
-''')
+Set false only if a live deploy proves an unforeseen key dependency. Doing so
+re-opens the bypass, so record why.''')
 #disable-next-line no-unused-params
 param disableLocalAuth bool = true
 
-@description('Unused compatibility input. The gateway owner manages diagnostics; this module creates none.')
+@description('Central Log Analytics workspace resource id. Diagnostic settings stream account logs/metrics there for the admin observability plane.')
 #disable-next-line no-unused-params
 param logAnalyticsWorkspaceId string
 

@@ -1,25 +1,25 @@
 // Container platform: Azure Container Registry + Container Apps managed environment.
-// Hosts the web app and legacy API. The private API uses a separate environment.
-@description('Region for the Container Apps environment and registry.')
+// The app services (web/api/proxy) are deployed onto this environment by azd in later phases.
+@description('Location for the platform resources.')
 param location string
 
-@description('Tags for resources created by this module.')
+@description('Tags applied to all resources.')
 param tags object
 
-@description('Workload identifier used in resource names.')
+@description('Workload token (e.g. ai4ia).')
 param workload string
 
-@description('Environment name used in resource names.')
+@description('Environment name (e.g. ai4ia-dev).')
 param environmentName string
 
-@description('Stable suffix for globally unique resource names.')
+@description('Deterministic alphanumeric suffix for globally-unique names.')
 @minLength(8)
 param uniqueSuffix string
 
-@description('Existing Log Analytics workspace that receives container logs.')
+@description('Existing Log Analytics workspace name for container app logs.')
 param logAnalyticsName string
 
-@description('Object IDs of identities allowed to pull images from this registry.')
+@description('Principal IDs granted AcrPull (app identities that run images).')
 param acrPullPrincipalIds array = []
 
 var acrName = take('acr${replace(workload, '-', '')}${uniqueSuffix}', 50)

@@ -1,8 +1,10 @@
 # Region and capability map
 
-`infra/models.json` describes the app's expected versions, regions, SKUs,
-capacities and capabilities. It is not a live inventory or a grant. The gateway
-owns deployments and issues the routes the app can use.
+`infra/models.json` is the **desired deployment catalog**, not a live inventory.
+It owns models, per-deployment versions, regions, SKUs, capacities, provider
+protocols, and advertised capabilities. Generated application catalogs and APIM
+policies follow it. This page explains how to interpret those choices rather
+than maintaining a second model/version list.
 
 ## Region strategy
 
@@ -86,11 +88,12 @@ Models are not interchangeable simply because they accept text.
 | Agents and workflows | The model must support the tool contract; plain-chat-only models are rejected for tool-dependent execution |
 | Images | Provider API, supported sizes/quality, output bounds, safety behavior, and cost coverage |
 | Document parsing | Explicit analyzer selection, page/byte limits, canonical extraction format, and page-based metering |
-| Realtime | Optional Speech Voice Live transport, issued WebSocket origin, configured model and voice allowlist |
+| Realtime | Provider/model allowlist, audio contract, separate APIM WebSocket API, and voice-capable tools |
 
-Responses and Anthropic adapters translate the agent loop's internal format.
-FastAPI uses the shared apps gateway, not guessed provider URLs. A catalog row
-alone does not make a model available.
+Responses and Anthropic adapters translate the agent loop's internal format;
+they still use SimpleL7Proxy and APIM. MAI and other provider-native media routes
+are generated from the catalog rather than guessed OpenAI endpoints. A catalog
+row alone is not a functioning integration.
 
 Advertised reasoning-effort values reflect the app's supported, exercised
 surface, not every value mentioned by provider documentation or an error
@@ -106,10 +109,9 @@ can make a simple estimate differ from the bill.
 
 Speech Voice Live is separate from Azure OpenAI realtime deployments.
 `infra/voice-providers.json` owns its curated East US 2 managed models, voices,
-capabilities, and stable `2026-04-10` API contract. These are catalog options,
-not a list of live sessions. The apps route disables Azure OpenAI Realtime.
-[Speech Voice Live](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider)
-requires separate enablement and uses managed identity, not a subscription key.
+capabilities, and stable `2026-04-10` API contract. Azure OpenAI remains the
+default provider; enabling Speech requires its own allowlist, APIM API/key,
+and managed-identity access.
 
 | Managed model | Response path | Default input transcription | East US 2 deployment type | Voice Live tier |
 | --- | --- | --- | --- | --- |
@@ -272,23 +274,27 @@ that either phase has occurred in Azure or that GA/2.x inference is accepted.
 ### Runtime disablement
 
 A catalog row may set `runtimeEnabled: false` (a strict Boolean, default
-`true`). The row stays in the catalog: Bicep references existing deployments,
-capacity and quota observations still count it, and retirement
+`true`). The row stays in the desired catalog: Bicep still reconciles its
+deployments, capacity and quota observations still count it, and retirement
 reporting still warns about it. The model simply stops being usable at runtime:
 it has no eligible deployment options, so the model list, pickers and deployment
 resolution exclude it. Metadata lookups retain it for history and pricing, not
-new selection. Default realtime selection and voice projections apply the same
-eligibility restriction.
+new selection. The generated SimpleL7Proxy -> APIM catalog and preview/GA
+realtime policies give it no route; default realtime selection and voice
+projections apply the same eligibility restriction.
 Runtime disablement is not deletion and does not free quota; removing
 the deployment is a separate, approved live cleanup. Seams that advertise a
 capability backed by the disabled model must ask the same availability question.
 
 ### Video generation removed
 
-**Legacy Sora only.** [Sora generation and playback](runbooks/deployment.md#video-generation-removal)
-were removed. Stored clips are retained but not served. Removing a catalog row
-does not delete resources or free quota. [Member video](runbooks/deployment.md#signed-member-video-profile)
-uses separate Fal profiles with fixed settings and per-request consent.
+The desired catalog no longer includes Sora 2 or video-generation deployments.
+The app and generated gateway policies no longer offer generation. Historical
+clip playback is removed too (stored clips are retained, not served); video uploads,
+understanding and live avatar streaming are unchanged. Removing source inventory
+does not delete live Azure deployments or free quota; cleanup requires separate
+approval. See the
+[deployment runbook](runbooks/deployment.md#video-generation-removal).
 
 ### Three-tier Model Router
 

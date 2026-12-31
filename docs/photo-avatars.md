@@ -6,10 +6,10 @@
 > [signed avatar profiles](runbooks/deployment.md#signed-avatar-profiles)
 > separate existing use from text creation and keep deletion off.
 
-> **Historical rollout (2026-09-26), not current availability.** Phase 1 (create from a description,
+> **Status (2026-09-26): enabled in production.** Phase 1 (create from a description,
 > then status, preview, list, delete and report) and Phase 2 (real-time conversation on
-> the existing Voice Live WebSocket) were enabled together. Phase 2 inherited
-> photo avatars, Speech Voice Live and the capability. On 2026-09-26 the
+> the existing Voice Live WebSocket) are live. Phase 2 adds no gate of its own: it
+> inherits photo avatars, Speech Voice Live and the capability. On 2026-09-26 the
 > owner:
 >
 > - approved enabling both phases in production;
@@ -347,8 +347,9 @@ automatically a supported Speech Voice Live managed model.
 - **APIM routing.** No APIM operation exposes the custom avatar or batch synthesis
   paths today. The since-removed gateway policy generator routed catalog
   deployments, not operations without a deployment.
-- **Foundry projects.** `infra/modules/foundry.bicep` now references existing
-  accounts and projects. It does not create an avatar project.
+- **Foundry projects.** Each regional account is created with a Foundry project
+  (`infra/modules/foundry.bicep`), which can own the `{project}_PhotoAvatar` avatar
+  project.
 
 ## Phases
 

@@ -1,29 +1,29 @@
 // Secrets baseline: Key Vault (RBAC).
-@description('Region for the application vault.')
+@description('Location for the resources.')
 param location string
 
-@description('Tags for resources created by this module.')
+@description('Tags applied to all resources.')
 param tags object
 
-@description('Workload identifier used in resource names.')
+@description('Workload token (e.g. ai4ia).')
 param workload string
 
-@description('Stable suffix for globally unique resource names.')
+@description('Deterministic alphanumeric suffix for globally-unique names.')
 param uniqueSuffix string
 
-@description('Object IDs to grant Key Vault Secrets User. Leave empty unless a workload must read secrets.')
+@description('Principal IDs granted Key Vault Secrets User. Keep empty unless a workload has a demonstrated runtime secret-read path.')
 param keyVaultReaderPrincipalIds array = []
 
-@description('''
-Object IDs to grant Key Vault Secrets Officer. The API needs write access for custom MCP credentials.
-''')
+@description('''Principal IDs granted Key Vault Secrets Officer (read/write secrets).
+The api managed identity gets this only when custom tools / BYO MCP is enabled, so
+it can persist per-user MCP connection secrets at runtime.''')
 param secretsOfficerPrincipalIds array = []
 
-@description('''Block permanent deletion for seven days. Once enabled, protection cannot be turned off.
-The deleted vault name stays reserved until recovery or expiry. See the feature enablement runbook.''')
+@description('''Enable Key Vault purge protection. Default false so the wipe-and-rebuild
+workflow can purge + recreate the vault with the same name. Set true for production.''')
 param enablePurgeProtection bool = false
 
-@description('Resource ID of the Log Analytics workspace for diagnostics.')
+@description('Central Log Analytics workspace resource id. Diagnostic settings stream vault logs/metrics there for the admin observability plane.')
 param logAnalyticsWorkspaceId string
 
 var keyVaultPrefix = toLower('kv${replace(workload, '-', '')}')

@@ -148,7 +148,7 @@ class DeployableSurfaceTests(unittest.TestCase):
         self.assertIn("output AZURE_APIM_RESOURCE_ID string", main_bicep)
 
     def test_security_policy_names_the_only_direct_model_exception(self) -> None:
-        """The security policy must address Code Interpreter and direct calls."""
+        """The gateway-first rule has exactly one documented carve-out."""
         security = read("SECURITY.md")
         self.assertIn("Responses-API Code Interpreter", security)
         self.assertIn(
@@ -213,8 +213,8 @@ class RetainedInventoryContractTests(unittest.TestCase):
         return found
 
     def test_photo_avatar_rollback_names_every_object_the_flag_created(self) -> None:
-        # Signed avatar profiles use retained storage, not the retired APIM
-        # declaration. The rollback instructions must still name that storage.
+        # The photo-avatar APIM API was declared in the retired gateway.bicep; the
+        # apps lane does not serve avatars. Its retained storage must still be named.
         self.assertFalse((ROOT / "infra/modules/gateway.bicep").exists())
         data = self._gated("infra/modules/data.bicep", "deployPhotoAvatarStorage")
         # Non-vacuity: the derivation still sees every gated object.

@@ -252,7 +252,7 @@ class PagesStatusRefreshTests(unittest.TestCase):
             self.assertIn(name, required["run"])
         self.assertIn("exit 1", required["run"])
 
-    def test_main_branch_federation_is_required_on_the_pages_reader(self) -> None:
+    def test_main_branch_federation_is_required_on_the_deploy_identity(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         greenfield = GREENFIELD_DOC.read_text(encoding="utf-8")
         subject = "repo:<owner>/<repo>:ref:refs/heads/main"
@@ -261,9 +261,11 @@ class PagesStatusRefreshTests(unittest.TestCase):
         concrete_subject = r"repo:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:ref:refs/heads/main"
         self.assertNotRegex(workflow, concrete_subject)
         self.assertNotRegex(greenfield, concrete_subject)
-        self.assertIn("dedicated reader identity (`AI4IA_READ_CLIENT_ID`)", greenfield)
-        self.assertIn("Pages refuses to reuse the deployment identity", greenfield)
-        self.assertIn("--identity-name id-ai4ia-read", greenfield)
+        self.assertIn(
+            "Both subjects are required on the same deployment identity", greenfield
+        )
+        self.assertIn("Do not create", greenfield)
+        self.assertIn("a second Azure identity for Pages", greenfield)
         self.assertIn("refuses to publish stale seed data", greenfield)
         self.assertNotIn("if you also want pushes", greenfield)
 

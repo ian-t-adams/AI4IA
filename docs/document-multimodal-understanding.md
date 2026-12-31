@@ -12,19 +12,18 @@ The library is feature-gated by `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED` /
 `documentUnderstandingEnabled`. When disabled, the API refuses library routes and
 the web app hides the library.
 
-The chat composer's **Attach** uses the library when enabled, including for
-text, images, audio and video. Otherwise it uses session attachments.
-The app uses `pending` internally while saving the bytes. It persists a new
-manifest as `stored`. Analysis changes the status to `analyzing`, then
-`ready` or `failed`. Re-uploading the same file with the same analyzer can
-retry failed analysis.
-Removing a selection from a chat does not delete the library document.
+The chat composer exposes one Attach action. When the library is enabled, image,
+audio, and video files use the same authenticated Content Understanding ingest path
+as reusable documents and show stored/analyzing/ready/failed state. A selected ready
+library document is stored on the conversation and scopes retrieval; removing it
+from the conversation does not delete the durable library artifact.
 
 Selection is distinct from readiness: a fresh upload is associated while it is
 stored/analyzing, remains visible if processing fails, and automatically becomes
 effective context when it reaches `ready`. Missing/null selection on a legacy
 session means all accessible ready documents; explicit `[]` means none; a non-empty
-list limits retrieval and document tools to those sources.
+list is the exact allowlist used by summary/RAG, `fetch_document`, `run_code`,
+`export_document`, and `process_document`.
 
 ## Pipeline
 
@@ -35,30 +34,19 @@ flowchart LR
   DEDUPE -->|yes| COS[(Cosmos manifest)]
   DEDUPE -->|no| BLOB[(Blob original)]
   API --> QUICK[Local quick text summary]
-  BLOB --> CU[Content Understanding or selected Mistral OCR]
+  BLOB --> CU[Content Understanding analyze]
   CU --> PARSED[parsed.md + grounded fields]
   PARSED --> CHUNKS[chunk + embed]
   PARSED --> MEDIA[media timeline for audio/video]
   CHUNKS --> VECTOR[(Azure AI Search)]
   COS --> CHAT[summary cards + RAG context]
   VECTOR --> CHAT
-  PARSED --> TOOLS[fetch_document / process_document]
+  BLOB --> TOOLS[fetch_document / run_code / export_document / process_document]
 ```
 
-Most uploads return a manifest before enrichment finishes. Synchronous preview
-waits for analysis. Only `ready` documents contribute to chat, retrieval, tools, media
+Upload returns quickly with a manifest and quick-text fallback. Enrichment runs
+asynchronously. Only `ready` documents contribute to chat, retrieval, tools, media
 playback, memory save, or sharing.
-
-`GET /api/attachments/capabilities` reports the configured generic limit
-(`AI4IA_DOCUMENT_MAX_UPLOAD_BYTES`, default 50,000,000 bytes). Session uploads
-accept **10 MB** (10,000,000 bytes). Only library uploads on the apps gateway's
-Content Understanding route take the smaller of the configured limit and
-**42 MiB** (44,040,192 bytes). Check `GET /api/library/summary` for that limit.
-Exceeding a route's limit returns HTTP 413. Some analyzer labels and errors
-use MB for MiB.
-Individual analyzers can impose smaller limits. The default retention limit
-is 200 documents per user (`AI4IA_DOCUMENT_MAX_PER_USER`); zero means unlimited.
-An unrestricted admin has no per-user document cap.
 
 ## Storage model
 
@@ -93,12 +81,20 @@ in-memory store, other tenant index, or different embedding model.
 - **Tier 1:** summary cards for ready accessible documents.
 - **Tier 2:** top-k RAG chunks, nonce-fenced as untrusted context.
 - **Tier 3:** `fetch_document` for full/partial parsed Markdown.
-- **Compute:** The apps gateway does not serve `run_code`, `export_document`
-  or `analyze_attachment`. The API forces library and inline compute off.
-  In a separately configured non-strict profile, library compute sends parsed
-  text by default. `AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED=true` sends
-  supported originals instead; unsupported, oversized or failed uploads fall
-  back to text. Inline compute uses the original short-lived attachment.
+- **Compute:** `run_code` and `export_document` use Azure OpenAI Responses API
+  Code Interpreter through a dedicated API-scoped APIM route when
+  `AI4IA_DOCUMENT_COMPUTE_ENABLED=true`. The sandbox
+  receives the document's **parsed text** unless
+  `AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED=true`, which uploads the **original
+  bytes** instead so the model reads real spreadsheet cells and PDF layout.
+  Unsupported types, oversize originals, and upload failures all fall back to
+  parsed text. The raw Bicep default is `false`; the checked-in showcase profile
+  defaults it to `true`. Inspect the effective deployment value, and when enabled
+  treat original file bytes — not just extracted text — as reaching the sandbox.
+- **Inline compute:** `analyze_attachment` can hand the original bytes of an
+  inline composer attachment to the same APIM-fronted Responses API Code
+  Interpreter endpoint when `AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED=true`; it is
+  independent of the durable library flag and uses short-lived attachment storage.
 - **Processing:** `process_document` produces bounded inline output or a durable
   markdown artifact.
 - **Media:** audio/video timelines and span-id citations (`[[cite:S1]]`) open the
@@ -155,10 +151,8 @@ rollout evidence.
 `mistral-document-ai-2512` and `mistral-ocr-4-0` are catalog deployments and
 explicit built-in Analyzer choices. They are image-to-text models, not
 conversational models: the API accepts PDF and supported image input, enforces
-at most **30 pages and 30 MiB** (31,457,280 bytes), and calls the gateway's
-`/deployments/{deployment}/document/ocr` operation (GR-1). With
-`AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED=false`, the 1 MiB request
-limit leaves just under 768 KiB for the source after base64 and JSON overhead.
+at most 30 pages / 30 MB, and sends the bytes through the governed gateway-owned
+apps route's `/deployments/{deployment}/document/ocr` operation (GR-1).
 
 Per the gateway's 2026-12-14 retirement decision, `mistral-document-ai-2512`
 retires 2027-02-15 and `mistral-ocr-4-0` becomes the default/selected OCR
@@ -217,9 +211,8 @@ When `cuPreviewEnabled` is explicitly on, the Library adds:
 - Five preview tax analyzers for 1041, 1120-S, 1065, and 8865 Schedule K-1
   forms plus Minnesota M1.
 
-Read and Layout use `2026-06-01-preview`, carry no SLA, accept at most
-**10 MiB** (10,485,760 bytes) and process at most five PDF pages.
-Unlike normal enrichment, the upload request waits for their
+Both use `2026-06-01-preview`, carry no SLA, accept at most 10 MB, and process at
+most five PDF pages. Unlike normal enrichment, the upload request waits for their
 terminal result. The automatic analyzer never silently switches to preview.
 
 Because the request waits, the synchronous path takes the *same* admission
@@ -289,10 +282,12 @@ media timeline, and its evidence sidecar are already-paid output, and gating onl
 some of them would break the evidence viewer without creating any real boundary.
 Ownership and sharing checks still apply to every read.
 
-Outside `local`, the effective CU endpoint must use HTTPS without embedded
-credentials, query or fragment. On the apps gateway, the API ignores
-`AI4IA_CU_BASE_URL` and uses the issued route and lane token. See the
-[Content Understanding contract](runbooks/gateway-ownership.md#content-understanding-contract).
+`AI4IA_CU_BASE_URL` is validated at startup outside `local`: it must be `https`
+with no embedded credentials, query, or fragment. CU receives raw document bytes
+and a Cognitive Services token, so the endpoint is a confidentiality boundary
+rather than a connectivity setting. On the apps gateway lane it is ignored: CU
+uses the packaged apps route and lane token, with a 44,040,192-byte upload cap
+(see the [Content Understanding contract](runbooks/gateway-ownership.md#content-understanding-contract)).
 
 ## Sharing and privacy
 
@@ -319,34 +314,19 @@ for which of them a repo variable can actually change):
 - `AI4IA_DOCUMENT_BLOB_ACCOUNT_URL`, `AI4IA_DOCUMENT_BLOB_CONTAINER`
 - `AI4IA_SEARCH_ENDPOINT`, `AI4IA_SEARCH_INDEX_NAME`,
   `AI4IA_SEARCH_INDEX_PER_USER`, `AI4IA_SEARCH_SEMANTIC_RANKING`
-- `AI4IA_MEMORY_STORE`, `AI4IA_MEMORY_DOCUMENT_MAX_ITEMS`
-
-Outside local, the library requires Cosmos session storage, a Blob account
-URL, Search, an embedding deployment and Content Understanding. On the apps
-gateway, check the manifest's `contentUnderstandingPath` and the Blob URL
-even if a startup error names `AI4IA_CU_BASE_URL`. Only other lanes use that
-setting.
-
-Local or legacy non-strict profiles only (no IaC bindings): both compute
-modes require a Responses API endpoint and model. The apps gateway disables
-both modes regardless of these settings.
-
 - `AI4IA_DOCUMENT_COMPUTE_ENABLED`
 - `AI4IA_CODE_INTERPRETER_BASE_URL`, `AI4IA_CODE_INTERPRETER_MODEL`
 - `AI4IA_CODE_INTERPRETER_RAW_FILES_ENABLED`, `AI4IA_CODE_INTERPRETER_MAX_RAW_FILE_BYTES`
 - `AI4IA_INLINE_DOCUMENT_COMPUTE_ENABLED`
+- `AI4IA_MEMORY_STORE`, `AI4IA_MEMORY_DOCUMENT_MAX_ITEMS`
+
+Outside local, document understanding requires Cosmos session storage, a blob
+account URL, and a CU endpoint. Document compute and inline attachment compute
+require the Responses API endpoint and model.
 
 ## Current gaps
 
-- The web UI has no custom analyzer editor, index status, reindex, sweep,
-  chunk purge, version browser or dedicated per-recipient revoke action.
-- Session create and update limit selections to 20 library documents. The
-  individual attach route does not enforce that limit.
-- Reindex deletes old chunks first. A failed rebuild can leave a partial
-  index with the previous chunk count and document status. The index
-  endpoint reads that metadata; it does not check the actual chunks.
-- Deleting the source does not delete separate `process_document` artifacts.
-- The app does not scan uploads for malware.
+- Custom analyzer authoring is not exposed in the web UI.
 - Folder/collection-level sharing is not implemented.
 - Anonymous public links are not implemented; `public` remains tenant-walled.
 - Optional direct-download SAS for very large files is not implemented.

@@ -105,9 +105,8 @@ depend on color alone.
 
 ### Conversation Inspector
 
-The three groups are Setup (Model, Instructions, Agent & tools, Voice),
-Context (Documents, Memory) and Usage. Voice shows a disabled state when
-Voice Live is unavailable.
+Sections are Model, Instructions, Agent & Tools, Context, Memory, Usage, and Voice.
+Each section owns its loading, empty, partial, unavailable, error, and saved states.
 Server-returned effective values and governance metadata take precedence over local
 preferences.
 Each section owns independent loading, error, empty, partial, saving, and saved
@@ -141,8 +140,8 @@ controls) and meaningful activity state; an idle conversation shows no status.
 
 ### Composer
 
-The task row keeps Text, Find a model and Compare next to the prompt.
-Image, Video and Voice appear when available. With Library enabled, Text's Context button shows the selection
+The task row keeps Text, available Image and Voice, Find a model and Compare next
+to the prompt. With Library enabled, Text's Context button shows the selection
 (all accessible, none, a count or unknown) and opens Documents without adding
 anything. Task choices and drafts belong to the conversation, including
 before its first send. Choosing or reviewing never starts work. Image sends only
