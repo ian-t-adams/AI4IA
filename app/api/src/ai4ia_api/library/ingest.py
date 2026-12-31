@@ -1296,13 +1296,21 @@ class DocumentIngestor:
 
         # Drop first so a rebuild that fails part-way cannot leave a mix of old
         # and new chunks behind, which would return stale text against fresh
-        # citations.
+        # citations. A part-way failure leaves only the batches already written,
+        # so chunkCount is set to that number before the error propagates.
         await self._chunks.delete_document(user_id, document_id)
         batch = max(1, self._settings.document_embed_batch)
-        for start in range(0, len(records), batch):
-            window = records[start : start + batch]
-            vectors = await self._embedder.embed([r.content for r in window])
-            await self._chunks.add_many(window, vectors)
+        written = 0
+        try:
+            for start in range(0, len(records), batch):
+                window = records[start : start + batch]
+                vectors = await self._embedder.embed([r.content for r in window])
+                await self._chunks.add_many(window, vectors)
+                written += len(window)
+        except Exception:
+            doc.chunkCount = written
+            await self._safe_update(doc, {"chunkCount": written})
+            raise
 
         doc.chunkCount = len(records)
         await self._safe_update(doc, {"chunkCount": len(records)})
