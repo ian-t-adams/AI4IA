@@ -88,7 +88,7 @@ param budgetStartDateCurrentMonth string = utcNow('yyyy-MM-01')
 @description('Operator mailbox retained for compatibility. The gateway owner manages the APIM publisher.')
 param apimPublisherEmail string = 'ai4ia@example.com'
 
-@description('Create the curated MCP backends, APIs and policies on existing APIM and enable them in the API.')
+@description('Create the retained curated MCP APIs on existing APIM and enable official MCP in the API. The apps lane ignores their URL and key.')
 param enableOfficialMcp bool = false
 
 @description('Export the existing Foundry project endpoint for separate toolbox provisioning. Does not grant access.')
