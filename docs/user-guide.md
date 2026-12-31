@@ -1,51 +1,51 @@
 # AI4IA User Guide
 
-AI4IA keeps chat, agents, documents, memory, tools, and voice in one workspace.
-The most useful distinction is between **what you ask for**, **what context the
-model receives**, and **what actions it is allowed to take**. The Conversation
-Inspector makes those choices visible; the API enforces them.
+Start in **Chat** for a question, an [image](#create-an-image) or a
+[video](#create-a-video). Use **Build** to save an agent, workflow or tool
+connection. **Document library** holds sources you want to reuse.
 
 ## Start
 
-1. Open your environment's web app and sign in with Microsoft Entra ID.
-   Local development may instead use a configured development identity.
-2. Start a conversation with **New chat**, or reopen one from the sidebar. The
-   sidebar puts **Chat**, **Decisions** (when available), and **Studio** first,
-   followed by conversations grouped by recency. A search field appears once the
-   list is long. Its panel button collapses it to a slim rail.
-3. Open the Conversation Inspector with the settings button in the conversation
-   header, or select the model name there to go straight to its controls.
-   **Setup** controls the model, instructions, agent, tools, and voice;
-   **Context** controls documents and memory; **Usage** explains the recorded
-   consumption.
-4. Describe the outcome you need and attach or select only the relevant sources.
+1. Sign in with Microsoft Entra ID. Choose **New chat** or reopen a conversation
+   in the sidebar. On a phone, open the menu first.
+2. Choose **Text** and type a request. For example, attach a report and ask:
+   "List the three biggest changes since last quarter and cite each page."
+3. Use **Find a model** to search by name or ID and filter by task. Selecting
+   a model does not send your request. Check its processing scope.
+4. Open **Conversation settings** in the header. **Setup** shows the model,
+   instructions, agent and tools. **Context** shows documents and memory.
+   **Usage** shows recorded consumption. Select the model name in the header
+   to go straight to its controls.
+5. Choose **Send**. Check citations against the source and open the
+   [execution receipt](#agent-activity) to see what the app supplied and ran.
 
-**Settings & more** at the foot of the sidebar holds **Document library**,
-**Photo avatars**, **Settings**, deletion status, documentation, deployment status,
-and account/admin actions when offered. **Workflow approvals** stays beside it,
-including its pending-count badge. On the collapsed rail, **Settings & more**
-expands the sidebar with those actions open. **Usage** remains in the Conversation
-Inspector, not a second sidebar destination.
+**Build** opens the studio, not a new chat. **Document library**, **Decisions**
+and **Photo avatars** are separate sidebar destinations when available. Use
+**Settings & more** for appearance, accessibility, help and account actions.
+**Workflow approvals** sits beside it. Press **Escape** to close the expanded
+menu and again to close a phone drawer.
 
-**Studio** opens **Agents & workflows**. It, **Decisions**, the resource pages and
-**Settings** open in the same workspace. The browser's back button returns to the
-conversation, and a live voice session keeps running in a small player while a
-page is open. **Settings** holds appearance and accessibility options, deletion
-status, and links to help. On a phone, the menu button opens the sidebar and the
-inspector opens over the conversation. The whole sidebar scrolls on short screens
-or with enlarged text, so history and utilities stay reachable. **Escape** inside
-the expanded utilities closes just that section and returns focus to
-**Settings & more**; another Escape closes a phone drawer.
-
-Features vary by deployment. A hidden control can mean the operator disabled the
-capability or the selected model cannot use it; it is not a permission you can
-grant by changing a browser setting.
+What you see depends on the deployment, your account and the selected model.
+Changing browser settings cannot grant access.
 
 ## Chat well
 
-Give the assistant a goal, constraints, and an expected output. Use attachments
-for one-off material and the library for sources you expect to reuse.
-Check citations against the original source before relying on an answer.
+### Choose or compare models
+
+Choose a model that supports the task. **Plain chat only** models cannot run
+agents or workflows that need tools. A router can choose different models for
+successive calls. Check **Answered by** for the reported final model, not just
+the model requested. A larger context window does not guarantee every source
+will fit.
+
+To compare two fixed text models, open a chat without a standing agent. Enter
+plain text, not a command or `@mention`. Choose **Compare**, review the two
+models, instructions and prior text, then choose **Run 2**. Both requests can
+incur charges. The comparison excludes attachments, library retrieval, memory,
+tools and automatic summaries. Choose **Continue with A** or **Continue with B**
+to keep working from that answer.
+
+### Control tools and memory
 
 In **Setup > Agent & tools**, switch **Tools off** to pause every tool in this
 conversation's text chat, including automatically offered tools. Your individual
@@ -72,31 +72,11 @@ Turning tools off invalidates a waiting tool call, even if you turn them on agai
 Send a fresh request rather than retrying that approval. Valid approval continuations
 still resume the original exact call, never a new model-authored attempt.
 
-For a tool-free routing demonstration, start a **new generic chat** with no
-selected agent, added documents, custom instructions, or earlier messages, then
-switch **Tools off** and independently turn automatic memory off. Balanced routing
-still chooses the model: neither setting forces Astra or guarantees a difficulty-to-model
-mapping. Use the reply's recorded model evidence to see which model answered.
-
-Model controls reflect the server's catalog. Context size, output limits,
-reasoning effort, sampling, input modalities, and tool support vary by model.
-GPT-6.1 Sol uses Responses with low through maximum effort, without a skip-reasoning
-setting. GPT-6 Astra also starts at low; GPT-6 Sol and Luna retain an explicit
-**None (skip reasoning)** option, which enables their Temperature and Top P controls.
-Other effort settings leave those sampling controls inactive rather than pretending
-they were applied. GPT-6 and GPT-5.6 Responses profiles also offer **Maximum** effort.
-Existing live-supported choices on older models, such as GPT-5.4's minimal effort,
-are retained.
-
-Grok 4.7 supports text, images and tools with low, medium, high or extra-high effort.
-Its 500,000-token context is shared by input and output, not two additive limits.
-The application uses a 16,384-token default output budget to leave room for input;
-the published output ceiling remains visible. A larger explicit output limit
-reduces the context left for the conversation.
-
-**Plain chat only** models can answer ordinary questions but cannot run agents
-or workflows that need tools. A larger context window is a capacity limit, not
-a promise that every document will be included or every fact recalled.
+To try a router without extra context, start a new generic chat, leave sources
+and instructions empty, turn tools off and disable automatic memory separately.
+This does not force a particular model. Check **Setup** for the selected model's
+output, reasoning and sampling limits. When input and output share a context
+window, reserving more output leaves less room for the conversation.
 
 A selected agent is the standing persona. A leading `@agent` mention overrides
 it for one turn, for example `@coder explain this function`; a mention later in
@@ -117,9 +97,9 @@ its abilities, determine the next turn.
 | Workflow | An ordered, repeatable set of steps | Each step has its own effective capabilities |
 | Durable workflow | Work that should survive an API restart | Requires deployment support and an explicit per-run choice |
 
-Open **Agents & workflows** and choose a tab. Your saved items are listed beside
-the editor; **New agent**, **New workflow**, or **New connection** starts a draft.
-Switching items, tabs, or pages asks before discarding unsaved changes.
+Open **Build** and choose **Agents**, **Workflows** or **Custom tools**. Choose
+**New agent**, **New workflow** or **New connection** to start a draft. Saving
+an agent or workflow does not run it.
 
 For an agent, start with **What should this agent do?** in your own words, add an
 **Agent name**, then **Create agent**. These are the only required fields; no
@@ -181,9 +161,12 @@ read-only, non-recursive, and compatible with that execution path.
 
 ### Decision playground
 
-Open **Decisions** in the sidebar (or the navigation menu on a phone) to try
-Microsoft Decision 1 (Preview). This is a separate typed-decision capability, not a chat model,
-agent, workflow or explanation generator.
+**Not currently available for live runs.** The catalog no longer includes
+Decision-1. The separate Decision-1.1 deployment does not replace it automatically.
+You can [try the offline demo](#try-decisions-locally-without-a-model-call).
+
+With an eligible model, **Decisions** appears in the sidebar. It evaluates named
+questions about text or JSON, not a conversation. It does not explain an answer.
 
 If availability cannot be checked, the sidebar says so and offers **Retry Decision
 availability**, rather than treating a failed read as a disabled feature. The
@@ -199,20 +182,10 @@ options, Score asks you to remove the excess before running; switch back to
 Choice to keep them all.
 **Load synthetic example** fills an editable demo without making a model call.
 
-Availability loading waits at most 20 seconds, including sign-in token
-acquisition and the API response. If either service stalls, an explicit error
-and **Reload availability** replace the loading message; nothing is retried
-automatically. An unavailable API is not an empty model catalog. Reloading
-availability does not send a model call or discard your question/input drafts.
-
-Only **Run decision** sends a call. Editing and duplicate submissions are blocked
-while it runs; **Cancel run** stops waiting and cancels the outbound request where
-possible, but already accepted work may still be billed. There is no automatic
-retry. Cancellation unlocks the form even if sign-in, fetch or a response-body
-read is still pending; late completion cannot replace a later explicit run.
-A rate-limit error shows a bounded provider retry delay when supplied,
-but only another explicit Run can retry. Errors never become an empty successful result. Changing a field clears
-the previous result. Leaving the tab discards its transient input and results.
+If the availability check times out after 20 seconds, **Reload availability**
+keeps your draft and makes no model call. Only **Run decision** submits it.
+**Cancel run** stops waiting, but accepted work can still be billed. There is
+no automatic retry. Editing clears the result; leaving discards input and results.
 
 Results show the native typed answer and probability distribution, optional
 reported confidence, reported model, API elapsed time, processing residency and
@@ -275,9 +248,6 @@ set `$env:AI4IA_BROWSER_CHANNEL = "msedge"` instead of installing Chromium.
 These synthetic answers prove integration, not model quality or a live deployment.
 A live test still needs separately approved authenticated access, an eligible
 Decision catalog binding and authorization for a potentially billable Run.
-Decision-1 has been removed from the catalog, so the live workspace is currently
-unavailable. The separately declared fleet-owned Decision-1.1 deployment is not
-automatically selected; the offline fixture remains available for adapter testing.
 
 ### Reviewed shared agents and workflows
 
@@ -319,31 +289,11 @@ invoked tools, bounded arguments/results, approvals, usage, and safety coverage.
 Loaded skills include their source URI, version resolution, hash, and truncation.
 Long workflows also retain independently bounded step receipts.
 
-Completed replies show **Answered by** beside the assistant when response-model
-evidence is available. For Model Router this distinguishes the requested router
-from the model reported in the provider response, including its version when
-reported. Open **Execution receipt > Model calls and parameters** for
-each call: a tool-using turn can route its successive calls to different models.
-The summary uses the final call, never a preceding call retained in a capped receipt.
-Old turns show **Not recorded**; missing, unrecognized or conflicting provider
-metadata stays explicit. The app does not identify a model from its writing,
-the prompt, or token cost, and cannot recover metadata it did not record.
-Empty model fields on stream setup or usage frames are not identity reports;
-they do not erase a model reported elsewhere in that same call.
-
-**Model calls and parameters**, beside **Runtime**, also shows the controls
-actually sent for each model call after the application adapted them for the
-chosen model. An omitted control says its provider default is unknown. Workflow
-steps and delegated agents show their own defaults rather than inheriting the
-parent turn's sliders.
-Long values, source excerpts and tool descriptions wrap instead of being clipped.
-Payload digests are shown in full and can be selected for copying. Controls that
-were not sent are grouped once per call; unknown historical controls stay unknown.
-New tool-description snapshots retain up to the existing 2 KiB payload limit with
-their redacted original size and digest. A saved truncation is labelled explicitly,
-and descriptions are compacted before larger operational payloads when the unchanged
-32 KiB receipt budget needs space. Older saved descriptions may already be shortened;
-the app does not reconstruct them from today's tool definitions.
+Open **Execution receipt > Model calls and parameters** to check each call's
+reported model, version and settings. **Answered by** summarizes the final
+call only. A missing value is not inferred from an earlier call or today's
+settings. Workflow steps and delegated agents use their own defaults.
+The receipt labels shortened content and retains its redacted size and digest.
 
 **Estimated model cost** uses the token rates and price version recorded during
 execution. **Known subtotal** means some calls could be priced but the total is
@@ -377,11 +327,10 @@ answer. Shortened payloads retain their original redacted size and digest.
 
 ## Documents and media
 
-The single **Attach** control accepts the types and limits advertised by the
-server. Uploads run sequentially with visible progress and retry/dismiss actions.
-A library upload becomes selected conversation context only after association
-succeeds. Navigation is temporarily blocked while an upload is active so it
-cannot land in a different conversation.
+Choose **Attach** for a one-off file. For a reusable source, open **Document
+library**, upload it and wait for **ready**. In the conversation, open **Context**
+and check that the document is selected before asking about it. Uploads run one
+at a time. Wait for each to finish or retry a failed upload before switching chats.
 
 | Path | Use it for | Lifetime and scope |
 | --- | --- | --- |
@@ -454,13 +403,15 @@ saved in another conversation or its historical receipt.
 
 ## Voice
 
-The orange microphone starts and stops Voice Live in the current conversation.
-Finalized spoken turns are saved to the normal transcript. **Play** on an
-assistant message is separate text-to-speech and does not require a live socket.
+**Play** on a reply reads it aloud. This is separate from a live conversation.
+Azure OpenAI Realtime is not served on the shared apps route. Speech Voice Live
+is off by default. The following controls apply only when offered.
+
+Choose **Voice** and **Start talking** to begin. The microphone also starts
+and stops Voice Live. Finalized spoken turns join the chat transcript.
 
 Open **Setup > Voice** for provider, model, voice, locale, and supported audio
-options. Azure OpenAI uses catalogued realtime deployments. Optional Azure
-Speech uses a curated managed-model catalog in East US 2; it does not accept
+options. Azure Speech uses a managed-model catalog in East US 2; it does not accept
 arbitrary model names, custom endpoints, or personal voices.
 
 Azure Speech also offers MAI voices, marked *preview* in the **Voice** list, and
@@ -523,8 +474,21 @@ entitlements, metering, or tool governance.
 
 ## Generated artifacts
 
-Image, processing, and export tools create durable artifacts when enabled.
-Downloads use authenticated API routes, not anonymous Blob links.
+### Create an image
+
+Choose **Image** in the composer. Select **Image model**, **Size** and
+**Quality**. Describe the image, check the scope and per-image estimate, then
+choose **Generate**. This sends the prompt, not the conversation. If the outcome
+is unknown, check the transcript before trying again. You may still be charged.
+
+To compare images in a saved chat, open **Setup > Agent & tools > Image
+generation**. Save one to three models and a size and quality they share.
+**Start image in chat** or **Start comparison in chat** inserts `/generate_image`
+without sending your draft. Review it before sending. Results appear in model
+selection order. Image generation does not imply editing: the current shared
+apps route does not serve image edits.
+
+### Use media tools in chat
 
 To use media tools during text chat, choose a model that supports tools, open
 **Setup > Agent & tools > Tools** and select **Image generation** or
@@ -532,65 +496,41 @@ To use media tools during text chat, choose a model that supports tools, open
 **Tools** in the agent editor, save, then select or mention the agent in chat.
 Availability depends on your access. Selecting a tool is not approval to run it.
 
-**Image generation** can spend on a request and attaches the private result to
-the reply. **Video generation** only prepares a draft. Its card shows the scene,
-profile, fixed default settings and estimate (or **Unknown**). Choose **Review
-in Video** to copy only the scene and profile into the composer. You can edit
-the text and choose settings offered there. Review all text and
-the current estimate. Only check the non-sensitive text and Fal processing box
-if you agree, then choose **Generate video**. Changing the request clears
-consent. The video service receives only the prompt and selected settings, not
-the conversation, attachments or memory. Actual cost can differ from the estimate.
-
-For images, open **Setup > Agent & tools > Image generation** in a saved
-conversation. Select one to three models and a size/quality they share, then
-save. **Start image in chat** or **Start comparison in chat** adds
-`/generate_image` without discarding your draft. Each request snapshots the setup;
-comparison output stays in selection order and records its model and deployment
-provenance.
-
-When image editing is enabled, choose **Edit** under an image in the
-conversation, or the ✏️ button on one of your own PNG or JPEG library images
-selected for the conversation. Describe the change and keep the recommended
-model (GPT Image 2.5 Sunburst) or pick another editing model. **Whole image**
-edits everything; **Selected region** marks a rectangle to change: drag across
-the preview or set its edges with the sliders. The result arrives as a new image
-in the conversation; the source is never changed. You can also type
-`/edit_image <what to change>` to edit the latest image, or attach the
-`edit_image` tool to an agent. Region edits are unavailable for rotated phone
-photos; edit the whole image instead.
+**Image generation** can incur charges and attaches the private result to the
+reply. **Video generation** only prepares a draft. Choose **Review in Video**
+to copy the scene and model into the composer. This does not submit the video
+or give consent. Check the entire prompt for sensitive details, even if the
+agent wrote it. These two tools work in text chat, not workflow steps.
 
 ### Create a video
 
-On versions with the video pilot, choose **Create video** in a new chat or
-**Video** in the composer. **Find a model** > **Video** also shows all five
-options: MiniMax H3 Max, MiniMax H3 Max Turbo, LTX 2.5 Fast, LTX 2.5 Pro
-and Kling v3 Pro (US Data Zone). The first four use Global Standard.
-Choose a model to see its processing scope, duration, aspect ratio, audio
-and other supported settings. MiniMax offers prompt expansion and an optional
-seed. LTX offers frame rate and camera motion; higher resolutions or frame
-rates can limit the duration. If a change rules out your duration, select a new
-one. Kling offers prompt adherence (CFG) and an optional negative prompt for
-things to leave out.
+Member video is available in production to eligible signed-in members, not
+just invited testers. New deployments default to off. **Check availability**
+refreshes your options. Held models cannot run. In read-only mode you can
+check existing jobs.
 
-The requested estimate updates with your choices. **Auto** lets LTX choose the
-duration, so the total is **Unknown**. Missing or expired pricing also appears
-as **Unknown**. The estimate is not an invoice or spending limit. Pending and
-held models are visible but cannot be run. In read-only mode you can check
-recent jobs.
+1. Choose **Create video** in a new chat, **Video** in the composer or
+   **Review in Video** on a draft.
+2. Choose a model. MiniMax H3 Max, MiniMax H3 Max Turbo, LTX 2.5 Fast and
+   LTX 2.5 Pro use Global Standard. Kling v3 Pro uses the US Data Zone.
+   Check the displayed settings and estimate. Each model has **fixed settings**:
+   you cannot change duration, resolution, audio or other options.
+3. Enter or edit one line of non-sensitive plain text (up to 1,000 UTF-16 code
+   units). For example: "A paper boat floats down a sunlit stream." Leave out
+   links, addresses, paths, handles, personal details and confidential content.
+4. Read the Fal notice. If you agree, confirm the text is non-sensitive and
+   consent to this request. Choose **Generate video** once. This can incur
+   charges. Changing the model or prompt clears consent.
 
-Generation is off by default. If you have pilot access and an available model,
-enter a new, non-sensitive, single-line prompt (up to 1,000 UTF-16 units).
-The same rules apply to a negative prompt.
-Do not include links, files, references or personal or confidential information.
-No conversation, memory, documents or tools are sent. Fal processes your prompt
-outside Microsoft under [its own terms](https://fal.ai/legal). Microsoft customer
-agreements, the DPA and Microsoft certifications do not cover this processing.
-Confirm consent for this request and choose **Generate video**. This may incur
-charges. Editing the prompt, model or settings clears consent.
+The member request contains only the model, prompt and consent. No negative
+prompt, conversation, files, memory or tools go with it. Fal processes the
+prompt outside Microsoft under [its own terms](https://fal.ai/legal).
+Microsoft customer agreements, the DPA and Microsoft certifications do not
+cover this processing. Missing or expired pricing shows **Unknown**, not free.
+An estimate is neither an invoice nor a spending limit.
 
-**Stop waiting** stops status checks, not generation or billing. Waiting ends
-after ten minutes. If the outcome is unknown, check recent jobs before creating
+**Stop waiting** stops status checks, not generation or billing. The app waits
+at most ten minutes. If the outcome is unknown, check recent jobs before creating
 another request. AI4IA does not resubmit automatically. A completed job does
 not guarantee playback: only independently verified clips can be loaded and
 downloaded privately, for a limited time. Choose **Load private clip** to play
@@ -598,7 +538,9 @@ the clip, then **Download MP4** to save a copy. No provider link is returned.
 **Open private job** links to that result in AI4IA. Opening the link requires
 the original account, does not start or poll a job, and never extends its expiry.
 
-**Invited admin video checks.** During an approved window, open **Video** in
+### Separate admin checks and retired tools
+
+**Invited admin video checks** are separate from member access. During an approved window, open **Video** in
 the signed-in app. **Check availability** refreshes the offer. **Start video
 checks** opens the first check without generating anything. Review the model,
 fixed paper-boat prompt, settings and estimated cost. Confirm Fal processing
@@ -610,9 +552,8 @@ to the end and choose **Confirm playback** only if it worked. This offers the
 next model; it never generates it. You can inspect the gateway request IDs
 in the result. Stop on an uncertain outcome; do not repeat the request.
 
-Old conversations still show where an earlier clip was, marked
-"Video unavailable", but it can no longer be played; no saved clips or
-conversations are deleted. Video uploads, analysis and live avatars are unchanged.
+Legacy clips marked **Video unavailable** cannot play. This does not delete
+the saved conversation or affect new private jobs.
 
 If a conversation, agent or workflow still selects the retired
 `generate_video` tool, the app refuses to run it and asks you to remove that
@@ -774,7 +715,7 @@ live in Key Vault outside local development. Remote endpoints are checked before
 discovery and again when invoked. Neither a remote server nor a retrieved page
 can grant itself permission.
 
-In **Custom tools**, enter a **Connection name**, HTTPS endpoint, and the
+In **Build > Custom tools**, enter a **Connection name**, HTTPS endpoint, and the
 authentication the existing MCP server requires, then **Connect & save**.
 Trust for discovery is off by default and remains separate from invocation
 approval. Saving connects and discovers tools; failures stay visible without
@@ -830,8 +771,9 @@ prove entitlement to every vertical or beta endpoint.
 
 ### Approving a call
 
-Under the default policy, browsing and sandbox computation require approval
-because the model chooses a destination or program. Other outbound first-party
+Under the default policy, browsing requires approval because the model chooses
+a destination. Code Interpreter is not served on the shared apps route.
+Other outbound first-party
 tools, such as WebIQ search, prompt when the turn also carries untrusted
 document, memory, or tool context.
 
@@ -875,7 +817,8 @@ workflow evidence.
 
 ## Usage and admin views
 
-Usage reports known token, image, page, and estimated-cost subtotals with coverage.
+Open **Usage** in the conversation inspector for token, image, page and cost
+subtotals. For individual calls, open the reply's **Execution receipt**.
 Missing billing dimensions remain **Unknown**, not zero. Prompt pressure
 describes the latest token-metered turn and may be unavailable after switching
 models or when the provider omits prompt usage.
@@ -885,13 +828,14 @@ Concurrent requests can overshoot, missing provider prices/usage can undercount,
 and ledger-check failures can allow work. Azure budget notifications are also
 alerts rather than a mechanism that stops spending.
 
-Admin access is enforced by the API. Admins can inspect usage by model, user,
+Authorized users can open **Settings & more > Admin**. The API checks access
+to each view. Depending on your role, you can inspect usage by model, user,
 agent, date, deployment, and request outcome, plus Azure resource metrics and
 fixed-query operations panels. Capped scans are labelled truncated; unavailable,
 partial, and stale sources remain distinguishable. Telemetry does not provide
 complete proxy queue/fairness or provider-quota forecasting.
 
-Admins are also unrestricted on their own usage. Anyone the deployment makes an
+An unlimited admin label applies to **per-user limits only**. Anyone the deployment makes an
 admin (`AI4IA_ADMIN_SUBJECTS` or the `admin` app role) skips per-user limits:
 entitlement caps and an account disable, the photo avatar count and
 daily-creation limits, the live avatar minute cap, the document library cap, and
