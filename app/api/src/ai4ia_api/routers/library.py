@@ -36,6 +36,7 @@ from ..auth.dependencies import get_current_user
 from ..auth.identity import admin_is_unrestricted
 from ..config import Settings
 from ..entitlements.service import EntitlementService
+from ..gateway.client import ModelGatewayError
 from ..logging_setup import emit_custom_event
 from ..memory.telemetry import emit_memory_operation
 from ..content_understanding.models import (
@@ -51,11 +52,13 @@ from ..library.access import (
     require_owner,
     valid_grantee_email,
 )
+from ..library.ai_search_chunks import SearchIndexBatchError, SearchIndexQuotaError
 from ..library.chunking import chunk_markdown
 from ..library.compute_factory import DocumentComputeService
 from ..library.blob_store import BlobNotFoundError
 from ..library.ingest import (
     DocumentIngestor,
+    EnrichmentNotEntitledError,
     EnrichScheduleOutcome,
     ReindexUnavailableError,
 )
@@ -87,6 +90,9 @@ from ..library.repository import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Retry-After (seconds) for a retryable reindex failure without an upstream hint.
+_REINDEX_RETRY_AFTER = "5"
 
 
 def _analyzer_available(request: Request, analyzer: Analyzer) -> bool:
@@ -929,7 +935,8 @@ async def reindex_document(
     """Rebuild one document's chunks from stored artifacts.
 
     Costs embeddings, not a re-analysis: the analyzer's output is already
-    durable. Gated like the other spend paths.
+    durable. Gated like the other spend paths. Embedding, index and
+    entitlement failures map to the standard error body instead of a 500.
     """
     uid = user.internal_user_id
     await _block_disabled(request, uid)
@@ -943,6 +950,44 @@ async def reindex_document(
     except ReindexUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except EnrichmentNotEntitledError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except SearchIndexQuotaError as exc:
+        logger.warning("reindex refused: search index quota reached", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The search service has reached its index quota, so this "
+                "document cannot be reindexed. Contact an administrator."
+            ),
+        ) from exc
+    except SearchIndexBatchError as exc:
+        logger.warning("reindex failed: partial search index batch", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The search index did not accept every chunk. Retry the reindex shortly.",
+            headers={"Retry-After": _REINDEX_RETRY_AFTER},
+        ) from exc
+    except ModelGatewayError as exc:
+        # Never echo exc.detail: off the shared gateway it is the raw upstream body.
+        logger.warning("reindex embedding failed (status=%s)", exc.status_code)
+        if exc.status_code in (429, 503):
+            delay = exc.retry_after_seconds
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The embedding model is busy. Retry the reindex shortly.",
+                headers={"Retry-After": str(delay) if delay is not None else _REINDEX_RETRY_AFTER},
+            ) from exc
+        if exc.status_code == 413:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="A chunk batch is too large for the embedding model.",
+            ) from exc
+        # Same convention as chat and voice: other upstream failures are 502.
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The embedding model could not rebuild this document's index.",
         ) from exc
     return {"documentId": document_id, "chunkCount": chunks}
 
