@@ -1844,7 +1844,8 @@ class DeployWorkflowConfigurationValidationTests(unittest.TestCase):
         self.assertEqual(step["env"]["MEDIA_PROFILE"], "${{ inputs.media_profile }}")
         self.assertEqual(self.validation_job["env"]["MEDIA_PROFILE"], "${{ inputs.media_profile }}")
         self.assertEqual(str(self.jobs).count("secrets.AI4IA_APPS_MEDIA_APPROVAL"), 1)
-        for profile in ("video-qualification-v1", "avatar-use-v1", "avatar-text-v1", "avatar-web-v1", "unknown"):
+        for profile in ("video-qualification-v1", "video-member-v1", "avatar-use-v1", "avatar-text-v1",
+                        "avatar-web-v1", "unknown"):
             for operation in ("apps-preview", "apps-rollout", "auto", "deploy", "private-image", "web-preview",
                               "web-rollout", "web-rollback", "apps-rollback"):
                 with self.subTest(profile=profile, operation=operation):
@@ -2908,7 +2909,8 @@ class MediaPreviewBindingWorkflowTests(unittest.TestCase):
             "${{ inputs.media_profile == '' && inputs.private_step == 'media-blob' && inputs.preview_binding || '' }}",
         "blob-verify": GUARD, "deploy": GUARD, "media-blob": GUARD,
     }
-    MEDIA = [(operation, profile) for profile in ("video-qualification-v1", "avatar-use-v1", "avatar-text-v1")
+    MEDIA = [(operation, profile)
+             for profile in ("video-qualification-v1", "video-member-v1", "avatar-use-v1", "avatar-text-v1")
              for operation in ("apps-preview", "apps-rollout")]
     MEDIA += [(operation, "avatar-web-v1") for operation in ("web-preview", "web-rollout")]
 

@@ -2932,6 +2932,45 @@ never issued or edited, and `apps-rollback` returns to that avatar-only
 revision. The pilot revision fails the standalone header observation's
 isolation check, so never use it as that workload.
 
+### Signed member video profile
+
+`media_profile=video-member-v1` opens **Video** to ordinary signed-in members
+of the home tenant (see [member access](../configuration-reference.md)). It is
+a separate opt-in to the signed apps API rollout. It needs no approval document:
+admission refuses a nonempty `MEDIA_APPROVAL`, and the workflow never reads the
+approval secret for it. The reviewed source, the gateway's standing app grant
+and its rate limits are the controls. Activate only after the gateway owner
+confirms its member path is ready; a preview alone changes nothing.
+
+1. Keep ordinary deployment disabled, the private phase and apps lane on. The
+   serving API must be the only active revision, video-isolated (no
+   `AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or manifest override row), need no
+   legacy cleanup, and use a group policy with no `models`, `videoModels` or
+   `zones` domain. A serving avatar profile must still re-project exactly under
+   `AI4IA_WEB_CUSTOM_DOMAIN`. The packaged grant must be the 275-byte
+   `VIDEO_CANDIDATE_SHA256` file and the packaged prices current; after
+   `validUntil` the projection refuses until reviewed prices replace them.
+2. On the exact main SHA, produce `private-image` with `image_source_sha` and
+   `provision=false` and keep its original receipt. No web release is needed:
+   the serving web already reads the capability.
+3. Dispatch `operation=apps-preview`, `media_profile=video-member-v1`, the
+   original `api_image_receipt`, exact `image_source_sha`, `provision=false`,
+   default `private_step` and no other inputs. Review `media.models` (the five
+   priced IDs), `media.addedEnv` (exactly the four member rows),
+   `media.pricesValidUntil` and an empty `removedEnv`.
+4. When the gateway says to activate, repeat with `operation=apps-rollout` and
+   the exact `media.previewBinding` from the retained `execution.json` within
+   30 minutes; otherwise preview again. The candidate starts at 0% and moves to
+   100% only after its health checks. The prior revision stays active.
+5. To turn it off, use `apps-rollback` with no profile or receipt; it may keep
+   identical member rows or remove them, never enable or change them. Do not
+   run `apps-retire` until the profile is confirmed final: retirement removes
+   the member-off rollback. Ordinary rollouts and retirement carry the rows only
+   while they still equal an exact re-projection, including current prices, so
+   after the prices expire refresh them in source or roll back first. After a
+   rollback and approved retirement, the next ordinary rollout may restore the
+   member-off baseline.
+
 ### Steady apps gateway release lane
 
 **As built:** the unlabeled ON revision `gwon-a0034ff-47739120631` (main

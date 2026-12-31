@@ -673,6 +673,10 @@ lists the exact operations and header shapes. Verify a joined request using
 only an opaque request ID, expected feature and owner-only item link. Never
 copy a provider URL, user identity or prompt into a trace. Clear the setting
 to stop labeling; that neither disables authorization nor retries any work.
+Member video (`AI4IA_APPS_VIDEO_MEMBER_ACCESS`) requires all three video
+operations, so set both only through the
+[signed member profile](deployment.md#signed-member-video-profile); clearing a
+video label with member access on refuses startup.
 
 ### Group policy and reviewed publishing
 

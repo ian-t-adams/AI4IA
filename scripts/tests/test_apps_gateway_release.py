@@ -2014,6 +2014,119 @@ class VideoOverAvatarReleaseTests(Base):
         self.assertTrue(self.release(self.tampered(AI4IA_SYNTHETIC_UNRELATED="true"), dry_run=True, **self.video)["dryRun"])
 
 
+class MemberVideoReleaseTests(Base):
+    """Ordinary signed-in member video beside the serving admin avatar profile: no approval document."""
+    TENANT, ADMIN, ROLE, NOW = (getattr(VideoQualificationReleaseTests, name) for name in ("TENANT", "ADMIN", "ROLE", "NOW"))
+    MEMBER = MODULE.APP + "--gwon-aaaaaaa-457"
+    LATER = MODULE.APP + "--gwon-aaaaaaa-458"
+    EXPIRED = int(datetime(2027, 1, 27, 20, 57, 57, tzinfo=timezone.utc).timestamp())
+
+    def setUp(self):
+        VideoOverAvatarReleaseTests.setUp(self)  # The admin avatar-text-v1 profile serves alone on NEW.
+        self.member = {**self.env, "MEDIA_PROFILE": MODULE.MEMBER_PROFILE, "MEDIA_APPROVAL": "", "GITHUB_RUN_ID": "457"}
+
+    tampered = VideoOverAvatarReleaseTests.tampered
+
+    def enable(self, cloud=None):
+        cloud = cloud or self.cloud
+        preview = self.release(cloud, dry_run=True, **self.member)
+        return preview, self.release(cloud, binding=preview["media"]["previewBinding"], **self.member)
+
+    def test_member_profile_adds_exactly_four_rows_and_needs_no_approval(self):
+        writes = len(self.cloud.writes)
+        with self.assertRaisesRegex(MODULE.Refused, "^media-profile-admission$"):
+            self.release(self.cloud, dry_run=True, **{**self.member, "MEDIA_APPROVAL": json.dumps({"profile": "x"})})
+        preview = self.release(self.cloud, dry_run=True, **self.member)
+        self.assertEqual(len(self.cloud.writes), writes)
+        applied = self.release(self.cloud, binding=preview["media"]["previewBinding"], **self.member)
+        self.assertEqual(applied["media"], preview["media"])
+        self.assertEqual(applied["media"], {
+            "profile": "video-member-v1", "models": self.models, "pricesValidUntil": "2027-01-27T20:57:57Z",
+            "addedEnv": sorted(MODULE.MEMBER_ROWS), "previewBinding": preview["media"]["previewBinding"]})
+        self.assertEqual((applied["previousRevision"], applied["revision"], applied["removedEnv"]), (NEW, self.MEMBER, []))
+        rows = MODULE.env_rows(self.cloud.revisions[self.MEMBER]["properties"]["template"])
+        self.assertEqual({k: v for k, v in rows.items() if k not in MODULE.MEMBER_ROWS}, MODULE.env_rows(self.restored))
+        self.assertEqual({k: rows[k]["value"] for k in MODULE.MEMBER_ROWS}, {
+            "AI4IA_APPS_VIDEO_JOBS_MODE": "paid", "AI4IA_APPS_VIDEO_JOBS_PAID_MODELS": ",".join(self.models),
+            "AI4IA_APPS_VIDEO_MEMBER_ACCESS": "true",
+            "AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES": "video-create,video-status,video-content"})
+        for sensitive in (self.TENANT, self.ADMIN):
+            self.assertNotIn(sensitive, json.dumps([preview, applied]))
+        # Never projected twice, and no other media profile is issued over it.
+        for env in ({**self.member, "GITHUB_RUN_ID": "458"}, {**self.video, "GITHUB_RUN_ID": "458"}):
+            with self.subTest(profile=env["MEDIA_PROFILE"]), self.assertRaises(MODULE.Refused):
+                self.release(self.cloud, dry_run=True, **env)
+
+    def test_rollback_turns_member_video_off_and_never_back_on(self):
+        self.enable()
+        self.assertEqual(self.release(self.cloud, "rollback")["revision"], NEW)
+        with self.assertRaisesRegex(MODULE.Refused, "^rollback-cannot-enable-member-video$"):
+            self.release(self.cloud, "rollback")
+        with self.assertRaisesRegex(MODULE.Refused, "desired-template-drift"):
+            self.release(self.cloud, dry_run=True, GITHUB_RUN_ID="458", **self.domain)
+        self.assertEqual(self.release(self.cloud, "retire", **self.domain)["retired"], [self.MEMBER])
+        later = self.release(self.cloud, GITHUB_RUN_ID="458", **self.domain)
+        self.assertNotIn("media", later)
+        self.assertEqual(MODULE.env_rows(self.cloud.revisions[later["revision"]]["properties"]["template"]),
+                         MODULE.env_rows(self.restored))
+
+    def test_ordinary_releases_carry_only_a_still_valid_member_projection(self):
+        self.enable()
+        self.assertEqual(self.release(self.cloud, "retire", **self.domain)["retired"], [NEW])
+        member_rows = MODULE.env_rows(self.cloud.revisions[self.MEMBER]["properties"]["template"])
+        later = self.release(self.cloud, GITHUB_RUN_ID="458", **self.domain)
+        self.assertEqual(MODULE.env_rows(self.cloud.revisions[self.LATER]["properties"]["template"]), member_rows)
+        # Rolling back between identical member settings is allowed.
+        self.assertEqual(self.release(self.cloud, "rollback")["revision"], self.MEMBER)
+        self.assertEqual(self.release(self.cloud, "rollback")["revision"], later["revision"])
+        self.cloud.revisions[self.MEMBER]["properties"]["active"] = False
+        drifted = [{"AI4IA_APPS_VIDEO_JOBS_PAID_MODELS": "fal-ltx-2-5-fast"},
+                   {"AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES": "video-create"},
+                   {"AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS": f"{self.TENANT}/{self.ADMIN}"},
+                   {"AI4IA_GROUP_POLICY_JSON": json.dumps({"version": 1, "domains": {"zones": {}}})}]
+        for values in drifted:
+            cloud = deepcopy(self.cloud)
+            for source in (cloud.app["properties"]["template"], cloud.revisions[self.LATER]["properties"]["template"]):
+                settings = source["containers"][0]["env"]
+                settings[:] = [r for r in settings if r["name"] not in values] + [
+                    {"name": k, "value": v} for k, v in values.items()]
+            with self.subTest(values=values), self.assertRaisesRegex(MODULE.Refused, "^member-carry-unverified"):
+                self.release(cloud, dry_run=True, GITHUB_RUN_ID="459", **self.domain)
+        with patch.object(MODULE.time, "time", return_value=self.EXPIRED):
+            for action, reason in (("rollout", "member-carry-unverified [(]member-prices-expired[)]"),
+                                   ("retire", "keep-member-video-rollback")):
+                with self.subTest(action=action), self.assertRaisesRegex(MODULE.Refused, f"^{reason}$"):
+                    self.release(self.cloud, action, dry_run=True, GITHUB_RUN_ID="459", **self.domain)
+
+    def test_member_profile_refuses_any_template_it_cannot_govern(self):
+        policy = json.loads(MODULE.env_rows(self.restored)["AI4IA_GROUP_POLICY_JSON"]["value"])
+        cases = [({"AI4IA_GROUP_POLICY_JSON": json.dumps(
+                    {**policy, "domains": {**policy["domains"], domain: {"default": {}}}})}, "member-policy")
+                 for domain in ("models", "videoModels", "zones")]
+        cases += [
+            ({"AI4IA_ENTRA_ALLOWED_TENANTS": "00000000-0000-4000-8000-000000000002"}, "member-prerequisites"),
+            ({"AI4IA_CHAT_PILOT_ISOLATION_ENABLED": "true"}, "member-prerequisites"),
+            ({"AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES": ""}, "member-isolation"),
+            ({"AI4IA_APPS_GATEWAY_CONFIG_PATH": ""}, "member-isolation"),
+            ({"AI4IA_APPS_AVATAR_DELETE_ENABLED": "true"}, "member-avatar-profile"),
+            ({"AI4IA_HARD_QUOTA_ENABLED": "true"}, "media-prerequisites"),
+            ({"AI4IA_USAGE_METERING_ENABLED": "false"}, "media-prerequisites"),
+            # A legacy row the rollout cleanup would otherwise drop from the serving env.
+            ({"AI4IA_REALTIME_ENABLED": "false"}, "member-serving-env"),
+        ]
+        for values, reason in cases:
+            cloud = self.tampered(**values)
+            with self.subTest(values=values), self.assertRaisesRegex(MODULE.Refused, f"^{reason}$"):
+                self.release(cloud, dry_run=True, **self.member)
+            self.assertEqual(cloud.writes, self.cloud.writes)
+        with self.assertRaisesRegex(MODULE.Refused, "^member-avatar-profile$"):
+            self.release(self.cloud, dry_run=True, **{**self.member, "AI4IA_WEB_CUSTOM_DOMAIN": "other.example.test"})
+        with patch.object(MODULE.time, "time", return_value=self.EXPIRED), \
+                self.assertRaisesRegex(MODULE.Refused, "^member-prices-expired$"):
+            self.release(self.cloud, dry_run=True, **self.member)
+        self.assertTrue(self.release(self.tampered(), dry_run=True, **self.member)["dryRun"])
+
+
 class LegacyEnvTests(unittest.TestCase):
     def test_legacy_env_names_left_api_bicep(self):
         bicep = (ROOT / "infra" / "modules" / "api.bicep").read_text(encoding="utf-8")

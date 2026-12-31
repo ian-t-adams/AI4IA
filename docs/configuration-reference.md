@@ -497,7 +497,7 @@ held), the caller's validated Entra tenant/object pair in
 `AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS` (`<tenantGuid>/<objectGuid>`, comma
 separated; unset admits nobody), and that profile ID in
 `AI4IA_APPS_VIDEO_JOBS_PAID_MODELS` (comma-separated profile IDs; unset is a zero
-allowance). Each listed ID is claimed once, durably and create-only, across
+allowance). For pilots each listed ID is claimed once, durably and create-only, across
 every identity before egress, and the release is capped at three submissions in
 total even if all five are listed; an unknown outcome still consumes the claim.
 This counts submissions only and holds no money. Every submission needs explicit
@@ -516,6 +516,38 @@ only for an exact matching JSON error and header with a valid gateway request
 ID, otherwise `unknown`. No response text or header dump is retained. The
 failure still ends that run; it does not authorize another attempt.
 A caller limited by entitlements sees the profiles but none as available.
+
+**Member access.** `AI4IA_APPS_VIDEO_MEMBER_ACCESS` (default `false`) opens
+generation to every verified member of the home Entra tenant instead of listed
+pilots. Startup refuses it unless mode is `paid`, the paid list names only
+issued profiles, the pilot list and both qualification settings are unset,
+non-spoofable Entra auth has `AI4IA_ENTRA_TENANT_ID` among its allowed tenants,
+group policy, entitlements and usage metering are on,
+`AI4IA_APPS_GATEWAY_CONFIG_PATH` is unset and
+`AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` names all three video operations. A
+member is a verified caller whose token tenant is the home tenant and whose
+subject is its object ID. No role, group, enrollment, admin subject, invite or
+window is needed, and a token with group or role overage is refused. Members
+never use the release ledger above: no per-model claim, no three-submission
+cap and no app-side spend counter. The gateway owns rate (two submissions a
+minute per app and model, one status read per five seconds per job); the
+existing monthly subscription alert is the spend signal, not a cap. A gateway
+429 on submit shows the job as failed (`throttled`) and is never retried; the
+member may submit again. Every member send (create, status and content) must
+carry exactly the three labels and a `traceparent`, or it is held before
+egress. Members play back only their own clips; anyone else gets 404. Clearing
+the flag holds generation and playback without deleting records. Release it
+only through the [signed member profile](runbooks/deployment.md#signed-member-video-profile).
+
+Member prompts and negative prompts follow the gateway's fixed-v1 plain-text
+rule, checked before anything is sent or charged: no `\`, `@`, `//`, `<<<`,
+`>>>`, `www.`, `%2f` or `%3a` (any case); no `http`, `https`, `ftp`, `file`,
+`data`, `blob`, `mailto` or `cid` followed by `:` at a word boundary; no
+dotted name ending in a 2–63-letter label (`example.com`) or IPv4 address;
+and no control, format or surrogate character. Decimals such as `2.5 meters`
+and words such as `metadata:` are text. Pilot and qualification prompts keep
+the stricter original rule, and so does the browser's pre-check, so the web
+can refuse a prompt the API would accept until its own release.
 
 Each profile advertises `options` with effective settings, `durations`, a
 per-second `rate` and a requested `estimate`. The model's `controls` lists the
@@ -575,7 +607,11 @@ wildcards and unknown IDs, so an absent grant is `policy_held`. Denials, zones,
 limits, group spend, entitlements and restricted execution profiles still
 apply, the caller must still be a configured pilot whose verified Entra token,
 owner and tenant agree, and the decision is rechecked immediately before every
-gateway request.
+gateway request. With member access on, a policy defining neither `models`
+nor `videoModels` gets a video-only grant for exactly the paid profiles and
+any member in place of the pilot list; a policy defining only one of them
+denies, and one defining both applies its mappings, so an operator can narrow
+members to a role or group.
 
 Job records are owner-private Blobs updated only by ETag compare-and-swap. A
 poll claim lasts at most 120 seconds and never outlives the ten-minute wait; an
@@ -586,7 +622,9 @@ replica. Owner reads of an expired job return 410, and expired jobs leave the
 list.
 
 Ordinary media stays held: the source per-model media permit list is empty, so
-a succeeded ordinary job shows content held and its clip routes refuse. A
+a succeeded ordinary pilot job shows content held and its clip routes refuse.
+Member access is the only ordinary exception: it plays an owner's clip while
+every member check still holds. A
 separate qualification API exists for the sole admin pilot. Unset
 `AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE` (default) disables it. Setting it to an
 opaque release label (7–64 characters from letters, digits, `.`, `_` and `-`)

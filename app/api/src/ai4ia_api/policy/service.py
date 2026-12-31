@@ -481,7 +481,15 @@ class PolicyService:
                 ):
                     return PolicyDecision("deny", "policy_denied")
                 if window is None:
-                    if "models" not in policy.domains or "videoModels" not in policy.domains:
+                    present = ("models" in policy.domains, "videoModels" in policy.domains)
+                    if self.settings.apps_video_member_access and present == (False, False):
+                        # Default-off member access supplies the video-only grant on a policy
+                        # without model domains. Never fill a missing half of an existing pair.
+                        # Startup validated this list; the video service rechecks it per call.
+                        paid = self.settings.apps_video_jobs_paid_models or ""
+                        if entry.category != "video" or model_id not in {item.strip() for item in paid.split(",")}:
+                            return PolicyDecision("deny", "policy_denied")
+                    elif not all(present):
                         return PolicyDecision("deny", "policy_denied")
                 else:
                     # The two positive window grants share one exact selector. Apply
