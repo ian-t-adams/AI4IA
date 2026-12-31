@@ -13,6 +13,15 @@ from .policy_claims import ValidatedPolicyClaims
 class AuthError(Exception):
     """Raised when a request cannot be authenticated."""
 
+    #: Text safe to return to the caller; ``None`` means the message itself is.
+    public_detail: str | None = None
+
+
+class TokenValidationError(AuthError):
+    """A token failed library validation; the message carries validator text."""
+
+    public_detail = "Invalid or expired token."
+
 
 @dataclass(frozen=True)
 class AuthCredentials:

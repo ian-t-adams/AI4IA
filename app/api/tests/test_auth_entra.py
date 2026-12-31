@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 
 import jwt
@@ -226,6 +227,34 @@ async def test_expired_token_rejected(keypair):
     with pytest.raises(AuthError) as exc:
         await provider.authenticate(AuthCredentials(token=token))
     assert "Token validation failed" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "library_text"),
+    [("malformed", "Not enough segments"), ("expired", "Signature has expired")],
+)
+def test_http_401_body_never_echoes_validator_text(client, keypair, caplog, kind, library_text):
+    private_pem, jwks = keypair
+    client.app.state.auth_provider = _provider(jwks, audience=BARE_GUID)
+    if kind == "malformed":
+        token = "not-a-jwt"
+    else:
+        token = _mint(private_pem, aud=BARE_GUID, exp_delta=-3600)
+
+    with caplog.at_level(logging.INFO, logger="ai4ia_api.auth.dependencies"):
+        response = client.get(
+            "/api/sessions",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.json()["detail"] == "Invalid or expired token."
+    assert response.json()["code"] == "unauthorized"
+    assert library_text not in response.text
+    # The validator's reason stays in the server log, without the token.
+    assert library_text in caplog.text
+    assert token not in caplog.text
 
 
 async def test_cached_known_key_does_not_refetch(keypair):
