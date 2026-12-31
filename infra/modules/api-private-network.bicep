@@ -1,4 +1,4 @@
-@description('Region shared by the API environment and its data private endpoints.')
+@description('Region for the API environment and its private data endpoints.')
 param location string
 param tags object
 param workload string

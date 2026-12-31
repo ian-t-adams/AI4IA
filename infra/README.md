@@ -29,7 +29,7 @@ reference neither creates nor updates them.
 | `foundry.bicep` / `models.bicep` | Foundry account/project references and `existing` (non-writing) catalog deployment references |
 | `data.bicep` | Cosmos records and optional document, attachment and media Blob storage |
 | `api-private-network.bicep` / `blob-private-network.bicep` | API environment and network, Cosmos private endpoint and optional document Blob path |
-| `media-blob-private-endpoint.bicep` | Standalone media endpoint and DNS zone group, outside root provisioning |
+| `media-blob` recovery packet | Standalone media endpoint and DNS zone group, outside root provisioning |
 | `search.bicep` | Azure AI Search service and RBAC |
 | `containerapps.bicep` | Container Apps environment and ACR |
 | `api.bicep` / `web.bicep` | API and web Container Apps |

@@ -7,229 +7,229 @@ import { deploymentTarget, deploymentProvisioningEnabled, deploymentRuntimeEnabl
 
 @minLength(3)
 @maxLength(20)
-@description('Workload token used in resource names.')
+@description('Workload identifier used in resource names.')
 param workload string = 'ai4ia'
 
 @minLength(3)
 @maxLength(20)
-@description('Lowercase azd environment name (for example ai4ia-dev). Use only letters, digits, and internal hyphens; the preprovision validator enforces this before Azure receives resource names.')
+@description('Lowercase azd environment name. Use letters, digits and internal hyphens.')
 param environmentName string
 
-@description('Existing gateway APIM resource group. Legacy name remains the default; gateway adoption must precede use.')
+@description('Resource group containing the existing gateway-owned APIM service.')
 param gatewayResourceGroupName string = 'rg-${workload}-${environmentName}'
 
-@description('Existing gateway APIM name; does not replace the legacy source default.')
+@description('Existing APIM service that hosts the MCP product and APIs.')
 param gatewayApimName string = take('apim-mcp-${workload}-${environmentName}-${uniqueString(subscription().id, environmentName)}', 50)
 
-@description('Existing gateway-owned Cognitive Services resource group.')
+@description('Resource group containing the gateway-owned Foundry accounts and projects.')
 param foundryResourceGroupName string = 'rg-${workload}-${environmentName}'
 
-@description('Optional region-keyed existing account names. Unspecified regions retain catalog-derived legacy names.')
+@description('Existing account names by region. Omitted regions use the derived names.')
 param foundryAccountNameOverrides object = {}
 
-@description('Primary location for the resource group and shared resources. Must be a catalog region marked primary; scripts/tests/test_bicep_compilation.py keeps this list synchronized with models.json.')
+@description('Region for the resource group and shared resources. Must be marked primary in the catalog.')
 @allowed([
   'eastus2'
   'swedencentral'
 ])
 param location string = 'eastus2'
 
-@description('Model capacity verification profile. baseline is portable; production requires a complete reviewed catalog policy and explicit capacities with reserved headroom. No profile is selected automatically; deployment writes belong to the gateway.')
+@description('Capacity profile for verification: portable baseline or reviewed production values. Does not change deployments.')
 @allowed([
   'baseline'
   'production'
 ])
 param modelCapacityProfile string = 'baseline'
 
-@description('Explicit API-only private Cosmos recovery phase. candidate stages a read-only API without moving web traffic; private requires a verified candidate and drained legacy workers before cutover. legacy retains existing names but never reopens Cosmos public access.')
+@description('API recovery phase: legacy, candidate, activate or private. Only private cuts over web traffic. Cosmos stays private.')
 @allowed(['legacy', 'candidate', 'activate', 'private'])
 param apiNetworkPhase string = 'legacy'
 
-@description('Reviewed, collision-free standalone RFC1918 address space for the new API-only network.')
+@description('Reviewed, non-overlapping RFC1918 address range for the API virtual network.')
 param apiPrivateVnetPrefix string = ''
 param apiPrivateSubnetPrefix string = ''
 param cosmosPrivateEndpointSubnetPrefix string = ''
 
-@description('Run-bound existing candidate digest read by preflight. Preserves staged code during activation/cutover; first candidate provisioning uses only the inert placeholder.')
+@description('API image for private recovery. Preserve the verified digest through activation and cutover.')
 param apiPrivateInitialImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 param privateWebImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
-@description('Legal entity name sent to Anthropic in modelProviderData. Supplying it accepts the applicable Marketplace terms. Never use an inferred owner tag or placeholder.')
+@description('Retained Marketplace legal entity. This template does not accept terms or deploy models.')
 param claudeOrganizationName string = ''
 
 @maxLength(2)
-@description('ISO 3166-1 alpha-2 country code sent to Anthropic in modelProviderData (for example US). Must describe the organization using Claude.')
+@description('Retained Marketplace country code (two uppercase letters). No model writes.')
 param claudeCountryCode string = ''
 
-@description('Lowercase Anthropic Marketplace industry value sent in modelProviderData (for example technology). Must describe the organization using Claude.')
+@description('Retained lowercase Marketplace industry. No model writes.')
 param claudeIndustry string = ''
 
-@description('Object/principal id of the OIDC deployment identity. Selects API Center Data Reader on the enabled private catalog; Content Understanding Contributor and Foundry User require separately adopted gateway grants. This is a principalId, never the managed identity clientId.')
+@description('Object ID of the deployment identity for API Center reader access when the catalog is enabled.')
 param deploymentPrincipalId string = ''
 
-@description('Accountable owner tag value. Override per deployment; do not rely on a personal repo default.')
+@description('Accountable owner recorded on resource tags. Set this for each deployment.')
 param owner string = 'ai4ia-operator'
 
-@description('Cost center tag value.')
+@description('Cost center for resource tags.')
 param costCenter string = 'genai-demo'
 
-@description('Monthly cost budget (billing currency) for the resource group.')
+@description('Monthly resource group budget in billing currency. Alerts do not stop spending.')
 param budgetAmount int = 1500
 
-@description('Emails notified on budget thresholds. Defaults to alertEmail when left empty, so one address drives both the budget and the Monitor action group; set this only to send budget notices somewhere different. Empty AND no alertEmail = tracking only, which means the budget silently notifies nobody.')
+@description('Budget recipients. An empty list uses alertEmail if set; otherwise the budget only tracks costs.')
 param budgetAlertEmails array = []
 
-@description('Budget start date (first of a month, yyyy-MM-dd). Empty = first of the current month at deploy time. Pin this via the AI4IA_BUDGET_START_DATE repo variable to a fixed month so redeploys stay idempotent: Azure rejects changing an existing budget start date, so an unpinned value drifts and the first deploy of each new month fails ("Start date of budgets cannot be updated").')
+@description('First day of a month (yyyy-MM-dd). Pin the original date for redeployments. Empty uses the current month.')
 param budgetStartDate string = ''
 
-@description('Internal fallback: first of the current month. utcNow() is only valid in a parameter default, so it lives here and is used only when budgetStartDate is empty (greenfield budget creation). Do not set this.')
+@description('First day of the current UTC month, used only when budgetStartDate is empty.')
 param budgetStartDateCurrentMonth string = utcNow('yyyy-MM-01')
 
-@description('APIM publisher email for the shared active APIM front door. Override per deployment.')
+@description('Operator mailbox retained for compatibility. The gateway owner manages the APIM publisher.')
 param apimPublisherEmail string = 'ai4ia@example.com'
 
-@description('Opt-in: provision curated "official" MCP backends/APIs/policies/subscription on the shared active Basic v2 APIM (infra/modules/mcpgateway.bicep), so MCP traffic is gated on an APIM subscription key. The param DEFAULT is false (a fresh consumer of this template provisions no MCP APIs); this repo sets it true in main.parameters.json to front the Foundry toolbox. The shared Basic v2 APIM is referenced unconditionally; it carries only the toolbox MCP plane for AI4IA (model inference uses the gateway-owned shared apps lane).')
+@description('Create the curated MCP backends, APIs and policies on existing APIM and enable them in the API.')
 param enableOfficialMcp bool = false
 
-@description('Opt-in: enable the Foundry Agent Service toolbox bridge. Grants the shared active APIM system-assigned identity the "Foundry User" role on the primary Foundry project so it can mint the AAD bearer the toolbox MCP endpoint requires, and emits AZURE_FOUNDRY_PROJECT_ENDPOINT for the provisioning scripts. Requires enableOfficialMcp=true to have any effect (the toolbox is consumed as an official MCP server fronted by that APIM). Default OFF; no toolbox is created by the deploy itself (provisioning is a documented, opt-in script step).')
+@description('Export the existing Foundry project endpoint for separate toolbox provisioning. Does not grant access.')
 param enableFoundryToolbox bool = false
 
-@description('Dial the primary Foundry account regional Cognitive Services host for toolbox MCP, retaining its services.ai.azure.com Host header and ai.azure.com MI audience. Default true avoids private-endpoint public-DNS failures from non-VNet APIM v2. Set false to restore the account project URL; does not remove the gateway private endpoint.')
+@description('Use the regional Foundry backend with the project Host header for the toolbox MCP API.')
 param foundryToolboxUseRegionalHost bool = true
 
-@description('Opt-in: provision an Azure API Center private catalog with one MCP asset and APIM deployment per official MCP server. Requires enableOfficialMcp. Default OFF.')
+@description('Register the official MCP APIs in Azure API Center. Requires enableOfficialMcp.')
 param enablePrivateToolCatalog bool = false
 
-@description('Region for the API Center (private tool catalog). API Center is only available in a subset of regions (e.g. eastus, westeurope, swedencentral) and NOT in eastus2, so it needs its own region knob independent of the primary `location`. The catalog only inventories URLs, so its region is not latency-sensitive. Override via AI4IA_API_CENTER_LOCATION if eastus is unsuitable.')
+@description('Region for the private API Center catalog. Choose a supported region.')
 param apiCenterLocation string = 'eastus'
 
-@description('Opt-in: deploy a minimal Azure Monitor alerting baseline (action group + metric alerts). Default OFF so existing deployments are byte-for-byte unchanged and no alert can fire without explicit enablement.')
+@description('Create the monitoring action group and alerts for API errors and Cosmos throttling.')
 param enableAlerts bool = false
 
-@description('Email address notified by the alerting baseline action group (empty => action group has no receiver). Only used when enableAlerts is true, EXCEPT as the fallback recipient for budget thresholds, which are independent of the metric-alert baseline: a cost overrun is worth an email whether or not the Monitor alerts are on.')
+@description('Action group recipient and fallback for budget alerts even when metric alerts are off.')
 param alertEmail string = ''
 
-@description('Application runtime environment for the api (maps to AI4IA_ENV).')
+@description('Runtime environment for the application.')
 @allowed([
   'dev'
   'prod'
 ])
 param appEnvironment string = 'dev'
 
-@description('Explicitly expose the API OpenAPI schema and interactive docs. Production defaults to hidden.')
+@description('Expose the OpenAPI schema and interactive API documentation.')
 param apiOpenapiEnabled bool = false
 
-@description('Auth provider the api enforces (dev|entra).')
+@description('Authentication method for the API and web app: dev or entra.')
 @allowed([
   'dev'
   'entra'
 ])
 param apiAuthProvider string = 'dev'
 
-@description('Permit dev auth outside local (non-prod demos without Entra). Forced false in prod.')
+@description('Allow development identity outside local use for non-production demos only.')
 param apiAllowDevAuth bool = false
 
-@description('Entra tenant ID (required when apiAuthProvider == entra).')
+@description('Tenant ID for Microsoft Entra authentication.')
 param entraTenantId string = ''
 
-@description('Entra audience / API app ID URI (required when apiAuthProvider == entra).')
+@description('Expected audience for Entra tokens sent to the API.')
 param entraAudience string = ''
 
-@description('Entra SPA app registration client ID for the web frontend (required to enable browser sign-in).')
+@description('Client ID of the Entra single-page application used for browser sign-in.')
 param entraWebClientId string = ''
 
-@description('API scope the web SPA requests (empty derives <entraAudience>/.default when an audience is set).')
+@description('Entra scope requested by the web app. Leave empty to use the API audience followed by /.default.')
 param entraApiScope string = ''
 
-@description('Select the AI4IA stateless shared-gateway route only with resolved issued configuration for the selected consumer mode and separate canary approval. Default OFF.')
+@description('Enable the separate shared gateway canary. Requires an issued manifest and approval.')
 param sharedGatewayEnabled bool = false
 
-@description('Shared gateway consumer behavior. legacy preserves the versioned deployment/SKU contract; thin uses only issued canonical names, endpoint and managed identity. Requires separate activation approval.')
+@description('Use deployment and SKU bindings in legacy mode or issued canonical names in thin mode.')
 @allowed([
   'legacy'
   'thin'
 ])
 param sharedGatewayConsumerMode string = 'legacy'
 
-@description('Refuse every legacy model route in thin consumer mode. Requires sharedGatewayEnabled and thin; default OFF.')
+@description('Block legacy routes in thin mode. Requires the shared gateway selector.')
 param sharedGatewayStrict bool = false
 
-@description('Route all supported model calls through the gateway-owned apps lane (as-built default). false is not a rollback: the legacy proxy path is removed and the API refuses to start without a gateway route.')
+@description('Route supported model calls through the shared apps gateway. Turning this off does not restore the retired proxy.')
 param appsGatewayEnabled bool = true
 
-@description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no list; non-empty requires sharedGatewayEnabled.')
+@description('Comma-separated list of exact deployments for the shared gateway canary. Leave empty to omit the list.')
 param sharedGatewayDeployments string = ''
 
-@description('API Container App revision mode. Single (default) preserves current behavior; Multiple is only for a reviewed, pipeline-frozen staged traffic cutover.')
+@description('API revision mode. Use Multiple only for a reviewed traffic cutover.')
 @allowed([
   'Single'
   'Multiple'
 ])
 param apiActiveRevisionsMode string = 'Single'
 
-@description('Exact API revision pinned at 100% traffic in Multiple mode; required with Multiple and empty with Single. Never emits latestRevision.')
+@description('Exact API revision to receive all traffic in Multiple mode. Leave empty in Single mode.')
 param apiTrafficRevisionName string = ''
 
-@description('Enable the default-off text-only chat-pilot UI compatibility path. This does not select or verify the API target.')
+@description('Show the text-only pilot interface. This does not select the API target.')
 param chatPilotUiEnabled bool = false
 
-@description('Owner-private Activity page and metadata-only receipt/ledger reads. Default OFF.')
+@description('Enable owner-only Activity views of execution metadata.')
 param activityEnabled bool = false
 
-@description('Exact API hostname allowed for the pilot web proxy; required when the pilot UI is enabled.')
+@description('Exact API hostname the pilot web proxy may contact.')
 param chatPilotApiAllowedHost string = ''
 
 @secure()
-@description('Private, resolved AI4IA activation manifest carried as UTF-8 base64; schema-only or empty values cannot enable the route.')
+@description('Issued shared gateway activation manifest encoded as UTF-8 base64. A schema alone cannot enable routing.')
 @maxLength(87384)
 param sharedGatewayActivationManifestBase64 string = ''
 
-@description('Enable automatic context summarization (auto-fold) on the API. Default OFF in bicep (no behavior change: the manual /summarize command still works, but the auto-fold path stays dormant and the default chat path is byte-for-byte unchanged). Set TRUE in main.parameters.json to enable it in the live env. No additional infra is required.')
+@description('Summarize older turns automatically as context fills. Manual /summarize remains available when off.')
 param autoSummarizationEnabled bool = false
 
-@description('Enable the per-user document library and multimodal understanding. Default OFF: the /api/library API refuses (404) and nothing is constructed, so there is no behavior change.')
+@description('Enable the document library, analysis and retrieval.')
 param documentUnderstandingEnabled bool = false
 
-@description('Content Understanding endpoint base URL. Required when enabling document understanding in a deployed env; the api fails closed at startup otherwise. Empty by default (feature off).')
+@description('Direct Content Understanding base URL. The apps route ignores it and uses the issued gateway path.')
 param cuBaseUrl string = ''
 
-@description('Enable Content Understanding 2026-06-01-preview capabilities such as synchronous Read/Layout. Default OFF; production opts in explicitly in main.parameters.json.')
+@description('Allow explicit preview analyzers. Automatic analysis stays on the GA version.')
 param cuPreviewEnabled bool = false
 
-@description('Existing remote Content Understanding analyzer whose workflow resolves to agentic.2026-06-01-preview. Empty keeps Agentic absent. Enabling requires preview plus at least 400K TPM on the CU completion deployment.')
+@description('Existing agentic analyzer ID. Requires preview and 400K TPM or more for completions. Leave empty to hide it.')
 param cuAgenticAnalyzerId string = ''
 
-@description('Run multi-step workflows durably on an Azure Durable Task Scheduler instead of synchronously inside the HTTP request, so a run survives a replica restart, deploy, or scale-in. Default OFF: this PROVISIONS A PAID RESOURCE (a DTS scheduler + task hub), so enabling it is a deliberate, approved operator action. When on, callers may opt a single run in with "durable": true and poll GET /api/workflows/runs/{runId}; runs that do not ask for it are byte-for-byte unchanged. Model calls from a durable run still go through the shared apps gateway.')
+@description('Provision a paid Durable Task Scheduler and task hub for resumable workflow runs.')
 param enableDurableWorkflows bool = false
 
-@description('Durable Task Scheduler SKU. Consumption is pay-per-use and right for intermittent workflow load; Dedicated buys reserved capacity and predictable latency for sustained load. Only used when enableDurableWorkflows is true.')
+@description('Scheduler pricing tier. Consumption bills by use.')
 @allowed([
   'Consumption'
   'Dedicated'
 ])
 param durableTaskSkuName string = 'Consumption'
 
-@description('Upper bound in seconds on how long a single durable workflow run may take before it is treated as stuck. Only used when enableDurableWorkflows is true.')
+@description('Maximum run time for a durable workflow, in seconds.')
 param durableWorkflowTimeoutSeconds int = 1800
 
-@description('Enable exact-call resumable workflow approvals on the existing durable host. Default OFF; requires approved protocol-v1 session readiness and does not grant standing consent.')
+@description('Allow owner review of exact calls in durable workflows. Requires protocol-v1 session readiness.')
 param workflowApprovalsEnabled bool = false
 
-@description('Enable finite safe-only workflow schedules on the existing durable host. Default OFF; requires workflowApprovalsEnabled and never supplies tool approval or a hard dollar cap.')
+@description('Allow finite schedules for safe workflows. Requires workflow approvals and does not grant consent.')
 param workflowSchedulingEnabled bool = false
 
-@description('Enable the agent-callable generate_image tool. Default OFF. When on, a dedicated image blob storage account is provisioned and any agent may attach generate_image; produced images persist durably and serve through an authenticated endpoint.')
+@description('Enable image generation in the composer and chat tools. Requires durable media storage outside local development.')
 param imageGenerationEnabled bool = false
-@description('Enable governed image editing (edit_image tool and the image-edit endpoint) for catalog models that declare imageEditing. Default OFF. Requires imageGenerationEnabled: edits read and store generated-image artifacts in the same durable storage.')
+@description('Request image editing. Requires image generation and an eligible model; the apps gateway forces it off.')
 param imageEditingEnabled bool = false
 
-@description('Provision an Azure AI Search service (for indexing/retrieval). Default OFF: nothing is created. When on, the api identity gets data-plane RBAC (Index Data Contributor + Service Contributor) and AI4IA_SEARCH_ENDPOINT is emitted to the api.')
+@description('Create Azure AI Search and grant the API access for document indexing and retrieval.')
 param searchEnabled bool = false
 
-@description('Azure AI Search SKU when searchEnabled. standard (S1) is the production default; basic is the cheaper single-tenant option. An existing service is re-tiered with `az search service update --sku`, not by a provision run — align this value afterwards (see docs/runbooks/deployment.md).')
+@description('Tier for a new Azure AI Search service. Changing this does not resize an existing service.')
 param searchSku string = 'standard'
 
-@description('Semantic ranker plan for the Search service. "standard" bills per query (~$1/1,000) and has no monthly cap; "free" stops working after 1,000 semantic queries/month and silently degrades retrieval to plain hybrid.')
+@description('Semantic ranking plan: free has a monthly limit; standard charges per query.')
 @allowed([
   'disabled'
   'free'
@@ -237,77 +237,77 @@ param searchSku string = 'standard'
 ])
 param searchSemanticPlan string = 'standard'
 
-@description('Give each user their own Search index instead of one shared index filtered by user_id. Per-user makes the tier index limit a ceiling on users (15 basic / 50 standard S1 / 200 S2-S3). Switching this strands existing chunks in the previous index until documents are reindexed (POST /api/library/documents/reindex, which re-embeds without re-running the analyzer).')
+@description('Use one index per user instead of a shared index. Changing this requires reindexing.')
 param searchIndexPerUser bool = true
 
-@description('Region for the Azure AI Search service. Empty => use the primary location. Provided as a separate knob because Search SKU capacity is region-constrained: eastus2 returned InsufficientResourcesAvailable, so Search is placed in a region with capacity (overridable via AI4IA_SEARCH_LOCATION). The service is reached over its global *.search.windows.net endpoint, so a different region from the rest of the stack is fine.')
+@description('Region for Azure AI Search. Leave empty to use the primary region.')
 param searchLocation string = ''
 
-@description('Enable custom tools / bring-your-own MCP servers. Default OFF: the per-user MCP registry is never built and /api/agents/mcp-servers refuses (404), so app behavior is unchanged. When on, the api managed identity is granted Key Vault Secrets Officer (to persist per-user MCP connection secrets) and the flag + vault URI are emitted to the api.')
+@description('Let users connect their own MCP servers. Store connection credentials in Key Vault.')
 param customToolsEnabled bool = false
 
-@description('Allow users to explicitly auto-approve enabled tools for one session or workflow run. Default OFF. Consent does not grant tools, scopes, destinations, or budget; execution checks and activity/receipts remain enforced. Uses existing per-user Cosmos state; creates no resources.')
+@description('Let users opt into auto-approval for enabled tools in one conversation or workflow run. Does not grant access.')
 param toolAutoApproveEnabled bool = false
 
-@description('Apply bounded operator role/group policy after existing Entra validation. Default OFF; grants never widen individual/server ceilings.')
+@description('Apply operator policy to validated Entra role and group claims.')
 param groupPolicyEnabled bool = false
 
-@description('Operator-owned policy JSON (AI4IA_GROUP_POLICY_JSON), carried as its UTF-8 base64 transport because azd substitutes parameter values unescaped. At most the encoding of 64 KiB. No credentials, directory lookups or live assignments; empty is unconfigured.')
+@description('Operator group policy encoded as UTF-8 base64 for azd. Limit the JSON to 64 KiB and omit credentials.')
 @maxLength(87384)
 param groupPolicyJsonBase64 string = ''
 
-@description('Enable independently reviewed user-asset publication using existing owner-partitioned Cosmos containers. Default OFF; requires group policy and Entra.')
+@description('Allow independent review and publication of saved agents and workflows. Requires group policy and Entra.')
 param assetPublishingEnabled bool = false
 
-@description('Opt in new conversations to resumable deletion. Default OFF; never enrolls existing records or runs background cleanup. Requires an approved single-write-region/no-TTL cutover record at API startup.')
+@description('Use resumable deletion for new conversations only. Existing records are not migrated.')
 param sessionDeletionEnabled bool = false
 
-@description('ID of the separately approved deletion cutover record in the existing sessions control partition. Empty by default. This template never creates or approves the record.')
+@description('ID of the approved deletion rollout record checked at startup.')
 param sessionDeletionRolloutId string = ''
 
-@description('Enable WebIQ web/news/video/image search, classic structured answers, finance, places, sports, Sonic, autosuggest and browsing. Default OFF: no client or tools. Uses an API key or entitled managed identity; endpoint-specific access still applies.')
+@description('Enable WebIQ search and browsing tools.')
 param webSearchEnabled bool = false
 
-@description('Web IQ API key (only used when webSearchEnabled). Supplied externally like adminApiSecret; flows to the api as a Container App secret. Empty falls back to EntraID (managed identity).')
+@description('Optional WebIQ key. When search is enabled without a key, the API uses Entra authentication.')
 @secure()
 param webIqApiKey string = ''
 
-@description('Optional Web IQ base URL override. Emitted to the api only when webSearchEnabled and set; empty uses the SDK default endpoint.')
+@description('Override the WebIQ service URL when web search is enabled.')
 param webIqBaseUrl string = ''
 
-@description('Maximum WebIQ results per collection. Individual endpoints may have a lower provider limit; the shared call/output budgets also apply.')
+@description('Maximum results per WebIQ collection. Individual endpoints may return fewer.')
 @minValue(1)
 @maxValue(50)
 param webSearchMaxResults int = 5
 
-@description('Maximum characters per WebIQ content field for search and browsing. The complete WebIQ response remains bounded to 8192 bytes including JSON/fences, plus the shared turn budget.')
+@description('Maximum characters per WebIQ content field. Call and turn limits still apply.')
 @minValue(1)
 @maxValue(500000)
 param webSearchMaxContentChars int = 6000
 
-@description('Comma-separated admin subjects for the entitlement-management API.')
+@description('Comma-separated list of subjects allowed to manage entitlements.')
 param adminSubjects string = ''
 
-@description('Default-off atomic request-count application admission. Enabling it requires hardQuotaRolloutId; API startup validates the operator-approved rollout record and storage layout.')
+@description('Enforce atomic request-count limits with an approved rollout. This is not a spending cap.')
 param hardQuotaEnabled bool = false
 
-@description('ID of the separately approved hard_quota_rollout_v1 record in the existing usage container control partition. Empty by default. This template never creates or approves the record.')
+@description('ID of the approved hard_quota_rollout_v1 record checked at startup.')
 param hardQuotaRolloutId string = ''
 
-@description('Shared secret for the entitlement-management API under spoofable dev auth. Empty => identity-only admin (fail-closed under dev auth in a deployed env).')
+@description('Shared secret for entitlement administration under development authentication.')
 @secure()
 param adminApiSecret string = ''
 
-@description('Dev user the web proxy injects as X-Dev-User (dev/demo only; ignored in prod).')
+@description('Identity the web proxy supplies in X-Dev-User for non-production dev authentication only.')
 param webDevUser string = 'dev@ai4ia.local'
 
-@description('Custom domain bound to the web app ingress (empty disables the binding).')
+@description('Web ingress hostname. An empty value removes the custom binding.')
 param webCustomDomain string = ''
 
-@description('Existing Azure-managed cert name the web app adopts (empty derives a stable name).')
+@description('Existing managed certificate for the web hostname. Leave empty to derive the name.')
 param webManagedCertName string = ''
 
-@description('Memory backend emitted to the API. Use disabled during the migration freeze, then cosmos after verification.')
+@description('API memory backend. This deployment setting is separate from each user\'s automatic memory preference.')
 @allowed([
   'disabled'
   'in_memory'
@@ -315,25 +315,25 @@ param webManagedCertName string = ''
 ])
 param memoryStore string = 'cosmos'
 
-@description('''Disable local (key) auth on the Foundry accounts, so Entra /
-managed identity is the only way in. Default TRUE.
+// The app references adopted accounts. Changing this input cannot
+// disable keys on an account or restore access during an outage.
+// Account keys allow direct calls outside gateway policy and metering.
+// Verify the account setting with the gateway owner.
 
-This is what makes gateway-only routing an IAM boundary rather than a convention:
-with account keys live, anything holding one can reach a Foundry deployment
-directly and skip APIM's rate limiting, residency policy, usage metering and
-priority routing. See `infra/modules/foundry.bicep` for the evidence gathered
-before this was turned on. FastAPI now holds no OpenAI inference role:
-Content Understanding retains only its narrow data-plane role.''')
+@description('''
+Expected Foundry posture: use managed identity, not account keys.
+Retained for compatibility. This deployment does not set account policy.
+''')
 param foundryDisableLocalAuth bool = true
 
-@description('''Enable Key Vault purge protection, which blocks permanent deletion of the
-vault and its secrets for the soft-delete retention window. Default false so the
-wipe-and-rebuild workflow can purge and recreate the vault under the same name --
-keyvault.bicep has recommended true for production since it was written, but the
-parameter was never threaded through main.bicep, so no deployment could actually
-turn it on. Enabling it is IRREVERSIBLE: Azure offers no way to switch it back off,
-and the name stays reserved for the retention period, so a teardown-and-redeploy
-of the same environment name will fail until it lapses.''')
+// A rebuild derives the same vault name from the same inputs.
+// With purge protection, restore the deleted vault or wait for
+// retention to expire before reusing that name.
+
+@description('''
+Prevent permanent deletion of the vault and secrets during retention.
+Once enabled, purge protection cannot be turned off.
+''')
 param keyVaultPurgeProtection bool = false
 
 var tags = {
@@ -549,8 +549,8 @@ module cost 'modules/cost.bicep' = {
 var regionNames = map(regionList, r => r.name)
 var primaryFoundryIndex = filter(range(0, length(regionList)), i => regionNames[i] == location)[0]
 
-// Content Understanding remains a direct non-model data plane with its own narrow
-// role; FastAPI never receives direct Foundry inference RBAC.
+// The retained CU setting defaults to the primary endpoint. On the apps route,
+// FastAPI replaces it with the issued gateway path and uses managed identity.
 var primaryFoundryEndpoint = foundry[primaryFoundryIndex].outputs.endpoint
 // Content Understanding consumes these exact deployment records. The plan-time
 // validator proves both records exist in every catalog region allowed as primary.
@@ -579,9 +579,9 @@ module apimcore 'modules/apimcore.bicep' = {
 }
 
 // --- Official MCP children on the shared Basic v2 APIM (opt-in) ---
-// Curated MCP servers (infra/mcp-servers.json) are fronted by the shared active
-// APIM so MCP traffic is gated on an APIM subscription key. Ships with the Foundry toolbox registered;
-// provisioned only when enableOfficialMcp is true.
+// enableOfficialMcp adds the APIs from infra/mcp-servers.json. The MCP product
+// and subscription above exist independently. The apps route uses managed
+// identity and its issued toolbox path, not the product key.
 //
 // Portability: an entry flagged `foundryToolbox: true` deliberately omits its
 // upstreamUrl in the JSON so the catalog is not pinned to one project/tenant. We
@@ -887,7 +887,7 @@ module foundry 'modules/foundry.bicep' = [for (r, i) in regionList: {
   }
 }]
 
-// --- Curated model deployments per region (serial within each account) ---
+// --- References to gateway-owned model deployments by region ---
 module modelDeployments 'modules/models.bicep' = [for (r, i) in regionList: {
   name: 'models-${r.name}'
   scope: resourceGroup(foundryResourceGroupName)

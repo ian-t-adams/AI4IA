@@ -3,88 +3,88 @@
 // (matched by the `azd-service-name: web` tag). The web server proxies
 // browser calls to the api same-origin (see app/web/src/app/api/[...path]),
 // so the api base URL is a server-side env var, never exposed to the client.
-@description('Location for the web container app.')
+@description('Region for the web Container App.')
 param location string
 
-@description('Tags applied to all resources.')
+@description('Tags for resources created by this module.')
 param tags object
 
-@description('Container Apps managed environment resource ID.')
+@description('Resource ID of the Container Apps environment.')
 param containerEnvId string
 
-@description('Central Log Analytics workspace resource ID for diagnostic settings.')
+@description('Resource ID of the Log Analytics workspace for diagnostics.')
 param logAnalyticsWorkspaceId string
 
-@description('Resource ID of the web user-assigned identity.')
+@description('Resource ID of the user-assigned identity attached to the web app.')
 param webIdentityResourceId string
 
-@description('ACR login server the web image is pulled from.')
+@description('Registry hostname for pulling the application image.')
 param acrLoginServer string
 
-@description('Container image for the web app; azd replaces the default with the built app/web image.')
+@description('Web container image. The quickstart default is a placeholder, not a release.')
 param webImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
-@description('Base URL of the api the web server proxies to (no trailing /api).')
+@description('Origin of the API behind the web proxy. Omit the trailing /api.')
 param apiBaseUrl string
 
-@description('Application runtime environment (dev|prod).')
+@description('Runtime environment for the application.')
 @allowed([
   'dev'
   'prod'
 ])
 param appEnvironment string = 'dev'
 
-@description('Dev user identity the web proxy injects as X-Dev-User (dev/demo only; ignored in prod).')
+@description('X-Dev-User value for dev authentication. Ignored in production and with Entra.')
 param devUser string = ''
 
-@description('Custom domain bound to the web ingress (empty disables custom-domain binding).')
+@description('Web ingress hostname. An empty value removes the custom binding.')
 param customDomain string = ''
 
-@description('''Container App resource name. Supplied by main.bicep rather than derived here
-because the caller must know this name *before* this module is deployed: the deployed web
-origin (https://<appName>.<containerEnvDefaultDomain>) is folded into the api's realtime
-Origin allowlist, and the api module is deployed first. Keeping the name in one place means
-that derivation can never drift from the resource it describes.''')
+// main.bicep owns the name. Private API cutover changes the backend,
+// not the web app that serves the existing hostname.
+@description('''
+Name of the web Container App, not its custom domain.
+''')
 param appName string
 
-@description('Existing Azure-managed certificate name to adopt (empty derives a stable name).')
+@description('Existing managed certificate name. Leave empty to derive it from the hostname.')
 param managedCertificateName string = ''
 
-@description('Container Apps managed environment name (parent of the managed certificate).')
+@description('Name of the Container Apps environment that owns the managed certificate.')
 param containerEnvName string
 
-@description('Default-off exact backend-URL cutover; retain existing certificate and diagnostic settings without redeploying them.')
+@description('Switch the web backend during private recovery without replacing certificate or diagnostic resources.')
 param recoveryCutover bool = false
 
-@description('Frontend auth provider (dev|entra). entra turns on MSAL sign-in in the browser.')
+@description('Browser authentication method: dev or Microsoft Entra with MSAL.')
 @allowed([
   'dev'
   'entra'
 ])
 param authProvider string = 'dev'
 
-@description('Entra SPA app registration client ID (required when authProvider == entra).')
+@description('Client ID of the Entra single-page application for browser sign-in.')
 param entraClientId string = ''
 
-@description('Entra tenant ID for the SPA authority (required when authProvider == entra).')
+@description('Tenant ID for Microsoft Entra authentication.')
 param entraTenantId string = ''
 
-@description('API scope the SPA requests (e.g. api://<api-app-id>/.default; required when authProvider == entra).')
+@description('Scope the browser requests for API access when using Entra.')
 param entraApiScope string = ''
 
-@description('Enable the document-library browser UI. Default OFF (no library control is surfaced).')
+@description('Show the document library. The API checks access separately.')
 param documentLibraryEnabled bool = false
 
-@description('Enable the custom-tools / BYO remote-MCP browser UI. Default OFF (no custom-tools control is surfaced).')
+@description('Show the custom MCP connection editor. The API checks access separately.')
 param customToolsEnabled bool = false
 
-@description('Enable the text-only chat-pilot UI compatibility path. Default OFF; the API target is configured separately.')
+@description('Show the text-only pilot interface. This does not select the API target.')
 param chatPilotUiEnabled bool = false
 
-@description('Show the Activity page and trace links; API independently enforces the same gate.')
+@description('Show Activity and trace links. The API checks access separately.')
 param activityEnabled bool = false
 
-@description('Exact API hostname allowed for the pilot web proxy.')
+@description('Exact API hostname the pilot web proxy may contact.')
 param chatPilotApiAllowedHost string = ''
 
 // Always tell the web runtime when Entra was requested. It validates the three

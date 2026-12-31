@@ -11,7 +11,7 @@ changing it. A reference to an existing resource does not transfer ownership.
 | `foundry.bicep`, `models.bicep` | References and outputs only; the gateway owns accounts, projects, policy and model deployments |
 | `api-private-network.bicep` | API network and environment, Cosmos private endpoint and DNS, plus the document Blob module when requested |
 | `blob-private-network.bicep` | Document Blob private path; also used for a separately approved repair |
-| `media-blob-private-endpoint.bicep` | Standalone media endpoint and DNS zone group; never part of the root deployment |
+| `media-blob` recovery packet | Selects the standalone media endpoint and DNS zone group; never part of the root deployment |
 
 Use the [private network runbook](../../docs/runbooks/deployment.md#api-only-private-cosmos-recovery)
 for phase changes. Gateway peering and caller DNS links belong to the gateway

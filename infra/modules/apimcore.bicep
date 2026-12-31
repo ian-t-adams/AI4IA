@@ -1,35 +1,35 @@
 // Existing gateway-owned APIM with app-owned MCP-only product/subscription.
 // Legacy service provisioning inputs remain accepted. Prior adoption is required.
-@description('Location for the shared active APIM service.')
+@description('Compatibility input. The existing APIM service keeps its region.')
 #disable-next-line no-unused-params
 param location string
 
-@description('Tags applied to the shared active APIM service.')
+@description('Compatibility input. This module does not change APIM service tags.')
 #disable-next-line no-unused-params
 param tags object
 
-@description('Workload token (e.g. ai4ia).')
+@description('Workload identifier used in resource names.')
 param workload string
 
-@description('Environment name (e.g. ai4ia-dev).')
+@description('Environment name used in resource names.')
 param environmentName string
 
-@description('Central Log Analytics workspace resource ID for diagnostic settings.')
+@description('Compatibility input. The gateway owner manages APIM diagnostics.')
 #disable-next-line no-unused-params
 param logAnalyticsWorkspaceId string
 
-@description('APIM publisher email (required by APIM).')
+@description('Operator mailbox retained for compatibility. The gateway owner manages the APIM publisher.')
 #disable-next-line no-unused-params
 param apimPublisherEmail string
 
-@description('APIM publisher org name.')
+@description('Compatibility input. The gateway owner manages the publisher name.')
 #disable-next-line no-unused-params
 param apimPublisherName string = 'AI4IA'
 
-@description('Per-subscription uniqueness suffix. APIM service names are globally unique across Azure (they back <name>.azure-api.net), so this must be part of the name or a redeploy into a *different* subscription fails with ServiceAlreadyExists against the environment that already holds the unsuffixed name.')
+@description('Stable suffix for globally unique resource names.')
 param uniqueSuffix string
 
-@description('Existing gateway-owned APIM. Empty preserves the legacy derived name.')
+@description('Existing gateway-owned APIM service. Leave empty to use the derived name.')
 param existingApimName string = ''
 
 // APIM child entities live in one flat namespace per service. This plane is shared
@@ -81,12 +81,12 @@ output gatewayUrl string = apim.properties.gatewayUrl
 output mcpProductName string = mcpProductName
 output principalId string = apim.identity.principalId
 
-@description('Product-scoped subscription key for the optional official MCP APIs.')
-// @secure() rather than the `outputs-should-not-contain-secrets` suppression this
-// previously carried: suppressing the linter silenced the warning but still wrote
-// the key into deployment history as a plain string, readable by anyone with
-// deployment-read on the resource group. A secure output is redacted there.
-// Matches how gateway.bicep already exports its four subscription keys, and the
-// consumer (api.bicep's officialMcpSubscriptionKey) is already @secure().
+@description('Secure subscription key scoped to the MCP product, not model APIs.')
+// A plain output would expose the key in deployment history to anyone
+// with deployment-read access. Suppressing a lint warning cannot redact it.
+// Keep both ends secure:
+//   - mcpSubscriptionKey here
+//   - officialMcpSubscriptionKey in api.bicep
+// The shared apps route uses managed identity instead.
 @secure()
 output mcpSubscriptionKey string = mcpSubscription.listSecrets().primaryKey

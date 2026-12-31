@@ -1,14 +1,14 @@
 // User-assigned managed identities for the application services.
-@description('Location for the identities.')
+@description('Region for the user-assigned managed identities.')
 param location string
 
-@description('Tags applied to all resources.')
+@description('Tags for resources created by this module.')
 param tags object
 
-@description('Environment name (e.g. ai4ia-dev).')
+@description('Environment name used in resource names.')
 param environmentName string
 
-@description('Service names that each get a dedicated user-assigned identity.')
+@description('Create one managed identity for each service name.')
 param services array = [
   'api'
   'web'
@@ -20,7 +20,7 @@ resource identities 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31
   tags: tags
 }]
 
-@description('Identity metadata keyed by service, consumed by app/role modules.')
+@description('Array of service names and their identity names, resource IDs, client IDs and principal IDs.')
 output identities array = [for (s, i) in services: {
   service: s
   name: identities[i].name

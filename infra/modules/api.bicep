@@ -1,26 +1,26 @@
 // FastAPI backend (app/api) running on Container Apps.
 // azd builds app/api/Dockerfile, pushes to ACR, and deploys into this app
 // (matched by the `azd-service-name: api` tag).
-@description('Location for the api container app.')
+@description('Region for the API Container App.')
 param location string
 
-@description('Tags applied to all resources.')
+@description('Tags for resources created by this module.')
 param tags object
 
-@description('Environment name (e.g. ai4ia-dev).')
+@description('Environment name used in resource names.')
 param environmentName string
 
-@description('Exact API resource name; private recovery uses a new app and never moves the existing app between environments.')
+@description('Exact API app name. Private recovery creates a separate app rather than moving the original.')
 param appName string = 'ca-api-${environmentName}'
 
-@description('Readiness/options-only staging, with no document recovery or durable workers. Not a permission grant.')
+@description('Stage a read-only candidate for health and options checks without recovery or durable workers.')
 param recoveryCandidate bool = false
 param privateCosmosRequired bool = false
 
-@description('Enable authenticated owner-private Activity metadata reads. Default OFF.')
+@description('Enable owner-only Activity views of execution metadata.')
 param activityEnabled bool = false
 
-@description('Default-off same-environment secret reuse for the private API only; never an arbitrary source resource selector.')
+@description('Same-environment API used for private recovery secret references. Use none for ordinary deployments.')
 @allowed([
   'none'
   'legacy'
@@ -35,7 +35,7 @@ type RecoverySecretDescriptor = {
   identity: string?
 }
 
-@description('Verified current secret names/reference metadata only; never literal secret values.')
+@description('Verified secret names and reference metadata for recovery. Never supply secret values.')
 @maxLength(8)
 param recoverySecretDescriptors RecoverySecretDescriptor[] = []
 
@@ -58,67 +58,67 @@ var inheritedSecrets = map(recoverySecretDescriptors, secret => !empty(secret.?k
   value: first(filter(secretSource.listSecrets().value, current => current.name == secret.name))!.value
 })
 
-@description('Container Apps managed environment resource ID.')
+@description('Resource ID of the Container Apps environment.')
 param containerEnvId string
 
-@description('Central Log Analytics workspace resource ID for diagnostic settings.')
+@description('Resource ID of the Log Analytics workspace for diagnostics.')
 param logAnalyticsWorkspaceId string
 
-@description('Resource ID of the api user-assigned identity.')
+@description('Resource ID of the user-assigned identity attached to the API.')
 param apiIdentityResourceId string
 
-@description('Client ID of the api user-assigned identity (for AZURE_CLIENT_ID / Managed Identity auth).')
+@description('Client ID the API uses to select its managed identity.')
 param apiIdentityClientId string
 
-@description('ACR login server the api image is pulled from.')
+@description('Registry hostname for pulling the application image.')
 param acrLoginServer string
 
-@description('Container image for the api; azd replaces the default with the built app/api image.')
+@description('API container image. The quickstart default is a placeholder, not a release.')
 param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
-@description('Infrastructure staging posture only. Default OFF; runtime selection still requires independently verified deployment compatibility.')
+@description('Stage gateway attempt metadata only. This flag does not select a route.')
 param gatewayAttemptsV1Staged bool = false
 
-@description('Select the AI4IA stateless shared-gateway route only with resolved issued configuration for the selected consumer mode and separate canary approval. Default OFF.')
+@description('Enable the separate shared gateway canary. Requires an issued manifest and approval.')
 param sharedGatewayEnabled bool = false
 
-@description('Default legacy; thin selects the issued canonical-name consumer configuration without provider deployment/SKU routing.')
+@description('Use deployment and SKU bindings in legacy mode or issued canonical names in thin mode.')
 @allowed([
   'legacy'
   'thin'
 ])
 param sharedGatewayConsumerMode string = 'legacy'
 
-@description('Refuse every legacy model route in thin consumer mode. Default OFF; emitted only when true.')
+@description('Block legacy routes in thin mode. Requires the shared gateway selector.')
 param sharedGatewayStrict bool = false
 
-@description('Select the strict canonical apps gateway using the packaged gateway-issued allowlist (as-built default).')
+@description('Route supported model calls through the shared apps gateway. Turning this off does not restore the retired proxy.')
 param appsGatewayEnabled bool = true
 
-@description('Comma-separated exact catalog deployment names opted into the shared gateway outside the pilot. Empty emits no variable.')
+@description('Comma-separated list of exact deployments for the shared gateway canary. Leave empty to omit the list.')
 param sharedGatewayDeployments string = ''
 
-@description('Container App revision mode. Single preserves current behavior; Multiple is only for a reviewed staged traffic cutover.')
+@description('API revision mode. Multiple requires a named serving revision.')
 @allowed([
   'Single'
   'Multiple'
 ])
 param activeRevisionsMode string = 'Single'
 
-@description('Serving revision pinned at 100% when activeRevisionsMode is Multiple, so a provision PUT cannot fall back to the latest-revision default. Required with Multiple; must be empty with Single.')
+@description('Revision to receive all traffic in Multiple mode. Leave empty in Single mode.')
 param trafficRevisionName string = ''
 
 @secure()
-@description('Private issued activation configuration for the selected shared gateway consumer mode. Empty unless privately supplied after approved synthetic proof.')
+@description('Resolved private activation manifest for the separate shared gateway selector.')
 param sharedGatewayActivationManifest string = ''
 
-@description('Cosmos DB account endpoint for canonical session and memory data.')
+@description('Cosmos DB endpoint for sessions, memory and other app records.')
 param cosmosEndpoint string
 
-@description('Cosmos DB database name.')
+@description('Cosmos DB database for application records.')
 param cosmosDatabase string
 
-@description('Memory store backend the api uses (disabled|in_memory|cosmos).')
+@description('Memory backend: disabled, in_memory or cosmos.')
 @allowed([
   'disabled'
   'in_memory'
@@ -126,185 +126,185 @@ param cosmosDatabase string
 ])
 param memoryStore string = 'disabled'
 
-@description('Application Insights connection string for api telemetry.')
+@description('Application Insights connection string for API telemetry.')
 param appInsightsConnectionString string
 
-@description('Application runtime environment (maps to AI4IA_ENV). One of local|dev|prod.')
+@description('Runtime environment for the application.')
 @allowed([
   'dev'
   'prod'
 ])
 param appEnvironment string = 'dev'
 
-@description('Expose FastAPI OpenAPI, Swagger UI, and ReDoc in this deployed API. Default OFF; false is explicitly enforced in both dev and prod.')
+@description('Expose the OpenAPI schema and interactive API documentation.')
 param apiOpenapiEnabled bool = false
 
-@description('Auth provider the api enforces (dev|entra).')
+@description('API authentication method: dev or entra.')
 @allowed([
   'dev'
   'entra'
 ])
 param authProvider string = 'dev'
 
-@description('Permit the dev auth provider outside local (set true only for non-prod demos without Entra).')
+@description('Allow development identity outside local use for non-production demos only.')
 param allowDevAuth bool = true
 
-@description('Entra tenant ID (required when authProvider == entra).')
+@description('Tenant ID for Microsoft Entra authentication.')
 param entraTenantId string = ''
 
-@description('Entra audience / API app ID URI (required when authProvider == entra).')
+@description('Expected audience for Entra tokens sent to the API.')
 param entraAudience string = ''
 
-@description('Comma-separated admin subjects for the entitlement-management API (AI4IA_ADMIN_SUBJECTS).')
+@description('Comma-separated list of subjects allowed to manage entitlements.')
 param adminSubjects string = ''
 
-@description('Default-off atomic request-count application admission (AI4IA_HARD_QUOTA_ENABLED). Startup requires the approved rollout record; nothing here creates it.')
+@description('Enforce atomic request-count limits with an approved rollout. This is not a spending cap.')
 param hardQuotaEnabled bool = false
 
-@description('Separately approved hard quota rollout record ID (AI4IA_HARD_QUOTA_ROLLOUT_ID); startup validates evidence and storage layout, never initializes it.')
+@description('ID of the approved hard_quota_rollout_v1 record checked at startup.')
 param hardQuotaRolloutId string = ''
 
-@description('Shared secret required for the entitlement-management API under spoofable dev auth (AI4IA_ADMIN_API_SECRET). Stored as a Container App secret.')
+@description('Shared secret for entitlement administration under development authentication.')
 @secure()
 param adminApiSecret string = ''
 
 
-@description('Enable automatic context summarization (auto-fold). Default OFF: the manual /summarize command still works, but the auto path that folds older turns into the running summary stays dormant, so the default chat path is byte-for-byte unchanged. When ON, once the assembled transcript would exceed the model-derived threshold, the oldest turns are folded into the session\'s running summary and only the newest turns are sent verbatim; the full transcript is always retained in storage + the UI scrollback.')
+@description('Summarize older turns automatically as context fills. Manual /summarize remains available when off.')
 param autoSummarizationEnabled bool = false
 
-@description('Enable the per-user document library and multimodal understanding. Default OFF (the /api/library API refuses with 404 and nothing is constructed, so the app is inert).')
+@description('Enable the document library, analysis and retrieval.')
 param documentUnderstandingEnabled bool = false
 
-@description('Blob account URL backing the document library raw + parsed + chunk artifacts (empty until document storage is provisioned).')
+@description('Blob account URL for library originals, parsed content and chunks.')
 param documentBlobAccountUrl string = ''
 
-@description('Blob container the document library writes to.')
+@description('Container for document library files and analysis.')
 param documentBlobContainer string = 'documents'
 
-@description('Content Understanding endpoint base URL (e.g. the AI Services / Foundry account or the gateway fronting it). Required when enabling document understanding in a deployed env; the api fails closed at startup otherwise.')
+@description('Direct Content Understanding base URL. The apps route ignores it and uses the issued gateway path.')
 param cuBaseUrl string = ''
 
-@description('Content Understanding REST api-version the ingest worker uses.')
+@description('GA Content Understanding API version for automatic analysis.')
 param cuApiVersion string = '2025-11-01'
 
-@description('Enable selected Content Understanding 2026-06-01-preview operations.')
+@description('Allow explicit preview analyzers. Automatic analysis stays on the GA version.')
 param cuPreviewEnabled bool = false
 
-@description('Existing operator-provisioned agentic Content Understanding analyzer id. Empty keeps the analyzer unavailable.')
+@description('Existing agentic analyzer ID. Requires preview and 400K TPM or more for completions. Leave empty to hide it.')
 param cuAgenticAnalyzerId string = ''
 
-@description('Completion model name mapped by Content Understanding defaults.')
+@description('Completion model expected in Content Understanding defaults.')
 param cuCompletionModel string = 'gpt-5.2'
 
-@description('Exact primary Foundry deployment Content Understanding uses for completion.')
+@description('Exact primary deployment for Content Understanding completions.')
 param cuCompletionDeployment string = ''
 
-@description('Embedding model name mapped by Content Understanding defaults.')
+@description('Embedding model expected in Content Understanding defaults.')
 param cuEmbeddingModel string = 'text-embedding-3-large'
 
-@description('Exact primary Foundry deployment Content Understanding uses for embeddings.')
+@description('Exact primary deployment for Content Understanding embeddings.')
 param cuEmbeddingDeployment string = ''
 
-@description('Run workflows durably on a Durable Task Scheduler rather than inside the HTTP request. Default OFF.')
+@description('Run durable workflows through the configured scheduler and hub.')
 param durableWorkflowsEnabled bool = false
 
-@description('Durable Task Scheduler data-plane endpoint (https://<name>.<region>.durabletask.io). Empty unless the scheduler was provisioned.')
+@description('Data endpoint of the Durable Task Scheduler.')
 param durableTaskEndpoint string = ''
 
-@description('Durable Task Scheduler task hub name. Runs in different hubs are fully isolated.')
+@description('Task hub shared by the workflow client and worker.')
 param durableTaskHubName string = ''
 
-@description('Upper bound in seconds on a single durable workflow run.')
+@description('Maximum run time for a durable workflow, in seconds.')
 param durableWorkflowTimeoutSeconds int = 1800
 
-@description('Enable owner-reviewed exact-call durable workflow approvals. Default OFF.')
+@description('Allow owner review of exact calls in durable workflows. Requires protocol-v1 session readiness.')
 param workflowApprovalsEnabled bool = false
 
-@description('Enable finite safe-only schedules on the existing durable worker. Default OFF.')
+@description('Allow finite schedules for safe workflows. Requires workflow approvals and does not grant consent.')
 param workflowSchedulingEnabled bool = false
 
-@description('Enable the agent-callable generate_image tool. Default OFF. When on (and an image blob account is provisioned) any agent may attach generate_image; produced images persist to dedicated blob storage and serve through an authenticated endpoint.')
+@description('Enable image generation in the composer and chat tools. Requires durable media storage outside local development.')
 param imageGenerationEnabled bool = false
 
-@description('Enable governed image editing for catalog models that declare imageEditing. Default OFF. The API refuses to start with it on while image generation is off.')
+@description('Request image editing. Requires image generation and an eligible model; the apps gateway forces it off.')
 param imageEditingEnabled bool = false
 
-@description('Blob account URL backing generated images. Required for enabled image generation outside local development.')
+@description('Blob account URL for private generated media. Required for image generation outside local development.')
 param imageBlobAccountUrl string = ''
 
-@description('Blob container tool-generated images are written to.')
+@description('Container for private generated images and related media.')
 param imageBlobContainer string = 'images'
 
-@description('Azure AI Search endpoint (e.g. https://<svc>.search.windows.net). Empty unless a search service is provisioned; when set, emitted as AI4IA_SEARCH_ENDPOINT so the api can index/query via managed identity.')
+@description('Azure AI Search endpoint for document retrieval. Leave empty to omit the endpoint from the API environment.')
 param searchEndpoint string = ''
 
-@description('Give each user their own Azure AI Search index rather than one shared index filtered by user_id. Emitted as AI4IA_SEARCH_INDEX_PER_USER. Per-user turns the search tier index limit into a ceiling on users (15 basic / 50 standard S1 / 200 S2-S3); set false to fall back to a shared index when that ceiling is reached.')
+@description('Use one index per user instead of a shared index. Changing this requires reindexing.')
 param searchIndexPerUser bool = true
 
-@description('ARM resource id of the Azure AI Search service for the admin Search resource panel (empty when search is not deployed).')
+@description('Azure AI Search resource ID for the admin metrics panel.')
 param metricsSearchResourceId string = ''
 
-@description('Legacy Search metrics endpoint location, retained for env compatibility; ARM metrics reads ignore regional endpoints.')
+@description('Legacy Search metrics region. Retained for compatibility; resource-scoped reads ignore it.')
 param metricsSearchLocation string = ''
 
-@description('Existing Log Analytics workspace customer id (GUID) for fixed admin operations queries.')
+@description('Workspace customer ID (GUID) for the fixed admin log queries, not the ARM resource ID.')
 param logAnalyticsWorkspaceCustomerId string = ''
 
-@description('ARM resource id of the Cosmos DB account for the admin Cosmos resource panel.')
+@description('Cosmos DB account resource ID for the admin metrics panel.')
 param metricsCosmosResourceId string = ''
 
-@description('Enable custom tools / bring-your-own MCP servers. Default OFF: the per-user MCP registry is never constructed and /api/agents/mcp-servers refuses (404). When on, users register remote MCP servers behind the SSRF guard.')
+@description('Let users connect their own MCP servers. Store connection credentials in Key Vault.')
 param customToolsEnabled bool = false
 
-@description('Key Vault URI backing durable MCP connection secrets. Set only when custom tools is enabled; the api managed identity holds Key Vault Secrets Officer on this vault. Empty leaves the api on its in-memory secret store.')
+@description('Key Vault URI for user-managed MCP connection secrets.')
 param customToolsKeyVaultUri string = ''
 
-@description('Allow explicit user consent to auto-approve enabled tools for a session or workflow run. Default OFF; emitted as AI4IA_TOOL_AUTO_APPROVE_ENABLED. Ownership, scope, destination and budget checks plus activity/receipts remain mandatory.')
+@description('Let users opt into auto-approval for enabled tools in one conversation or workflow run. Does not grant access.')
 param toolAutoApproveEnabled bool = false
 
-@description('Default-off validated-claim application policy; uses only operator JSON and existing identity/entitlement state.')
+@description('Apply operator policy to validated Entra role and group claims.')
 param groupPolicyEnabled bool = false
 
-@description('Bounded noncredential operator policy JSON; no directory/membership queries.')
+@description('Operator policy for validated claims. Supply JSON without credentials or directory lookups.')
 @maxLength(65536)
 param groupPolicyJson string = ''
 
-@description('Default-off independently reviewed publication in the existing agents/workflows owner partitions.')
+@description('Allow independent review and publication of saved agents and workflows. Requires group policy and Entra.')
 param assetPublishingEnabled bool = false
 
-@description('Default-off resumable deletion for new conversations only. No autonomous cleanup or implicit existing-record enrollment.')
+@description('Use resumable deletion for new conversations only. Existing records are not migrated.')
 param sessionDeletionEnabled bool = false
 
-@description('Separately approved deletion rollout record ID; startup validates evidence and storage layout, never initializes it.')
+@description('ID of the approved deletion rollout record checked at startup.')
 param sessionDeletionRolloutId string = ''
 
-@description('Enable WebIQ web/news/video/image search, classic structured answers, finance, places, sports, Sonic, autosuggest and browsing. Default OFF. Uses a secret-backed API key or entitled managed identity, subject to endpoint-specific access.')
+@description('Enable WebIQ search and browsing tools.')
 param webSearchEnabled bool = false
 
-@description('Web IQ API key (only used when webSearchEnabled). Stored as a Container App secret and surfaced as AI4IA_WEBIQ_API_KEY. Empty falls back to EntraID (DefaultAzureCredential).')
+@description('Optional WebIQ key. When search is enabled without a key, the API uses Entra authentication.')
 @secure()
 param webIqApiKey string = ''
 
-@description('Optional Web IQ base URL override. Emitted as AI4IA_WEBIQ_BASE_URL only when webSearchEnabled and set; empty uses the SDK default endpoint.')
+@description('Override the WebIQ service URL when web search is enabled.')
 param webIqBaseUrl string = ''
 
-@description('Maximum returned results per WebIQ collection, further bounded by the endpoint limit and shared output budget.')
+@description('Maximum results per WebIQ collection. Individual endpoints may return fewer.')
 @minValue(1)
 @maxValue(50)
 param webSearchMaxResults int = 5
 
-@description('Maximum characters per WebIQ content field; overall call/turn output limits remain enforced.')
+@description('Maximum characters per WebIQ content field. Call and turn limits still apply.')
 @minValue(1)
 @maxValue(500000)
 param webSearchMaxContentChars int = 6000
 
-@description('Enable the curated "official" MCP plane reached through the shared active APIM front door. Default OFF: the OfficialMcpService is not constructed and no official tool is advertised. When on, supply officialMcpGatewayUrl + officialMcpSubscriptionKey (config.validate_runtime fails closed without them).')
+@description('Enable the curated MCP toolbox. The apps route uses managed identity.')
 param officialMcpEnabled bool = false
 
-@description('Base URL of the MCP APIM gateway (e.g. https://apim-mcp-….azure-api.net). Surfaced as AI4IA_OFFICIAL_MCP_GATEWAY_URL only when officialMcpEnabled.')
+@description('Legacy MCP endpoint. The apps route uses its issued toolbox path instead.')
 param officialMcpGatewayUrl string = ''
 
-@description('APIM subscription key for the official MCP plane. Stored as a Container App secret and surfaced as AI4IA_OFFICIAL_MCP_SUBSCRIPTION_KEY only when officialMcpEnabled and supplied.')
+@description('Legacy MCP product key. The apps route ignores it and uses managed identity.')
 @secure()
 param officialMcpSubscriptionKey string = ''
 
@@ -660,11 +660,11 @@ var customToolsEnv = customToolsEnabled ? concat([
   }
 ], customToolsVaultEnv) : []
 
-// Official MCP plane (default-OFF). The APIM subscription key is held as a
-// Container App secret and referenced by env only when the feature is on AND a key
-// is supplied; the gateway URL is a plain env var. config.validate_runtime fails
-// closed if enabled without both, so this only emits the enable flag alongside
-// them. When off, nothing is emitted and the path is byte-for-byte inert.
+// Official MCP is independent of user connections. Emit the feature flag
+// even without a product key: the apps route authenticates with managed
+// identity and ignores the legacy URL and key.
+// Outside that route, runtime validation requires both. Private recovery
+// can reuse the existing secret by name.
 var hasOfficialMcpKey = officialMcpEnabled && (!empty(officialMcpSubscriptionKey) || contains(inheritedSecretNames, 'official-mcp-subscription-key'))
 var officialMcpSecrets = hasOfficialMcpKey ? [
   {

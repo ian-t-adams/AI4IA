@@ -4,55 +4,55 @@
 // PostgreSQL Flexible Server was retired here after the memory migration to
 // Cosmos completed. Do not reintroduce it: `scripts/tests/test_postgres_retired.py`
 // fails if provisioning comes back.
-@description('Location for the data stores.')
+@description('Region for Cosmos DB and Blob storage.')
 param location string
 
-@description('Tags applied to all resources.')
+@description('Tags for resources created by this module.')
 param tags object
 
-@description('Workload token (e.g. ai4ia).')
+@description('Workload identifier used in resource names.')
 param workload string
 
-@description('Environment name (e.g. ai4ia-dev).')
+@description('Environment name used in resource names.')
 param environmentName string
 
-@description('Deterministic alphanumeric suffix for globally-unique names.')
+@description('Stable suffix for globally unique resource names.')
 param uniqueSuffix string
 
-@description('Principal ID (objectId) of the api identity granted data-plane access.')
+@description('Object ID of the API managed identity for data access.')
 param apiPrincipalId string
 
-@description('Central Log Analytics workspace resource id. Diagnostic settings stream data-store logs/metrics there for the admin observability plane.')
+@description('Resource ID of the Log Analytics workspace for diagnostics.')
 param logAnalyticsWorkspaceId string
 
-@description('Provision the document library blob storage account + container. Gated on the document-understanding flag so nothing is created by default — zero regression.')
+@description('Create the library storage account and document container.')
 param deployDocumentStorage bool = false
 
-@description('Keep document Blob public access disabled after private API cutover.')
+@description('Disable public network access to document storage after private cutover.')
 param documentStoragePrivate bool = false
 
-@description('Blob container holding the raw + parsed + chunk artifacts of the document library.')
+@description('Container for library originals, parsed content and chunks.')
 param documentBlobContainer string = 'documents'
 
-@description('Provision a dedicated, short-lived container on the document storage account for inline-attachment ORIGINAL bytes (inline code interpreter, default OFF). Separate from the durable library container; carries a blob lifecycle TTL so retained originals auto-expire.')
+@description('Add a short-lived attachment container and lifecycle policy when document storage is enabled.')
 param deployInlineAttachmentStorage bool = false
 
-@description('Blob container holding inline-attachment original bytes, scoped per-user+session as {userId}/{sessionId}/{documentId}. Short-lived (lifecycle TTL); never the durable corpus.')
+@description('Container for original attachment bytes scoped to the owner and conversation.')
 param inlineAttachmentBlobContainer string = 'ephemeral-attachments'
 
-@description('Provision the generated-image blob storage account + container. Gated on the image-generation flag so nothing is created by default. Independent of the document library storage — zero regression to either.')
+@description('Create the generated-image container in the media account.')
 param deployImageStorage bool = false
 
-@description('Keep generated-media Blob public access disabled after private API cutover. The endpoint and DNS come only from a separately approved standalone deployment, never this template.')
+@description('Disable public network access to media storage. Deploy its private endpoint and DNS separately.')
 param mediaStoragePrivate bool = false
 
-@description('Blob container holding tool-generated images, scoped per-user as {userId}/generated/{id}.png.')
+@description('Container for owner-private generated images and related media.')
 param imageBlobContainer string = 'images'
 
-@description('Provision the photo avatar Cosmos container and preview Blob container. Gated on the photo avatar flag so nothing is created by default. The preview container reuses the generated-media account; its account-scoped RBAC already covers it.')
+@description('Create the avatar records container in Cosmos and preview container in Blob storage.')
 param deployPhotoAvatarStorage bool = false
 
-@description('Blob container holding copied photo avatar previews, scoped per-user as {userId}/avatars/{recordId}.png.')
+@description('Container for owner-private copies of avatar previews.')
 param photoAvatarBlobContainer string = 'avatars'
 
 // ---------------- Cosmos DB (NoSQL) ----------------
@@ -454,11 +454,11 @@ resource documentStorageDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-
 }
 
 // ---------------- Generated-media blob storage ----------------
-// Shared by image generation and photo avatar previews, independently of the
-// document library. Existing legacy clip containers are retained (unread) by
-// incremental ARM deployments but are no longer provisioned. AAD-only, private, TLS 1.2+.
-// Artifacts live under {userId}/generated/{id}.{ext} — the userId prefix is the
-// per-user isolation boundary enforced by the authenticated serve endpoints.
+// Generated images and current video jobs use the media account, separate
+// from the document library. Avatar previews have their own container.
+// Authenticated routes enforce ownership; clients never get a public URL.
+// Incremental deployment leaves old Sora containers in place. The app
+// neither reads those clips nor provisions the old containers.
 var imageStorageName = 'sti${uniqueString(resourceGroup().id)}'
 var deployMediaStorage = deployImageStorage || deployPhotoAvatarStorage
 
