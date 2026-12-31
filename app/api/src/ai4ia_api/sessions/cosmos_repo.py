@@ -33,6 +33,7 @@ from .deletion_models import (
     DeletionUnavailableError,
 )
 from .models import (
+    MAX_LIBRARY_DOCUMENTS_PER_SESSION,
     Document,
     Message,
     MessageRole,
@@ -41,7 +42,11 @@ from .models import (
     normalize_session_patch_changes,
     normalize_session_title,
 )
-from .repository import SessionConflictError, SessionNotFoundError
+from .repository import (
+    SessionConflictError,
+    SessionLibraryDocumentLimitError,
+    SessionNotFoundError,
+)
 from .chat_continuation import CHAT_HEAD_ID, CHAT_HEAD_KIND, is_chat_head, validate_chat_transition
 
 
@@ -376,6 +381,8 @@ class CosmosSessionRepository(CosmosDeletionMixin):
             else:
                 values = list(current)
             if add and document_id not in values:
+                if len(values) >= MAX_LIBRARY_DOCUMENTS_PER_SESSION:
+                    raise SessionLibraryDocumentLimitError(session_id)
                 values.append(document_id)
             elif not add:
                 values = [value for value in values if value != document_id]

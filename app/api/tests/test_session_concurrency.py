@@ -746,6 +746,27 @@ async def test_cosmos_mutate_library_document_ids_translates_concurrent_delete()
         await repo.mutate_library_document_ids("u1", session.id, "doc-a", add=True)
 
 
+@pytest.mark.parametrize("backend", ["memory", "cosmos"])
+async def test_associating_beyond_session_document_cap_is_refused_before_writing(backend):
+    # docs-data B9: both repositories enforce the cap inside their atomic
+    # mutation; the cosmos fake fails any write, so refusal must come first.
+    from ai4ia_api.sessions.models import MAX_LIBRARY_DOCUMENTS_PER_SESSION
+    from ai4ia_api.sessions.repository import SessionLibraryDocumentLimitError
+
+    full = [f"doc-{index}" for index in range(MAX_LIBRARY_DOCUMENTS_PER_SESSION)]
+    session = Session(userId="u1", libraryDocumentIds=full)
+    if backend == "memory":
+        repo = InMemorySessionRepository()
+        session = await repo.create_session(session)
+    else:
+        repo = object.__new__(CosmosSessionRepository)
+        repo._sessions = _ConcurrentlyDeletedSessions(session)
+    with pytest.raises(SessionLibraryDocumentLimitError):
+        await repo.mutate_library_document_ids("u1", session.id, "doc-new", add=True)
+    if backend == "memory":
+        assert (await repo.get_session("u1", session.id)).libraryDocumentIds == full
+
+
 async def test_cosmos_generated_title_translates_concurrent_delete_to_not_found():
     session = Session(userId="u1")  # title="New chat", titleSource="auto" (eligible)
     repo = object.__new__(CosmosSessionRepository)
