@@ -233,6 +233,9 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    Opt-in protocol-v1 conversation deletion retains minimal owner tombstones and
    closed sentinels in both child partitions. Every child mutation must CAS the
    active sentinel in the same Cosmos batch; a parent read is not a write fence.
+   The parent access barrier and un-ETagged session patches use the active-
+   generation filter predicate, not an ETag, so concurrent reads and routine
+   updates of one conversation do not exhaust each other's bounded attempts.
    Copy each operation's options for every batch attempt: the Cosmos SDK consumes
    conditional options during serialization, so reusing them drops child CAS.
    Never expire unresolved Blob upload intents or infer completion from an empty

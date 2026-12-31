@@ -41,7 +41,7 @@ generation or fences, so a write racing the delete can leave an orphaned child
 record that no longer appears anywhere, and no deletion status is retained for
 it. Only a record with neither a `kind` nor a `deletionProtocol` takes this path:
 any marker, including a malformed or unknown one, fails closed with 503
-`deletion_unavailable`, and a v1 record never falls back to it.
+`conversation_integrity`, and a v1 record never falls back to it.
 
 Only newly created conversations get protocol version 1, a unique generation,
 and typed fences. Existing canonical partition keys remain unchanged:
@@ -294,10 +294,30 @@ document create/delete/clear paths. A mutation either commits before closure and
 is subsequently eligible for cleanup, or loses the batch precondition and writes
 nothing. This is a per-container proof, not a cross-container pseudo-transaction.
 
-Ordinary v1 parent reads use a bounded server-evaluated CAS barrier. A stale
-Session-consistency snapshot from another API replica cannot grant access after
-deletion; repeated stale snapshots become unavailable. This costs additional
-Cosmos requests/RUs and is deliberately opt-in.
+Ordinary v1 parent reads use a bounded server-evaluated barrier: a conditional
+patch whose filter predicate requires the record to still be the active
+`session_v1` of the generation that was read. A stale Session-consistency
+snapshot from another API replica cannot grant access after deletion, because
+the predicate is evaluated against the committed record and refuses a tombstone
+or another generation. Unlike an ETag precondition, it does not refuse a merely
+concurrent write, so simultaneous reads of one conversation (sidebar, history,
+documents, polls) and its routine updates (touch, rename) no longer consume each
+other's attempts. Session updates without a caller-owned ETag use the same
+generation predicate. A predicate refusal writes nothing and re-reads; after
+three refusals the request is `conversation_busy`. This costs additional Cosmos
+requests/RUs and is deliberately opt-in.
+
+Refusals are reported as 503 with distinct codes, each also logged as one
+`Conversation store refused request -> 503 (category=... reason=... route=...)`
+warning and a `conversation_store_refusal` custom event carrying only the route
+template, the category and a source-constant reason:
+
+| Code | Category | Meaning |
+|---|---|---|
+| `conversation_busy` | `busy` | A bounded precondition loop lost every attempt; that operation committed nothing. Includes `Retry-After: 1`. Earlier writes by the same request are not covered, so a chat turn's outcome is still unknown until refreshed. |
+| `conversation_integrity` | `integrity` | Owner, generation, discriminator or fence state did not match. Not changed by retrying. |
+| `deletion_unavailable` | `unavailable` | Deletion configuration, rollout evidence or consistency headers could not be established. |
+
 The retained-original read path also rechecks the canonical attachment and parent,
 so cached analysis-tool closures cannot read bytes merely because Blob cleanup
 has not yet reached them.

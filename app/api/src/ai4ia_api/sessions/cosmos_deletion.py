@@ -7,6 +7,7 @@ that a delayed writer is safe.
 """
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from collections.abc import Mapping
 from typing import Any
@@ -22,6 +23,7 @@ from .deletion_models import (
     LEASE_SECONDS,
     STATUS_ITEMS,
     UPLOAD_ID_PREFIX,
+    ConversationBusyError,
     DeletionDisabledError,
     DeletionIntegrityError,
     DeletionLease,
@@ -43,6 +45,26 @@ from .models import Session
 from .repository import SessionNotFoundError
 
 BatchOperation = tuple[str, tuple[Any, ...], dict[str, Any]]
+
+# Generations are server-minted UUID strings. The predicate below interpolates
+# one, so anything outside this plain token alphabet is refused, never escaped.
+_GENERATION = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def active_generation_predicate(raw: Mapping[str, Any]) -> str:
+    """Server-evaluated condition: still THIS active v1 generation.
+
+    Unlike an ETag precondition, it is indifferent to unrelated writes (another
+    request's access barrier, a touch, a title), yet it still fails once the
+    record is a tombstone, a reservation or another generation.
+    """
+    epoch = raw.get("deletionEpoch")
+    if not isinstance(epoch, str) or not _GENERATION.fullmatch(epoch):
+        raise DeletionIntegrityError("Invalid conversation generation")
+    return (
+        "FROM c WHERE c.kind = 'session_v1' AND c.deletionProtocol = 1 "
+        f"AND c.deletionEpoch = '{epoch}'"
+    )
 
 
 def body_only(raw: dict[str, Any]) -> dict[str, Any]:
@@ -175,8 +197,10 @@ class CosmosDeletionMixin:
         return dict(raw)
 
     async def _active_raw(self, user_id: str, session_id: str) -> dict[str, Any]:
-        from azure.core import MatchConditions
-        from azure.cosmos.exceptions import CosmosAccessConditionFailedError
+        from azure.cosmos.exceptions import (
+            CosmosAccessConditionFailedError,
+            CosmosResourceNotFoundError,
+        )
 
         for _ in range(CAS_ATTEMPTS):
             raw = await self._read_session_raw(user_id, session_id)
@@ -185,21 +209,28 @@ class CosmosDeletionMixin:
                 return raw
             try:
                 # A session-consistent read by a different replica may be stale.
-                # This server-side CAS is the access linearization point.
+                # This conditional write, evaluated on the write region against
+                # the committed record, is the access linearization point. It
+                # refuses a tombstone or another generation, but not an unrelated
+                # concurrent write, and its response is the current record.
                 saved = await self._sessions.patch_item(
                     item=session_id, partition_key=user_id,
                     patch_operations=[
                         {"op": "set", "path": "/deletionProtocol", "value": 1}
                     ],
-                    etag=require_etag(raw), match_condition=MatchConditions.IfNotModified,
+                    filter_predicate=active_generation_predicate(raw),
                 )
-                self._assert_active(saved, user_id, session_id)
-                if saved.get("deletionEpoch") != raw["deletionEpoch"]:
-                    raise DeletionIntegrityError("Conversation generation changed")
-                return saved
             except CosmosAccessConditionFailedError:
+                # No longer this active generation (or this read was stale):
+                # re-read and let the record itself decide.
                 continue
-        raise DeletionUnavailableError("Conversation access could not be established")
+            except CosmosResourceNotFoundError as exc:
+                raise SessionNotFoundError(session_id) from exc
+            self._assert_active(saved, user_id, session_id)
+            if saved.get("deletionEpoch") != raw["deletionEpoch"]:
+                raise DeletionIntegrityError("Conversation generation changed")
+            return saved
+        raise ConversationBusyError("access", "Conversation access could not be established")
 
     @staticmethod
     def _fence_body(session: Session, *, closed: bool) -> dict[str, Any]:
@@ -355,7 +386,7 @@ class CosmosDeletionMixin:
                 if batch_failed_at(exc, 0, 404):
                     raise DeletionIntegrityError("Conversation fence vanished") from exc
                 raise
-        raise DeletionUnavailableError("Conversation write fence is contended")
+        raise ConversationBusyError("fence", "Conversation write fence is contended")
 
     async def begin_deletion(self, user_id: str, session_id: str) -> DeletionStatus:
         from azure.core import MatchConditions
@@ -389,7 +420,7 @@ class CosmosDeletionMixin:
                 return record.status
             except CosmosAccessConditionFailedError:
                 continue
-        raise DeletionUnavailableError("Deletion intent could not be committed")
+        raise ConversationBusyError("deletion_intent", "Deletion intent could not be committed")
 
     async def get_deletion_status(self, user_id: str, session_id: str) -> DeletionStatus:
         raw = await self._read_session_raw(user_id, session_id)
@@ -456,7 +487,7 @@ class CosmosDeletionMixin:
                 return DeletionLease(record=record, etag=require_etag(saved), token=token)
             except CosmosAccessConditionFailedError:
                 continue
-        raise DeletionUnavailableError("Deletion lease is contended")
+        raise ConversationBusyError("deletion_lease", "Deletion lease is contended")
 
     async def checkpoint_deletion(
         self, lease: DeletionLease, status: DeletionStatus, *, release: bool
@@ -517,7 +548,7 @@ class CosmosDeletionMixin:
                 return session_token(saved)
             except CosmosAccessConditionFailedError:
                 continue
-        raise DeletionUnavailableError("Closed fence could not be established")
+        raise ConversationBusyError("fence_close", "Closed fence could not be established")
 
     async def close_deletion_fences(self, lease: DeletionLease) -> None:
         await self._closed_fence_barrier(self._messages, lease)
@@ -642,7 +673,9 @@ class CosmosDeletionMixin:
                 break
             except CosmosAccessConditionFailedError:
                 if attempt == CAS_ATTEMPTS - 1:
-                    raise DeletionUnavailableError("Upload target could not be recorded") from None
+                    raise ConversationBusyError(
+                        "upload_target", "Upload target could not be recorded"
+                    ) from None
         intent = UploadIntent(
             id=UPLOAD_ID_PREFIX + str(uuid4()), sessionId=session_id, userId=user_id,
             epoch=session.deletionEpoch or "", documentId=document_id,
@@ -679,7 +712,7 @@ class CosmosDeletionMixin:
                 return
             except CosmosAccessConditionFailedError:
                 continue
-        raise DeletionUnavailableError("Upload completion could not be recorded")
+        raise ConversationBusyError("upload_settle", "Upload completion could not be recorded")
 
     @staticmethod
     def _assert_child_id(item_id: str) -> None:
@@ -714,4 +747,4 @@ class CosmosDeletionMixin:
                 if batch_failed_at(exc, 1, 412):
                     continue
                 raise
-        raise DeletionUnavailableError("Conversation child delete is contended")
+        raise ConversationBusyError("child_delete", "Conversation child delete is contended")
