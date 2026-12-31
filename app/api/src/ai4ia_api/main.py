@@ -10,6 +10,7 @@ from fastapi import Request, status
 from fastapi.applications import FastAPI
 from fastapi.telemetry import TelemetryConfig
 
+from .auth.base import IdentityProviderUnavailableError
 from .auth.factory import build_auth_provider
 from .agents.agent_catalog import load_agent_catalog
 from .agents.factory import build_user_agent_store
@@ -699,6 +700,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid incomplete-creation page cursor; refresh the list.",
             code="initialization_cursor_invalid",
+        )
+
+    @app.exception_handler(IdentityProviderUnavailableError)
+    async def _identity_provider_unavailable(_request: Request, exc: Exception):
+        # The token was never judged, so this is an outage (503), not a 401.
+        cause = exc.__cause__ or exc
+        logger.warning("Identity provider keys unavailable -> 503 (%s)", type(cause).__name__)
+        return error_response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The identity provider is temporarily unavailable. Retry shortly.",
+            code="identity_provider_unavailable",
+            headers={"Retry-After": "30"},
         )
 
     # Map unhandled Azure data-plane failures (Cosmos/Blob connectivity, throttling,

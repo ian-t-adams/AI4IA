@@ -15,7 +15,7 @@ from uuid import UUID
 import httpx
 import jwt
 
-from .base import AuthCredentials, AuthError, AuthenticatedUser
+from .base import AuthCredentials, AuthError, AuthenticatedUser, IdentityProviderUnavailableError
 from .policy_claims import verified_policy_claims
 from .userid import InternalUserIdProvider
 
@@ -121,9 +121,15 @@ class EntraAuthProvider:
             resp = await client.get(url)
             resp.raise_for_status()
             keys = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise IdentityProviderUnavailableError(
+                f"JWKS fetch failed ({type(exc).__name__})"
+            ) from exc
         finally:
             if self._http is None:
                 await client.aclose()
+        if not isinstance(keys, dict):
+            raise IdentityProviderUnavailableError("JWKS response is not a JSON object")
         self._jwks_cache[tenant_id] = (time.time() + _JWKS_TTL_SECONDS, keys)
         return keys
 
