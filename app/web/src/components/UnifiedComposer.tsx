@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { getCompareOptions } from "@/lib/api";
+import { ApiError, getCompareOptions } from "@/lib/api";
 import { comparableModels, directModels, modelLabel, replayableMessages } from "@/lib/composer";
 import type { CompareOptions, ComparisonRequest, GenerationRequest, ImageModelOption, ImageOptionsResponse, Message, ModelEntry } from "@/lib/types";
 import type { VoicePreferences } from "@/lib/voicePreferences";
@@ -94,6 +94,7 @@ export function UnifiedComposer({
   const [finder, setFinder] = useState(false);
   const [review, setReview] = useState(false);
   const [options, setOptions] = useState<CompareOptions | null>();
+  const [optionsFailed, setOptionsFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const compareButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -101,10 +102,21 @@ export function UnifiedComposer({
     let current = true;
     getCompareOptions().then(
       (value) => { if (current) setOptions(value); },
-      () => { if (current) setOptions(null); },
+      (reason: unknown) => {
+        if (!current) return;
+        setOptions(null);
+        // A server without the compare endpoint answers 404, so Compare is
+        // genuinely unavailable there; any other failure can be retried.
+        setOptionsFailed(!(reason instanceof ApiError && reason.status === 404));
+      },
     );
     return () => { current = false; };
   }, [pilot, refresh]);
+  const reloadOptions = () => {
+    setOptions(undefined);
+    setOptionsFailed(false);
+    setRefresh((v) => v + 1);
+  };
   const [previousId, setPreviousId] = useState(sessionId);
   if (previousId !== sessionId) {
     setPreviousId(sessionId);
@@ -120,6 +132,7 @@ export function UnifiedComposer({
   const locked = busy || pending !== null || live;
   const compareReason = reviewBlocked ?? (task !== "Text" ? "Choose Text to compare."
     : options === undefined ? "Checking comparison availability…"
+    : optionsFailed ? "Compare options could not be loaded."
     : !options?.enabled ? "Compare is unavailable on this server."
     : comparableModels(models, options).length < 2 ? "Compare needs two available fixed text models."
     : null);
@@ -165,6 +178,8 @@ export function UnifiedComposer({
           onClick={() => setReview(!review)}>Compare</button>
       </div>
       {compareReason && task === "Text" && !live && <span id="compare-reason">{compareReason}</span>}
+      {optionsFailed && !reviewBlocked && task === "Text" && !live && <>{" "}<button type="button"
+        className="btn btn-ghost" onClick={reloadOptions}>Reload compare options</button></>}
       {video.failed && <span role="status">Video options could not be loaded. <button type="button"
         className="btn btn-ghost" onClick={video.refresh}>Reload video options</button></span>}
       {finder && !locked && <ModelFinder models={models} images={imageModels} video={video.catalog} voices={voices}
@@ -190,8 +205,7 @@ export function UnifiedComposer({
       }} busy={locked || Boolean(reviewBlocked || draft.uncertain)} close={closeReview} run={async (request) => {
         await run({ task: "Compare", request });
         setReview(false);
-        setOptions(undefined);
-        setRefresh((v) => v + 1);
+        reloadOptions();
       }} />}
       {task === "Image" && <ImagePrompt models={imageModels} image={draft.image}
         busy={locked || Boolean(draft.uncertain || reviewBlocked)}

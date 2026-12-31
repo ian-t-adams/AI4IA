@@ -572,7 +572,7 @@ it("requires fresh text-only video consent, sends once, and never replays an unc
 it.each([true, false])("keeps the old server and pilot paths usable (pilot=%s)", async (pilot) => {
   mocks.libraryEnabled = pilot;
   mocks.getImageOptions.mockResolvedValue({ ...images, directGeneration: undefined });
-  mocks.getCompareOptions.mockRejectedValue(new Error("Not found"));
+  mocks.getCompareOptions.mockRejectedValue(new ApiError(404, "Not Found"));
   render(<ChatApp chatPilotCompatibilityEnabled={pilot} />, { wrapper: MemoryPreferenceProvider });
   await screen.findByRole("button", { name: "Session A" });
   await waitFor(() => expect(text()).toBeEnabled());
@@ -586,9 +586,30 @@ it.each([true, false])("keeps the old server and pilot paths usable (pilot=%s)",
   } else {
     expect(button("Compare")).toBeDisabled();
     expect(screen.getByText(/Compare is unavailable/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reload compare options" })).toBeNull();
     fireEvent.click(button("Create an image"));
     expect(text()).toHaveValue("/generate_image ");
   }
+});
+
+it.each([
+  new ApiError(502, "API upstream unavailable"),
+  new TypeError("Failed to fetch"),
+])("reports a failed compare options load as retryable rather than unavailable (%s)", async (failure) => {
+  const user = userEvent.setup();
+  mocks.getCompareOptions.mockRejectedValue(failure);
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: "Session A" }));
+  expect(await screen.findByText("Compare options could not be loaded.")).toBeVisible();
+  expect(screen.queryByText(/Compare is unavailable/)).toBeNull();
+  expect(button("Compare")).toBeDisabled();
+  const calls = mocks.getCompareOptions.mock.calls.length;
+  mocks.getCompareOptions.mockResolvedValue(options);
+  await user.click(button("Reload compare options"));
+  await waitFor(() => expect(button("Compare")).toBeEnabled());
+  expect(mocks.getCompareOptions).toHaveBeenCalledTimes(calls + 1);
+  expect(screen.queryByText("Compare options could not be loaded.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reload compare options" })).toBeNull();
 });
 
 it("requires fresh review after drift, and does not offer a pair when eligibility disappears", async () => {
