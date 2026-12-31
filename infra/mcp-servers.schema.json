@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "AI4IA official MCP server catalog",
-  "description": "Curated 'official' MCP servers. The apps lane reaches the single Foundry toolbox entry through the issued apps-gateway toolbox path with managed identity. Bicep also creates one retained APIM MCP API per entry on the existing APIM (infra/modules/apimcore.bicep, infra/modules/mcpgateway.bicep), gated on an APIM subscription key the apps lane ignores. scripts/gen-mcp-catalog.py projects this file into the packaged runtime catalog.",
+  "description": "Official MCP servers. The apps lane requires only ai4ia-toolbox and uses managed identity on the issued gateway path. When enableOfficialMcp is on, Bicep also creates one API per entry on the existing APIM. Run scripts/gen-mcp-catalog.py to update the packaged catalog.",
   "type": "object",
   "required": ["servers"],
   "properties": {
@@ -35,7 +35,7 @@
           "upstreamAuthMode": {
             "type": "string",
             "enum": ["none", "managed_identity"],
-            "description": "How APIM authenticates OUTBOUND to the upstream server. 'none' = transparent passthrough; 'managed_identity' = inject the MCP APIM system-assigned identity as a bearer token (requires upstreamMiResource). Note: inbound auth from the app to APIM is always the APIM subscription key, independent of this field."
+            "description": "How the retained APIM API calls its backend: 'none' for passthrough, 'managed_identity' for a bearer token from APIM's system-assigned identity (requires upstreamMiResource). This setting does not control apps-gateway authentication."
           },
           "upstreamMiResource": {
             "type": "string",
