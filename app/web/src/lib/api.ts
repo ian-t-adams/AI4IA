@@ -85,19 +85,24 @@ export function apiErrorDetail(reason: unknown): string {
       : "Something went wrong.";
 }
 
-async function jsonOrThrow<T>(resp: Response): Promise<T> {
-  if (!resp.ok) {
-    let detail = resp.statusText;
-    let code: string | null = null;
-    try {
-      const body = await resp.json();
-      detail = body?.detail ?? detail;
-      if (typeof body?.code === "string") code = body.code;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(resp.status, String(detail), code);
+// Builds the ApiError for a non-2xx response from the API's JSON error body
+// (`detail`, `code`), keeping `fallback` as the detail when the body is empty,
+// not JSON or has no detail.
+async function apiErrorFrom(resp: Response, fallback: string): Promise<ApiError> {
+  let detail = fallback;
+  let code: string | null = null;
+  try {
+    const body = await resp.json();
+    detail = body?.detail ?? detail;
+    if (typeof body?.code === "string") code = body.code;
+  } catch {
+    /* non-JSON error body */
   }
+  return new ApiError(resp.status, String(detail), code);
+}
+
+async function jsonOrThrow<T>(resp: Response): Promise<T> {
+  if (!resp.ok) throw await apiErrorFrom(resp, resp.statusText);
   return (await resp.json()) as T;
 }
 
@@ -107,9 +112,7 @@ async function deleteOrThrow(
   action = "delete",
 ): Promise<void> {
   const resp = await apiFetch(path, { method: "DELETE" });
-  if (!resp.ok) {
-    throw new Error(`${resp.status}: failed to ${action} ${label}`);
-  }
+  if (!resp.ok) throw await apiErrorFrom(resp, `failed to ${action} ${label}`);
 }
 
 export async function listModels(): Promise<ModelCatalog> {
