@@ -437,9 +437,11 @@ The web app asks for deletion on the conversation's sidebar row rather than in a
 native browser dialog, which a browser can suppress silently. An outcome that is
 not an accepted status stays on that row and the conversation stays listed: a
 404 holds the row's delete action for the rest of the page session,
-`deletion_disabled` reports the pause, and `deletion_unavailable`, a lost
-response, or `migration_required` from an API that predates the owner's
-best-effort delete of unversioned conversations offers **Try again**. Try again
+`deletion_disabled` reports the pause, `conversation_integrity` reports that the
+records failed a safety check and nothing was removed, and `deletion_unavailable`,
+`conversation_busy`, a lost response, or `migration_required` from an API that
+predates the owner's best-effort delete of unversioned conversations offers
+**Try again**. Try again
 repeats the same owner `DELETE`, so it returns the retained status instead of
 starting a second deletion. The client never retries a `DELETE` by itself and
 never treats a refusal as removal.

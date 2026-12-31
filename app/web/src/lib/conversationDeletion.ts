@@ -66,6 +66,26 @@ export function deletionFeedbackFor(reason: unknown): DeletionFeedback {
       blocksRemoval: false,
     };
   }
+  if (reason.code === "conversation_busy") {
+    // Every attempt lost to another change; the deletion request wasn't recorded.
+    return {
+      kind: "unavailable",
+      message:
+        "This conversation was busy with another change, so deletion wasn't recorded and nothing is assumed removed. Try again in a moment.",
+      retryable: true,
+      blocksRemoval: false,
+    };
+  }
+  if (reason.code === "conversation_integrity") {
+    // Repeating the same request meets the same records, so no Try again.
+    return {
+      kind: "refused",
+      message:
+        "This conversation's records didn't pass a safety check, so nothing was removed. Contact your administrator if this keeps happening.",
+      retryable: false,
+      blocksRemoval: false,
+    };
+  }
   if (reason.status === 404) {
     return {
       kind: "not_found",
