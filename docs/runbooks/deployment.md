@@ -2773,7 +2773,9 @@ section changes no release, receipt, rollback, retirement, paid window or
 ledger. It does not authorize retiring the retained fallback revision. If that
 fallback is an active, healthy `gwon-` (or the pinned exception) revision when
 such an image is rolled out, `apps-rollback` then sees two candidates and
-refuses (`rollback-target-ambiguous`); settle that separately before release.
+refuses (`rollback-target-ambiguous`) unless one is named in
+[`apps_rollback_revision`](#explicit-apps-rollback-target); settle that
+separately before release.
 
 Before a separate future approval, identify the exact signed API digest and
 producer receipt, the isolated non-pilot workload with the reviewed apps
@@ -3016,12 +3018,14 @@ only the exact production gateway peering (read-only).
    health readback and a protected-state recheck, one traffic PATCH moves 100%
    (unlabeled) to it. The previous revision stays active as the instant
    rollback target.
-4. `operation=apps-rollback` (no receipt) requires exactly one other active,
-   Healthy, Provisioned `gwon-` revision, otherwise it refuses
-   `rollback-target-ambiguous` or `rollback-target-unavailable`. It moves 100%
-   to that revision and confirms both stay active. Re-running it rolls forward
-   for ordinary releases, never into a video qualification window or an
-   [avatar profile](#signed-avatar-profiles).
+4. `operation=apps-rollback` (no receipt) with an empty `apps_rollback_revision`
+   requires exactly one other active, Healthy, Provisioned `gwon-` revision,
+   otherwise it refuses `rollback-target-ambiguous` or
+   `rollback-target-unavailable`. It moves 100% to that revision and confirms
+   both stay active. Re-running it rolls forward for ordinary releases, never
+   into a video qualification window or an
+   [avatar profile](#signed-avatar-profiles). When several revisions are
+   eligible, name one: see [explicit apps rollback target](#explicit-apps-rollback-target).
 5. `operation=apps-retire` (no receipt) requires a healthy serving revision and
    deactivates every other active gw/gwon/c2/c3 revision of this app, with a
    readback for each; it never touches the serving revision.
@@ -3049,7 +3053,8 @@ deactivated: `apps-retire` excludes it while it serves and refuses
 Deactivate it by hand after a newer rollout is accepted, then remove the
 exception constants and their tests.
 
-**Rollback.** While the prior `gwon-` revision is active, use `apps-rollback`.
+**Rollback.** While the prior `gwon-` revision is active, use `apps-rollback`,
+naming it in `apps_rollback_revision` when other revisions are also active.
 After `apps-retire`, revert the change on main, produce a new private image and
 run `apps-rollout`. A prior digest cannot be reused once API inputs change: the
 private-image consumer refuses it through `unchanged_api_image_inputs`.
@@ -3062,6 +3067,50 @@ replayed. The 30-day artifact retains only revision/image/source, removed env
 names, payload hash, traffic, status and health metadata; raw templates and
 credentials stay in process memory. Offline controls exercise every action and
 its paired refusals in `scripts/tests/test_apps_gateway_release.py`.
+
+#### Explicit apps rollback target
+
+Use this only when more than one other `gwon-` revision is active, for example
+after an ordinary rollout over a retained member-video-off fallback. It changes
+traffic only. It creates, edits and deactivates no revision and changes no
+gate, permission or media profile. It cannot make a new revision eligible.
+
+1. From the reviewed rollout receipt and a read-only revision listing, take the
+   exact full name `ca-api-private-slurmfactory--gwon-<sha7>-<run>`. Only that
+   steady form is admitted. A bare suffix, changed case, surrounding spaces,
+   `gw-`, `c2`/`c3`, another app or the pinned exception revision refuse
+   `rollback-revision`. The other `apps-*` operations refuse a non-empty value
+   (`rollback-revision-not-applicable`), and media-profile web runs and
+   `media-blob` count it as an extra release input; every other operation
+   ignores it, so always pair it with `operation=apps-rollback`.
+2. Dispatch `operation=apps-rollback` from current main with `provision=false`,
+   no receipt, no media profile and `apps_rollback_revision` set to that name.
+   An empty value keeps the single-candidate rule above, including
+   `rollback-target-ambiguous`.
+3. The choice is made only from the default's candidates. No proof may be
+   pending (`staged-proof-pending`). The named revision must not be serving
+   (`rollback-target-is-serving`) and must be active, Healthy and Provisioned
+   (`rollback-target-unavailable`). Its traffic weight must be zero
+   (`rollback-target-receiving-traffic`). The unchanged rules that never enable
+   a video qualification window, avatar profile or member video still apply.
+   Both anonymous revision health checks must then return `ok`.
+4. Immediately before the single traffic PATCH the script rereads the target
+   and the whole revision inventory. A target that is no longer active,
+   Healthy and Provisioned refuses `rollback-target-unavailable`. A changed
+   target weight or template, or any added, removed or changed active
+   revision, refuses `rollback-inventory-changed`. It then confirms the
+   unchanged app snapshot as every rollback does.
+5. After the traffic readback it requires the same active revisions with
+   unchanged templates (`rollback-active-set-changed`) and the swapped-out
+   revision still active. The receipt adds `explicitRevision`, `candidates`,
+   `activeBefore`, `activeAfter` and `health`.
+
+Rolling forward again is another explicit dispatch naming the revision to
+serve. A member-video-off revision can never roll forward into a member-on one
+(`rollback-cannot-enable-member-video`). `apps-retire` is unchanged and still
+deactivates every other active revision. Any error after dispatch is
+uncertain: inspect the receipt, live traffic and active revisions, and never
+replay.
 
 #### Staged proof: apps-stage, apps-promote, apps-discard
 
