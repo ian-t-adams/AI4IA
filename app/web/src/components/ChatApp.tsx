@@ -30,6 +30,7 @@ import type {
   ImageEditSource,
   ImageOptionsResponse,
   Message,
+  MessageAttachment,
   ModelEntry,
   PendingToolApprovalPrompt,
   RetrievedSource,
@@ -89,7 +90,7 @@ import { Composer, type UploadItem } from "./Composer";
 import { UnifiedComposer } from "./UnifiedComposer";
 import { voiceChoices } from "./ModelFinder";
 import { useComposerDraft } from "./useComposerDraft";
-import { useVideoCatalog } from "./VideoPrompt";
+import { LinkedVideo, useVideoCatalog, VideoDraftCard } from "./VideoPrompt";
 import { useComposerRun } from "./useComposerRun";
 import { runClock, type RunClock } from "./RunSummary";
 import { directModels, replayableMessages } from "@/lib/composer";
@@ -294,6 +295,7 @@ export function ChatApp({
   } = usePersistedVoicePreferences();
   const {
     view,
+    mediaId,
     navigate,
     phone,
     compact,
@@ -426,6 +428,7 @@ export function ChatApp({
   );
   // Live agent activity for the in-flight turn (tool steps streamed as they run).
   const [liveSteps, setLiveSteps] = useState<ActivityStep[]>([]);
+  const [liveMedia, setLiveMedia] = useState<MessageAttachment[]>([]);
   // The in-flight turn's span registry, delivered on the first stream frame
   // (audit P1-14). It exists before the model speaks, so citations can be marked
   // as they arrive instead of rendering as raw tokens until the turn settles.
@@ -1176,6 +1179,7 @@ export function ChatApp({
       streamingSessionIdRef.current = null;
       setStreaming(false);
       setLiveSteps([]);
+      setLiveMedia([]);
       setStreamingSources(null);
       discardDeletedVoiceRef.current(id);
     }
@@ -2200,8 +2204,11 @@ export function ChatApp({
     [voiceProviderConfig],
   );
   const voiceProviders = authorizedVoiceProviders.providers;
+  const avatarRequired = voiceProviderConfig?.avatarRequired === true;
   const voiceLiveEnabled = Boolean(
     voiceLiveConfig.enabled &&
+      (!voiceLiveConfig.avatarRequired || avatarRequired) &&
+      (!avatarRequired || photoAvatarsEnabled) &&
       authorizedVoiceProviders.defaultProviderId &&
       voiceProviders.some(
         (provider) =>
@@ -2209,6 +2216,8 @@ export function ChatApp({
           realtimeModelList.length > 0,
       ),
   );
+  const voiceToolsAvailable = voiceLiveEnabled && voiceLiveConfig.toolsAvailable &&
+    voiceProviderConfig?.toolsAvailable !== false;
   const voicePrefsResolved = useMemo(
     () => {
       if (!authorizedVoiceProviders.defaultProviderId) {
@@ -2222,7 +2231,7 @@ export function ChatApp({
         voiceProviders,
         new Set(realtimeModelList.map((model) => model.id)),
         realtimeModelList[0]?.id ?? null,
-        voiceLiveConfig.toolsAvailable,
+        voiceToolsAvailable,
         authorizedVoiceProviders.defaultProviderId,
         hasSavedVoicePrefs || Boolean(draft.voice),
       );
@@ -2232,7 +2241,7 @@ export function ChatApp({
       hasSavedVoicePrefs,
       draft.voice,
       realtimeModelList,
-      voiceLiveConfig.toolsAvailable,
+      voiceToolsAvailable,
       voicePrefs,
       voiceProviders,
     ],
@@ -2276,7 +2285,6 @@ export function ChatApp({
     voicePrefsResolved.provider === "azure_openai"
       ? providerModelRegion(realtimeModelList, effectiveVoiceModel)
       : null;
-  const voiceToolsAvailable = voiceLiveEnabled && voiceLiveConfig.toolsAvailable;
   const activeVoiceProvider =
     voiceProviders.find((provider) => provider.id === voicePrefsResolved.provider) ??
     voiceProviders[0];
@@ -2319,8 +2327,8 @@ export function ChatApp({
   );
 
   const authorizedVoiceLiveConfig = useMemo(
-    () => ({ ...voiceLiveConfig, enabled: voiceLiveEnabled }),
-    [voiceLiveConfig, voiceLiveEnabled],
+    () => ({ ...voiceLiveConfig, enabled: voiceLiveEnabled, toolsAvailable: voiceToolsAvailable, avatarRequired }),
+    [voiceLiveConfig, voiceLiveEnabled, voiceToolsAvailable, avatarRequired],
   );
   const inlineVoice = useInlineVoiceLive({
     config: authorizedVoiceLiveConfig,
@@ -2350,14 +2358,15 @@ export function ChatApp({
     : !inlineVoice.supported
       ? "Live voice isn't supported in this browser."
       : !avatarVideoSupported
-        ? "This browser can't play avatar video. Choose Voice only to continue without an avatar."
+        ? avatarRequired ? "This browser can't play avatar video."
+          : "This browser can't play avatar video. Choose Voice only to continue without an avatar."
         : inlineVoice.active
           ? "End the current voice session before choosing an avatar."
           : inlineVoice.saving || voiceExitLocked || inlineVoice.persistenceError
             ? "Finish saving the voice transcript before choosing an avatar. Use Retry saving or Stop waiting below."
             : null;
   const avatarStartBlockedReason = requestedLiveAvatarId === null
-    ? null
+    ? avatarRequired ? "Choose a ready avatar before starting live voice." : null
     : !photoAvatarsEnabled
       ? "Photo avatars are unavailable for this account."
       : avatarVoiceUseDisabledReason
@@ -2365,7 +2374,8 @@ export function ChatApp({
           ? "Checking your avatar before starting..."
           : liveAvatarChoices.error
             ?? (!selectedLiveAvatar
-              ? "This avatar is no longer ready or available. Choose another avatar or Voice only."
+              ? avatarRequired ? "This avatar is no longer ready or available. Choose another avatar."
+                : "This avatar is no longer ready or available. Choose another avatar or Voice only."
               : null));
   // A newer deployed web build blocks new live sessions (any provider, with or
   // without an avatar) until the page is reloaded; a running session continues.
@@ -2620,6 +2630,7 @@ export function ChatApp({
               displayName: candidate.displayName,
             })),
             avatarId: requestedLiveAvatarId,
+            avatarRequired,
             onAvatarChange: (nextAvatar: string | null) =>
               updateVoicePrefs({ ...voicePrefsResolved, speechAvatarId: nextAvatar }),
             avatarVideoSupported,
@@ -2658,6 +2669,7 @@ export function ChatApp({
       voiceProviderConfig?.openaiRealtimeProtocol,
       liveAvatarChoices.avatars,
       requestedLiveAvatarId,
+      avatarRequired,
       avatarVideoSupported,
       photoAvatarsEnabled,
       openAvatarsPage,
@@ -2966,6 +2978,8 @@ export function ChatApp({
       setStreamingText(continuedMessage?.content ?? "");
       setStreamMaterialized(false);
       setLiveSteps(continuedMessage?.steps ?? []);
+      let bufferedMedia = continuedMessage?.attachments ?? [];
+      setLiveMedia(bufferedMedia);
       setStreamingSources(null);
       clearReconciliationTimers();
       const turnGeneration = ++turnGenerationRef.current;
@@ -3131,6 +3145,7 @@ export function ChatApp({
             agent: null,
             createdAt: assistantCreatedAt,
             steps: finalizedSteps.length > 0 ? finalizedSteps : null,
+            attachments: bufferedMedia,
             // The span registry rides the first stream frame, so the just-
             // finished turn resolves its citations without waiting for the
             // durable row to be refetched.
@@ -3183,6 +3198,7 @@ export function ChatApp({
         setStreamingText("");
         setStreamingStartedAt(null);
         setLiveSteps([]);
+        setLiveMedia([]);
         setStreamingSources(null);
         setStreaming(false);
         setStreamMaterialized(false);
@@ -3298,6 +3314,11 @@ export function ChatApp({
             bufferedSteps = [...bufferedSteps, step];
             if (ownsTurn()) setLiveSteps(bufferedSteps);
           },
+          onMediaAttachment: (attachment) => {
+            if (!ownsTurn() || bufferedMedia.some((item) => item.id === attachment.id)) return;
+            bufferedMedia = [...bufferedMedia, attachment];
+            setLiveMedia(bufferedMedia);
+          },
           onApprovals: (prompts) => {
             if (ownsTurn()) {
               setToolApprovals(prompts.map((prompt) => ({
@@ -3396,6 +3417,7 @@ export function ChatApp({
         createdAt: streamingStartedAt ?? undefined,
         pending: true,
         steps: liveSteps,
+        attachments: liveMedia,
         sources: streamingSources,
       });
     }
@@ -3416,6 +3438,7 @@ export function ChatApp({
     streamingText,
     streamingStartedAt,
     liveSteps,
+    liveMedia,
     streamingSources,
     continuingMessageId,
     inlineVoice.messages,
@@ -3582,7 +3605,7 @@ export function ChatApp({
         onClick: () => document.querySelector<HTMLButtonElement>(".composer-attach-button")?.click(),
       });
     }
-    if (voiceLiveEnabled && inlineVoice.supported && requestedLiveAvatarId === null) {
+    if (voiceLiveEnabled && inlineVoice.supported && !avatarRequired && requestedLiveAvatarId === null) {
       actions.push({ label: "Talk live", icon: "mic", onClick: startInlineVoice });
     }
     if (photoAvatarsEnabled && requestedLiveAvatarId === null) {
@@ -3606,6 +3629,7 @@ export function ChatApp({
     openAvatarsPage,
     photoAvatarsEnabled,
     requestedLiveAvatarId,
+    avatarRequired,
     startImagePrompt,
     startInlineVoice,
     voiceLiveEnabled,
@@ -3812,6 +3836,7 @@ export function ChatApp({
                   ) : lobbyOnStage ? (
                     <PhotoAvatarVoiceCard
                       key={owner.key}
+                      avatarRequired={avatarRequired}
                       avatar={selectedLiveAvatar}
                       voice={voicePrefsResolved.speech.voice}
                       disabledReason={voiceStartBlockedReason}
@@ -3848,6 +3873,12 @@ export function ChatApp({
             ) : null}
             <MessageList
               messages={displayMessages}
+              renderVideoDraft={(proposal) => <VideoDraftCard draft={proposal} catalog={video.catalog}
+                disabled={draft.task === "Video" || chatBusy || voiceSelectionLocked || settingsPending ||
+                  Boolean(reviewBlocked || draft.uncertain)}
+                open={() => {
+                  if (owner.isCurrent()) updateDraft({ task: "Video", videoModel: proposal.model, videoPrefill: proposal.prompt });
+                }} />}
               onChoose={chatBusy || reviewBlocked || voiceSelectionLocked || draft.uncertain || settingsPending
                 ? undefined : (comparisonId, candidate) => void run({ task: "Select", comparisonId, candidate })}
               onUsage={() => {
@@ -3888,6 +3919,7 @@ export function ChatApp({
                 {lobbyVisible && lobbyCompact ? (
                   <PhotoAvatarVoiceCard
                     key={owner.key}
+                    avatarRequired={avatarRequired}
                     compact
                     avatar={selectedLiveAvatar}
                     voice={voicePrefsResolved.speech.voice}
@@ -4115,11 +4147,18 @@ export function ChatApp({
               ) : (
                 <p className="inspector-empty">The document library isn&apos;t enabled in this deployment.</p>
               )
+            ) : view === "video" ? (
+              mediaId && owner.key !== null ? (
+                <LinkedVideo key={`${owner.key}:${mediaId}`} handle={mediaId} />
+              ) : (
+                <p className="inspector-empty" role="alert">This video is unavailable.</p>
+              )
             ) : view === "avatars" ? (
               photoAvatarsEnabled && owner.key !== null ? (
                 // Keyed by owner so an account switch never shows another owner's avatars.
                 <PhotoAvatarsPanel
-                  key={owner.key}
+                  key={`${owner.key}:${mediaId ?? ""}`}
+                  linkedId={mediaId}
                   variant="page"
                   onClose={closePhotoAvatarGallery}
                   onUse={usePhotoAvatarInVoice}

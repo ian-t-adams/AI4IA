@@ -86,7 +86,14 @@ on:
         options: [auto, preview, deploy, image, private-image, private-pair, apps-preview, apps-rollout, apps-rollback, apps-retire, apps-stage, apps-promote, apps-discard, web-preview, web-rollout, web-rollback, web-retire]
         default: auto
       preview_binding:
-        description: "Exact fresh binding from the reviewed private-phase preview; required for deploy"
+        description: "Fresh binding from the reviewed private preview or the selected apps media preview"
+        # Step and job env are printed in public run logs. Media releases read this
+        # value only from the runner's event payload; the private jobs below expand it
+        # only while no media profile is selected.
+        type: string
+        default: ""
+      media_profile:
+        description: "API: video-qualification-v1, video-member-v1, avatar-use-v1 or avatar-text-v1. Web: avatar-web-v1. Leave empty for ordinary releases."
         type: string
         default: ""
       private_step:
@@ -108,6 +115,10 @@ on:
         default: ""
       web_rollback_revision:
         description: "web-rollback only: exact other active revision from the reviewed web release receipt"
+        type: string
+        default: ""
+      apps_rollback_revision:
+        description: "apps-rollback only: exact other active gwon revision to serve; empty keeps the single-candidate rule"
         type: string
         default: ""
       provision:
@@ -209,10 +220,22 @@ jobs:
         env:
           API_IMAGE_RECEIPT: ${{ inputs.api_image_receipt }}
           APPS_DRY_RUN: ${{ inputs.operation == 'apps-preview' && 'true' || 'false' }}
+          MEDIA_PROFILE: ${{ inputs.media_profile }}
+          MEDIA_APPROVAL: >-
+            ${{ (inputs.operation == 'apps-preview' || inputs.operation == 'apps-rollout') &&
+            (inputs.media_profile == 'video-qualification-v1' || inputs.media_profile == 'avatar-use-v1' ||
+            inputs.media_profile == 'avatar-text-v1') && secrets.AI4IA_APPS_MEDIA_APPROVAL || '' }}
+          MEDIA_EXTRA_RELEASE_INPUTS: ${{ toJSON(inputs.pair_image_receipt != '' || inputs.web_rollback_revision != '') }}
+          AI4IA_WEB_CUSTOM_DOMAIN: ${{ vars.AI4IA_WEB_CUSTOM_DOMAIN }}
+          AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
+          AI4IA_RELEASE_SOURCE_SHA: ${{ inputs.image_source_sha }}
+          AI4IA_RELEASE_PROVISION: ${{ toJSON(inputs.provision) }}
+          AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
           AI4IA_APPS_PROOF_OWNER_OID: ${{ inputs.proof_owner_oid }}
           AI4IA_APPS_STAGED_REVISION: ${{ inputs.staged_revision }}
           AI4IA_APPS_STAGED_BASELINE: ${{ inputs.staged_baseline }}
           AI4IA_APPS_STAGED_IMAGE: ${{ inputs.staged_image }}
+          AI4IA_APPS_ROLLBACK_REVISION: ${{ inputs.apps_rollback_revision }}
         run: |
           set -euo pipefail
           directory="$RUNNER_TEMP/apps-gateway-release"
@@ -278,6 +301,12 @@ jobs:
       - name: Verify signed pair for preview or rollout and execute only the web action
         env:
           PAIR_IMAGE_RECEIPT: ${{ inputs.pair_image_receipt }}
+          MEDIA_PROFILE: ${{ inputs.media_profile }}
+          MEDIA_EXTRA_RELEASE_INPUTS: >-
+            ${{ toJSON(inputs.api_image_receipt != '' || inputs.proof_owner_oid != '' ||
+            inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '' ||
+            inputs.apps_rollback_revision != '') }}
+          AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -306,11 +335,15 @@ jobs:
     env:
       AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
       AI4IA_DEPLOY_VERIFY_CANARY: ${{ vars.AI4IA_DEPLOY_VERIFY_CANARY }}
-      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+      # Read only by the media-blob check below.
+      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.media_profile == '' && inputs.private_step == 'media-blob' && inputs.preview_binding || '' }}
+      MEDIA_PROFILE: ${{ inputs.media_profile }}
       MEDIA_EXTRA_INPUTS: >-
         ${{ toJSON(inputs.api_image_receipt != '' || inputs.pair_image_receipt != '' ||
+        inputs.media_profile != '' ||
         inputs.web_rollback_revision != '' || inputs.proof_owner_oid != '' ||
-        inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '') }}
+        inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '' ||
+        inputs.apps_rollback_revision != '') }}
       AI4IA_API_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_IMAGE_PRODUCER_ENABLED }}
       AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED }}
       AI4IA_WEB_RELEASE_ENABLED: ${{ vars.AI4IA_WEB_RELEASE_ENABLED }}
@@ -348,6 +381,20 @@ jobs:
           if [ "${GITHUB_REF:-}" != "refs/heads/main" ]; then
             echo "::error::Deployments are restricted to refs/heads/main. Dispatch the reviewed workflow with --ref main."
             exit 1
+          fi
+
+          if [ -n "${MEDIA_PROFILE:-}" ]; then
+            case "${MEDIA_PROFILE}:${AI4IA_RELEASE_OPERATION:-}" in
+              video-qualification-v1:apps-preview|video-qualification-v1:apps-rollout|\
+              video-member-v1:apps-preview|video-member-v1:apps-rollout|\
+              avatar-use-v1:apps-preview|avatar-use-v1:apps-rollout|\
+              avatar-text-v1:apps-preview|avatar-text-v1:apps-rollout|\
+              avatar-web-v1:web-preview|avatar-web-v1:web-rollout) ;;
+              *)
+                echo "::error::Media profiles require a matching API or web preview or rollout."
+                exit 1
+                ;;
+            esac
           fi
 
           if [ "${AI4IA_PRIVATE_STEP:-}" = media-blob ]; then
@@ -640,7 +687,7 @@ jobs:
       AI4IA_RELEASE_PROVISION: ${{ toJSON(inputs.provision) }}
       AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
       # Any supplied binding makes the verifier refuse; it never issues one.
-      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.media_profile == '' && inputs.preview_binding || '' }}
     steps:
       - name: Confine the blob-verify admission
         shell: bash
@@ -848,7 +895,7 @@ jobs:
       AI4IA_RELEASE_SOURCE_SHA: ${{ inputs.image_source_sha }}
       AI4IA_API_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_IMAGE_PRODUCER_ENABLED }}
       AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED }}
-      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.media_profile == '' && inputs.preview_binding || '' }}
       AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
       AI4IA_PRIVATE_IMAGE_RECEIPT: ${{ inputs.api_image_receipt }}
       AI4IA_API_PRIVATE_VNET_PREFIX: ${{ vars.AI4IA_API_PRIVATE_VNET_PREFIX }}
@@ -2068,7 +2115,7 @@ jobs:
       AI4IA_RELEASE_PROVISION: ${{ toJSON(inputs.provision) }}
       AI4IA_RELEASE_SOURCE_SHA: ${{ inputs.image_source_sha }}
       AI4IA_PRIVATE_STEP: ${{ inputs.private_step }}
-      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.preview_binding }}
+      AI4IA_PRIVATE_PREVIEW_BINDING: ${{ inputs.media_profile == '' && inputs.preview_binding || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -11,6 +11,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -25,6 +26,7 @@ from ai4ia_api.video_jobs import contract
 from ai4ia_api.video_jobs.allowance import PaidAllowance, PaidAllowanceExhausted, parse_paid_models
 from ai4ia_api.video_jobs.idempotency import is_canonical_uuid7
 from ai4ia_api.video_jobs.issuance import (
+    PACKAGED_PATH,
     PRICES_PATH,
     load_issued_profiles,
     load_video_prices,
@@ -159,24 +161,24 @@ class Env(SimpleNamespace):
         self.client.__exit__(None, None, None)
 
 
-def _env(*, mode="paid", models=",".join(ALL_IDS), principals=PRINCIPALS, issued=ISSUED_ALL):
+def _env(*, mode="paid", models=",".join(ALL_IDS), principals=PRINCIPALS, issued=ISSUED_ALL, **settings):
     app = create_app(_apps_settings(
         apps_video_jobs_mode=mode, apps_video_jobs_paid_models=models,
-        apps_video_jobs_pilot_principals=principals,
+        apps_video_jobs_pilot_principals=principals, **settings,
     ))
     app.dependency_overrides[get_current_user] = _user
     gateway, clock = Gateway(), Clock()
     client = TestClient(app)
-    client.__enter__()
+    with patch("ai4ia_api.video_jobs.service.load_issued_profiles", return_value=parse_issued_profiles(issued)):
+        client.__enter__()
     service = app.state.video_jobs
     if mode != "off":
         service.transport = HttpVideoJobsTransport(
             BASE, _token, http_client=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
         )
-    service.store = VideoJobStore(InMemoryBlobStore())
+    service.store = VideoJobStore(InMemoryBlobStore(), window=service.settings.video_qualification)
     if service.allowance is not None:
         service.allowance = PaidAllowance(parse_paid_models(models), service.store)
-    service.issued = parse_issued_profiles(issued)
     service.prices = parse_video_prices(PRICES_JSON)
     service.clock = clock
     return Env(client=client, app=app, service=service, gateway=gateway, clock=clock)
@@ -199,7 +201,7 @@ def _accept(env, model="fal-minimax-h3-max", user="owner-a") -> str:
 # --- Default-off, lane and isolation --------------------------------------
 
 
-def test_default_settings_are_off_and_capability_lists_all_five_as_not_issued():
+def test_default_settings_are_off_and_all_five_packaged_profiles_are_held():
     settings = make_settings()
     assert settings.apps_video_jobs_mode == "off"
     assert settings.apps_video_jobs_paid_models is None and settings.apps_video_jobs_pilot_principals is None
@@ -211,7 +213,10 @@ def test_default_settings_are_off_and_capability_lists_all_five_as_not_issued():
         body = client.get("/api/video-jobs/capability").json()
         assert body["mode"] == "off" and body["submitAvailable"] is False and body["readAvailable"] is False
         assert [item["id"] for item in body["profiles"]] == [item.id for item in PROFILES]
-        assert {item["status"] for item in body["profiles"]} == {"not_issued"}
+        assert {item["status"] for item in body["profiles"]} == {"held"}
+        assert all(not item["submissionAllowed"] for item in body["profiles"])
+        assert not body["callerMaySubmit"] and not body["qualificationModel"] and "qualificationPilot" not in body
+        assert not contract.QUALIFIED_MODELS
         assert all(item["estimate"] == {"usd": None, "known": False, "validFrom": None, "validUntil": None}
                    for item in body["profiles"])
         response = client.post("/api/video-jobs", json={"model": "fal-minimax-h3-max", "prompt": PROMPT,
@@ -221,8 +226,21 @@ def test_default_settings_are_off_and_capability_lists_all_five_as_not_issued():
         assert client.get(f"/api/video-jobs/{GATEWAY_ID}").status_code == 404
 
 
-def test_packaged_issued_list_is_empty_so_paid_mode_still_submits_nothing():
-    assert load_issued_profiles() == ()
+def test_packaged_grant_is_exact_and_stops_the_proof_before_initialization(capsys):
+    from ai4ia_api.video_jobs import verify_gateway
+
+    expected = {"schemaVersion": 1, "models": [{"id": model} for model in sorted(ALL_IDS)]}
+    assert PACKAGED_PATH.read_bytes() == (json.dumps(expected, indent=2) + "\n").encode("utf-8")
+    assert [p.id for p in load_issued_profiles()] == sorted(ALL_IDS)
+    assert verify_gateway.ISSUED_VIDEO_MODELS_PATH == PACKAGED_PATH
+    assert verify_gateway.video_issuance_state() == "not_empty"
+    assert verify_gateway.main(
+        ["--run-ref", "synthetic", "--confirm"], settings_factory=lambda: pytest.fail("must not initialize"),
+    ) == 2
+    assert json.loads(capsys.readouterr().out)["reason"] == "video_issuance_not_empty"
+
+
+def test_empty_issued_list_keeps_paid_mode_from_submitting():
     env = _env(issued=json.dumps({"schemaVersion": 1, "models": []}).encode())
     try:
         body = env.get("/capability").json()
@@ -312,6 +330,117 @@ def test_capability_lists_all_five_with_boundaries_and_gateway_estimates_only(en
     assert body["submitAvailable"] is True and body["reason"] == "available"
 
 
+def test_reviewed_setting_selects_one_wire_tuple_and_its_own_price_before_claim(env, monkeypatch):
+    from dataclasses import replace
+
+    from ai4ia_api.video_jobs import profiles, service
+
+    original = PROFILES[0]
+    alternate = profiles.VideoOption("long", {**EXPECTED_BODIES[original.id], "duration": 8})
+    model = replace(original, options=(original.option("default"), alternate))
+    monkeypatch.setitem(profiles._BY_ID, model.id, model)
+    monkeypatch.setattr(service, "PROFILES", (model,))
+    env.service.issued = (model,)
+    env.service.prices = parse_video_prices(json.dumps({"schemaVersion": 1, "models": [
+        {"id": model.id, "price": {"usd": 0.1, **WINDOW, "priceId": "short"}},
+        {"id": model.id, "optionId": "long", "price": {"usd": 0.3, **WINDOW, "priceId": "long"}},
+    ]}).encode())
+    [offered] = env.get("/capability").json()["profiles"]
+    assert [(x["id"], x["settings"]["durationSeconds"], x["estimate"]["usd"])
+            for x in offered["options"]] == [("default", 5, 0.1), ("long", 8, 0.3)]
+    body = {"model": model.id, "prompt": PROMPT, "consent": CONSENT}
+    for invalid in ({"optionId": "unknown"}, {"optionId": "long", "duration": 15}):
+        assert env.client.post("/api/video-jobs", json={**body, **invalid}).status_code == 422
+    assert not env.gateway.requests
+    result = env.client.post("/api/video-jobs", json={**body, "optionId": "long"})
+    assert result.status_code == 202
+    [sent] = env.gateway.requests
+    assert json.loads(sent.content) == {"model": model.id, "prompt": PROMPT, **alternate.fields}
+    assert result.json()["estimate"]["usd"] == 0.3
+    assert result.json()["settings"] == offered["options"][1]["settings"]
+    [stored] = env.get().json()["jobs"]
+    assert stored["settings"] == result.json()["settings"]
+
+
+@pytest.mark.parametrize(("model", "choice", "settings", "expected", "total"), [
+    ("fal-minimax-h3-max", "default", {"durationSeconds": 0.92, "seed": 0},
+     {"duration": 0.92, "seed": 0}, 0.046),
+    ("fal-minimax-h3-max-turbo", "1080p",
+     {"durationSeconds": 15, "audio": False, "aspectRatio": "21:9", "promptExpansion": "quality", "seed": 2147483647},
+     {"duration": 15, "generate_audio": False, "aspect_ratio": "21:9", "prompt_expansion_mode": "quality",
+      "seed": 2147483647, "resolution": "1080P"}, 1.2),
+    ("fal-ltx-2-5-fast", "1080p-24",
+     {"durationSeconds": 20, "cameraMotion": "focus_shift", "audio": True, "aspectRatio": "9:16"},
+     {"duration": 20, "resolution": "1080p", "fps": 24, "camera_motion": "focus_shift",
+      "generate_audio": True, "aspect_ratio": "9:16"}, 2.6),
+    ("fal-ltx-2-5-fast", "2160p-50", {"durationSeconds": 10},
+     {"duration": 10, "resolution": "2160p", "fps": 50}, 3.0),
+    ("fal-ltx-2-5-pro", "720p-50", {"durationSeconds": "auto", "cameraMotion": "static"},
+     {"duration": "auto", "fps": 50, "camera_motion": "static"}, None),
+    ("fal-kling-v3-pro-dz", "audio-on",
+     {"durationSeconds": 15, "aspectRatio": "1:1", "cfgScale": 0, "negativePrompt": "Private exclusions"},
+     {"duration": "15", "generate_audio": True, "aspect_ratio": "1:1", "cfg_scale": 0,
+      "negative_prompt": "Private exclusions"}, 2.772),
+])
+def test_selected_settings_bind_wire_and_frozen_requested_estimate(
+    env, caplog, model, choice, settings, expected, total,
+):
+    env.service.prices = load_video_prices()
+    env.clock.now = next(iter(env.service.prices.values())).valid_from
+    row = next(p for p in env.get("/capability").json()["profiles"] if p["id"] == model)
+    option = next(o for o in row["options"] if o["id"] == choice)
+    assert option["rate"]["known"]
+    body = {"model": model, "optionId": choice, "prompt": PROMPT, "consent": CONSENT, **settings}
+    response = env.client.post("/api/video-jobs", json=body)
+    assert response.status_code == 202
+    [request] = env.gateway.requests
+    wire = json.loads(request.content)
+    assert wire == {"model": model, "prompt": PROMPT, **EXPECTED_BODIES[model], **expected}
+    assert type(wire["duration"]) is type(expected["duration"])
+    value = response.json()
+    assert value["settings"]["durationSeconds"] == settings["durationSeconds"]
+    assert value["estimate"]["known"] is (total is not None) and value["estimate"]["usd"] == total
+    assert value["costKnown"] is False
+    if "negativePrompt" in settings:
+        assert value["settings"]["negativePromptProvided"] and value["settings"]["cfgScale"] == 0
+        assert "Private exclusions" not in response.text + caplog.text
+        assert all(b"Private exclusions" not in data for data in env.service.store._blob._data.values())
+    env.service.prices = {}
+    stored = env.get(f"/{value['handle']}?poll=false").json()
+    assert stored["settings"] == value["settings"] and stored["estimate"] == value["estimate"]
+
+
+@pytest.mark.parametrize(("model", "bad", "good"), [
+    ("fal-minimax-h3-max",
+     [{"durationSeconds": v} for v in (0.91, 0.921, 15.01, "5", "auto", True, None)]
+     + [{"seed": v} for v in (-1, 2147483648, True, 0.1, "42", None)]
+     + [{"cameraMotion": "static"}, {"promptExpansion": "on"}, {"aspectRatio": "2:1"}, {"audio": 1}],
+     {"durationSeconds": 1.15, "promptExpansion": "balanced", "seed": 42}),
+    ("fal-ltx-2-5-fast",
+     [{"optionId": option, "durationSeconds": 12} for option in ("720p-48", "1080p-50", "1440p-24", "2160p-25")]
+     + [{"durationSeconds": 7}, {"durationSeconds": "8"}, {"aspectRatio": "1:1"}, {"cameraMotion": "pan"}],
+     {"optionId": "1080p-25", "durationSeconds": 12}),
+    ("fal-ltx-2-5-pro",
+     [{"optionId": "720p-48"}, {"optionId": "1440p-25"}, {"durationSeconds": 12}, {"seed": 0}],
+     {"optionId": "1080p-50", "durationSeconds": 10}),
+    ("fal-kling-v3-pro-dz",
+     [{"durationSeconds": v} for v in (2, 3.5, 15.0, 16, "3", "auto")]
+     + [{"cfgScale": v} for v in (-0.1, 1.01, False, "0.5")]
+     + [{"negativePrompt": v} for v in (" ", "line\nbreak", "https://example.invalid", "\U0001f600" * 501)]
+     + [{"audio": True}, {"promptExpansion": "balanced"}, {"cameraMotion": "static"}],
+     {"cfgScale": 1, "negativePrompt": "No lettering", "durationSeconds": 4}),
+])
+def test_invalid_or_cross_model_settings_cost_no_claim(env, model, bad, good):
+    body = {"model": model, "prompt": PROMPT, "consent": CONSENT}
+    for change in [*bad, {"enable_safety_checker": False}, {"sync_mode": True}, {"target_audio_url": "ignored"}]:
+        assert env.client.post("/api/video-jobs", json={**body, **change}).status_code == 422, change
+    assert not env.gateway.requests
+    accepted = env.client.post("/api/video-jobs", json={**body, **good})
+    assert accepted.status_code == 202 and env.gateway.calls("POST") == 1
+    assert accepted.json()["estimate"]["known"] is False  # a legacy fixed-tuple quote must not be reused
+    assert env.submit(model=model).status_code == 403 and env.gateway.calls("POST") == 1
+
+
 @pytest.mark.parametrize(("when", "known"), [
     (FROM - timedelta(seconds=1), False), (FROM, True), (UNTIL - timedelta(seconds=1), True), (UNTIL, False),
 ])
@@ -347,7 +476,7 @@ def test_grant_is_exactly_ids_and_never_carries_prices(entry):
 
 def test_packaged_price_package_matches_its_pin_and_other_bytes_are_refused(tmp_path):
     packaged = load_video_prices()
-    assert set(packaged) == set(ALL_IDS)
+    assert set(packaged) == {option.price_key(item.id) for item in PROFILES for option in item.options}
     assert PRICES_PATH.read_bytes().count(b"\r") == 0
     assert PRICES_PATH.name == "apps_video_prices.json"
     other = tmp_path / "apps_video_prices.json"
@@ -355,6 +484,29 @@ def test_packaged_price_package_matches_its_pin_and_other_bytes_are_refused(tmp_
     with pytest.raises(ValueError, match="pin"):
         load_video_prices(other)
     assert set(load_video_prices(other, pin=__import__("hashlib").sha256(PRICES_JSON).hexdigest())) == set(PRICES)
+
+
+def test_seconds_prices_are_not_issuance_and_remain_unknown_without_matching_current_rates(env):
+    before = load_issued_profiles()
+    data = {"schemaVersion": 2, **WINDOW, "priceId": "a" * 64, "models": [
+        {"id": "fal-ltx-2-5-fast", "rateBy": "resolution", "usdPerSecond": {"720p": 0.09}},
+    ]}
+    env.service.prices = parse_video_prices(json.dumps(data).encode())
+    for when, expected in ((FROM, 0.54), (UNTIL, None)):
+        env.clock.now = when
+        rows = env.get("/capability").json()["profiles"]
+        fast = next(row for row in rows if row["id"] == "fal-ltx-2-5-fast")
+        assert fast["estimate"]["usd"] == expected
+        for opt in fast["options"]:
+            assert opt["estimate"]["usd"] == (expected if opt["settings"]["resolution"] == "720p" else None)
+    [entry] = data["models"]
+    for bad in ({"rateBy": "generate_audio"}, {"usdPerSecond": {"720P": 0.09}},
+                {"usdPerSecond": {"720p": True}}, {"usdPerSecond": {"720p": 0}}, {"grant": True}):
+        with pytest.raises(ValueError):
+            parse_video_prices(json.dumps({**data, "models": [{**entry, **bad}]}).encode())
+    with pytest.raises(ValueError):
+        parse_issued_profiles(json.dumps(data).encode())
+    assert load_issued_profiles() == before
 
 
 def test_estimates_show_in_off_mode_without_any_issuance():
@@ -705,6 +857,18 @@ def test_not_ready_or_transient_status_keeps_waiting_with_no_immediate_retry(env
     assert env.gateway.calls("GET", f"/{GATEWAY_ID}") == 1
 
 
+def test_linked_job_read_is_owner_only_and_never_polls_the_gateway(env):
+    handle = _accept(env)
+    env.clock.advance(5)
+    env.gateway.statuses.append(_job("in_progress"))
+    path = f"/{handle}?poll=false"
+    assert env.get(path, user="owner-b").status_code == 404
+    assert env.get(path).json()["status"] == "queued"
+    assert len(env.gateway.requests) == 1
+    assert env.get(f"/{handle}").json()["status"] == "in_progress"
+    assert len(env.gateway.requests) == 2
+
+
 def test_stop_waiting_is_local_only(env):
     handle = _accept(env)
     assert env.post(f"/{handle}/stop-waiting").json()["status"] == "stopped"
@@ -713,12 +877,11 @@ def test_stop_waiting_is_local_only(env):
     assert [r.method for r in env.gateway.requests] == ["POST"]
 
 
-# --- Content is hard-disabled ----------------------------------------------
+# --- No ordinary media permits ---------------------------------------------
 
 
-def test_success_is_content_held_and_no_content_request_exists(env):
-    assert contract.CONTENT_QUALIFIED is False
-    assert not hasattr(HttpVideoJobsTransport, "content")
+def test_success_is_content_held_and_no_content_request_is_sent(env):
+    assert contract.QUALIFIED_MODELS == frozenset()
     assert not any("content" in name for name in type(env.app.state.settings).model_fields if "video" in name)
     handle = _accept(env)
     env.clock.advance(5)
@@ -835,7 +998,8 @@ def test_entitlement_limited_caller_is_never_shown_available(env):
     assert env.gateway.requests == []
 
 
-def test_stop_during_an_in_flight_poll_is_applied_not_discarded():
+@pytest.mark.parametrize("event", ["stop", "expiry", "abandoned", "cancelled", "handoff"])
+def test_independent_workers_fence_polls_and_lost_responses(event):
     from ai4ia_api.video_jobs.service import VideoJobsService
     from ai4ia_api.video_jobs.transport import GatewayJob
 
@@ -843,35 +1007,132 @@ def test_stop_during_an_in_flight_poll_is_applied_not_discarded():
         def __init__(self):
             self.started, self.release = asyncio.Event(), asyncio.Event()
 
-        async def submit(self, body, *, idempotency_key):
+        async def submit(self, body, *, idempotency_key, before_send, signed_qualification):
+            assert not signed_qualification
+            await before_send()
             return GatewayJob(id=GATEWAY_ID, status="queued", model=body["model"], retry_after=5)
 
-        async def status(self, job_id, *, expected_model):
+        async def status(self, job_id, *, expected_model, before_send):
+            await before_send()
+            assert not self.started.is_set(), "duplicate poll"
             self.started.set()
             await self.release.wait()
             return GatewayJob(id=GATEWAY_ID, status="in_progress", model=expected_model, retry_after=5)
 
     async def scenario():
         clock, transport = Clock(), SlowTransport()
-        store = VideoJobStore(InMemoryBlobStore())
+        blob = InMemoryBlobStore()
+        store = VideoJobStore(blob)
         settings = _apps_settings(apps_video_jobs_mode="paid", apps_video_jobs_paid_models="fal-minimax-h3-max",
                                   apps_video_jobs_pilot_principals=PRINCIPALS)
         service = VideoJobsService.build(settings, transport, store)
         service.issued, service.clock = parse_issued_profiles(ISSUED_ALL), clock
+        other = VideoJobsService.build(settings, transport, VideoJobStore(blob))
+        other.issued, other.clock = service.issued, clock
         user = AuthenticatedUser(internal_user_id="owner-a", subject="owner-a", issuer="synthetic-issuer",
                                  provider="entra", tid=TENANT, oid=OIDS["owner-a"])
-        from ai4ia_api.video_jobs.service import SubmitConsent
+        from ai4ia_api.video_jobs.service import SubmitConsent, VideoJobError
 
         record = await service.submit(user, model_id="fal-minimax-h3-max", prompt=PROMPT,
                                       consent=SubmitConsent(CONSENT_VERSION, True, True))
         clock.advance(5)
-        poll = asyncio.create_task(service.status("owner-a", record.handle))
-        await transport.started.wait()
-        stop = asyncio.create_task(service.stop_waiting("owner-a", record.handle))
-        await asyncio.sleep(0)
+        poll = asyncio.create_task(service.status(user, record.handle))
+        await asyncio.wait_for(transport.started.wait(), 2)
+        assert (await other.status(user, record.handle)).status == "queued"
+        if event == "stop":
+            assert (await other.stop_waiting(user, record.handle)).status == "stopped"
+        elif event == "expiry":
+            clock.advance(contract.JOB_LIFETIME_SECONDS)
+            transport.release.set()
+            with pytest.raises(VideoJobError) as error:
+                await poll
+            assert error.value.status == 410 and not await other.jobs(user)
+            return
+        elif event in {"abandoned", "cancelled"}:
+            if event == "cancelled":
+                poll.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await poll
+            clock.advance(120)
+            assert (await other.status(user, record.handle)).status == "unknown"
         transport.release.set()
-        await poll
-        assert (await stop).status == "stopped"
-        assert (await service.status("owner-a", record.handle)).status == "stopped"
+        expected = {"stop": "stopped", "handoff": "in_progress"}.get(event, "unknown")
+        if not poll.cancelled():
+            assert (await poll).status == expected
+        assert (await other.status(user, record.handle)).status == expected
+        with pytest.raises(VideoJobError, match="used up"):
+            await other.submit(user, model_id=record.model, prompt=PROMPT,
+                               consent=SubmitConsent(CONSENT_VERSION, True, True))
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("rewritten", [False, True])
+def test_send_guard_is_fenced_by_the_admission_records_etag(rewritten):
+    """Another worker's write, even one leaving the record current, ends this admission unsent."""
+    from ai4ia_api.video_jobs.service import SubmitConsent, VideoJobError, VideoJobsService
+    from ai4ia_api.video_jobs.transport import GatewayJob
+
+    sent: list[dict] = []
+    blob = InMemoryBlobStore()
+
+    class Transport:
+        async def submit(self, body, *, idempotency_key, before_send, signed_qualification):
+            assert not signed_qualification
+            if rewritten:
+                other = VideoJobStore(blob)
+                (handle,) = await other.handles("owner-a")
+                current, etag = await other.read("owner-a", handle)
+                assert await other.write(current, etag=etag)
+            await before_send()
+            sent.append(body)
+            return GatewayJob(id=GATEWAY_ID, status="queued", model=body["model"], retry_after=5)
+
+    async def scenario():
+        settings = _apps_settings(apps_video_jobs_mode="paid", apps_video_jobs_paid_models="fal-minimax-h3-max",
+                                  apps_video_jobs_pilot_principals=PRINCIPALS)
+        service = VideoJobsService.build(settings, Transport(), VideoJobStore(blob))
+        service.issued, service.clock = parse_issued_profiles(ISSUED_ALL), Clock()
+        user = AuthenticatedUser(internal_user_id="owner-a", subject="owner-a", issuer="synthetic-issuer",
+                                 provider="entra", tid=TENANT, oid=OIDS["owner-a"])
+        submit = service.submit(user, model_id="fal-minimax-h3-max", prompt=PROMPT,
+                                consent=SubmitConsent(CONSENT_VERSION, True, True))
+        if rewritten:
+            with pytest.raises(VideoJobError) as error:
+                await submit
+            assert error.value.status == 409 and not sent
+        else:
+            assert (await submit).status == "queued" and len(sent) == 1
+
+    asyncio.run(scenario())
+
+
+def test_azure_claim_requires_exact_etag_and_no_replay():
+    from azure.core import MatchConditions
+    from azure.core.exceptions import ResourceModifiedError
+
+    from ai4ia_api.library.blob_store import AzureBlobStore
+
+    class Client:
+        def get_blob_client(self, **kwargs):
+            return self
+
+        async def download_blob(self, **kwargs):
+            return SimpleNamespace(properties=SimpleNamespace(etag='"old"'), readall=self.readall)
+
+        async def readall(self):
+            return b"old"
+
+        async def upload_blob(self, data, **kwargs):
+            assert kwargs["retry_total"] == 0 and kwargs["overwrite"] is True
+            assert kwargs["match_condition"] == MatchConditions.IfNotModified
+            if kwargs["etag"] != '"old"':
+                raise ResourceModifiedError("conflict")
+            return {"etag": '"next"'}
+
+    blob = AzureBlobStore("unused", "unused", service_client=Client())
+    assert asyncio.run(blob.get_versioned("record")) == (b"old", '"old"')
+    assert asyncio.run(blob.write_if_current("record", b"new", etag='"old"')) == '"next"'
+    assert asyncio.run(blob.write_if_current("record", b"new", etag='"other"')) is None
+    with pytest.raises(ValueError):
+        asyncio.run(blob.write_if_current("record", b"new", etag="*"))

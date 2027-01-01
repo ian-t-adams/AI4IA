@@ -1,10 +1,10 @@
-"""Voice endpoints: speech-to-text and text-to-speech.
+"""Voice configuration, speech-to-text and text-to-speech.
 
-Both ride the same model gateway as chat and share its governance: the caller is
-authenticated, the entitlement gate runs (a disabled user is blocked; an admin
-rate/budget limit applies), and every successful request is metered into the
-per-user usage ledger so voice traffic counts toward rolling rate windows.
+Both POST routes use the chat model gateway, authenticate the caller, check
+entitlements and record successful requests in the user's usage ledger.
 
+- ``GET /api/voice/live/config`` — unauthenticated, read-only provider catalog
+  and browser switches, including whether an avatar is required. No user data.
 - ``POST /api/voice/transcriptions`` — multipart audio upload -> ``{text}``
   using a catalog-selected model. Audio bytes are size-capped and never logged.
 - ``POST /api/voice/speech`` — JSON ``{input, voice, format}`` -> audio bytes
@@ -39,6 +39,7 @@ from ..voice_provider_catalog import (
     VoiceLiveRuntimeConfig,
     load_voice_provider_catalog,
 )
+from ..config import SpeechTransport
 from ..usage.models import TokenUsage
 from ..usage.service import UsageService
 
@@ -134,7 +135,14 @@ async def get_live_voice_config(request: Request) -> VoiceLiveRuntimeConfig:
     return VoiceLiveRuntimeConfig(
         defaultProviderId=settings.voice_default_provider_id,
         enabledProviderIds=enabled_provider_ids,
-        providers=catalog.public_providers(enabled_provider_ids),
+        toolsAvailable=settings.realtime_tools_enabled,
+        avatarRequired=settings.apps_speech_avatar_only,
+        providers=catalog.public_providers(
+            enabled_provider_ids,
+            apps_speech_model=(
+                settings.speech_apps_model if settings.speech_transport == SpeechTransport.apps_gateway else None
+            ),
+        ),
         openaiRealtimeProtocol=settings.realtime_protocol.value,
     )
 

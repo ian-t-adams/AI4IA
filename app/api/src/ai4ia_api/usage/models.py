@@ -28,14 +28,8 @@ from .native import GatewayUsage, NativeUsageBatch, merge_native_usage
 
 UsageStatus = Literal["complete", "cancelled", "error"]
 
-#: Provider identity for an APIM-routed Code Interpreter sandbox execution. Deliberately
-#: distinct from ``azure_openai`` so admin rollups (``aggregate_by_provider``) can
-#: separate sandbox spend from chat spend rather than letting it hide inside the
-#: parent chat charge — and so the rolling ``computeExecutionsPerDay`` window has
-#: an unambiguous predicate to count. Code Interpreter is the documented
-#: exception to the SimpleL7Proxy model path (a stateful Azure-managed sandbox is
-#: not a routable chat-completions deployment), which is exactly why it needs its
-#: own identity.
+#: Keep sandbox spend distinct from chat in provider rollups and the rolling
+#: ``computeExecutionsPerDay`` count. The apps route does not serve Code Interpreter.
 CODE_INTERPRETER_PROVIDER = "azure_openai_code_interpreter"
 
 #: Provider identity for custom photo avatar creation through the photo avatar
@@ -47,6 +41,7 @@ PHOTO_AVATAR_TARGET = "photo_avatar"
 #: Live avatar time on the Speech Voice Live relay: the same provider identity,
 #: its own target so rollups separate per-avatar creation from per-second use.
 PHOTO_AVATAR_LIVE_TARGET = "photo_avatar_live"
+APPS_VIDEO_PROVIDER = "apps_gateway_video"
 
 
 def cost_bearing_attempt(rec: "UsageRollupSource") -> bool:
@@ -59,13 +54,14 @@ def cost_bearing_attempt(rec: "UsageRollupSource") -> bool:
     Treating billability as the cost signal made every sandbox rollup report
     known ``$0`` with zero unknown-cost requests. Photo avatar rows are recorded
     only for dispatched creates, so each one is cost-bearing for the same reason.
+    An asynchronous video submit is an attempt, not a priced completion.
     """
 
     return (
         rec.billable
         or rec.providerCompleted
         or rec.workflowDispatchClaimed
-        or rec.provider in {CODE_INTERPRETER_PROVIDER, PHOTO_AVATAR_PROVIDER, "microsoft_decision"}
+        or rec.provider in {CODE_INTERPRETER_PROVIDER, PHOTO_AVATAR_PROVIDER, APPS_VIDEO_PROVIDER, "microsoft_decision"}
     )
 #: Target/agent label carried alongside the provider, so the admin agents panel
 #: also shows sandbox executions as their own row.

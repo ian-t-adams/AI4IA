@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 from ai4ia_api.gateway.client import ModelGatewayError
 from ai4ia_api.main import create_app
 from ai4ia_api.routers.chat import _TOOLS_UNAVAILABLE_NOTICE
+from ai4ia_api.websearch.client import CredentialStatus
 from ai4ia_api.websearch.factory import build_web_search_service
 from ai4ia_api.websearch.contracts import WEBIQ_TOOL_NAMES
 from tests.conftest import make_settings, sse_chunks
@@ -277,6 +278,23 @@ def test_selecting_web_tools_does_not_grant_consent_and_changes_require_renewal(
         assert renewed.json()["toolConsent"]["toolCount"] == len(WEBIQ_TOOL_NAMES) - 1
         assert client.patch(f"/api/sessions/{sid}", json={"toolOverrides": {"removed": []}}).status_code == 200
         assert client.get(f"/api/sessions/{sid}/inspector").json()["toolConsentStatus"] == "changed"
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_catalog_explains_a_rejected_credential_without_changing_tool_choices():
+    client = _make_client()
+    try:
+        web = FakeWebClient()
+        _inject_web(client, web)
+        before = client.get("/api/tools").json()
+        web.credential_status = lambda: CredentialStatus(rejected=True, category="auth")
+        after = client.get("/api/tools").json()
+        tools = {t["name"]: t for t in after["tools"] if t["name"] in WEBIQ_TOOL_NAMES}
+        assert set(tools) == WEBIQ_TOOL_NAMES
+        assert all(t["available"] and t["selectable"] for t in tools.values())
+        assert all("rejected this server's credential" in t["detail"] for t in tools.values())
+        assert after["inheritedTools"] == before["inheritedTools"]
     finally:
         client.__exit__(None, None, None)
 

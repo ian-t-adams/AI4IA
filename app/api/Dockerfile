@@ -73,7 +73,7 @@ FROM python:3.12-alpine@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66
 # longer in the index.
 # krb5-libs repairs CVE-2026-137717 (HIGH): 1.22.5-r0 is the current v3.25 revision;
 # 1.22.4-r0 is superseded and no longer in the index.
-# sqlite-libs repairs CVE-2026-119586 (HIGH): 3.54.1-r1 is the current v3.25 revision.
+# sqlite-libs retains the CVE-2026-119586 (HIGH) fix; Alpine v3.25 replaced 3.54.1-r1 with 3.54.1-r2.
 RUN apk add --no-cache \
     busybox=1.38.0-r13 \
     busybox-binsh=1.38.0-r13 \
@@ -81,7 +81,7 @@ RUN apk add --no-cache \
     libcrypto3=3.5.10-r0 \
     libssl3=3.5.10-r0 \
     libstdc++=15.2.0-r9 \
-    sqlite-libs=3.54.1-r1 \
+    sqlite-libs=3.54.1-r2 \
     ssl_client=1.38.0-r13 \
     tzdata=2026f-r0
 

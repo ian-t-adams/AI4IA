@@ -26,7 +26,8 @@ ENVIRONMENT_ID = f"{transport.RG}/providers/Microsoft.App/managedEnvironments/ca
 # The initial C2 producer used the last eight digits of its run, including zeros.
 REVISION = re.escape(APP) + r"--(?:c2-[0-9a-f]{7}-[0-9]{8}|web-[0-9a-f]{7}-[1-9][0-9]{0,13})"
 OPERATIONS = ("web-preview", "web-rollout", "web-rollback", "web-retire")
-DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+AVATAR_WEB_PROFILE = "avatar-web-v1"
+AVATAR_ORIGIN = "AVATAR_LIVE_API_PUBLIC_URL"
 
 
 class WebAzure(shared.Azure):
@@ -54,7 +55,14 @@ def admit(env: dict) -> str:
     require((re.fullmatch(REVISION, target) is not None if operation == "web-rollback" else not target),
             "web-rollback-revision")
     domain = env.get("AI4IA_WEB_CUSTOM_DOMAIN", "")
-    require(len(domain) <= 253 and re.fullmatch(DOMAIN, domain) is not None, "web-domain")
+    require(len(domain) <= 253 and re.fullmatch(shared.WEB_DOMAIN, domain) is not None, "web-domain")
+    binding = shared.dispatch_binding(env, operation)
+    if env.get("MEDIA_PROFILE"):
+        require(env["MEDIA_PROFILE"] == AVATAR_WEB_PROFILE and operation in ("web-preview", "web-rollout")
+                and env.get("AI4IA_DEPLOYMENT_ENABLED") == "false"
+                and env.get("MEDIA_EXTRA_RELEASE_INPUTS") == "false", "web-avatar-admission")
+    else:
+        require(not binding, "web-avatar-profile-required")
     return operation
 
 
@@ -70,13 +78,23 @@ def web_image(template: dict) -> str:
     require(re.fullmatch(r"https://" + re.escape(api) + r"\.[a-z0-9.-]+\.azurecontainerapps\.io", origin)
             is not None and rows.get("API_PUBLIC_URL", {"value": origin}).get("value") == origin,
             "private-api-origin")
+    if AVATAR_ORIGIN in rows:
+        require(container["env"][-1] == {"name": AVATAR_ORIGIN, "value": origin}, "web-avatar-origin")
     return image
 
 
-def with_image(template: dict, image: str, name: str) -> dict:
+def with_image(template: dict, image: str, name: str, *, avatar: bool | None = None) -> dict:
     result = deepcopy(template)
     result["containers"][0]["image"] = image
     result["revisionSuffix"] = name.removeprefix(APP + "--")
+    if avatar is not None:
+        rows = shared.env_rows(result)
+        settings = result["containers"][0]["env"]
+        if avatar and AVATAR_ORIGIN not in rows:
+            settings.append({"name": AVATAR_ORIGIN, "value": rows["API_BASE_URL"]["value"]})
+        elif not avatar and AVATAR_ORIGIN in rows:
+            # web_image proved this exact final row on the rolled-back template.
+            settings.pop()
     return result
 
 
@@ -204,11 +222,12 @@ class Snapshot:
         self.template = self.active[self.current]["properties"]["template"]
         self.image = web_image(self.template)
         # Rollback is traffic-only: latest can still be the newer (even retired)
-        # web revision. It must differ from serving only by image and suffix.
+        # web revision. Only image, suffix and the one verified avatar row may differ.
         for template in [props["template"], *(r["properties"]["template"] for r in self.active.values())]:
             image = web_image(template)
+            expected = with_image(self.template, image, self.current, avatar=AVATAR_ORIGIN in shared.env_rows(template))
             require(image.partition("@")[0] == self.image.partition("@")[0]
-                    and shared.same_template(template, with_image(self.template, image, self.current)),
+                    and shared.same_template(template, expected),
                     "web-template-drift")
         self.fingerprint = digest([self.app, self.etag, sorted(self.names),
                                    {k: revision_binding(v) for k, v in self.active.items()}])
@@ -220,7 +239,7 @@ class Snapshot:
                 and self.etag == etag, "web-changed-before-dispatch")
 
     def check_after(self, before: Snapshot, serving: str, active: set[str], *,
-                    created: tuple[str, str] | None = None):
+                    created: tuple[str, str, bool] | None = None):
         expected = shared.with_traffic(before.app, [{"revisionName": serving, "weight": 100}])
         require(self.current == serving and set(self.active) == active
                 and digest(shared.protected_state(self.app)) == expected
@@ -230,10 +249,10 @@ class Snapshot:
                 "web-protected-state-changed")
         expected_template = before.app["properties"]["template"]
         if created:
-            name, image = created
+            name, image, avatar = created
             require(self.latest == name and self.app["properties"]["latestReadyRevisionName"] == name,
                     "web-not-latest-ready")
-            expected_template = with_image(expected_template, image, name)
+            expected_template = with_image(expected_template, image, name, avatar=avatar)
             require(template_digest(self.app["properties"]["template"]) == template_digest(expected_template),
                     "web-app-template-changed")
         else:
@@ -270,6 +289,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
     others = sorted(before.active.keys() - {current})
     if operation != "web-rollback":
         ready(before.active[current])
+        require(AVATAR_ORIGIN not in shared.env_rows(before.template), "keep-web-avatar-rollback")
     output.mkdir(parents=True, exist_ok=False)
     result = {
         "schemaVersion": 1, "operation": operation, "sourceCommit": env["GITHUB_SHA"],
@@ -313,13 +333,22 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
         suffix = f"web-{env['GITHUB_SHA'][:7]}-{env['GITHUB_RUN_ID']}"
         name = APP + "--" + suffix
         require(len(name) <= 54 and name not in before.names, "web-revision-exists-no-replay")
-        expected = with_image(before.template, image, name)
+        profile = env.get("MEDIA_PROFILE")
+        expected = with_image(before.template, image, name, avatar=bool(profile))
         template = activation_template_projection(expected)
         template["revisionSuffix"] = suffix
         plan = {"properties": {"template": template}}
         result.update(revision=name, image=image, producerRunId=receipt["runId"],
                       producerRunAttempt=receipt["runAttempt"], statements=proof["statements"],
                       templatePatchSha256=digest(plan))
+        if profile:
+            shared.media_main(env)
+            binding = shared.media_binding(env, operation, {
+                "profile": profile, "receipt": receipt, "previous": current,
+                "protected": shared.protected_state(before.app), "serving": before.template,
+                "candidate": template_digest(template),
+            })
+            result["media"] = {"profile": profile, "previewBinding": binding, "addedEnv": [AVATAR_ORIGIN]}
         if operation == "web-preview":
             before.confirm(azure, domain)
             record(output / "execution.json", result)
@@ -328,12 +357,14 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
         shared.wait_revision(azure, name, template, app_id=APP_ID)
         wait_app(azure, domain, current, created=name)
         state = Snapshot(azure, domain)
-        state.check_after(before, current, {name, current}, created=(name, image))
+        state.check_after(before, current, {name, current}, created=(name, image, bool(profile)))
         require(template_digest(state.active[name]["properties"]["template"]) == template_digest(expected),
                 "web-candidate-template")
     else:
         name = env["AI4IA_WEB_ROLLBACK_REVISION"]
         require(others == [name], "web-rollback-target")
+        require(AVATAR_ORIGIN not in shared.env_rows(state.active[name]["properties"]["template"]),
+                "web-rollback-cannot-enable-avatar")
         result.update(revision=name, image=web_image(state.active[name]["properties"]["template"]))
 
     candidate = state.active[name]
@@ -342,6 +373,8 @@ def execute(env: dict, azure, receipt: dict | None, output: Path) -> dict:
     ingress = state.app["properties"]["configuration"]["ingress"]
     require(host == name + ingress["fqdn"][len(APP):], "web-revision-origin")
     result["revisionStatus"] = probe(host)
+    if env.get("MEDIA_PROFILE"):
+        shared.media_main(env)
     traffic = [{"revisionName": name, "weight": 100}]
     dispatch(state, "traffic", name, {"properties": {"configuration": {"ingress": {"traffic": traffic}}}})
     wait_app(azure, domain, name)
@@ -366,7 +399,7 @@ def main() -> int:
                 "web-receipt-scope")
         receipt = PROVENANCE.strict_json(raw) if raw else None
         result = execute(env, WebAzure(), receipt, args.output)
-        print(json.dumps(result, sort_keys=True))
+        print(json.dumps(shared.console_result(result), sort_keys=True))
         return 0
     except (transport.Refused, OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,
             HTTPException, shared.ROLLOUT.AzError, subprocess.SubprocessError) as exc:

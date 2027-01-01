@@ -49,7 +49,8 @@ AVATAR_KEYS = {
     "readyAt",
 }
 CONFIG_KEYS = {
-    "enabled", "available", "reason", "canCreate", "limits", "attributes",
+    "enabled", "available", "useAvailable", "creationEnabled", "canDelete", "liveMaxSeconds",
+    "reason", "canCreate", "limits", "attributes",
     "attestation", "disclosure", "pricing", "feedback",
 }
 
@@ -125,7 +126,7 @@ class FakeService:
 
 
 def _client(enabled: bool) -> tuple[TestClient, FakeService]:
-    app = create_app(make_settings(photo_avatars_enabled=enabled))
+    app = create_app(make_settings(photo_avatars_enabled=enabled, speech_transport="legacy_gateway"))
     client = TestClient(app)
     client.__enter__()
     fake = FakeService()
@@ -206,7 +207,9 @@ def test_enabled_shapes_are_the_published_contract():
         "fictional", "adult", "notRealPerson",
     ]
     assert set(config["disclosure"]) == {"label", "text"}
-    assert set(config["pricing"]) == {"currency", "estimatedUsdPerAvatar", "known", "priceVersion"}
+    assert set(config["pricing"]) == {
+        "currency", "estimatedUsdPerAvatar", "estimatedUsdPerLiveMinute", "known", "priceVersion",
+    }
     assert set(config["feedback"]) == {"reasons", "detailsMaxChars", "microsoftReportUrl"}
     assert created.status_code == 202
     assert set(created.json()) == AVATAR_KEYS

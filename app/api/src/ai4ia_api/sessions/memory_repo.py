@@ -34,6 +34,7 @@ from .deletion_models import (
     now_utc,
 )
 from .models import (
+    MAX_LIBRARY_DOCUMENTS_PER_SESSION,
     Document,
     Message,
     MessageRole,
@@ -42,7 +43,11 @@ from .models import (
     normalize_session_patch_changes,
     normalize_session_title,
 )
-from .repository import SessionConflictError, SessionNotFoundError
+from .repository import (
+    SessionConflictError,
+    SessionLibraryDocumentLimitError,
+    SessionNotFoundError,
+)
 from .chat_continuation import validate_chat_transition
 
 
@@ -176,6 +181,8 @@ class InMemorySessionRepository:
             else:
                 current = list(current)
             if add and document_id not in current:
+                if len(current) >= MAX_LIBRARY_DOCUMENTS_PER_SESSION:
+                    raise SessionLibraryDocumentLimitError(session_id)
                 current.append(document_id)
             elif not add:
                 current = [value for value in current if value != document_id]

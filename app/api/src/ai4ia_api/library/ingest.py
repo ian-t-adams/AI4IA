@@ -269,7 +269,7 @@ class DocumentIngestor:
                 decision.reason or "account is not entitled to document analysis"
             )
 
-    # Read-only accessors so the retrieval consumer (11B-2) can share the SAME
+    # Read-only accessors let retrieval share the same
     # backing IO instances the producer writes through. This matters for the
     # in-memory stores used in local/dev/tests: a document indexed into the
     # ingestor's in-process chunk/blob store would be invisible to retrieval if
@@ -1296,13 +1296,21 @@ class DocumentIngestor:
 
         # Drop first so a rebuild that fails part-way cannot leave a mix of old
         # and new chunks behind, which would return stale text against fresh
-        # citations.
+        # citations. A part-way failure leaves only the batches already written,
+        # so chunkCount is set to that number before the error propagates.
         await self._chunks.delete_document(user_id, document_id)
         batch = max(1, self._settings.document_embed_batch)
-        for start in range(0, len(records), batch):
-            window = records[start : start + batch]
-            vectors = await self._embedder.embed([r.content for r in window])
-            await self._chunks.add_many(window, vectors)
+        written = 0
+        try:
+            for start in range(0, len(records), batch):
+                window = records[start : start + batch]
+                vectors = await self._embedder.embed([r.content for r in window])
+                await self._chunks.add_many(window, vectors)
+                written += len(window)
+        except Exception:
+            doc.chunkCount = written
+            await self._safe_update(doc, {"chunkCount": written})
+            raise
 
         doc.chunkCount = len(records)
         await self._safe_update(doc, {"chunkCount": len(records)})
