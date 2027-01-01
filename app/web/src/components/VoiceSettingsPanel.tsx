@@ -117,6 +117,7 @@ export interface VoiceSettingsPanelProps {
   // grants nothing (the server re-checks every connection).
   avatarChoices?: VoiceSettingsAvatarChoice[];
   avatarId?: string | null;
+  avatarRequired?: boolean;
   onAvatarChange?: (id: string | null) => void;
   // False when this browser can't play the avatar stream, so sessions stay voice only.
   avatarVideoSupported?: boolean;
@@ -169,6 +170,7 @@ export function VoiceSettingsPanel({
   onReset,
   avatarChoices,
   avatarId = null,
+  avatarRequired = false,
   onAvatarChange,
   avatarVideoSupported = true,
   onOpenPhotoAvatars,
@@ -425,7 +427,7 @@ export function VoiceSettingsPanel({
                   }
                   style={CONTROL_STYLE}
                 >
-                  <option value="">None (voice only)</option>
+                  <option value="" disabled={avatarRequired}>{avatarRequired ? "Choose an avatar" : "None (voice only)"}</option>
                   {unavailableAvatar ? <option value={avatarId ?? ""} disabled>Selected avatar unavailable</option> : null}
                   {avatarChoices?.map((choice) => (
                     <option key={choice.id} value={choice.id}>
@@ -439,9 +441,11 @@ export function VoiceSettingsPanel({
               {!isSpeechProvider
                 ? "Photo avatars use Azure Speech. Choose one from your gallery to switch providers."
                 : !avatarVideoSupported
-                  ? "This browser can't play avatar video. Choose Voice only in chat to continue."
+                  ? avatarRequired ? "This browser can't play avatar video."
+                    : "This browser can't play avatar video. Choose Voice only in chat to continue."
                   : unavailableAvatar
-                    ? "The selected avatar is unavailable. Choose another avatar or None (voice only) before starting."
+                    ? avatarRequired ? "The selected avatar is unavailable. Choose another avatar before starting."
+                      : "The selected avatar is unavailable. Choose another avatar or None (voice only) before starting."
                     : "Your AI-generated avatar speaks the replies on video. It streams, and is billed, while the session is connected."}
             </span>
             {onOpenPhotoAvatars ? (

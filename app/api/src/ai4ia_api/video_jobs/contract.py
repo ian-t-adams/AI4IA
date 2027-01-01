@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..gateway.media_attribution import MediaFeature
 
 # Required processing notice for paid video, preserved verbatim. The server
-# refuses every pilot submission without explicit per-request consent to it.
+# requires explicit consent for each paid submission, including member jobs.
 # The provider-free proof below sends no prompt and is not paid video.
 PAID_VIDEO_PROCESSING_NOTICE = (
     "Video generation is processed by Fal, a third-party provider outside Microsoft, "
@@ -44,6 +48,11 @@ MAX_PROMPT_UNITS = 1000  # UTF-16 code units
 
 # Job responses: exactly {id, model, status} as JSON, with Retry-After.
 SUBMIT_ACCEPTED = 202
+# Only a signed qualification POST can report these exact HTTP 400 refusals.
+QUALIFICATION_SUBMIT_ERRORS = frozenset({
+    "unexpected_query_parameter", "unsupported_framing", "length_required", "length_mismatch",
+    "invalid_idempotency_key", "invalid_json_body", "invalid_video_profile", "unsupported_video_headers",
+})
 STATUS_OK = 200
 JOB_FIELDS = frozenset({"id", "model", "status"})
 JOB_MEDIA_TYPE = "application/json"
@@ -56,17 +65,21 @@ JOB_LIFETIME_SECONDS = 15 * 60
 MAX_JOB_JSON_BYTES = 4096
 # Status codes with a defined meaning on GET status.
 NOT_FOUND, NOT_READY, GONE = 404, 409, 410
-# Source pin: GET /video/jobs/{id}/content is NOT implemented. The gateway holds
-# media (502 video_content_unverified) and the app has no qualified streaming
-# validator, so no setting can enable a content request. A succeeded job is
-# shown as content held. Qualifying content needs a separate reviewed change.
-CONTENT_QUALIFIED = False
+# A private qualification attempt never changes this reviewed per-model permit.
+QUALIFIED_MODELS: frozenset[str] = frozenset()
+MAX_CONTENT_BYTES = 33_554_432
+CONTENT_TIMEOUT_SECONDS = 45
+CONTENT_MEDIA_TYPE = "video/mp4"
 DUPLICATE_SUBMISSION_ERROR = "duplicate_submission"
 
 # Approved paid pilot: at most one submission per model id and three in total
 # across the release, even across all five. With no operator allowance, zero.
 PAID_MAX_PER_MODEL = 1
 PAID_MAX_TOTAL = 3
+
+# Default-off member access never uses the release ledger above; every member
+# send carries all three v2.1 labels and the gateway enforces its own rate.
+MEMBER_FEATURES: frozenset[MediaFeature] = frozenset({"video-create", "video-status", "video-content"})
 
 # Provider-free gateway proof (verify_gateway CLI only; never a user route).
 PROOF_BODY = b"{}"
@@ -80,6 +93,12 @@ PROOF_DUPLICATE_STATUS = 409
 PROOF_DUPLICATE_ERROR = "duplicate_submission"
 PROOF_MISSING_KEY_STATUS = 400
 PROOF_MISSING_KEY_ERROR = "invalid_idempotency_key"
+# Exact (status, code) pairs for gatewayErrorCode, separate from step 1's refusalCategory.
+PROOF_REPORTABLE_ERRORS = frozenset({
+    (400, "unsupported_video_headers"),
+    (PROOF_MISSING_KEY_STATUS, PROOF_MISSING_KEY_ERROR),
+    (PROOF_DUPLICATE_STATUS, PROOF_DUPLICATE_ERROR),
+})
 # The gateway's request correlation (the APIM RequestId), required to be a UUID.
 GATEWAY_REQUEST_ID_HEADER = "x-gw-request-id"
 GATEWAY_REQUEST_ID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -114,7 +133,7 @@ def gateway_error_code(content_type: str | None, body: bytes | None, error_heade
         return None
     try:
         payload = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or set(payload) != {"error"}:
         return None

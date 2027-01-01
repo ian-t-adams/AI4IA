@@ -11,6 +11,26 @@ new feature flag. They expose only capabilities already enabled by the authorita
 API settings below; disabled library, memory, voice, or telemetry sources return an
 explicit disabled/unavailable state.
 
+**Chat media tools.** Conversation overrides and user agents can select
+`generate_image` and `draft_video` for typed, tool-capable chat. Neither is a
+voice or workflow-step tool. Ordinary workflow steps can still run with saved
+or inherited selections, but report these tools as chat only and cannot invoke
+them. Tool-enabled v3 automation and nested workflows retain their existing
+chat-only selection checks. The chat
+stream emits `mediaAttachment` from the private result sink, not model text;
+saved messages carry those references in `attachments`. Image generation needs the existing image flag,
+private store, eligible model, tool policy and entitlement. The store retains a
+create-only marker per owner, session and tool-call ID before generation; a
+duplicate or uncertain claim cannot spend again. A fresh model call with a new
+ID is a distinct request. Video drafts require an available ordinary submission
+profile from the authenticated video capability, not a qualification window.
+Only `prompt` and `model` are accepted. Profile defaults and the quote come
+from the service, never model-supplied settings. Member prompts use fixed-v1;
+the API retains the stricter pilot rule.
+Drafting adds only an owner-message attachment, never a paid claim or consent.
+The existing video endpoint checks eligibility and explicit consent again.
+No new gateway route, grant or deployment setting is added.
+
 ## Owner-private Activity
 
 `AI4IA_ACTIVITY_ENABLED` maps to the `activityEnabled` Bicep parameter and the
@@ -310,12 +330,13 @@ through the approved deployment path; off restores the account project URL and
 original catalog headers. See [regional dial host and rollback](foundry-toolbox.md#regional-dial-host-for-apim-v2);
 this does not remove the gateway-owned private endpoint or enable model egress.
 
-**Not served (refused under apps-lane strict mode).** Realtime and Voice Live
-(both providers), staged GA Realtime, legacy Claude, photo avatars, Code Interpreter
+**Not served (refused under apps-lane strict mode).** Azure OpenAI realtime,
+staged GA Realtime, legacy Speech gateway routes, legacy Claude, Code Interpreter
 library/inline/raw-file compute, the attempts-v1 staging API and the hosted
 SimpleL7Proxy settings are retired from the template and deploy workflow. The
 API forces the corresponding runtime switches off whenever the apps gateway is
-selected, so setting a leftover repository variable has no effect.
+selected, so setting a leftover repository variable has no effect. The optional
+apps Speech transport is API-only, not an IaC feature.
 
 ### JSON-valued variables
 
@@ -479,7 +500,10 @@ acceptance. See the [transcription contract and provenance](runbooks/gateway-own
 
 The API-only, default-off apps-lane text-to-video pilot is separate from the
 retired video generation surface and from the provider-free gateway proof CLI.
-**Disabled; nothing is issued.** None of its settings is an azd/CI variable.
+**Off by default.** The five packaged IDs are held, not callable merely
+because they appear in the grant. These are API settings, not azd parameters.
+The [signed qualification profile](runbooks/deployment.md#signed-video-qualification)
+can project them only for a separately approved operator window.
 `AI4IA_APPS_VIDEO_JOBS_MODE` is `off` (default), `read_only` or `paid`. Any
 non-off mode requires the strict apps lane and durable private Blob storage, and
 refuses startup under hard quota or chat-pilot isolation. In every mode an
@@ -487,13 +511,13 @@ authenticated caller (isolation excepted) can read `GET /api/video-jobs/capabili
 which lists all five confirmed fal profiles (MiniMax H3 Max, MiniMax H3 Max
 Turbo, LTX 2.5 Fast and LTX 2.5 Pro in Global Standard; Kling v3 Pro in the US
 Data Zone) as not issued, held or available. Submission additionally requires
-`paid` mode, the profile in the packaged `apps_video_models.json` grant (empty,
-so nothing is eligible), a confirmed data boundary (a profile without one stays
+`paid` mode, the profile in the packaged `apps_video_models.json` grant,
+a confirmed data boundary (a profile without one stays
 held), the caller's validated Entra tenant/object pair in
 `AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS` (`<tenantGuid>/<objectGuid>`, comma
 separated; unset admits nobody), and that profile ID in
 `AI4IA_APPS_VIDEO_JOBS_PAID_MODELS` (comma-separated profile IDs; unset is a zero
-allowance). Each listed ID is claimed once, durably and create-only, across
+allowance). For pilots each listed ID is claimed once, durably and create-only, across
 every identity before egress, and the release is capped at three submissions in
 total even if all five are listed; an unknown outcome still consumes the claim.
 This counts submissions only and holds no money. Every submission needs explicit
@@ -504,15 +528,289 @@ packaged, SHA-256-pinned `apps_video_prices.json` gateway price data, shown in
 every mode (even before issuance) while inside their window and otherwise
 unknown, never zero; they are requested-job estimates, not actual charges.
 Price data grants nothing and does not affect the provider-free proof CLI, which
-requires only the grant to be empty. Media is not
-qualified: no setting fetches content, a succeeded job is shown as content held,
-and the clip routes refuse. While `AI4IA_GROUP_POLICY_ENABLED` is on, video is
-held (`policy_held`) because group policy has no reviewed grant for the video
-surface; policy is not loosened. A caller limited by entitlements sees the
-profiles but none as available. Owner reads of an expired job return 410, and
-expired jobs leave the list. Poll/stop serialization is in-process only and Blob
-records have no compare-and-swap, so multi-replica polling is not qualified:
-any non-off mode requires a single serving API replica.
+requires the grant to be empty. The nonempty package refuses that CLI before
+configuration, any ledger claim or egress. Do not clear it to repeat an
+earlier check. On a first-step HTTP 400 the CLI adds
+`refusalCategory`: `unsupported_video_headers` or `state_proof_body_required`
+only for an exact matching JSON error and header with a valid gateway request
+ID, otherwise `unknown`. No response text or header dump is retained. The
+failure still ends that run; it does not authorize another attempt.
+A caller limited by entitlements sees the profiles but none as available.
+
+**Member access.** `AI4IA_APPS_VIDEO_MEMBER_ACCESS` (default `false`) opens
+generation to every verified member of the home Entra tenant instead of listed
+pilots. Startup refuses it unless mode is `paid`, the paid list names only
+issued profiles, the pilot list and both qualification settings are unset,
+non-spoofable Entra auth has `AI4IA_ENTRA_TENANT_ID` among its allowed tenants,
+group policy, entitlements and usage metering are on,
+`AI4IA_APPS_GATEWAY_CONFIG_PATH` is unset and
+`AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` names all three video operations. A
+member is a verified caller whose token tenant is the home tenant and whose
+subject is its object ID. No role, group, enrollment, admin subject, invite or
+window is needed, and a token with group or role overage is refused. Members
+never use the release ledger above: no per-model claim, no three-submission
+cap and no app-side spend counter. The gateway owns rate (two submissions a
+minute per app and model, one status read per five seconds per job); the
+existing monthly subscription alert is the spend signal, not a cap. A gateway
+429 on submit shows the job as failed (`throttled`) and is never retried; the
+member may submit again. Every member send (create, status and content) must
+carry exactly the three labels and a `traceparent`, or it is held before
+egress. Members play back only their own clips; anyone else gets 404. Clearing
+the flag holds generation and playback without deleting records. Release it
+only through the [signed member profile](runbooks/deployment.md#signed-member-video-profile).
+
+Members send only their own prompt for one of the five fixed-v1 profiles. The
+capability offers each profile's `default` option alone, without `durations`,
+`rate` or `controls`, so the browser shows fixed settings. A member request
+naming another `optionId` or carrying any override, including a negative
+prompt or a value equal to the default, is refused with 422 `invalid_settings`
+before anything is sent or charged.
+
+Member prompts follow the gateway's fixed-v1 plain-text
+rule, checked before anything is sent or charged: no `\`, `@`, `//`, `<<<`,
+`>>>`, `www.`, `%2f` or `%3a` (any case); no `http`, `https`, `ftp`, `file`,
+`data`, `blob`, `mailto` or `cid` followed by `:` at a word boundary; no
+dotted name ending in a 2–63-letter label (`example.com`) or IPv4 address;
+and no control, format or surrogate character. Decimals such as `2.5 meters`
+and words such as `metadata:` are text. The browser pre-check uses fixed-v1.
+The API still applies the stricter original rule to pilot and qualification
+prompts and can reject text that passes the browser check.
+
+Outside member access, each profile advertises `options` with effective
+settings, `durations`, a per-second `rate` and a requested `estimate`. The
+model's `controls` lists the independent settings. `optionId` selects a
+resolution (MiniMax), resolution and frame rate (LTX), or audio choice
+(Kling). Omission selects `default`.
+The original five default bodies and the operator-only qualification defaults
+are unchanged. Neither qualification nor member access accepts an override.
+
+| Profile | `durationSeconds` | Other controls |
+|---|---|---|
+| MiniMax H3 Max / Turbo | 0.92–15 in 0.01-second increments | 480P, 768P or 1080P; six aspect ratios; audio; disabled, balanced or quality prompt expansion; optional integer seed 0–2147483647 |
+| LTX 2.5 Fast | Even 6–20 at 720p or 1080p and 24 or 25 fps; even 6–10 otherwise; or `auto` | 720p–2160p; 24, 25, 48 or 50 fps; landscape or portrait; audio; optional camera motion |
+| LTX 2.5 Pro | 6, 8, 10 or `auto` | 720p or 1080p; 24, 25 or 50 fps; landscape or portrait; audio; optional camera motion |
+| Kling v3 Pro | Integer 3–15, sent as a string by the server | Audio, landscape, portrait or square; prompt adherence 0–1; optional negative prompt |
+
+The API accepts only the offered `aspectRatio`, `audio`, `promptExpansion`,
+`seed`, `cameraMotion`, `cfgScale` and `negativePrompt` overrides for that
+profile. Both text fields independently follow the same 1,000 UTF-16-unit
+limit and plain-text rules. The server constructs the bounded 8,192-byte
+provider request and rejects unsupported combinations before claiming an
+allowance. The job retains effective settings and the estimate, never either
+prompt (only whether a negative prompt was supplied). `/#/video/<handle>`
+opens only the authenticated owner's job snapshot (`poll=false`), without
+fetching media or advancing a pending job.
+
+The version 2 price package has one UTC validity window and retail response
+digest. `rateBy` selects an exact, case-sensitive resolution in `usdPerSecond`
+or the string `false`/`true` for Kling's `generate_audio`. A missing rate,
+expired price or automatic duration yields **Unknown**, not a free job.
+Version 1 fixed prices never extend to a different tuple. Actual usage remains
+one dispatched attempt with unknown cost. Price evidence does not change the
+separate version 1 grant or media permit.
+
+The API-only `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` is an empty-by-default
+comma-separated list of supported operations. Enable a name only after gateway
+acceptance of that operation's metadata. `video-create`, `video-status` and
+`video-content` use `x-gw-session: vid.<app handle>`; `avatar-create`,
+`avatar-read`, `avatar-delete` and `avatar-live` use `av.<app record ID>`.
+The suffix is the opaque 32-hex app identifier, never a gateway job or
+provider avatar ID. Both send the selected
+`x-gw-feature`, the existing 24-hex app-scoped owner pseudonym in
+`x-gw-end-user` and a generated W3C `traceparent`. The gateway owns any further
+aliasing. Only an authenticated, matching Entra owner qualifies. The web proxy
+discards browser-supplied gateway headers. These labels never grant access,
+contain a provider ID, or select a destination. No probe or qualification
+traffic gets them. The private job keeps validated gateway request IDs; the
+ordinary UI gets neither those IDs nor raw gateway data.
+
+`AI4IA_GROUP_POLICY_ENABLED` is required for video in production. Each of the
+five profile IDs is then a video-only catalog entry (category `video`, one
+logical option: Global Standard, or `DataZoneStandard` in the US Data Zone for
+Kling, subject to the usual residency check) that never appears in chat, agent,
+tool or routing catalogs. Ordinary video `model.invoke` needs the `video`
+category in the policy `models` domain **and** that exact ID in `videoModels` through
+an exact verified role or group mapping; `videoModels` refuses default allows,
+wildcards and unknown IDs, so an absent grant is `policy_held`. Denials, zones,
+limits, group spend, entitlements and restricted execution profiles still
+apply, the caller must still be a configured pilot whose verified Entra token,
+owner and tenant agree, and the decision is rechecked immediately before every
+gateway request. With member access on, a policy defining neither `models`
+nor `videoModels` gets a video-only grant for exactly the paid profiles and
+any member in place of the pilot list; a policy defining only one of them
+denies, and one defining both applies its mappings, so an operator can narrow
+members to a role or group.
+
+Job records are owner-private Blobs updated only by ETag compare-and-swap. A
+poll claim lasts at most 120 seconds and never outlives the ten-minute wait; an
+abandoned or uncertain claim expires to unknown instead of being replayed.
+Stop-waiting fences an in-flight poll or submit, and a stale worker cannot
+overwrite a newer state, so status and stop no longer depend on a single API
+replica. Owner reads of an expired job return 410, and expired jobs leave the
+list.
+
+Ordinary media stays held: the source per-model media permit list is empty, so
+a succeeded ordinary pilot job shows content held and its clip routes refuse.
+Member access is the only ordinary exception: it plays an owner's clip while
+every member check still holds. A
+separate qualification API exists for the sole admin pilot. Unset
+`AI4IA_APPS_VIDEO_QUALIFICATION_RELEASE` (default) disables it. Setting it to an
+opaque release label (7–64 characters from letters, digits, `.`, `_` and `-`)
+requires `paid` mode, group policy, Entra auth, exactly one pilot principal and
+the model in `AI4IA_APPS_VIDEO_JOBS_PAID_MODELS`, and it holds every ordinary
+submission. Without a signed browser window each attempt needs its own operator-written, create-only private
+gate Blob, `_ai4ia-control/video-jobs/qualification/v1/<model>.json`, in the
+private **image** container (`AI4IA_IMAGE_BLOB_CONTAINER`, normally `images`),
+not the retired video container:
+
+```json
+{"schema": "ai4ia.video-qualification-gate/v1", "app": "ai4ia", "release": "<label>",
+ "model": "<profile id>", "principal": "<digest>", "issuedAt": "<UTC>",
+ "expiresAt": "<UTC>", "windowEndsAt": "<UTC>", "state": "open"}
+```
+
+`principal` is the lowercase SHA-256 hex of
+`ai4ia.video-qualification/v1\n<label>\n<tenantGuid>\n<objectGuid>` (lowercase
+GUIDs), so a gate never stores an identity. A gate lives at most 30 minutes and
+admits nothing before its `issuedAt` (no clock-skew allowance) or at or after
+its `expiresAt`. All gates share one release window: the
+`fal-minimax-h3-max-turbo` gate comes first and its `windowEndsAt` fixes the
+cutoff, at most 30 minutes after that gate's `issuedAt`, so all five attempts
+fit inside one short window. Every later gate must
+repeat that exact cutoff, expire no later than it, and be issued no earlier
+than the previous gate's `acceptedAt`, so no gate extends the window or is
+scheduled ahead. The API copies each consumed gate's cutoff into that attempt's
+private job record, so rewriting an accepted gate's cutoff later also halts.
+Any later model is admitted only when every other
+gate present has the same release and identity and is operator-`accepted`, its
+job succeeded with a verified private clip, and the release-wide ledger matches
+that history exactly. The capability offer, the gate close and the final
+pre-egress check each reread and recheck all of this, and each rechecks the
+deadline against a fresh clock after its slow history, ledger and policy reads
+and immediately before it returns the offer, consumes the gate or sends. A second open gate, or an
+attempt awaiting acceptance,
+returns 409 `qualification_busy`; malformed, foreign, expired, revoked, missing,
+out-of-window or inconsistent history returns 403 `policy_held`. When that pilot is also an
+authorized, verified app admin, capability reports `qualificationModel` and
+`qualificationExpiresAt` (otherwise both null), and
+`POST /api/video-jobs/qualify` takes the ordinary body with normal consent and
+exactly the prompt `A red paper boat floats across a calm pond in daylight.`
+The API consumes the gate by compare-and-swap before the allowance claim, then
+rereads the whole history, policy, admin and token state before egress. A lost
+acknowledgement or storage failure returns 503, and nothing is retried. Only the
+operator moves a consumed gate to `accepted` (adding `acceptedAt`, by
+conditional overwrite) after verifying private playback and accounting;
+revoking or deleting a gate halts the sequence. Manual qualification uses the same
+create-only ledger, one claim per model and at most five for this scope, while
+ordinary submissions stay capped at three.
+
+The operator sequence for one release window is:
+
+1. Activate the release label with every prerequisite above. That single
+   revision holds ordinary submissions; it is not repeated per attempt.
+2. Create the `fal-minimax-h3-max-turbo` gate create-only (`If-None-Match: *`)
+   with `state: open`, `issuedAt` set to the current UTC time, `expiresAt` at
+   most 30 minutes later, and `windowEndsAt` at most 30 minutes after
+   `issuedAt` and no earlier than `expiresAt`.
+3. The pilot submits once through `/qualify` before `expiresAt`; the API marks
+   the gate `consumed`. Nothing retries. An expired, unused gate halts
+   qualification until the operator separately decides on a replacement; once
+   the first attempt has consumed the `fal-minimax-h3-max-turbo` gate, its
+   window is fixed and a replacement gate cannot move it.
+4. After verifying that job's private playback and accounting, overwrite its
+   gate conditionally (`If-Match` on its ETag) to `state: accepted` with
+   `acceptedAt` set to the current UTC time. Never accept an uncertain,
+   failed or unverified attempt.
+5. For the next model only, create its gate create-only with `issuedAt` at or
+   after that `acceptedAt`, the same `windowEndsAt`, and `expiresAt` no later
+   than `windowEndsAt`. Repeat steps 3–5 one model at a time.
+6. At the cutoff the window closes for every remaining model. A failed,
+   revoked, uncertain or out-of-window history halts qualification; this
+   method has no resume, reset or extension path.
+
+**Signed-in operator variant.** `AI4IA_APPS_VIDEO_QUALIFICATION_WINDOW` is
+absent by default. Only the signed release profile supplies this bounded v2 JSON
+record. It binds the operator authorization digest, release, principal digest, UTC start and exclusive end
+(at most 30 minutes) and two explicit default-deny mappings: `models` for
+`video` and `videoModels` for the five issued IDs or Turbo alone. The paid
+model list must match. A carried avatar-only Speech profile requires the
+Turbo-only scope; the packaged five-entry grant stays intact. Both mappings require the
+same exact verified role, group or separately approved
+[release-bound subject](runbooks/deployment.md#signed-video-qualification).
+Only this window accepts `subject`: the verified Entra tenant and object ID
+must match the approved release digest and the configured pilot. Missing
+roles or groups never select it automatically. These mappings never change
+ordinary domains or override an existing restriction.
+The sole Entra pilot must already be a configured subject and pass the app's
+admin check, complete claims, entitlement and ownership checks on every call.
+The packaged grant and regular playback permit remain independent.
+
+Signed controls use the private image container under
+`_ai4ia-control/video-jobs/qualification/v2/<authorization>/`, where `authorization`
+is the lowercase SHA-256 of UTF-8 `ai4ia.video-authorization/v2\n<authorizationId>`
+(one LF, no trailing LF). This directory contains `window.json`, `<model>.json`
+and create-only `paid/model-<model>.json` and `paid/total-<n>.json` slots
+(one per eligible model, up to five total). Replicas and replacement receipts for the same
+authorization use the same controls. A changed release cannot use the old
+marker or restart the sequence. No v1 window, manual gate or ordinary paid
+slot is read, copied or reset by the signed pilot. The owner job index stays
+shared so a new authorization cannot displace an active job.
+
+Only this operator sees `qualificationPilot` in capability. An explicit
+`POST /api/video-jobs/qualification/start` with the offered release and
+`open: true` writes a create-only `window.json` marker and opens Turbo. It never
+generates. `POST /api/video-jobs/qualify` also requires that release and fresh
+consent, the fixed prompt and no overrides. The order is Turbo, Max, LTX Fast,
+LTX Pro, Kling. In a Turbo-only window the client still displays the first
+check of that five-model sequence, but accepting it removes the offer without
+opening Max or reporting that all five passed. Each manual status check respects the poll floor; a transport
+error ends waiting rather than retrying. No qualification request carries
+Companion attribution headers.
+
+Only a signed qualification submit can add `gatewayErrorCode` to the admin's
+job and existing outcome log. The gateway must return HTTP 400, a valid request
+UUID and matching `x-gw-error` and exact JSON error (at most 4,096 bytes).
+The only codes are `unexpected_query_parameter`, `unsupported_framing`,
+`length_required`, `length_mismatch`, `invalid_idempotency_key`,
+`invalid_json_body`, `invalid_video_profile` and `unsupported_video_headers`.
+The job remains `failed` / `rejected`, with its original receipt, consumed
+allowance and unknown cost. No other response detail is retained. A status
+or byte count alone never identifies a refusal.
+
+After private playback, `POST /api/video-jobs/{handle}/accept-playback`
+requires `played: true`, the matching release, the SHA-256 of the received
+bytes and the three matching gateway request IDs. This is the operator's
+attestation, not proof of human perception. The API rechecks the private clip
+and durable owner usage operation, conditionally accepts only the current
+consumed gate, then creates at most the next gate, never a submission. No
+payment amount is inferred. Missing evidence, a changed version or a lost
+acknowledgement is not permission to repeat a write. A partially advanced
+sequence without a next gate stays held. Expiry never extends on refresh.
+
+A qualification job fetches content once from `<apps base>/video/jobs/<id>/content`
+with the same identity: no redirect or compression, one canonical
+`Content-Length` from 1 to 33,554,432 bytes, `video/mp4` only, a 45-second
+limit and structural MP4 validation of a narrow nonfragmented AVC subset.
+The original bytes may include one C2PA `uuid` box (at most 16 KiB)
+immediately after `ftyp`. Only the inline, single-manifest JUMBF layout with
+the Fal info, actions v2 and BMFF hash v3 assertions, claim v2 and signature
+is supported. Other UUIDs and malformed box framing stay held. The API
+preserves this metadata without trusting its claims, verifying its signature
+or following links. Length and digest cover the entire delivered file,
+including provenance, not an optional upstream size estimate.
+Only a job with generated audio selected may include a single self-contained
+AAC-LC track. Interleaved chunks must cover the media bytes exactly once.
+Unsupported formats stay held. The clip is stored create-only in the owner's
+private Blob prefix, read back and hash-checked before the job shows
+`succeeded`. An exact gateway `502 video_content_unverified` on either status
+or content is terminal, including after `in_progress`: the app holds the clip,
+preserves the consumed attempt and reports unknown cost. It never retries the
+request or advances the gate. Framing and storage failures also stay held.
+Playback and download recheck the digest, MP4 structure and authorization,
+and return private, `no-store`,
+`nosniff` responses with an explicit `Content-Length`. Qualification metadata,
+including gateway request IDs, is shown only to that admin owner and never
+includes provider URLs.
 
 The API-only `AI4IA_APPS_GATEWAY_DOCUMENT_OCR_LARGE_BODY_ENABLED` setting
 defaults to unset: on the apps lane it follows issuance of an OCR operation in
@@ -563,14 +861,15 @@ There is no application retry, redirect following or cross-model fallback.
 is a soft alert, not an application bill cap.
 
 The selected catalog contains only existing app models with gateway-issued
-routes. Image editing, realtime/Voice Live, photo avatars, legacy Claude
+routes. Image editing, Azure OpenAI realtime, the legacy Speech gateway, legacy Claude
 and Code Interpreter are **not served (refused under apps-lane strict mode)**.
 The only accepted non-gateway exceptions are toolbox MCP through the app APIM
 `ai4ia-toolbox-mcp` API (not inference) and Content Understanding (a non-model
 control plane).
 Retained realtime/voice selectors (`AI4IA_REALTIME_PROTOCOL`,
 `AI4IA_VOICE_PROVIDER_ALLOWLIST`, `AI4IA_VOICE_DEFAULT_PROVIDER`) are reset to
-their off-state defaults in that process so they cannot refuse startup.
+their off-state defaults in that process so they cannot refuse startup, except
+the provider allowlist/default when explicitly enabling apps Speech Voice Live.
 
 **Claude Messages (apps lane only).** The `claudeMessages` manifest block
 binds canonical models to `global` or `us-data-zone`; qualifying a pair is
@@ -1168,7 +1467,61 @@ only app-declared children are the toolbox MCP APIs (not inference).
 
 ### Speech Voice Live (second voice provider)
 
-**Not served (refused under apps-lane strict mode).** The Speech Voice Live APIM API, base URL and key are removed from source.
+API-only settings; no azd/IaC propagation is provided:
+
+| Variable | Contract |
+|---|---|
+| `AI4IA_SPEECH_TRANSPORT` | `off` (default), `legacy_gateway` (existing routing and credentials where already configured; not admitted on strict lanes), or `apps_gateway` (requires the existing apps lane; the only Speech transport admitted on strict lanes). Chosen at startup; no fallback. |
+| `AI4IA_SPEECH_APPS_MODEL` | Required when enabling Speech Voice Live in `apps_gateway`; no code default. One model from the packaged managed Voice Live catalog at API version `2026-04-10`; it must match the model bound on the gateway. Recommended value: `gpt-realtime`; apps avatars require exactly `gpt-realtime`. The browser cannot select a different one. |
+| `AI4IA_SPEECH_APPS_REALTIME_ORIGIN` | Required when enabling Speech Voice Live in `apps_gateway`; no default. The separately issued private APIM origin `wss://<service>.azure-api.net`, optional `:443` and trailing slash only. Never derived from the apps REST base; no fallback. |
+| `AI4IA_APPS_SPEECH_AVATAR_ONLY` | Default `false`. The signed avatar profiles require this on. Refuse a missing, repeated, unowned or unusable avatar before opening Speech. |
+| `AI4IA_APPS_AVATAR_TEXT_CREATE_ENABLED` | Default `false`. Separately permits the text-only create path and temporary preview copy, subject to the verified owner, `use` and `create`, consent, capability, billing and storage checks. No uploaded likeness. |
+| `AI4IA_APPS_AVATAR_DELETE_ENABLED` | Default `false` and explicitly off in both signed profiles. Enabling deletion needs a separate decision, provider route and explicit owner request. No local removal or provider DELETE while off. |
+| `AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS` | 1–3,600 seconds; default 600. Transport deadline from before the upstream token through admission, handshake and relay, including admins. Smaller applicable session limits still win. No change to non-avatar sessions. |
+
+The apps transport uses the existing apps bearer and audience, never a
+subscription key. REST uses the apps base. Both voice-only and live avatar sessions connect to
+`{AI4IA_SPEECH_APPS_REALTIME_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=<AI4IA_SPEECH_APPS_MODEL>`:
+exactly those two query parameters, with the model taken only from the
+validated startup value. The app does not choose or create a project,
+connect directly to Speech, or retry a failed apps request. The
+`AI4IA_PHOTO_AVATARS_ENABLED` switch gates management; live avatars also need
+`AI4IA_SPEECH_VOICE_LIVE_ENABLED`. Set both `AI4IA_VOICE_PROVIDER_ALLOWLIST` and
+`AI4IA_VOICE_DEFAULT_PROVIDER` to `speech_voice_live`; keep Azure OpenAI realtime
+disabled and supply `AI4IA_REALTIME_ALLOWED_ORIGINS` outside local.
+The browser offers tools only when both the API and web switches permit them.
+With group restrictions, the panel's managed Speech model needs the `realtime`
+category if `models` is present, and `unscoped_service` if `tools` is present.
+This is separate from `video` and `videoModels`. A `zones` restriction remains
+unsupported for managed Speech. Avatar `create` and `use` grants are independent;
+only the latter is needed to use an existing ready avatar.
+On the apps lane the `avatars` domain must have an explicit empty default
+allow and a single exact verified `roles` or `groups` mapping allowing `use`;
+text creation additionally requires `create` on that mapping. The optional,
+default-absent `{"claim": "admins", "value": "AI4IA_ADMIN_SUBJECTS"}` mapping
+selects only existing admins listed in `AI4IA_ADMIN_SUBJECTS` for the canonical
+Entra identity in the `AI4IA_ENTRA_TENANT_ID` home tenant
+(`auth.identity.designated_admin_subject`). Admin emails and the `admin` app
+role do not qualify. It is allowed only in `avatars`, only grants, carries no
+identity value, creates no directory object and requires Entra plus a
+nonempty `AI4IA_ADMIN_SUBJECTS` at startup. No membership,
+admin identity or owner record alone replaces these checks. Each active
+gallery record still belongs to exactly one authenticated subject. The
+identity is the one the Entra provider validated: allowed tenant, its
+canonical v2.0 issuer, the derived subject and the internal user ID derived
+from them (`auth.identity.verified_entra_identity`). Raw token `oid`, `sub` or
+`tid` claims and spoofable development identities never qualify, and the
+caller must own the record. The API
+returns `creationEnabled`, `canCreate`, `canDelete`, `useAvailable` and the
+effective `liveMaxSeconds` for display, not authority.
+
+If the ordinary web voice settings are absent, the separate signed web
+profile may supply `AVATAR_LIVE_API_PUBLIC_URL`, the exact existing public
+HTTPS origin of the app API. Web exposes only the app relay, with voice
+tools off, and requires both the API's `avatarRequired` signal and the
+authenticated owner's enabled gallery. A mismatched or noncanonical origin
+does not fall back. This is not an APIM or provider URL.
+See the [Speech enablement boundary](runbooks/feature-enablement.md#speech-voice-live-second-voice-provider).
 
 ### Conversation and request chat restrictions
 

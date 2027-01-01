@@ -651,14 +651,13 @@ def load_catalog(
 ) -> ModelCatalog:
     """Load the catalog under a data-residency and provider entitlement policy.
 
-    An unrecognised policy fails closed to the most permissive value rather than
-    silently filtering everything out; ``Settings`` validates the value first, so
-    reaching that branch means a caller bypassed configuration.
+    An unrecognised policy falls back to ``global``, the most permissive value.
+    ``Settings`` rejects invalid policies before calling this loader.
 
-    ``claude_enabled`` defaults true for catalog tooling/tests that inspect the
-    complete source of truth. The running API always passes its default-off
-    setting explicitly, so an Anthropic model cannot appear in chat or agent
-    pickers before its Marketplace fulfillment is ready.
+    ``claude_enabled`` defaults to true for tooling and tests. The API passes
+    ``Settings.claude_runtime_enabled``. On the apps lane, Messages defaults
+    on if the manifest has a qualified Claude binding. Legacy mode requires
+    Claude enabled and exactly one of the external or gateway transports.
     """
     raw = _load_raw(explicit_path)
     if any(

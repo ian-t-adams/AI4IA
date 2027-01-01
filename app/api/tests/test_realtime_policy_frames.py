@@ -63,7 +63,7 @@ def frame_policy():
 
 
 def speech_target():
-    return SimpleNamespace(deployment=None, model_id="gpt-realtime")
+    return SimpleNamespace(deployment=None, model_id="gpt-realtime", apps_speech_url=None)
 
 
 def keepalive_timeout_protocol(backend, record_timeout):

@@ -12,6 +12,7 @@ mirroring the Cosmos partition key and the pgvector row filter.
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
@@ -97,20 +98,34 @@ class InMemoryBlobStore:
 
     def __init__(self) -> None:
         self._data: dict[str, bytes] = {}
+        self._versions: dict[str, str] = {}
 
     async def put(
         self, path: str, data: bytes, content_type: str | None = None, *,
         single_attempt: bool = False,
     ) -> str:
         self._data[path] = bytes(data)
+        self._versions[path] = secrets.token_hex(16)
         return path
 
     async def create(self, path: str, data: bytes, content_type: str | None = None) -> bool:
         """Create-only write: False (unchanged) when ``path`` already exists."""
         if path in self._data:
             return False
-        self._data[path] = bytes(data)
+        await self.put(path, data, content_type)
         return True
+
+    async def get_versioned(self, path: str) -> tuple[bytes, str]:
+        return await self.get(path), self._versions[path]
+
+    async def write_if_current(
+        self, path: str, data: bytes, *, etag: str | None,
+    ) -> str | None:
+        current = self._versions.get(path) if path in self._data else None
+        if current != etag:
+            return None
+        await self.put(path, data, "application/json")
+        return self._versions[path]
 
     async def get(self, path: str) -> bytes:
         try:
@@ -122,6 +137,7 @@ class InMemoryBlobStore:
         keys = [k for k in self._data if k.startswith(prefix)]
         for k in keys:
             del self._data[k]
+            self._versions.pop(k, None)
         return len(keys)
 
     async def delete_prefix_page(self, prefix: str, *, limit: int) -> bool:
@@ -132,6 +148,7 @@ class InMemoryBlobStore:
         keys = list(islice((key for key in self._data if key.startswith(prefix)), limit))
         for key in keys:
             del self._data[key]
+            self._versions.pop(key, None)
         return not keys
 
     async def close(self) -> None:
@@ -216,6 +233,35 @@ class AzureBlobStore:
         except ResourceNotFoundError:
             raise BlobNotFoundError(path) from None
 
+    async def get_versioned(self, path: str) -> tuple[bytes, str]:
+        from azure.core.exceptions import ResourceNotFoundError
+
+        try:
+            stream = await self._blob_client(path).download_blob(retry_total=0)
+            return await stream.readall(), _etag(stream.properties.etag)
+        except ResourceNotFoundError:
+            raise BlobNotFoundError(path) from None
+
+    async def write_if_current(
+        self, path: str, data: bytes, *, etag: str | None,
+    ) -> str | None:
+        """Create or compare-and-swap JSON. Never retry an unacknowledged write."""
+        from azure.core import MatchConditions
+        from azure.core.exceptions import ResourceExistsError, ResourceModifiedError
+        from azure.storage.blob import ContentSettings
+
+        conditions = {} if etag is None else {
+            "etag": _etag(etag), "match_condition": MatchConditions.IfNotModified,
+        }
+        try:
+            result = await self._blob_client(path).upload_blob(
+                data, overwrite=etag is not None, content_settings=ContentSettings(content_type="application/json"),
+                retry_total=0, **conditions,
+            )
+        except (ResourceExistsError, ResourceModifiedError):
+            return None
+        return _etag(result.get("etag"))
+
     async def delete_prefix(self, prefix: str) -> int:
         container = self._service_client().get_container_client(self._container)
         deleted = 0
@@ -268,3 +314,9 @@ class AzureBlobStore:
             close = getattr(self._credential, "close", None)
             if close is not None:
                 await close()
+
+
+def _etag(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or "*" in value:
+        raise ValueError("Missing or invalid Blob version.")
+    return value

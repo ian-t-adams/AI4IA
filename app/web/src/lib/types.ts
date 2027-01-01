@@ -172,6 +172,7 @@ export interface ImageGenerationPreferences {
 }
 
 export interface MessageAttachment {
+  videoDraft?: import("./videoJobs").VideoDraft | null;
   id: string;
   kind: string;
   mimeType: string;

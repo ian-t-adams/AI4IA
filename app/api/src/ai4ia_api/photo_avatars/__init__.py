@@ -1,10 +1,8 @@
-"""Custom photo avatars generated from a text description (Phase 1, default-off).
+"""Owner-scoped photo avatars, disabled by default.
 
-Create, status, preview, list, delete and report for avatars a user owns. Every
-provider call (create, status, delete, the Limited Access capability probe and
-the avatar project) goes FastAPI -> SimpleL7Proxy -> the exact-operation APIM
-API -> the catalog home account. The one direct egress is the bounded, one-time
-fetch of the provider-issued preview link into AI4IA Blob (:mod:`preview`).
+The apps Speech transport requires an existing project. Access to existing
+avatars does not enable creation or deletion. The bounded preview fetch copies
+the provider image into private Blob storage (:mod:`preview`).
 
 Module map:
 

@@ -629,6 +629,45 @@ def test_association_preserves_legacy_all_documents_sentinel():
         assert response.json()["libraryDocumentIds"] is None
 
 
+def test_association_beyond_session_cap_is_refused_without_breaking_later_updates():
+    """docs-data B9: the per-session cap applies to the associate route too, so a
+    21st document cannot be added and every later PATCH that resends the list
+    keeps working."""
+    from ai4ia_api.sessions.models import MAX_LIBRARY_DOCUMENTS_PER_SESSION
+
+    app = create_app(make_settings(document_understanding_enabled=True))
+    with TestClient(app) as client:
+        user_id = client.post("/api/sessions", json={"model": "gpt-5.2"}).json()["userId"]
+        documents = [
+            UserDocument(userId=user_id, filename=f"{index}.pdf")
+            for index in range(MAX_LIBRARY_DOCUMENTS_PER_SESSION + 1)
+        ]
+        for document in documents:
+            asyncio.run(client.app.state.document_library.create_document(document))
+        full = [document.id for document in documents[:-1]]
+        session = client.post(
+            "/api/sessions",
+            json={"model": "gpt-5.2", "libraryDocumentIds": full},
+        ).json()
+        route = f"/api/sessions/{session['id']}/library-documents"
+
+        refused = client.post(f"{route}/{documents[-1].id}")
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["code"] == "conflict"
+        assert str(MAX_LIBRARY_DOCUMENTS_PER_SESSION) in refused.json()["detail"]
+        assert client.get(f"/api/sessions/{session['id']}").json()["libraryDocumentIds"] == full
+
+        again = client.post(f"{route}/{full[0]}")
+        assert again.status_code == 200, again.text
+        assert again.json()["libraryDocumentIds"] == full
+
+        resent = client.patch(
+            f"/api/sessions/{session['id']}",
+            json={"title": "Still editable", "libraryDocumentIds": full},
+        )
+        assert resent.status_code == 200, resent.text
+
+
 def test_attachment_capabilities_are_server_advertised():
     app = create_app(make_settings(document_understanding_enabled=True))
     with TestClient(app) as client:

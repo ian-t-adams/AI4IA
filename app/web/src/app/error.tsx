@@ -56,7 +56,7 @@ export default function Error({
         </h1>
         <p style={{ margin: "0 0 1rem", color: "var(--fg-muted)" }}>
           Try reloading the current route. If it keeps happening, capture the browser console
-          and API correlation id before retrying the action.
+          {error.digest ? " and the digest shown below" : ""} before retrying the action.
         </p>
         <button
           type="button"

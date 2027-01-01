@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   getVoiceLiveConfig: vi.fn(),
   voiceEnabled: false,
+  avatarRequired: false,
   libraryEnabled: false,
   voiceSupported: false,
   voiceActive: false,
@@ -88,7 +89,7 @@ vi.mock("@/lib/inspector", () => ({
   deleteMemory: mocks.deleteMemory,
 }));
 vi.mock("./VoiceLiveProvider", () => ({
-  useVoiceLiveConfig: () => ({ enabled: mocks.voiceEnabled, toolsAvailable: false }),
+  useVoiceLiveConfig: () => ({ enabled: mocks.voiceEnabled, toolsAvailable: true, avatarRequired: mocks.avatarRequired }),
 }));
 vi.mock("@/lib/avatarVideo", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/avatarVideo")>()),
@@ -212,6 +213,7 @@ beforeEach(() => {
   resetChatAppMocks(mocks);
   mocks.apiFetch.mockReset();
   mocks.voiceEnabled = false;
+  mocks.avatarRequired = false;
   mocks.libraryEnabled = false;
   mocks.voiceSupported = false;
   mocks.voiceActive = false;
@@ -245,6 +247,37 @@ afterEach(() => {
 });
 
 describe("photo avatars in the workspace", () => {
+  it.each([true, false])("intersects the web tools switch with the Speech API setting: %s", async (toolsAvailable) => {
+    enableVoice();
+    mocks.getVoiceLiveConfig.mockResolvedValue({
+      defaultProviderId: "speech_voice_live", enabledProviderIds: ["speech_voice_live"],
+      providers: [...voiceProviderCatalog.providers], toolsAvailable,
+    });
+    render(<ChatApp />);
+    await waitFor(() => expect(mocks.useInlineVoiceLive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ config: expect.objectContaining({ enabled: true, toolsAvailable }) }),
+    ));
+  });
+
+  it("opens an authenticated avatar link without browsing, creating, or starting voice", async () => {
+    const path = `/api/photo-avatars/${READY.id}`;
+    window.history.replaceState(null, "", `/#/avatars/${READY.id}`);
+    mocks.apiFetch.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/photo-avatars/config") return json({ ...ENABLED, available: true });
+      if (String(input) === path) return json(READY);
+      return json({ code: "not_found" }, 404);
+    });
+    try {
+      render(<ChatApp />);
+      expect(await screen.findByRole("heading", { name: READY.displayName })).toBeVisible();
+      expect(mocks.apiFetch.mock.calls.map(([input]) => String(input))).not.toContain("/api/photo-avatars");
+      expect(mocks.apiFetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+      expect(mocks.voiceAvatar).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("previews a live voice model without persisting preferences or starting the microphone", async () => {
     enableVoice();
     render(<ChatApp />);
@@ -360,6 +393,65 @@ describe("photo avatars in the workspace", () => {
 });
 
 describe("gallery-to-voice integration", () => {
+  it("keeps the dedicated avatar relay inactive without matching API posture", async () => {
+    enableVoice();
+    mocks.avatarRequired = true;
+    render(<ChatApp />);
+    await screen.findByRole("button", { name: "Photo avatars" });
+    await waitFor(() => expect(mocks.getVoiceLiveConfig).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Start live voice conversation" })).toBeNull();
+    expect(mocks.useInlineVoiceLive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ config: expect.objectContaining({ enabled: false }) }),
+    );
+  });
+
+  it("offers only an owned avatar start when Speech is restricted to avatars", async () => {
+    enableVoice();
+    mocks.avatarRequired = true;
+    mocks.getVoiceLiveConfig.mockResolvedValue({
+      defaultProviderId: "speech_voice_live", enabledProviderIds: ["speech_voice_live"],
+      providers: [...voiceProviderCatalog.providers], avatarRequired: true, toolsAvailable: false,
+    });
+    serve({ ...ENABLED, useAvailable: true, creationEnabled: false, canDelete: false }, [READY]);
+    const user = userEvent.setup();
+    render(<ChatApp />);
+    const microphone = await screen.findByRole("button", { name: "Start live voice conversation" });
+    expect(microphone).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Talk live" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Photo avatars" }));
+    await user.click(await screen.findByRole("button", { name: "Use Office guide in Voice Live" }));
+    const start = await screen.findByRole("button", { name: "Start talking" });
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(mocks.startVoice).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Voice only" })).toBeNull();
+    await user.click(start);
+    expect(mocks.startVoice).toHaveBeenCalledOnce();
+    expect(mocks.useInlineVoiceLive).toHaveBeenLastCalledWith(expect.objectContaining({
+      config: expect.objectContaining({ avatarRequired: true }),
+      avatar: { id: READY.id, label: "AI-generated" },
+    }));
+    await user.click(screen.getByRole("button", { name: "Clear avatar" }));
+    expect(screen.getByRole("button", { name: "Start live voice conversation" })).toBeDisabled();
+  });
+
+  it("announces why the Voice task cannot start talking yet", async () => {
+    enableVoice();
+    mocks.avatarRequired = true;
+    mocks.getVoiceLiveConfig.mockResolvedValue({
+      defaultProviderId: "speech_voice_live", enabledProviderIds: ["speech_voice_live"],
+      providers: [...voiceProviderCatalog.providers], avatarRequired: true, toolsAvailable: false,
+    });
+    serve({ ...ENABLED, useAvailable: true, creationEnabled: false, canDelete: false }, [READY]);
+    const user = userEvent.setup();
+    render(<ChatApp />);
+    const tasks = await screen.findByRole("group", { name: "Composer tasks" });
+    await user.click(await within(tasks).findByRole("button", { name: "Voice" }));
+    const start = screen.getByRole("button", { name: "Start talking" });
+    expect(start).toBeDisabled();
+    expect(within(start.parentElement!).getByRole("status"))
+      .toHaveTextContent("Choose a ready avatar before starting live voice.");
+  });
+
   it("uses a newly ready avatar that was absent from the initial live-voice snapshot", async () => {
     enableVoice();
     serve({ ...ENABLED, available: true, reason: "available" }, []);

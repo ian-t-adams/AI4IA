@@ -5,7 +5,8 @@
 // chips that deep-link into library sources. Artifact bytes are fetched lazily
 // through the same-origin API proxy, never directly from storage.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { VideoDraft } from "@/lib/videoJobs";
 import type {
   ActivityStep,
   ExecutionReceipt,
@@ -575,12 +576,12 @@ function DocumentAttachmentView({ attachment }: { attachment: MessageAttachment 
 }
 
 function CopyAction({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
+    if (!result) return;
+    const timer = setTimeout(() => setResult(null), 1600);
     return () => clearTimeout(timer);
-  }, [copied]);
+  }, [result]);
   if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return null;
   return (
     <button
@@ -588,14 +589,14 @@ function CopyAction({ text }: { text: string }) {
       className="message-action"
       onClick={() => {
         void navigator.clipboard.writeText(text).then(
-          () => setCopied(true),
-          () => setCopied(false),
+          () => setResult("copied"),
+          () => setResult("failed"),
         );
       }}
-      aria-label={copied ? "Message copied" : "Copy message"}
+      aria-label={result === "copied" ? "Message copied" : result === "failed" ? "Copy failed" : "Copy message"}
     >
-      <Icon name={copied ? "check" : "copy"} size={16} />
-      {copied ? "Copied" : "Copy"}
+      <Icon name={result === "copied" ? "check" : result === "failed" ? "close" : "copy"} size={16} />
+      {result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : "Copy"}
     </button>
   );
 }
@@ -608,6 +609,7 @@ function Bubble({
   onCitation,
   onInspectMemory,
   onEditImage,
+  renderVideoDraft,
   onUsage,
 }: {
   onUsage?: () => void;
@@ -618,6 +620,7 @@ function Bubble({
   onCitation?: (target: CitationTarget) => void;
   onInspectMemory?: (memoryId: string | null) => void;
   onEditImage?: (attachment: MessageAttachment) => void;
+  renderVideoDraft?: (draft: VideoDraft) => ReactNode;
 }) {
   const receiptRef = useRef<HTMLDivElement>(null);
   const isUser = msg.role === "user";
@@ -739,7 +742,9 @@ function Bubble({
         </ol>
       ) : null}
       {msg.attachments?.map((att) =>
-        att.kind === "video" ? (
+        att.kind === "video_draft" && att.videoDraft && !isUser && !textOnly ? (
+          <div key={att.id}>{renderVideoDraft?.(att.videoDraft)}</div>
+        ) : att.kind === "video" ? (
           <RetiredVideoAttachmentView key={att.id} attachment={att} />
         ) : att.kind === "document" && textOnly ? (
           <p key={att.id} role="note">
@@ -790,6 +795,7 @@ export function MessageList({
   onCitation,
   onInspectMemory,
   onEditImage,
+  renderVideoDraft,
   emptyActions,
   onChoose,
   onUsage,
@@ -804,6 +810,7 @@ export function MessageList({
   onInspectMemory?: (memoryId: string | null) => void;
   /** Present only while the server reports image editing available. */
   onEditImage?: (attachment: MessageAttachment) => void;
+  renderVideoDraft?: (draft: VideoDraft) => ReactNode;
   /** Shortcuts offered in an empty conversation (attach, talk, generate). */
   emptyActions?: EmptyAction[];
 }) {
@@ -855,6 +862,7 @@ export function MessageList({
     onCitation={textOnly ? undefined : onCitation}
     onInspectMemory={textOnly ? undefined : onInspectMemory}
     onEditImage={textOnly ? undefined : onEditImage}
+    renderVideoDraft={renderVideoDraft}
     onUsage={onUsage} />;
   const rows = textOnly ? messages : groupedMessages(messages);
   return (

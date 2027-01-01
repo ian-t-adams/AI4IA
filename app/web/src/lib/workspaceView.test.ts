@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hashForView, viewFromHash, type WorkspaceView } from "./workspaceView";
+import { hashForView, mediaIdFromHash, viewFromHash, type WorkspaceView } from "./workspaceView";
 
 describe("workspace view routing", () => {
   it("round-trips every destination through the URL hash", () => {
@@ -27,5 +27,17 @@ describe("workspace view routing", () => {
     for (const hash of ["", "#", "#/", "#/admin", "#chat", "#/avatarsX", "#/../settings"]) {
       expect(viewFromHash(hash)).toBe("chat");
     }
+  });
+
+  it("treats only exact media references as app IDs", () => {
+    const id = "ab".repeat(16);
+    expect(viewFromHash(`#/video/${id}`)).toBe("video");
+    for (const slug of ["avatars", "video"]) {
+      expect(mediaIdFromHash(`#/${slug}/${id}`)).toBe(id);
+      for (const value of ["..", id.toUpperCase(), `${id}?x=1`, `${id}/content`, `${id}%2f`]) {
+        expect(mediaIdFromHash(`#/${slug}/${value}`)).toBeNull();
+      }
+    }
+    expect(mediaIdFromHash(`#/chat/${id}`)).toBeNull();
   });
 });

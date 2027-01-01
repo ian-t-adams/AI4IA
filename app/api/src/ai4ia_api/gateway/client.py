@@ -892,6 +892,12 @@ class ModelGatewayClient:
             return manifest.base_url, get_bearer_token_provider(self._shared_credential, manifest.scope)
         return manifest.base_url, lambda: self._shared_token(manifest)
 
+    def apps_speech_token_provider(self) -> Callable[[], Awaitable[str]]:
+        manifest = self._thin_manifest
+        if not self._apps_gateway or not self._strict or manifest is None:
+            raise RuntimeError("Apps gateway Speech authentication is unavailable.")
+        return lambda: self._shared_token(manifest)
+
     def shared_gateway_options(
         self, deployment: str, api: str, *, scope: str, streaming: bool = False,
     ) -> dict[str, Any]:

@@ -2146,6 +2146,11 @@
 }
 
 .video-prompt .composer-textarea { font-size: 1rem; overflow-y: auto; resize: vertical; }
+.video-prompt .task-fields { align-items: end; }
+.video-prompt .task-fields label, .video-negative { display: grid; gap: var(--space-1); }
+.video-prompt .task-fields label:first-child { flex-basis: 18rem; }
+.video-prompt .task-fields [role="alert"] { flex-basis: 100%; color: var(--danger); }
+.video-negative { margin-inline: var(--space-3); }
 .video-details, .video-controls, .video-job {
   display: grid;
   gap: var(--space-1);

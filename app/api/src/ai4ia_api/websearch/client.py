@@ -7,7 +7,9 @@ public AsyncHttpTransport preserves those capabilities without private client
 attributes, invented routes, CLI credentials, or a second authentication stack.
 
 Endpoint, credentials, strict safe search, timeout and retries are server-owned.
-No automatic retries or crawl polling can multiply a metered tool invocation.
+No automatic retries or crawl polling can multiply a metered tool invocation, and
+a credential Web IQ has rejected is not resent on every call (see
+``CREDENTIAL_RECHECK_SECONDS``); nor is another credential ever substituted.
 Responses remain plain JSON, including dynamic/nested provider fields; the
 capability bounds, redacts and nonce-fences them before returning to the model.
 """
@@ -16,7 +18,9 @@ from __future__ import annotations
 from ..hard_quota.dispatch import admitted_dispatch
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..config import Settings
@@ -45,14 +49,38 @@ ERROR_SERVER = "server_error"
 ERROR_STATUS = "status"
 ERROR_UNKNOWN = "unknown"
 
+# Web IQ rejecting this server's credential (401), or the managed identity being
+# unable to obtain a token, is a property of the deployment, not of a request.
+# Repeating it on every tool call only repeats an admitted, metered dispatch that
+# cannot succeed. After one, this replica sends nothing until a single recheck
+# call is allowed, and never switches to another credential.
+CREDENTIAL_FAILURES = frozenset({ERROR_AUTH, ERROR_CREDENTIAL})
+CREDENTIAL_RECHECK_SECONDS = 300
+
 
 class WebSearchError(Exception):
-    """A normalized Web IQ failure with a coarse, user-safe category."""
+    """A normalized Web IQ failure with a coarse, user-safe category.
 
-    def __init__(self, category: str, detail: str = "") -> None:
+    ``blocked`` means this replica refused the call itself, because Web IQ
+    rejected its credential earlier; nothing was sent.
+    """
+
+    def __init__(self, category: str, detail: str = "", *, blocked: bool = False) -> None:
         super().__init__(f"web search error [{category}]: {detail}")
         self.category = category
         self.detail = detail
+        self.blocked = blocked
+
+
+@dataclass(frozen=True)
+class CredentialStatus:
+    """This replica's knowledge of whether Web IQ accepts its credential."""
+
+    rejected: bool
+    category: str | None = None
+    rejectedAt: datetime | None = None
+    recheckAfter: datetime | None = None
+    verifiedAt: datetime | None = None
 
 
 class WebSearchClient:
@@ -60,12 +88,40 @@ class WebSearchClient:
 
     def __init__(
         self, settings: Settings, *, sdk_client: Any | None = None, transport: Any | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self._settings = settings
         self._client = sdk_client
         self._transport = transport
         self._injected_transport = transport is not None
         self._credential: Any | None = None
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._rejection: tuple[str, datetime] | None = None
+        self._recheck_in_flight = False
+        self._verified_at: datetime | None = None
+
+    def credential_status(self) -> CredentialStatus:
+        if self._rejection is None:
+            return CredentialStatus(rejected=False, verifiedAt=self._verified_at)
+        category, at = self._rejection
+        return CredentialStatus(
+            rejected=True, category=category, rejectedAt=at,
+            recheckAfter=at + timedelta(seconds=CREDENTIAL_RECHECK_SECONDS),
+            verifiedAt=self._verified_at,
+        )
+
+    def _admit_credential(self) -> bool:
+        """Refuse locally while a rejected credential awaits its recheck.
+
+        Returns True when this call is the single recheck."""
+        if self._rejection is None:
+            return False
+        category, at = self._rejection
+        due = at + timedelta(seconds=CREDENTIAL_RECHECK_SECONDS)
+        if self._recheck_in_flight or self._now() < due:
+            raise WebSearchError(category, "Credential rejected earlier; not sent.", blocked=True)
+        self._recheck_in_flight = True
+        return True
 
     def _ensure_transport(self) -> Any:
         if self._transport is not None:
@@ -178,6 +234,28 @@ class WebSearchClient:
             self._validate_sdk_payload(name, payload)
         except (ValueError, TypeError, KeyError) as exc:
             raise WebSearchError(ERROR_BAD_REQUEST, "Invalid WebIQ request.") from exc
+        recheck = self._admit_credential()
+        try:
+            data = await self._dispatch(name, arguments, payload)
+        except WebSearchError as exc:
+            if exc.category in CREDENTIAL_FAILURES:
+                self._rejection = (exc.category, self._now())
+            raise
+        else:
+            self._rejection = None
+            self._verified_at = self._now()
+        finally:
+            if recheck:
+                self._recheck_in_flight = False
+        if data is None:
+            return {}
+        if isinstance(data, list):
+            return {"results": data}
+        if not isinstance(data, dict):
+            raise WebSearchError(ERROR_SERVER, "Invalid WebIQ response.")
+        return data
+
+    async def _dispatch(self, name: str, arguments: dict[str, Any], payload: dict[str, Any]) -> Any:
         async with admitted_dispatch(
             "web_search", {"tool": name, "body": payload},
             target=self._settings.webiq_base_url or "https://api.microsoft.ai/v3",
@@ -207,12 +285,6 @@ class WebSearchClient:
             except Exception as exc:  # noqa: BLE001 - normalize transport and credential failures
                 raise self._map_error(exc) from exc
             admission.report()
-        if data is None:
-            return {}
-        if isinstance(data, list):
-            return {"results": data}
-        if not isinstance(data, dict):
-            raise WebSearchError(ERROR_SERVER, "Invalid WebIQ response.")
         return data
 
     async def web_search(self, query: str, *, max_results: int, **options: Any) -> dict[str, Any]:

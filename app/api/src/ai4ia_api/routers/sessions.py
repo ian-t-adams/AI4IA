@@ -37,6 +37,7 @@ from ..sessions.models import (
 )
 from ..sessions.repository import (
     SessionConflictError,
+    SessionLibraryDocumentLimitError,
     SessionRepository,
 )
 from ..sessions.deletion_models import (
@@ -524,6 +525,14 @@ async def associate_library_document(
         return await repo.mutate_library_document_ids(
             user.internal_user_id, session_id, document_id, add=True
         )
+    except SessionLibraryDocumentLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"A conversation can use at most {MAX_LIBRARY_DOCUMENTS_PER_SESSION} "
+                "library documents; remove one before adding another."
+            ),
+        ) from exc
     except SessionConflictError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

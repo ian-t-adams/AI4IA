@@ -10,7 +10,7 @@
 //     step gets them. Nothing in the product said so, so a workflow written to
 //     "remember the decisions" ran, replied that it could not save anything, and
 //     was recorded as a success.
-//   * An agent carrying `process_document`, `generate_image`, MCP tools, or
+//   * An agent carrying `process_document`, `generate_image`, `draft_video`, MCP tools, or
 //     `delegate_to_agent` works in chat and *silently loses them* in a workflow,
 //     because those deliver results through a per-turn attachment sink that a
 //     durable activity finishes too far away from to drain.
@@ -47,6 +47,7 @@ export interface CapabilityChip {
 // workflow step. Keep in step with that docstring.
 export const NOT_IN_WORKFLOW_STEPS = new Set([
   "generate_image",
+  "draft_video",
   "edit_image",
   "process_document",
   "analyze_attachment",
@@ -59,15 +60,9 @@ export const NOT_IN_WORKFLOW_STEPS = new Set([
 // The tools a *step* may add to itself, DERIVED rather than hand-listed: every
 // user-attachable tool, minus the ones that cannot work in a workflow step.
 //
-// Deriving it is the point. A hand-written list would happily offer
-// `generate_image`, which would save cleanly, validate cleanly, and then do
-// nothing — a checkbox for a capability that is structurally absent. Because
-// this subtracts `NOT_IN_WORKFLOW_STEPS`, adding a tool to either list keeps the
-// checkboxes honest with no second edit.
-//
-// The server deliberately accepts the *wider* agent-attachable set: it is one
-// allowlist instead of two that can drift, and a step carrying a chat-only tool
-// already renders an explicit "chat only" chip rather than a silent no-op.
+// The server accepts the wider agent-attachable set for saved definitions.
+// Show chat-only names on inherited agents and saved steps as chips, not
+// checkboxes: the workflow capability builder never supplies their handlers.
 export const STEP_ATTACHABLE_TOOLS: string[] = ATTACHABLE_TOOLS.filter(
   (t) => !NOT_IN_WORKFLOW_STEPS.has(t),
 );

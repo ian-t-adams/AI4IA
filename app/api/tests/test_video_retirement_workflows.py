@@ -42,14 +42,14 @@ def install_retirement(client):
     return automation, calls, sent
 
 
-def seed(client, selection, retired):
+def seed(client, selection, retired, tool=TOOL):
     session = client.post("/api/sessions", json={
         "model": "gpt-5.4", "libraryDocumentIds": [],
     }).json()
     agent = UserAgent(
         id="legacy-creator", name="legacy-creator", displayName="Legacy creator",
         userId=session["userId"], systemPrompt="Calculate carefully.",
-        tools=["calculator", *([TOOL] if retired and selection == "agent" else [])],
+        tools=["calculator", *([tool] if retired and selection == "agent" else [])],
     )
     workflow = Workflow(
         id="legacy-flow", name="legacy-flow", displayName="Legacy flow",
@@ -57,7 +57,7 @@ def seed(client, selection, retired):
             WorkflowStep(agent="testleaf", instruction="Calculate {input}."),
             WorkflowStep(
                 agent=agent.name, instruction="Check {previous}.",
-                extraTools=[TOOL] if retired and selection == "step" else [],
+                extraTools=[tool] if retired and selection == "step" else [],
             ),
         ],
     )
@@ -172,13 +172,13 @@ def test_automation_refuses_retired_selection_before_admission_or_schedule_activ
 
 
 @pytest.mark.parametrize("selection", ["agent", "step"])
-@pytest.mark.parametrize("retired", [False, True])
+@pytest.mark.parametrize("tool", [None, TOOL, "generate_image", "draft_video"])
 @pytest.mark.parametrize("single_step", [False, True])
-def test_worker_execution_refuses_retired_frozen_step_before_model_call(
-    client, selection, retired, single_step,
+def test_worker_refuses_retired_video_but_omits_chat_only_media_from_frozen_steps(
+    client, selection, tool, single_step,
 ):
     _, calls, _ = install_retirement(client)
-    _, agent, workflow = seed(client, selection, retired)
+    _, agent, workflow = seed(client, selection, bool(tool), tool)
     state = client.app.state
     composed = client.portal.call(state.agent_service.catalog_for, agent.userId, state.agents)
     kwargs = dict(
@@ -195,11 +195,14 @@ def test_worker_execution_refuses_retired_frozen_step_before_model_call(
     else:
         result = client.portal.call(partial(run_workflow, workflow, **kwargs))
         ok, error = result.ok, result.text
-    if retired:
+    if tool == TOOL:
         assert not ok and "generate_video is retired" in error
         assert calls == []
     else:
         assert ok and calls
+        offered = {t["function"]["name"] for body in calls for t in body.get("tools", [])}
+        assert "calculator" in offered
+        assert offered.isdisjoint({"generate_image", "draft_video"})
     assert_unchanged(client, agent, workflow)
 
 

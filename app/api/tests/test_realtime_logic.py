@@ -294,6 +294,7 @@ def test_resolve_speech_provider_uses_managed_catalog_model(
         model_gateway_api_key="proxy-ingress-key",
         realtime_base_url="https://replacement.azure-api.net/openai",
         realtime_gateway_api_key="realtime-key",
+        speech_transport="legacy_gateway",
         speech_voice_live_enabled=True,
         voice_provider_allowlist="azure_openai,speech_voice_live",
         voice_default_provider="azure_openai",
@@ -326,6 +327,7 @@ def test_resolve_speech_provider_absent_model_uses_catalog_default():
     settings = make_settings(
         env="dev",
         realtime_enabled=True,
+        speech_transport="legacy_gateway",
         speech_voice_live_enabled=True,
         voice_provider_allowlist="azure_openai,speech_voice_live",
         speech_voice_live_base_url="https://replacement.azure-api.net/speech/voice-live",
@@ -371,6 +373,7 @@ def test_resolve_speech_provider_rejects_non_catalog_model_exactly(model_id):
     settings = make_settings(
         env="dev",
         realtime_enabled=True,
+        speech_transport="legacy_gateway",
         speech_voice_live_enabled=True,
         voice_provider_allowlist="azure_openai,speech_voice_live",
         speech_voice_live_base_url="https://replacement.azure-api.net/speech/voice-live",
@@ -393,6 +396,7 @@ def test_resolve_speech_provider_region_match_is_exact(region):
     settings = make_settings(
         env="dev",
         realtime_enabled=True,
+        speech_transport="legacy_gateway",
         speech_voice_live_enabled=True,
         voice_provider_allowlist="azure_openai,speech_voice_live",
         speech_voice_live_base_url="https://replacement.azure-api.net/speech/voice-live",
@@ -416,6 +420,7 @@ def test_missing_provider_uses_the_server_advertised_default():
         realtime_enabled=True,
         voice_provider_allowlist="azure_openai,speech_voice_live",
         voice_default_provider="speech_voice_live",
+        speech_transport="legacy_gateway",
         speech_voice_live_enabled=True,
         speech_voice_live_base_url="https://replacement.azure-api.net/speech/voice-live",
         speech_voice_live_gateway_api_key="speech-key",
@@ -450,6 +455,7 @@ def test_disabled_or_incomplete_speech_provider_fails_before_resolution(
         realtime_enabled=True,
         voice_provider_allowlist="azure_openai,speech_voice_live",
         voice_default_provider="azure_openai",
+        speech_transport="legacy_gateway",
         speech_voice_live_enabled=enabled,
         speech_voice_live_base_url=base_url,
         speech_voice_live_gateway_api_key=api_key,
@@ -563,6 +569,7 @@ def _speech_resolution(voice_provider_catalog=None):
     settings = make_settings(
         env="dev",
         realtime_enabled=True,
+        speech_transport="legacy_gateway",
         speech_voice_live_enabled=True,
         voice_provider_allowlist="azure_openai,speech_voice_live",
         speech_voice_live_base_url="https://replacement.azure-api.net/speech/voice-live",

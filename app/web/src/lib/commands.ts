@@ -1,9 +1,5 @@
-// Slash-command definitions for the composer's "/" autocomplete menu. These
-// mirror what the backend recognizes: built-in action commands handled in
-// agents/command_service.py, plus the user-runnable tools (agents/tool_exec.py
-// USER_ATTACHABLE_TOOL_NAMES + SELECTABLE_SYNTHETIC_TOOL_NAMES). The backend is
-// the source of truth; an unknown "/x" simply replies "Unknown command", so this
-// list only drives suggestions and can drift safe.
+// The composer suggests actions and tools even when a tool is disabled.
+// The API decides which commands it recognizes and which tools may run.
 
 export interface SlashCommand {
   /** Token after the slash, e.g. "help" or "calculator". */

@@ -21,6 +21,7 @@ from ..citations import MessageCitation, RetrievedSource
 from ..receipts import ExecutionReceipt
 from ..safety import MessageSafety
 from ..publishing.refs import AssetVersionRef, publication_handle
+from ..video_jobs.profiles import VideoSettings
 from .chat_continuation import ChatContinuation
 
 
@@ -60,6 +61,19 @@ class MessageSource(str, Enum):
     voice = "voice"
 
 
+class VideoDraft(BaseModel):
+    """Private review data only, never a job, authorization or submission."""
+
+    model_config = ConfigDict(extra="forbid")
+    model: str
+    fullName: str
+    prompt: str
+    settings: VideoSettings
+    estimatedUsd: float | None
+    validFrom: str | None
+    validUntil: str | None
+
+
 class MessageAttachment(BaseModel):
     """A non-text artifact produced during a turn and rendered alongside the
     message text.
@@ -78,6 +92,7 @@ class MessageAttachment(BaseModel):
     id: str
     kind: str = "image"
     mimeType: str = "image/png"
+    videoDraft: VideoDraft | None = Field(default=None, exclude_if=lambda value: value is None)
     prompt: str | None = None
     model: str | None = None
     provider: str | None = None

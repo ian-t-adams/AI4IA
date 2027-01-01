@@ -24,15 +24,21 @@ from pydantic import BaseModel
 
 from ..agents.consent import ToolConsentState
 from .composer import Candidate, ComposerConflict, ComposerIntent, selected_exchange
-from .cosmos_deletion import CosmosDeletionMixin, batch_failed_at, require_etag
+from .cosmos_deletion import (
+    CosmosDeletionMixin,
+    active_generation_predicate,
+    batch_failed_at,
+    require_etag,
+)
 from .deletion_models import (
     CAS_ATTEMPTS,
+    ConversationBusyError,
     DeletionDisabledError,
     DeletionIntegrityError,
     DeletionMigrationRequiredError,
-    DeletionUnavailableError,
 )
 from .models import (
+    MAX_LIBRARY_DOCUMENTS_PER_SESSION,
     Document,
     Message,
     MessageRole,
@@ -41,7 +47,11 @@ from .models import (
     normalize_session_patch_changes,
     normalize_session_title,
 )
-from .repository import SessionConflictError, SessionNotFoundError
+from .repository import (
+    SessionConflictError,
+    SessionLibraryDocumentLimitError,
+    SessionNotFoundError,
+)
 from .chat_continuation import CHAT_HEAD_ID, CHAT_HEAD_KIND, is_chat_head, validate_chat_transition
 
 
@@ -127,28 +137,44 @@ class CosmosSessionRepository(CosmosDeletionMixin):
         the session's normal 404. ``etag`` makes the patch conditional
         (``IfNotModified``) so a concurrent *edit* instead raises
         ``CosmosAccessConditionFailedError`` for the caller's own retry loop.
+        Without one, a v1 record is guarded only by its active generation: an
+        unrelated concurrent write is not a conflict, a tombstone refuses it.
         """
-        from azure.cosmos.exceptions import CosmosResourceNotFoundError
+        from azure.cosmos.exceptions import (
+            CosmosAccessConditionFailedError,
+            CosmosResourceNotFoundError,
+        )
 
-        raw = await self._read_session_raw(user_id, session_id)
-        self._assert_active(raw, user_id, session_id)
-        if raw.get("deletionProtocol") == 1 and etag is None:
-            etag = require_etag(raw)
-        kwargs: dict[str, Any] = {}
-        if etag is not None:
-            from azure.core import MatchConditions
+        first: dict[str, Any] | None = None
+        for _ in range(CAS_ATTEMPTS):
+            raw = await self._read_session_raw(user_id, session_id)
+            self._assert_active(raw, user_id, session_id)
+            self._assert_same_generation(first, raw)
+            first = first or raw
+            kwargs: dict[str, Any] = {}
+            if etag is not None:
+                from azure.core import MatchConditions
 
-            kwargs["etag"] = etag
-            kwargs["match_condition"] = MatchConditions.IfNotModified
-        try:
-            await self._sessions.patch_item(
-                item=session_id,
-                partition_key=user_id,
-                patch_operations=patch_operations,
-                **kwargs,
-            )
-        except CosmosResourceNotFoundError as exc:
-            raise SessionNotFoundError(session_id) from exc
+                kwargs["etag"] = etag
+                kwargs["match_condition"] = MatchConditions.IfNotModified
+            elif raw.get("deletionProtocol") == 1:
+                kwargs["filter_predicate"] = active_generation_predicate(raw)
+            try:
+                await self._sessions.patch_item(
+                    item=session_id,
+                    partition_key=user_id,
+                    patch_operations=patch_operations,
+                    **kwargs,
+                )
+                return
+            except CosmosResourceNotFoundError as exc:
+                raise SessionNotFoundError(session_id) from exc
+            except CosmosAccessConditionFailedError:
+                if "filter_predicate" not in kwargs:
+                    raise
+                # Nothing was applied; re-read (a tombstone becomes not found).
+                continue
+        raise ConversationBusyError("session_patch", "Conversation update is contended")
 
     async def create_session(self, session: Session) -> Session:
         if self._deletion_enabled:
@@ -376,6 +402,8 @@ class CosmosSessionRepository(CosmosDeletionMixin):
             else:
                 values = list(current)
             if add and document_id not in values:
+                if len(values) >= MAX_LIBRARY_DOCUMENTS_PER_SESSION:
+                    raise SessionLibraryDocumentLimitError(session_id)
                 values.append(document_id)
             elif not add:
                 values = [value for value in values if value != document_id]
@@ -1066,7 +1094,7 @@ class CosmosSessionRepository(CosmosDeletionMixin):
                 if batch_failed_at(exc, 1, 404, 409, 412):
                     continue
                 raise
-        raise DeletionUnavailableError("Message write is contended")
+        raise ConversationBusyError("message_write", "Message write is contended")
 
     async def consume_tool_approval(
         self, user_id: str, session_id: str, message_id: str, request_id: str

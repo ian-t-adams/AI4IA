@@ -480,14 +480,15 @@ def test_chat_only_tools_are_reported_unavailable_to_a_workflow_step() -> None:
 def test_chat_only_reporting_does_not_disturb_tools_that_do_build() -> None:
     """Control: a shared capability alongside a chat-only one still builds."""
     built = build_shared_capabilities(
-        attached_tool_names=["remember_memory", "generate_image"],
+        attached_tool_names=["remember_memory", "generate_image", "draft_video"],
         user_id="u1",
         nonce="n",
         session_id="s1",
         memory=_FakeMemory(),
     )
     assert [t["function"]["name"] for t in built.tools] == [REMEMBER_TOOL_NAME]
-    assert set(built.unavailable) == {"generate_image"}
+    assert set(built.unavailable) == {"generate_image", "draft_video"}
+    assert set(built.handlers) == {REMEMBER_TOOL_NAME}
 
 
 # --- Unattended runs require approval for sensitive tools ---------------------

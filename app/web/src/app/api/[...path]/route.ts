@@ -3,6 +3,7 @@
 // the API can remain internal-only. SSE responses are streamed through.
 import { NextRequest } from "next/server";
 import { parseEnabledFlag } from "@/lib/envFlags";
+import { privateVideoBytes, verifiedVideoLength } from "@/lib/privateVideo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -102,6 +103,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   }
   const method = req.method.toUpperCase();
   const video = path[0] === "video-jobs";
+  const clip = video && method === "GET" && path.length === 3 && ["content", "download"].includes(path[2]);
   if (CHAT_PILOT_UI_ENABLED && !pilotRouteAllowed(method, path)) {
     return Response.json(
       {
@@ -130,13 +132,16 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   const headers = new Headers();
   req.headers.forEach((value, key) => {
     const lk = key.toLowerCase();
-    if (HOP_BY_HOP.has(lk) || reqDynamicHop.includes(lk)) return;
+    if (HOP_BY_HOP.has(lk) || reqDynamicHop.includes(lk) || lk.startsWith("x-gw-")) return;
+    if ((video || path[0] === "photo-avatars") &&
+        ["traceparent", "tracestate", "baggage", "x-correlation-id"].includes(lk)) return;
     headers.set(key, value);
   });
   // Dev-auth identity: the proxy is the sole authority for X-Dev-User so the
   // browser can't spoof another user. Overwrite when configured, else drop it.
   if (DEV_USER) headers.set("x-dev-user", DEV_USER);
   else headers.delete("x-dev-user");
+  if (clip) headers.set("Accept-Encoding", "identity");
 
   const hasBody = method !== "GET" && method !== "HEAD";
   const init: RequestInit & { duplex?: "half" } = {
@@ -148,7 +153,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
     (method === "POST" && encodedPath === "decisions/run") ||
     (method === "GET" && (video || encodedPath === "decisions/options"))
   ) {
-    init.signal = req.signal;
+    init.signal = clip ? AbortSignal.any([req.signal, AbortSignal.timeout(120_000)]) : req.signal;
   }
   if (hasBody) {
     init.body = req.body;
@@ -175,7 +180,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
       { detail: "API upstream unavailable" },
       {
         status: 502,
-        ...(CHAT_PILOT_UI_ENABLED ? { headers: { "Cache-Control": "no-store" } } : {}),
+        ...(CHAT_PILOT_UI_ENABLED || video ? { headers: { "Cache-Control": "no-store" } } : {}),
       },
     );
   }
@@ -184,6 +189,25 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
+
+  if (clip && upstream.ok) {
+    try {
+      if (respDynamicHop.some((key) => ["content-type", "content-length", "cache-control"].includes(key))) {
+        await upstream.body?.cancel();
+        throw new Error("Invalid video metadata");
+      }
+      const bytes = await privateVideoBytes(upstream, "api");
+      return new Response(bytes, { headers: {
+        "Content-Type": "video/mp4", "Content-Length": String(bytes.byteLength),
+        [verifiedVideoLength]: String(bytes.byteLength),
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        ...(path[2] === "download" ? { "Content-Disposition": 'attachment; filename="generated-video.mp4"' } : {}),
+      } });
+    } catch {
+      return Response.json({ detail: "Video content unavailable." },
+        { status: 502, headers: { "Cache-Control": "no-store" } });
+    }
+  }
 
   const respHeaders = new Headers();
   upstream.headers.forEach((value, key) => {
