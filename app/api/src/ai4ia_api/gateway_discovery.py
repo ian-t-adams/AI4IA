@@ -31,9 +31,7 @@ _DATA = Path(__file__).parent / "data" / "gateway_consumer_catalog.json"
 
 # App release holds, keyed by issued model name. These stay non-callable even
 # when the gateway enables an operation; lifting one belongs to its own PR.
-RELEASE_HOLDS: dict[str, tuple[str, ...]] = {
-    "embed-v-4-0": ("#765",),
-}
+RELEASE_HOLDS: dict[str, tuple[str, ...]] = {}
 
 # Issued models whose gateway enablement is not runtime qualification.
 RUNTIME_UNQUALIFIED: dict[str, str] = {
@@ -44,6 +42,7 @@ RUNTIME_UNQUALIFIED: dict[str, str] = {
     "gpt-4o-mini-tts": "candidate-not-qualified; app-origin speech acceptance remains unproven.",
     "flux-2-pro": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
     "flux-2-flex": "candidate-not-qualified; app-origin image generation acceptance remains unproven.",
+    "embed-v-4-0": "candidate-not-qualified; app-origin embedding acceptance remains unproven.",
     "gpt-6-1-terra": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
     "gpt-6-2-sol-dz": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
     "gpt-6-2-astra-dz": "candidate-not-qualified; app-origin chat acceptance remains unproven.",
