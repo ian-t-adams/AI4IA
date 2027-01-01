@@ -58,6 +58,7 @@ from .agents.consent import ApprovalSource, ToolConsentSummary
 from .logging_setup import gateway_tracing_enabled
 from .model_evidence import ModelCallEvidence, ModelCallRecorder, ReceiptCostSummary, combine_costs
 from .safety import MessageSafety
+from .chat_timing import ReceiptTiming
 from .trace_summary import TraceSummary, best_effort, current_summary, safe_run_id, summary_outcome
 from .usage.models import TokenUsage
 from .usage.workflow_evidence import ReceiptWorkflowMoney
@@ -293,6 +294,7 @@ class ReceiptRuntime(BaseModel):
     """Where the turn actually ran."""
 
     modelId: str | None = None
+    requestedModelVersion: str | None = Field(default=None, exclude_if=lambda value: value is None)
     deployment: str | None = None
     region: str | None = None
     sku: str | None = None
@@ -383,6 +385,7 @@ class ExecutionReceipt(BaseModel):
     """
 
     version: int = RECEIPT_VERSION
+    timing: ReceiptTiming | None = Field(default=None, exclude_if=lambda value: value is None)
     correlationId: str | None = None
     runtime: ReceiptRuntime = Field(default_factory=ReceiptRuntime)
 

@@ -7,11 +7,22 @@ turns into a 429/403 on POST /api/chat — then lifts cleanly on DELETE.
 """
 from __future__ import annotations
 
+import time
+
+import httpx
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
+from ai4ia_api.auth.entra import EntraAuthProvider
 from ai4ia_api.main import create_app
+from ai4ia_api.routers.entitlements import COST_CAP_COVERAGE, TOKEN_CAP_COVERAGE
 from tests.conftest import FakeGateway, make_settings
+from tests.test_admin_unrestricted import AUDIENCE as APP_AUDIENCE
+from tests.test_admin_unrestricted import ISSUER, KID, ORDINARY, SUBJECT_ADMIN, TENANT
+from tests.test_apps_gateway import _apps_settings
+from tests.test_auth_entra import _new_keypair
+from tests.test_thin_gateway_consumer import _token as gateway_token
 
 ADMIN = {"X-Dev-User": "alice"}
 
@@ -147,6 +158,98 @@ def test_put_rejects_a_negative_sandbox_cap(client):
         headers=ADMIN,
     )
     assert r.status_code == 422
+
+
+def test_every_view_states_what_a_token_or_cost_cap_counts(client):
+    """A stored cost cap must not read as a spend bound: it counts only priced
+    turns, and gateway-routed chat has no app-side price (audit api-core-B3)."""
+    uid = _internal_id(client, {"X-Dev-User": "target"})
+    for body, expected in (
+        ({"costPerDayMicroUsd": 1, "requestsPerMinute": 5}, [COST_CAP_COVERAGE]),
+        ({"costPerMonthMicroUsd": 1, "tokensPerMonth": 10}, [COST_CAP_COVERAGE, TOKEN_CAP_COVERAGE]),
+        ({"tokensPerDay": 10}, [TOKEN_CAP_COVERAGE]),
+        ({"requestsPerMinute": 5, "computeExecutionsPerDay": 1}, []),
+    ):
+        put = client.put(f"/api/admin/entitlements/{uid}", json=body, headers=ADMIN)
+        assert put.status_code == 200, put.text
+        assert put.json()["capCoverage"] == expected
+        got = client.get(f"/api/admin/entitlements/{uid}", headers=ADMIN).json()
+        assert got["capCoverage"] == expected
+        mine = client.get("/api/entitlement", headers={"X-Dev-User": "target"}).json()
+        assert mine["capCoverage"] == expected
+    assert client.get("/api/entitlement", headers={"X-Dev-User": "bob"}).json()["capCoverage"] == []
+
+
+def test_apps_lane_cost_cap_counts_no_gateway_chat_until_priced_turns_reach_it(
+    tmp_path, monkeypatch,
+):
+    """COST_CAP_COVERAGE is what the apps lane does: gateway-routed chat records
+    unknown cost (never $0 spend), so a 1 micro-USD cap admits it until a priced
+    turn reaches the cap. Fully offline; any real transport fails the test."""
+    async def no_network(*_args, **_kwargs):
+        pytest.fail("attempted a real HTTP transport")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", no_network)
+    private, jwks = _new_keypair(KID)
+    app = create_app(_apps_settings(
+        tmp_path, entra_tenant_id=TENANT, entra_audience=APP_AUDIENCE,
+        admin_subjects=SUBJECT_ADMIN, applicationinsights_connection_string=None,
+    ))
+    calls: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        })
+
+    def bearer(subject: str) -> dict[str, str]:
+        now = int(time.time())
+        token = jwt.encode({
+            "aud": APP_AUDIENCE, "iss": ISSUER, "tid": TENANT, "oid": subject,
+            "iat": now, "exp": now + 3600, "roles": [],
+        }, private, algorithm="RS256", headers={"kid": KID})
+        return {"Authorization": "Bearer " + token}
+
+    with TestClient(app) as client:
+        provider = EntraAuthProvider(audience=APP_AUDIENCE, allowed_tenants=[TENANT])
+        provider._jwks_cache[TENANT] = (time.time() + 3600, jwks)
+        app.state.auth_provider = provider
+        app.state.gateway._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        app.state.gateway._shared_token_provider = gateway_token
+        member, admin = bearer(ORDINARY), bearer(SUBJECT_ADMIN)
+        owner = client.get("/api/entitlement", headers=member).json()["userId"]
+        stored = client.put(
+            f"/api/admin/entitlements/{owner}", json={"costPerDayMicroUsd": 1}, headers=admin,
+        )
+        assert stored.status_code == 200, stored.text
+        assert stored.json()["capCoverage"] == [COST_CAP_COVERAGE]
+        session = client.post(
+            "/api/sessions", json={"model": "gpt-5.4", "libraryDocumentIds": []}, headers=member,
+        )
+        assert session.status_code == 201, session.text
+
+        def chat() -> httpx.Response:
+            return client.post("/api/chat", json={
+                "sessionId": session.json()["id"], "content": "synthetic", "stream": False,
+                "allowTools": False, "allowAutomaticMemory": False,
+            }, headers=member)
+
+        for _turn in range(2):
+            assert chat().status_code == 200
+        repo = app.state.usage._repo
+        turns = [row for row in repo._by_user[owner] if row.model == "gpt-5.4"]
+        assert len(turns) >= 2
+        assert all(not row.costKnown and row.estCostMicroUsd is None for row in turns)
+
+        dispatched = len(calls)
+        priced = turns[0].model_copy(update={"id": "priced", "costKnown": True, "estCostMicroUsd": 1})
+        client.portal.call(repo.record, priced)
+        refused = chat()
+        assert refused.status_code == 429, refused.text
+        assert refused.json()["detail"] == "Daily cost budget reached."
+        assert len(calls) == dispatched
 
 
 # ---- admin gating under spoofable dev auth (deployed env) ----

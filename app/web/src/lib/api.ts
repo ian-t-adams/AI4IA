@@ -12,8 +12,12 @@ import type {
   ImageEditResponse,
   ImageGenerationPreferences,
   ImageOptionsResponse,
+  CompareOptions,
+  ComparisonRequest,
+  GenerationRequest,
   InitializationPage,
   Message,
+  MessageAttachment,
   ModelCatalog,
   PendingToolApprovalPrompt,
   RetrievedSource,
@@ -81,19 +85,24 @@ export function apiErrorDetail(reason: unknown): string {
       : "Something went wrong.";
 }
 
-async function jsonOrThrow<T>(resp: Response): Promise<T> {
-  if (!resp.ok) {
-    let detail = resp.statusText;
-    let code: string | null = null;
-    try {
-      const body = await resp.json();
-      detail = body?.detail ?? detail;
-      if (typeof body?.code === "string") code = body.code;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(resp.status, String(detail), code);
+// Builds the ApiError for a non-2xx response from the API's JSON error body
+// (`detail`, `code`), keeping `fallback` as the detail when the body is empty,
+// not JSON or has no detail.
+async function apiErrorFrom(resp: Response, fallback: string): Promise<ApiError> {
+  let detail = fallback;
+  let code: string | null = null;
+  try {
+    const body = await resp.json();
+    detail = body?.detail ?? detail;
+    if (typeof body?.code === "string") code = body.code;
+  } catch {
+    /* non-JSON error body */
   }
+  return new ApiError(resp.status, String(detail), code);
+}
+
+async function jsonOrThrow<T>(resp: Response): Promise<T> {
+  if (!resp.ok) throw await apiErrorFrom(resp, resp.statusText);
   return (await resp.json()) as T;
 }
 
@@ -103,9 +112,7 @@ async function deleteOrThrow(
   action = "delete",
 ): Promise<void> {
   const resp = await apiFetch(path, { method: "DELETE" });
-  if (!resp.ok) {
-    throw new Error(`${resp.status}: failed to ${action} ${label}`);
-  }
+  if (!resp.ok) throw await apiErrorFrom(resp, `failed to ${action} ${label}`);
 }
 
 export async function listModels(): Promise<ModelCatalog> {
@@ -123,6 +130,33 @@ export async function getVoiceLiveConfig(): Promise<VoiceLiveProviderCatalogResp
 export async function getImageOptions(): Promise<ImageOptionsResponse> {
   return jsonOrThrow(
     await apiFetch("/api/images/options", { cache: "no-store" }),
+  );
+}
+
+export async function getCompareOptions(): Promise<CompareOptions> {
+  return jsonOrThrow(await apiFetch("/api/chat/compare/options", { cache: "no-store" }));
+}
+
+async function postTurn<T>(path: string, body: object): Promise<T> {
+  return jsonOrThrow(await apiFetch(path, {
+    method: "POST",
+    redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }));
+}
+
+export function generateSessionImage(body: GenerationRequest & { sessionId: string; intentId: string }) {
+  return postTurn<{ messages: Message[] }>("/api/images/session-generations", body);
+}
+
+export function compareModels(body: ComparisonRequest & { sessionId: string; intentId: string }) {
+  return postTurn<{ comparisonId: string; messages: Message[] }>("/api/chat/compare", body);
+}
+
+export function selectComparison(sessionId: string, comparisonId: string, candidate: "A" | "B") {
+  return postTurn<{ messages: Message[] }>(
+    `/api/chat/compare/${encodeURIComponent(comparisonId)}/select`, { sessionId, candidate },
   );
 }
 
@@ -793,7 +827,7 @@ export async function reconcileSessionDeletion(id: string): Promise<DeletionStat
 
 export async function listMessages(sessionId: string, signal?: AbortSignal): Promise<Message[]> {
   return jsonOrThrow(
-    await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages?includeComparisons=true`, {
       cache: "no-store",
       ...(signal ? { signal } : {}),
     }),
@@ -1055,13 +1089,14 @@ export interface StreamHandlers {
   // the UI can show "Searching the web..." while it runs. Ignored by callers that
   // don't render activity.
   onStep?: (step: ActivityStep) => void;
+  onMediaAttachment?: (attachment: MessageAttachment) => void;
   // Called when the server held one or more tool calls pending a per-invocation
   // human approval. Each prompt carries its one-time grant, delivered here and
   // nowhere else — it is not on the persisted message. Ignored by callers that
   // don't render approvals, which simply means those calls stay unexecuted.
   onApprovals?: (prompts: PendingToolApprovalPrompt[]) => void;
-  // Called when the caller aborts the stream (e.g. Stop button). Lets the UI
-  // reconcile with the server, which persists a `cancelled` assistant message.
+  // Reconcile after Stop. The API can persist `cancelled` only if it
+  // observes the disconnect; a browser abort alone does not confirm it.
   onAbort?: (info?: {
     accepted: boolean;
     persistenceFailed: boolean;
@@ -1083,8 +1118,20 @@ export async function denyToolApproval(sessionId: string, prompt: PendingToolApp
   }));
 }
 
-// Streams a chat completion. Returns an abort function the caller can invoke
-// to cancel the in-flight request (the backend persists a cancelled status).
+// The API's error body is JSON (`detail`, `code`, `correlation_id`); report its
+// detail as jsonOrThrow does, and any other body (plain text, HTML) as sent.
+function streamErrorDetail(body: string): string {
+  try {
+    const detail: unknown = JSON.parse(body)?.detail;
+    if (typeof detail === "string") return detail;
+  } catch {
+    /* non-JSON error body */
+  }
+  return body;
+}
+
+// Streams chat and returns a browser abort function. The proxy relies on
+// response-body cancellation rather than forwarding the request's abort signal.
 export function streamChat(
   input: ChatRequestRestrictions & {
     sessionId: string;
@@ -1117,8 +1164,8 @@ export function streamChat(
         ...(options.rejectRedirects ? { redirect: "error" as const } : {}),
       });
       if (!resp.ok || !resp.body) {
-        const detail = await resp.text().catch(() => resp.statusText);
-        handlers.onError(`${resp.status}: ${detail}`, {
+        const body = await resp.text().catch(() => resp.statusText);
+        handlers.onError(`${resp.status}: ${streamErrorDetail(body)}`, {
           accepted: false,
           persistenceFailed: false,
           definitePreAcceptance: resp.status >= 400 && resp.status < 500,
@@ -1215,6 +1262,15 @@ export function streamChat(
             }
             if (obj.step) {
               handlers.onStep?.(obj.step as ActivityStep);
+              continue;
+            }
+            if (obj.mediaAttachment) {
+              const item = obj.mediaAttachment;
+              if (sawMetadata && typeof item.id === "string" && item.id &&
+                (item.kind === "image" || (item.kind === "video_draft" && item.videoDraft?.settings &&
+                  typeof item.videoDraft.prompt === "string"))) {
+                handlers.onMediaAttachment?.(item);
+              }
               continue;
             }
             if (Array.isArray(obj.approvals)) {

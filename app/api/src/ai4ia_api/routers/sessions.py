@@ -24,6 +24,7 @@ from ..images.service import (
     DEFAULT_SIZE,
 )
 from ..sessions.models import (
+    comparison_context,
     ImageGenerationPreferences,
     MAX_LIBRARY_DOCUMENTS_PER_SESSION,
     Message,
@@ -36,6 +37,7 @@ from ..sessions.models import (
 )
 from ..sessions.repository import (
     SessionConflictError,
+    SessionLibraryDocumentLimitError,
     SessionRepository,
 )
 from ..sessions.deletion_models import (
@@ -280,10 +282,11 @@ async def _validate_policy_fields(
         ) from exc
     added = normalized_overrides.added
     removed = normalized_overrides.removed
+    # An empty addition set needs no tool discovery.
     unavailable = (
         set(added)
         - await _conversation_addable_tools(request, user.internal_user_id)
-        if validate_tools
+        if validate_tools and added
         else set()
     )
     if unavailable:
@@ -522,6 +525,14 @@ async def associate_library_document(
         return await repo.mutate_library_document_ids(
             user.internal_user_id, session_id, document_id, add=True
         )
+    except SessionLibraryDocumentLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"A conversation can use at most {MAX_LIBRARY_DOCUMENTS_PER_SESSION} "
+                "library documents; remove one before adding another."
+            ),
+        ) from exc
     except SessionConflictError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -606,8 +617,11 @@ async def list_messages(
     session_id: str,
     request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
+    includeComparisons: bool = False,
 ) -> list[Message]:
-    return await _repo(request).list_messages(user.internal_user_id, session_id)
+    rows = await _repo(request).list_messages(user.internal_user_id, session_id)
+    # Legacy clients seed voice from every transcript row, ignoring replay flags.
+    return rows if includeComparisons else comparison_context(rows)
 
 
 class VoiceTurnInput(BaseModel):

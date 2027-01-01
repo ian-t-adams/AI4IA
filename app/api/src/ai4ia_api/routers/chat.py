@@ -38,6 +38,7 @@ from ..gateway.client import (
 )
 from ..logging_setup import emit_custom_event, emit_security_block, get_correlation_id
 from ..sessions.models import (
+    comparison_context,
     Document,
     Message,
     MessageAttachment,
@@ -114,7 +115,8 @@ from ..agents.tool_exec import (
 from ..agents.tools import ToolRegistry
 from ..entitlements.service import EntitlementService
 from ..images.artifacts import ImageArtifactStore
-from ..images.availability import NO_IMAGE_EDIT_MODEL_DETAIL, image_editing_availability
+from ..images.availability import NO_IMAGE_EDIT_MODEL_DETAIL, image_editing_availability, image_generation_available
+from ..video_jobs.capability import DRAFT_VIDEO_TOOL_NAME, UNAVAILABLE, build_video_draft_capability, draft_profiles
 from ..images.capability import GENERATE_IMAGE_TOOL_NAME, build_image_capability
 from ..images.edit_capability import EDIT_IMAGE_TOOL_NAME, build_image_edit_capability
 from ..images.editing import ImageEditService
@@ -502,7 +504,7 @@ def _history(messages: list[Message], system_prompt: str | None) -> list[dict]:
         out.append({"role": "system", "content": system_prompt})
     out.extend(
         {"role": m.role.value, "content": m.content}
-        for m in messages
+        for m in comparison_context(messages)
         if _replayable(m)
     )
     return out
@@ -872,6 +874,18 @@ _TOOL_COMMAND_USAGE: dict[str, str] = {
 }
 
 
+async def _video_offer(
+    request: Request, user: AuthenticatedUser, agent: AgentSpec | None,
+    entry: ModelEntry | None, system_prompt: str | None,
+) -> tuple[dict[str, dict[str, Any]], str | None]:
+    if not agent or DRAFT_VIDEO_TOOL_NAME not in agent.tools or not entry or not entry.supportsTools:
+        return {}, system_prompt
+    profiles = await draft_profiles(request.app.state, user)
+    if not profiles:
+        system_prompt = f"{system_prompt or ''}\n{UNAVAILABLE} If asked for video, tell the user this."
+    return profiles, system_prompt
+
+
 def _capability_tool_available(
     name: str,
     *,
@@ -893,7 +907,7 @@ def _capability_tool_available(
     if name == RESEARCH_COMMAND_NAME:
         return web_search is not None
     if name == GENERATE_IMAGE_TOOL_NAME:
-        return settings.image_generation_enabled and image_artifacts is not None
+        return image_generation_available(settings, image_artifacts, catalog)
     if name == EDIT_IMAGE_TOOL_NAME:
         return image_editing_availability(
             editing_enabled=settings.image_editing_enabled,
@@ -1382,6 +1396,7 @@ async def chat(
     # Which Azure surface serves this model (chat completions vs Responses API).
     entry = catalog.get(model_id)
     api = entry.api if entry is not None else "chat"
+    video_profiles, system_prompt = await _video_offer(request, user, agent, entry, system_prompt)
 
     # Per-model generation scaling. Cap the requested max-output to
     # this model's declared ceiling (lower-only) and, when the user left the
@@ -1840,9 +1855,11 @@ async def chat(
         overrides=request_overrides,
     )
     receipt_draft = ReceiptDraft(
+        timing=turn_timing,
         correlation_id=correlation_id,
         runtime=ReceiptRuntime(
             modelId=model_id,
+            requestedModelVersion=deployment.modelVersion,
             deployment=deployment.deploymentName,
             region=deployment.region,
             sku=deployment.sku,
@@ -2242,15 +2259,11 @@ async def chat(
                     extra_handlers = {**extra_handlers, **a_handlers}
             except Exception:  # noqa: BLE001 - analysis must never break a turn
                 logger.warning("analyze_attachment capability build failed", exc_info=True)
-        # When the agent attaches the ``generate_image`` tool, inject
-        # the synthetic image-generation capability. It needs real services (the
-        # gateway, catalog, entitlement gate, usage meter, and durable artifact
-        # store), so it cannot run through the registry executor like a builtin —
-        # it is built here per turn, bound to this user. Disjoint tool name (the
-        # runtime asserts no collisions). Best-effort: a build failure leaves the
-        # agent with its other tools. Produced images are collected in
-        # ``image_sink`` and attached to the assistant message below.
-        image_sink: list[MessageAttachment] = []
+        # Owner-bound media results travel separately from the model's final text.
+        media_sink: list[MessageAttachment] = []
+        v_tools, v_handlers = build_video_draft_capability(request.app.state, user, video_profiles, media_sink)
+        extra_tools = [*extra_tools, *v_tools]
+        extra_handlers = {**extra_handlers, **v_handlers}
         if GENERATE_IMAGE_TOOL_NAME in agent.tools and image_artifacts is not None:
             try:
                 img_service = ImageGenerationService(
@@ -2264,7 +2277,7 @@ async def chat(
                     catalog=catalog,
                     user_id=user.internal_user_id,
                     session_id=body.sessionId,
-                    sink=image_sink,
+                    sink=media_sink,
                     preferences=session.imagePreferences,
                 )
                 extra_tools = [*extra_tools, *i_tools]
@@ -2272,7 +2285,7 @@ async def chat(
             except Exception:  # noqa: BLE001 - image tool must never break a turn
                 logger.warning("image capability build failed", exc_info=True)
         # When the agent attaches ``edit_image``, inject the synthetic image-edit
-        # capability. It shares ``image_sink`` with the generator, so an edit can
+        # capability. It shares ``media_sink`` with the generator, so an edit can
         # target an image produced earlier in this same turn, and its builder and
         # handler both ask the shared availability predicate.
         if EDIT_IMAGE_TOOL_NAME in agent.tools and image_artifacts is not None:
@@ -2288,7 +2301,7 @@ async def chat(
                     catalog=catalog,
                     user_id=user.internal_user_id,
                     session_id=body.sessionId,
-                    sink=image_sink,
+                    sink=media_sink,
                     repo=repo,
                     retrieval=retrieval,
                 )
@@ -2484,7 +2497,7 @@ async def chat(
                         content_for_model=content_for_model,
                         user_message_id=user_msg.id,
                         extra_usage=usage_sink,
-                        get_attachments=lambda: [*retained_attachments, *image_sink, *doc_sink],
+                        get_attachments=lambda: [*retained_attachments, *media_sink, *doc_sink],
                         get_approval_drafts=approval_sink.drafts,
                         stream_tokens=stream_tool_tokens,
                         receipt_draft=receipt_draft,
@@ -2540,7 +2553,7 @@ async def chat(
                 usage=TokenUsage.empty(),
                 agent_name=agent_name,
                 correlation_id=correlation_id,
-                attachments=[*image_sink, *doc_sink],
+                attachments=[*retained_attachments, *media_sink, *doc_sink],
                 sources=library_sources,
                 receipt=receipt_draft.build(
                     status="error",
@@ -2573,7 +2586,7 @@ async def chat(
                 agent_name=agent_name,
                 correlation_id=correlation_id,
                 content=partial.text or partial.streamed_text,
-                attachments=[*image_sink, *doc_sink],
+                attachments=[*retained_attachments, *media_sink, *doc_sink],
                 steps=persisted_run_trace(partial) or None,
                 sources=library_sources,
                 receipt=receipt_draft.build(
@@ -2610,7 +2623,7 @@ async def chat(
                 usage=TokenUsage.parse(None),
                 agent_name=agent_name,
                 correlation_id=correlation_id,
-                attachments=[*image_sink, *doc_sink],
+                attachments=[*retained_attachments, *media_sink, *doc_sink],
                 sources=library_sources,
                 receipt=receipt_draft.build(
                     status="error",
@@ -2641,7 +2654,7 @@ async def chat(
             status=MessageStatus.complete,
             model=deployment.deploymentName,
             agent=agent_name,
-            attachments=[*image_sink, *doc_sink],
+            attachments=[*retained_attachments, *media_sink, *doc_sink],
             steps=persisted_run_trace(run) or None,
             sources=library_sources,
             safety=attributed_safety(run.safety, safety_provider),
@@ -2862,8 +2875,6 @@ async def chat(
                             params=effective_params,
                             correlation_id=correlation_id,
                             api=api,
-                            # Keep the turn's lane: a streaming turn that is
-                            # legacy (MAI) must not fall back onto the shared lane.
                             **shared_gateway_options_for(
                                 gateway, deployment.deploymentName, api, scope="tool_loop",
                                 streaming=stream_tool_tokens,
@@ -3108,7 +3119,7 @@ async def chat(
                 or "tool_loop" in shared_settings.shared_gateway_scope_set
             ):
                 shared_gateway_options = _shared_gateway_call_options(
-                    deployment, eligible=api in {"chat", "responses", "mai"},
+                    deployment, eligible=api in {"chat", "responses"},
                     consumer_mode=shared_settings.shared_gateway_consumer_mode,
                 )
             result = await model_evidence.observe(gateway.complete(
@@ -3188,6 +3199,8 @@ async def chat(
                 raise
             raise _gateway_http_error(exc, surface_all_shared_throttles=True) from exc
         text = _extract_text(result)
+        if text:
+            turn_timing.mark_first_content()
         fallback_safety = safety_assessment(
             result,
             provider=safety_provider,

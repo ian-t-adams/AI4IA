@@ -82,6 +82,10 @@ def _build_capability(
 # ---- capability handler ----
 
 
+def _invocation():
+    return ToolContext(tool_call_id=uuid.uuid4().hex)
+
+
 def test_handler_generates_persists_sinks_and_meters(client):
     headers = {"X-Dev-User": "ian"}
     uid = _internal_id(client, headers)
@@ -93,7 +97,7 @@ def test_handler_generates_persists_sinks_and_meters(client):
     handler = handlers[GENERATE_IMAGE_TOOL_NAME]
 
     out = asyncio.run(
-        handler({"prompt": "a red bird", "model": "gpt-image-2"}, ToolContext())
+        handler({"prompt": "a red bird", "model": "gpt-image-2"}, _invocation())
     )
     assert out["status"] == "generated"
     artifact_id = out["artifact_id"]
@@ -154,7 +158,7 @@ def test_session_image_preferences_override_model_authored_tool_arguments(client
                 "size": "1536x1024",
                 "quality": "high",
             },
-            ToolContext(),
+            _invocation(),
         )
     )
 
@@ -184,7 +188,7 @@ def test_selected_models_generate_side_by_side_with_one_prompt(client):
     out = asyncio.run(
         handlers[GENERATE_IMAGE_TOOL_NAME](
             {"prompt": "the same red bird", "model": "MAI-Image-2.6"},
-            ToolContext(),
+            _invocation(),
         )
     )
 
@@ -226,7 +230,7 @@ def test_partial_comparison_keeps_a_failure_slot_in_selection_order(client):
 
     result = asyncio.run(
         handlers[GENERATE_IMAGE_TOOL_NAME](
-            {"prompt": "the same red bird"}, ToolContext()
+            {"prompt": "the same red bird"}, _invocation()
         )
     )
 
@@ -254,7 +258,7 @@ def test_successful_provider_attempt_is_metered_once_as_complete(client):
         out = asyncio.run(
             handlers[GENERATE_IMAGE_TOOL_NAME](
                 {"prompt": "a red bird", "model": "gpt-image-2"},
-                ToolContext(),
+                _invocation(),
             )
         )
 
@@ -283,7 +287,7 @@ def test_decode_failure_is_metered_once_as_error(client):
         out = asyncio.run(
             handlers[GENERATE_IMAGE_TOOL_NAME](
                 {"prompt": "a red bird", "model": "gpt-image-2"},
-                ToolContext(),
+                _invocation(),
             )
         )
 
@@ -309,7 +313,7 @@ def test_post_provider_service_failure_is_metered_once_as_error(client):
         out = asyncio.run(
             handlers[GENERATE_IMAGE_TOOL_NAME](
                 {"prompt": "a red bird", "model": "gpt-image-2"},
-                ToolContext(),
+                _invocation(),
             )
         )
 
@@ -335,7 +339,7 @@ def test_pre_provider_service_failure_is_not_metered(client):
         out = asyncio.run(
             handlers[GENERATE_IMAGE_TOOL_NAME](
                 {"prompt": "a red bird", "model": "gpt-image-2"},
-                ToolContext(),
+                _invocation(),
             )
         )
 
@@ -365,7 +369,7 @@ def test_blob_failure_is_metered_once_as_error(client):
         out = asyncio.run(
             handlers[GENERATE_IMAGE_TOOL_NAME](
                 {"prompt": "a red bird", "model": "gpt-image-2"},
-                ToolContext(),
+                _invocation(),
             )
         )
 
@@ -399,7 +403,7 @@ def test_blob_cancellation_is_metered_once_as_cancelled(client):
             asyncio.run(
                 handlers[GENERATE_IMAGE_TOOL_NAME](
                     {"prompt": "a red bird", "model": "gpt-image-2"},
-                    ToolContext(),
+                    _invocation(),
                 )
             )
 
@@ -423,7 +427,7 @@ def test_metering_cancellation_happens_after_attachment_commit(client):
             asyncio.run(
                 handlers[GENERATE_IMAGE_TOOL_NAME](
                     {"prompt": "a red bird", "model": "gpt-image-2"},
-                    ToolContext(),
+                    _invocation(),
                 )
             )
 
@@ -451,7 +455,7 @@ def test_handler_result_has_no_payload_leak_even_when_artifact_id_contains_b64(c
     colliding_id = uuid.UUID(hex="7db646aaaaaaaaaaaaaaaaaaaaaaaaaa")
     with patch("ai4ia_api.images.capability.uuid4", return_value=colliding_id):
         out = asyncio.run(
-            handler({"prompt": "a red bird", "model": "gpt-image-2"}, ToolContext())
+            handler({"prompt": "a red bird", "model": "gpt-image-2"}, _invocation())
         )
 
     assert out["status"] == "generated"
@@ -474,7 +478,7 @@ def test_handler_blocks_disabled_user(client):
     sink: list[MessageAttachment] = []
     _, handlers = _build_capability(client, uid, sink)
     out = asyncio.run(
-        handlers[GENERATE_IMAGE_TOOL_NAME]({"prompt": "x"}, ToolContext())
+        handlers[GENERATE_IMAGE_TOOL_NAME]({"prompt": "x"}, _invocation())
     )
     assert "error" in out
     assert sink == []
@@ -488,9 +492,9 @@ def test_handler_enforces_per_turn_budget(client):
     handler = handlers[GENERATE_IMAGE_TOOL_NAME]
     assert MAX_IMAGES_PER_TURN == 3
     for _ in range(3):
-        ok = asyncio.run(handler({"prompt": "x", "model": "gpt-image-2"}, ToolContext()))
+        ok = asyncio.run(handler({"prompt": "x", "model": "gpt-image-2"}, _invocation()))
         assert ok["status"] == "generated"
-    over = asyncio.run(handler({"prompt": "x", "model": "gpt-image-2"}, ToolContext()))
+    over = asyncio.run(handler({"prompt": "x", "model": "gpt-image-2"}, _invocation()))
     assert "error" in over
     assert len(sink) == 3
 
@@ -506,7 +510,7 @@ def test_serve_endpoint_owner_can_read_others_cannot(client):
     _, handlers = _build_capability(client, owner_id, sink)
     out = asyncio.run(
         handlers[GENERATE_IMAGE_TOOL_NAME](
-            {"prompt": "x", "model": "gpt-image-2"}, ToolContext()
+            {"prompt": "x", "model": "gpt-image-2"}, _invocation()
         )
     )
     artifact_id = out["artifact_id"]

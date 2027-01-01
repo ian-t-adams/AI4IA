@@ -14,7 +14,10 @@ guessing an id.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+from typing import Protocol
 
 from ..config import Settings
 from ..library.blob_store import (
@@ -45,7 +48,11 @@ def artifact_path(user_id: str, artifact_id: str) -> str:
     return f"{user_id}/{GENERATED_DIR}/{artifact_id}.{IMAGE_EXT}"
 
 
-def build_image_blob_store(settings: Settings) -> BlobStore:
+class ImageBlobStore(BlobStore, Protocol):
+    async def create(self, path: str, data: bytes, content_type: str | None = None) -> bool: ...
+
+
+def build_image_blob_store(settings: Settings) -> ImageBlobStore:
     """Durable :class:`AzureBlobStore` when configured, else an in-memory store.
 
     Mirrors the document library's blob factory: a deployment supplies
@@ -62,8 +69,13 @@ def build_image_blob_store(settings: Settings) -> BlobStore:
 class ImageArtifactStore:
     """Persists and reads generated-image bytes, scoped to the owning user."""
 
-    def __init__(self, blob: BlobStore) -> None:
+    def __init__(self, blob: ImageBlobStore) -> None:
         self._blob = blob
+
+    async def claim_generation(self, user_id: str, session_id: str, call_id: str) -> bool:
+        """Never release a claim: a lost response can still mean a paid generation."""
+        key = hashlib.sha256(json.dumps([session_id, call_id]).encode()).hexdigest()
+        return await self._blob.create(f"{user_id}/image-tool-claims/{key}", b"1")
 
     async def put(self, user_id: str, artifact_id: str, data: bytes) -> str:
         """Store ``data`` as the user's artifact ``artifact_id``; return its path."""

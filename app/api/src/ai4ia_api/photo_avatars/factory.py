@@ -1,6 +1,8 @@
 """Builds the photo avatar service only while the feature flag is on."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+
 from ..config import Settings
 from ..entitlements.service import EntitlementService
 from ..policy.service import PolicyService
@@ -16,12 +18,13 @@ from .store import build_photo_avatar_store
 def build_photo_avatar_service(
     settings: Settings, *, entitlements: EntitlementService, usage: UsageService,
     policy: PolicyService | None = None,
+    apps_token_provider: Callable[[], Awaitable[str]] | None = None,
 ) -> PhotoAvatarService | None:
     """``None`` while ``AI4IA_PHOTO_AVATARS_ENABLED`` is off: no client, store or Blob."""
     if not settings.photo_avatars_enabled:
         return None
     catalog = load_photo_avatar_catalog()
-    gateway = PhotoAvatarGateway(settings)
+    gateway = PhotoAvatarGateway(settings, apps_token_provider=apps_token_provider)
     return PhotoAvatarService(
         settings=settings,
         catalog=catalog,

@@ -194,6 +194,7 @@ def _client(**overrides) -> TestClient:
 def _speech_client(**overrides) -> TestClient:
     defaults = {
         "realtime_enabled": True,
+        "speech_transport": "legacy_gateway",
         "speech_voice_live_enabled": True,
         "voice_provider_allowlist": "azure_openai,speech_voice_live",
         "speech_voice_live_base_url": "https://speech-gateway.test/speech/voice-live",
@@ -1730,7 +1731,209 @@ class PricedUsageService(FakeUsageService):
         self.pricing = pricing
 
 
-def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields():
+def test_apps_speech_admits_voice_without_an_avatar_or_a_legacy_connection(tmp_path):
+    from tests.test_speech_apps_transport import VOICE_ORIGIN, _voice_settings
+
+    c = _speech_client()
+    try:
+        state = c.app.state
+        state.settings = _voice_settings(
+            tmp_path, allow_dev_auth=True, realtime_allowed_origins="http://localhost:3000",
+        )
+        connector = ScriptedRealtimeConnector([UpstreamMessage("close", close_code=1000, source_event="CLOSE")])
+        state.speech_apps_connector = connector
+
+        async def token():
+            return "synthetic-token"
+
+        state.speech_apps_token = token
+        state.usage = FakeUsageService()
+        with c.websocket_connect(SPEECH_QUERY, subprotocols=[DEV_SUBPROTOCOL, "alice"], headers=_origin()) as ws:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+        assert closed.value.code == 1000
+        [call] = connector.connects
+        assert call["url"] == f"{VOICE_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=gpt-realtime"
+        assert call["headers"]["Authorization"] == "Bearer synthetic-token"
+        assert "x-gw-session" not in call["headers"] and not state.realtime_connector.connects
+        assert len(state.usage.calls) == 1 and state.usage.calls[0]["target"].provider == "speech_voice_live"
+    finally:
+        c.__exit__(None, None, None)
+
+
+def _apps_avatar(c, rig, tmp_path, **changes):
+    from tests.test_speech_apps_transport import VOICE_ORIGIN, avatar_settings
+    from tests.test_video_policy import pilot
+
+    user = pilot(roles=["admin", "avatar-tester"])
+
+    class Auth:
+        async def authenticate(self, credentials):
+            return user
+
+    async def token():
+        return "synthetic-token"
+
+    state = c.app.state
+    c.portal.call(rig.seed, user.internal_user_id)
+    state.settings = state.policy.settings = rig.service._settings = avatar_settings(
+        tmp_path, speech_voice_live_enabled=True, speech_apps_model="gpt-realtime",
+        speech_apps_realtime_origin=VOICE_ORIGIN, apps_speech_avatar_only=True,
+        voice_provider_allowlist="speech_voice_live", voice_default_provider="speech_voice_live",
+        realtime_allowed_origins="http://localhost:3000", **changes,
+    )
+    state.settings.validate_runtime()
+    state.auth_provider = Auth()
+    state.speech_apps_token = token
+    state.speech_apps_connector = FakeRealtimeConnector()
+    return user
+
+
+@pytest.mark.parametrize("tagged", [False, True])
+def test_live_owned_avatar_labels_only_an_authenticated_app_record(tmp_path, tagged):
+    c, rig = _avatar_client()
+    try:
+        state = c.app.state
+        user = _apps_avatar(
+            c, rig, tmp_path, apps_media_attribution_features="avatar-live" if tagged else "",
+        )
+        with c.websocket_connect(
+            f"/api/voice/live{AVATAR_QUERY}", subprotocols=["ai4ia-bearer", "synthetic"],
+            headers={**_origin(), "x-gw-session": "spoof", "x-gw-end-user": "spoof"},
+        ) as ws:
+            assert AVATAR_PROVIDER_ID not in ws.receive_text()
+        [call] = state.speech_apps_connector.connects
+        headers = call["headers"]
+        if tagged:
+            assert headers["x-gw-session"] == f"av.{AVATAR_RECORD_ID}"
+            assert headers["x-gw-feature"] == "avatar-live"
+            assert len(headers["x-gw-end-user"]) == 24
+            assert headers["traceparent"].startswith("00-")
+        else:
+            assert not any(name.startswith("x-gw-") for name in headers)
+        assert all(value not in str(headers) for value in ("spoof", AVATAR_PROVIDER_ID, user.internal_user_id))
+    finally:
+        c.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("slow_token", [False, True])
+def test_apps_avatar_only_bounds_admin_wall_clock_including_token_and_relay(tmp_path, slow_token):
+    import anyio
+
+    from ai4ia_api.auth.identity import admin_is_unrestricted
+
+    c, rig = _avatar_client()
+    try:
+        state = c.app.state
+        user = _apps_avatar(c, rig, tmp_path, apps_avatar_live_max_seconds=1)
+        state.usage = FakeUsageService()
+        assert admin_is_unrestricted(user, state.settings)
+        assert c.get("/api/voice/live/config").json()["avatarRequired"] is True
+        assert c.get("/api/photo-avatars/config").json()["liveMaxSeconds"] == 1
+        connector = state.speech_apps_connector
+        auth = [realtime_module.BEARER_SUBPROTOCOL, "synthetic"]
+        with pytest.raises(WebSocketDisconnect), c.websocket_connect(
+            SPEECH_QUERY, subprotocols=auth, headers=_origin(),
+        ):
+            pytest.fail("This profile cannot enable standalone Speech.")
+        assert not connector.connects
+        if slow_token:
+            async def slow():
+                await anyio.sleep(1.5)
+                return "late"
+
+            state.speech_apps_token = slow
+        with c.websocket_connect(
+            f"/api/voice/live{AVATAR_QUERY}", subprotocols=auth, headers=_origin(),
+        ) as ws:
+            if not slow_token:
+                assert json.loads(ws.receive_text())["max_session_seconds"] == 1
+            assert json.loads(ws.receive_text()) == {
+                "type": "ai4ia.avatar.session_ended", "reason": "session_limit",
+            }
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_text()
+        assert len(connector.connects) == int(not slow_token)
+        assert len(state.usage.calls) == 1 and state.usage.calls[0]["status"] == "cancelled"
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_avatar_only_open_needs_one_owned_selection_and_the_current_claim(tmp_path):
+    from tests.test_speech_apps_transport import avatar_policy
+
+    c, rig = _avatar_client()
+    try:
+        _apps_avatar(c, rig, tmp_path)
+        state = c.app.state
+        auth = [realtime_module.BEARER_SUBPROTOCOL, "synthetic"]
+        url = f"/api/voice/live{AVATAR_QUERY}"
+        with pytest.raises(WebSocketDisconnect), c.websocket_connect(
+            f"{url}&avatar={AVATAR_RECORD_ID}", subprotocols=auth, headers=_origin(),
+        ):
+            pytest.fail("A repeated avatar must not select an upstream.")
+        state.settings.group_policy_json = avatar_policy("use").replace("avatar-tester", "other-role")
+        with c.websocket_connect(url, subprotocols=auth, headers=_origin()) as ws:
+            assert json.loads(ws.receive_text())["error"]["reason"] == "policy_denied"
+        assert not state.speech_apps_connector.connects
+        state.settings.group_policy_json = avatar_policy("use")
+        with c.websocket_connect(url, subprotocols=auth, headers=_origin()) as ws:
+            assert json.loads(ws.receive_text())["type"] == "ai4ia.avatar.session"
+        assert len(state.speech_apps_connector.connects) == 1
+    finally:
+        c.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("route", ["refused", "closed", "voice-only", "confirmed"])
+def test_a_blocked_apps_avatar_voice_route_starts_and_meters_no_avatar(tmp_path, route):
+    from tests.test_speech_apps_transport import VOICE_ORIGIN
+
+    c, rig = _avatar_client()
+    try:
+        _apps_avatar(c, rig, tmp_path)
+        state = c.app.state
+        if route == "refused":
+            # The gateway refuses the handshake: a missing API, a policy or the network.
+            connector = FakeRealtimeConnector(fail=True)
+        else:
+            modalities = ["audio", "text", "avatar"] if route == "confirmed" else ["audio", "text"]
+            frames = [] if route == "closed" else [UpstreamMessage("text", text=json.dumps(
+                {"type": "session.updated", "session": {"modalities": modalities}},
+            ))]
+            connector = ScriptedRealtimeConnector([*frames, UpstreamMessage("close", close_code=1000)])
+        state.speech_apps_connector = connector
+        state.usage = usage = FakeUsageService()
+        received = []
+        with c.websocket_connect(
+            f"/api/voice/live{AVATAR_QUERY}", subprotocols=[realtime_module.BEARER_SUBPROTOCOL, "synthetic"],
+            headers=_origin(),
+        ) as ws:
+            with pytest.raises(WebSocketDisconnect):
+                while True:
+                    received.append(json.loads(ws.receive_text()))
+        [call] = connector.connects
+        assert call["url"] == (
+            f"{VOICE_ORIGIN}/ai4ia-realtime/voice-live/realtime?api-version=2026-04-10&model=gpt-realtime"
+        )
+        voice = [row for row in usage.calls if row.get("billing_unit") is None]
+        meter = [row for row in usage.calls if row.get("billing_unit") == "second"]
+        assert len(voice) == 1
+        if route != "confirmed":
+            # Only a server-observed avatar confirmation starts the per-second meter.
+            assert meter == []
+            if route == "refused":
+                assert voice[0]["status"] == "error"
+                assert all(frame.get("type") != "ai4ia.avatar.session" for frame in received)
+            return
+        [row] = meter
+        assert row["billable_units"] >= 1 and row["provider_completed"] is True
+        assert row["resource_ref"] == AVATAR_RECORD_ID[:8]
+    finally:
+        c.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("apps", [False, True])
+def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(apps, tmp_path):
     hostile = {"type": "session.update", "session": {
         "voice": {"type": "azure-standard", "name": "en-US-AvaNeural"},
         "avatar": {
@@ -1740,18 +1943,44 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields():
     }}
     c, rig = _avatar_client()
     try:
-        _seed_avatar(c, rig)
-        connector = c.app.state.realtime_connector
+        legacy = c.app.state.realtime_connector
+        connector = legacy
+        protocols = [DEV_SUBPROTOCOL, "alice"]
+        token_calls = []
+        if apps:
+            _apps_avatar(c, rig, tmp_path, apps_avatar_live_max_seconds=90)
+            protocols = [realtime_module.BEARER_SUBPROTOCOL, "synthetic"]
+            connector = c.app.state.speech_apps_connector
+
+            async def token():
+                token_calls.append(True)
+                return "synthetic-token"
+
+            c.app.state.speech_apps_token = token
+            config = c.get("/api/voice/live/config").json()
+            assert config["toolsAvailable"] is False
+            public = config["providers"][0]
+            assert public["defaultManagedModelId"] == "gpt-realtime"
+            assert [model["id"] for model in public["managedModels"]] == ["gpt-realtime"]
+            assert public["capabilities"]["echoCancellation"]["clientReference"] is None
+            for refused in (AVATAR_QUERY + "&model=gpt-4.1", AVATAR_QUERY + "&echoRef=client"):
+                with pytest.raises(WebSocketDisconnect), c.websocket_connect(
+                    f"/api/voice/live{refused}", subprotocols=protocols, headers=_origin(),
+                ):
+                    pytest.fail("Unexpected apps Speech admission.")
+            assert not token_calls and not connector.connects and not legacy.connects
+        else:
+            _seed_avatar(c, rig)
+        # Browser-supplied extras (even the configured model again) never reach the upstream URL.
+        extra = "&model=gpt-realtime&api-version=1999-01-01&deployment=other&project=other&key=x" if apps else ""
         with c.websocket_connect(
-            f"/api/voice/live{AVATAR_QUERY}", subprotocols=[DEV_SUBPROTOCOL, "alice"],
+            f"/api/voice/live{AVATAR_QUERY}{extra}", subprotocols=protocols,
             headers=_origin(),
         ) as ws:
             assert json.loads(ws.receive_text()) == {
                 "type": "ai4ia.avatar.session", "output_protocol": "websocket",
                 "idle_timeout_seconds": 120, "idle_warning_seconds": 30,
-                # This suite makes alice an admin: unrestricted, so no per-user
-                # live minute cap (test_live_avatar_minute_cap_* pairs it).
-                "max_session_seconds": 0,
+                "max_session_seconds": 90 if apps else 0,
             }
             ws.send_text(json.dumps(hostile))
             echoed = ws.receive_text()
@@ -1765,6 +1994,27 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields():
             assert forbidden not in connector.upstream.sent_text[0]
         # Even an echo of the upstream frame reaches the browser without the id.
         assert AVATAR_PROVIDER_ID not in echoed and "[avatar]" in echoed
+        assert len(connector.connects) == 1
+        request = connector.connects[0]
+        if apps:
+            assert token_calls == [True]
+            assert request["url"] == (
+                "wss://synthetic-voice.azure-api.net/ai4ia-realtime/voice-live/realtime"
+                "?api-version=2026-04-10&model=gpt-realtime"
+            )
+            assert request["headers"]["Authorization"] == "Bearer synthetic-token"
+            assert "Ocp-Apim-Subscription-Key" not in request["headers"]
+            assert not legacy.connects
+            connector.fail = True
+            with c.websocket_connect(
+                f"/api/voice/live{AVATAR_QUERY}", subprotocols=protocols,
+                headers=_origin(),
+            ) as ws, pytest.raises(WebSocketDisconnect):
+                while True:
+                    ws.receive_text()
+            assert len(connector.connects) == 2 and not legacy.connects
+        else:
+            assert request["headers"]["Ocp-Apim-Subscription-Key"] == "speech-key"
     finally:
         c.__exit__(None, None, None)
 

@@ -526,6 +526,22 @@ entitlements, metering, or tool governance.
 Image, processing, and export tools create durable artifacts when enabled.
 Downloads use authenticated API routes, not anonymous Blob links.
 
+To use media tools during text chat, choose a model that supports tools, open
+**Setup > Agent & tools > Tools** and select **Image generation** or
+**Video generation**. For a reusable agent, select the same checkboxes under
+**Tools** in the agent editor, save, then select or mention the agent in chat.
+Availability depends on your access. Selecting a tool is not approval to run it.
+
+**Image generation** can spend on a request and attaches the private result to
+the reply. **Video generation** only prepares a draft. Its card shows the scene,
+profile, fixed default settings and estimate (or **Unknown**). Choose **Review
+in Video** to copy only the scene and profile into the composer. You can edit
+the text and choose settings offered there. Review all text and
+the current estimate. Only check the non-sensitive text and Fal processing box
+if you agree, then choose **Generate video**. Changing the request clears
+consent. The video service receives only the prompt and selected settings, not
+the conversation, attachments or memory. Actual cost can differ from the estimate.
+
 For images, open **Setup > Agent & tools > Image generation** in a saved
 conversation. Select one to three models and a size/quality they share, then
 save. **Start image in chat** or **Start comparison in chat** adds
@@ -544,10 +560,57 @@ in the conversation; the source is never changed. You can also type
 `edit_image` tool to an agent. Region edits are unavailable for rotated phone
 photos; edit the whole image instead.
 
-The repository source removes video generation and playback of previously
-generated clips. The behavior below applies to that application version; live
-capability depends on the deployed version, not publication of this guide.
-In that version, old conversations still show where a clip was, marked
+### Create a video
+
+On versions with the video pilot, choose **Create video** in a new chat or
+**Video** in the composer. **Find a model** > **Video** also shows all five
+options: MiniMax H3 Max, MiniMax H3 Max Turbo, LTX 2.5 Fast, LTX 2.5 Pro
+and Kling v3 Pro (US Data Zone). The first four use Global Standard.
+Choose a model to see its processing scope, duration, aspect ratio, audio
+and other supported settings. MiniMax offers prompt expansion and an optional
+seed. LTX offers frame rate and camera motion; higher resolutions or frame
+rates can limit the duration. If a change rules out your duration, select a new
+one. Kling offers prompt adherence (CFG) and an optional negative prompt for
+things to leave out.
+
+The requested estimate updates with your choices. **Auto** lets LTX choose the
+duration, so the total is **Unknown**. Missing or expired pricing also appears
+as **Unknown**. The estimate is not an invoice or spending limit. Pending and
+held models are visible but cannot be run. In read-only mode you can check
+recent jobs.
+
+Generation is off by default. If you have pilot access and an available model,
+enter a new, non-sensitive, single-line prompt (up to 1,000 UTF-16 units).
+The same rules apply to a negative prompt.
+Do not include links, files, references or personal or confidential information.
+No conversation, memory, documents or tools are sent. Fal processes your prompt
+outside Microsoft under [its own terms](https://fal.ai/legal). Microsoft customer
+agreements, the DPA and Microsoft certifications do not cover this processing.
+Confirm consent for this request and choose **Generate video**. This may incur
+charges. Editing the prompt, model or settings clears consent.
+
+**Stop waiting** stops status checks, not generation or billing. Waiting ends
+after ten minutes. If the outcome is unknown, check recent jobs before creating
+another request. AI4IA does not resubmit automatically. A completed job does
+not guarantee playback: only independently verified clips can be loaded and
+downloaded privately, for a limited time. Choose **Load private clip** to play
+the clip, then **Download MP4** to save a copy. No provider link is returned.
+**Open private job** links to that result in AI4IA. Opening the link requires
+the original account, does not start or poll a job, and never extends its expiry.
+
+**Invited admin video checks.** During an approved window, open **Video** in
+the signed-in app. **Check availability** refreshes the offer. **Start video
+checks** opens the first check without generating anything. Review the model,
+fixed paper-boat prompt, settings and estimated cost. Confirm Fal processing
+for this request, then choose **Generate test video** once. **Check status**
+retrieves the finished clip when ready. Validation can take another check;
+wait until the button is available. **Clip verification failed** is final,
+not a free attempt. Choose **Load private clip** for a verified clip, play it
+to the end and choose **Confirm playback** only if it worked. This offers the
+next model; it never generates it. You can inspect the gateway request IDs
+in the result. Stop on an uncertain outcome; do not repeat the request.
+
+Old conversations still show where an earlier clip was, marked
 "Video unavailable", but it can no longer be played; no saved clips or
 conversations are deleted. Video uploads, analysis and live avatars are unchanged.
 
@@ -583,18 +646,23 @@ Microsoft approves the deployment's Limited Access registration for custom
 avatars; until then the sidebar shows no **Photo avatars** entry. See
 [custom photo avatars](photo-avatars.md) for the design and its boundaries.
 
-When they are on, **Photo avatars** in the sidebar opens your gallery. Describe a
+When your account has access, **Photo avatars** in the sidebar opens your
+private gallery. You can view saved portraits and use a ready avatar without
+creating a new one. If **New avatar** is available, describe a
 fictional adult and give the avatar a name. Style, age, gender, and ethnicity are
-optional and start unspecified. Before creating, you confirm that the character is
+optional and start unspecified. One checkbox confirms that the character is
 fictional, an adult, and not modeled on a real or identifiable person. Each
 creation is billed and counts toward your avatar and 24-hour limits, which the form
-shows along with the estimated cost.
+shows along with the estimated cost. Changing the description or attributes
+clears the confirmation. Select a name to open a private link to that avatar.
+Only the signed-in owner can open it. Creation and live use are separate:
+you may be able to use an existing avatar even when creation is unavailable.
 
 Generation typically takes under a minute, and the gallery shows its progress while
 it is open. Every preview is labelled **AI-generated**. An avatar marked
 **Re-verifying…** can't be used in a live session until the avatar service confirms
-it again; its preview and **Delete** still work. **Report** records a problem
-with an avatar and links to Microsoft's abuse report form. **Delete** asks first,
+it again; its preview stays available. **Report** records a problem
+with an avatar and links to Microsoft's abuse report form. When separately enabled, **Delete** asks first,
 then removes the avatar and its preview. Right after a creation it may ask you to
 wait a few seconds. An avatar created under an earlier avatar configuration can't
 be deleted from the gallery; ask an operator to remove it.
@@ -623,17 +691,20 @@ composer; that choice is remembered, and choosing an avatar again brings the
 stage back. Opening another page keeps the session in a small player with
 **Return to conversation** and **End session**.
 
-**Choose avatar** opens the gallery; **Voice only** removes the avatar without
+**Choose avatar** opens the gallery. In avatar-only mode, **Clear avatar**
+returns you to text chat; choose another ready avatar before starting voice.
+Where audio-only sessions are enabled, **Voice only** removes the avatar without
 changing the Speech voice. You can also use **Setup > Voice > Choose avatar**, or
 pick a ready avatar from the **Avatar** list with Azure Speech selected.
 Unavailable avatars and failed availability checks are explained explicitly;
 they never silently start an audio-only session.
 
-Avatar time is billed per second while the session is connected, even when nobody
+The gallery shows the session limit and a standard per-minute estimate
+separately from voice usage. Actual rates may differ. Avatar time is billed per second while the session is connected, even when nobody
 is talking, so a session ends on its own after a stretch of silence (a countdown
 warns you first) or at its time limit. **End session** stops it at once. If your
 browser can't play the avatar video, live avatar use is disabled with an
-explanation. Choose **Voice only** to continue without video.
+explanation. Choose **Voice only** to continue without video if offered.
 
 On speakers, your microphone can pick up the avatar's own voice. So by default
 (**While the avatar talks: Pause my microphone**, in **Setup > Voice** under the

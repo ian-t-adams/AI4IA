@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .catalog import DeploymentOption, ModelCatalog, ModelEntry
 
+from .admin_pending import ADMIN_PENDING
 from .shared_gateway_contract import (
     _AUDIENCE,
     _MAX_MANIFEST_BYTES,
@@ -23,10 +24,12 @@ CLAUDE_MESSAGES_PATH = "/messages"
 FOUNDRY_TOOLBOX_MCP_PATH = "/foundry/toolboxes/ai4ia-toolbox/mcp"
 CONTENT_UNDERSTANDING_PATH = "/contentunderstanding"
 _CLAUDE_PLACEMENTS = {"global", "us-data-zone"}
-WHISPER_TRANSCRIPTION_PATH = "/deployments/whisper/audio/transcriptions"
 TRANSCRIPTION_OPERATION_PATH = "/deployments/{deployment}/audio/transcriptions"
 TRANSCRIPTION_MAX_BODY_BYTES = 26_214_400
 TRANSCRIPTION_MAX_FILE_BYTES = 25_000_000
+TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS = 240.0
+TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES = 1_048_576
+TRANSCRIPTION_MAX_USAGE_SECONDS = 86_400
 
 # Apps-lane speech contract (gateway workstream C): POST {baseUrl}/audio/speech
 # with exactly model, input, voice and an optional response_format. Any other
@@ -65,11 +68,67 @@ def apps_speech_body(
     return body
 
 
+# Apps-lane FLUX.2 generation: the gateway translates an OpenAI-shaped
+# ``/images/generations`` body and owns every provider field (safety, output
+# format, dimensions). The app sends only model, prompt, n=1 and an optional size.
+APPS_FLUX_SIZES = frozenset({"1024x1024", "1024x1536", "1536x1024"})
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+class AppsFluxImageError(ValueError):
+    """A FLUX request or response outside the apps-lane contract."""
+
+
+def apps_flux_image_body(
+    *, model: str, prompt: str, n: int, size: str | None,
+    extra: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """The exact apps-lane FLUX wire body, or ``AppsFluxImageError`` (never sent)."""
+    if extra:
+        raise AppsFluxImageError("FLUX generation accepts only prompt and size.")
+    if n != 1:
+        raise AppsFluxImageError("FLUX generation supports exactly one image per request.")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise AppsFluxImageError("FLUX generation requires a nonblank prompt.")
+    body: dict[str, object] = {"model": model, "prompt": prompt, "n": 1}
+    if size is not None:
+        if size not in APPS_FLUX_SIZES:
+            raise AppsFluxImageError("Unsupported FLUX image size.")
+        body["size"] = size
+    return body
+
+
+def parse_apps_flux_image(result: object) -> str:
+    """Return the single PNG ``b64_json`` payload, or ``AppsFluxImageError``.
+
+    URLs are never fetched: a URL-only, empty, multi-item or non-PNG response
+    fails closed.
+    """
+    import base64
+    import binascii
+
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+        raise AppsFluxImageError("FLUX generation must return exactly one image.")
+    payload = data[0].get("b64_json")
+    if not isinstance(payload, str) or not payload:
+        raise AppsFluxImageError("FLUX generation returned no inline image.")
+    try:
+        head = base64.b64decode(payload[:16], validate=True)
+    except (binascii.Error, ValueError):
+        raise AppsFluxImageError("FLUX generation returned an invalid image payload.") from None
+    if not head.startswith(_PNG_SIGNATURE):
+        raise AppsFluxImageError("FLUX generation returned a non-PNG image.")
+    return payload
+
+
 @dataclass(frozen=True)
 class ClaudeMessagesBinding:
     model: str
     placement: str
     qualified: bool
+    # Issued but awaiting live proof: callable only by verified admins.
+    pending: bool = False
 
     @property
     def option_name(self) -> str:
@@ -94,6 +153,16 @@ class ThinGatewayManifest:
     claude_messages: tuple[ClaudeMessagesBinding, ...] = ()
     foundry_toolbox_mcp_path: str | None = None
     content_understanding_path: str | None = None
+    # Catalog ids of mapped chat/Responses models awaiting live proof.
+    admin_pending: frozenset[str] = frozenset()
+
+    @property
+    def admin_pending_deployments(self) -> frozenset[str]:
+        """Issued names and Claude placements that only verified admins may reach."""
+        return frozenset(
+            {self.models[key] for key in self.admin_pending}
+            | {binding.option_name for binding in self.claude_messages if binding.pending}
+        )
 
     def claude_models(
         self, catalog: ModelCatalog, *, allow_unqualified: bool, max_tokens: int,
@@ -114,12 +183,13 @@ class ThinGatewayManifest:
                 raise SharedGatewayManifestError(
                     "Apps Claude Messages grant does not match an enabled catalog model and placement."
                 )
-            if not (binding.qualified or allow_unqualified):
+            if not (binding.qualified or binding.pending or allow_unqualified):
                 continue
             # The bridge issues a processing placement, not a region/deployment name.
             option = DeploymentOption(
                 deploymentName=binding.option_name, region="gateway", sku="gateway",
                 dataZone="US" if binding.placement == "us-data-zone" else None,
+                adminPending=binding.pending,
             )
             previous = entries.get(entry.id)
             cap = min(max_tokens, entry.maxOutputTokens or max_tokens)
@@ -134,7 +204,7 @@ class ThinGatewayManifest:
 
 
 def thin_gateway_operation(entry: ModelEntry) -> str | None:
-    if entry.category == "transcription" and entry.id == "whisper" and entry.api == "chat":
+    if entry.category == "transcription" and entry.format == "OpenAI" and entry.api == "chat":
         return TRANSCRIPTION_OPERATION_PATH
     if entry.category == "document-ocr" and entry.api == "mistral_ocr":
         return "/deployments/{deployment}/document/ocr"
@@ -144,7 +214,8 @@ def thin_gateway_operation(entry: ModelEntry) -> str | None:
         return APPS_SPEECH_PATH
     if entry.category == "image":
         return {
-            "chat": "/images/generations", "mai": "/mai/images/generations",
+            "chat": "/images/generations", "bfl": "/images/generations",
+            "mai": "/mai/images/generations",
         }.get(entry.api)
     if entry.conversational:
         return {
@@ -168,10 +239,31 @@ def _claude_messages(value: object, reserved_names: set[str]) -> tuple[ClaudeMes
         ):
             raise SharedGatewayManifestError("Apps Claude Messages model or placement is invalid.")
         for placement, qualified in placements.items():
-            if type(qualified) is not bool:
-                raise SharedGatewayManifestError("Apps Claude Messages qualification must be Boolean.")
-            bindings.append(ClaudeMessagesBinding(model, placement, qualified))
+            if type(qualified) is not bool and qualified != ADMIN_PENDING:
+                raise SharedGatewayManifestError(
+                    "Apps Claude Messages qualification must be Boolean or admin-pending."
+                )
+            bindings.append(ClaudeMessagesBinding(
+                model, placement, qualified is True, pending=qualified == ADMIN_PENDING,
+            ))
     return tuple(bindings)
+
+
+def _admin_pending(
+    value: object, models: dict[str, str], operations: dict[str, frozenset[str]] | None,
+) -> frozenset[str]:
+    """Exact mapped chat/Responses catalog ids still awaiting live proof."""
+    if (
+        not isinstance(value, list) or not 1 <= len(value) <= 128
+        or any(not isinstance(key, str) or key not in models for key in value)
+        or len(set(value)) != len(value)
+        or operations is None
+        or any(not operations[key] <= {"/chat/completions", "/responses"} for key in value)
+    ):
+        raise SharedGatewayManifestError(
+            "Apps admin-pending list must name unique, mapped chat or Responses models."
+        )
+    return frozenset(value)
 
 
 def load_thin_gateway_manifest(
@@ -187,7 +279,8 @@ def load_thin_gateway_manifest(
         raise SharedGatewayManifestError("Thin gateway configuration is invalid JSON.") from exc
     required = {"baseUrl", "audience", "scope", "callerClientId", "models"}
     value = _object(
-        value, required | ({"modelOperations", "claudeMessages", "foundryToolboxMcpPath", "contentUnderstandingPath"}
+        value, required | ({"modelOperations", "claudeMessages", "foundryToolboxMcpPath", "contentUnderstandingPath",
+                            "adminPending"}
                            & value.keys()
                            if isinstance(value, dict) else set()),
         "thin gateway",
@@ -255,13 +348,11 @@ def load_thin_gateway_manifest(
             raise SharedGatewayManifestError("Thin gateway model operation allowlist is invalid.")
         parsed_operations = {key: frozenset(paths) for key, paths in operations.items()}
         if any(
-            TRANSCRIPTION_OPERATION_PATH in paths and (
-                key != "whisper" or models[key] != "whisper" or len(paths) != 1
-            )
-            for key, paths in parsed_operations.items()
+            TRANSCRIPTION_OPERATION_PATH in paths and len(paths) != 1
+            for paths in parsed_operations.values()
         ):
             raise SharedGatewayManifestError(
-                "Thin gateway transcription requires the exact whisper binding."
+                "Thin gateway transcription requires an exclusive operation binding."
             )
     elif allow_transcription:
         raise SharedGatewayManifestError(
@@ -277,7 +368,11 @@ def load_thin_gateway_manifest(
     cu_path = value.get("contentUnderstandingPath")
     if "contentUnderstandingPath" in value and cu_path != CONTENT_UNDERSTANDING_PATH:
         raise SharedGatewayManifestError("Apps gateway requires the exact Content Understanding path.")
+    admin_pending = (
+        _admin_pending(value["adminPending"], models, parsed_operations)
+        if "adminPending" in value else frozenset()
+    )
     return ThinGatewayManifest(
         base, caller, value["scope"], dict(models), parsed_operations, claude_messages, toolbox_path,
-        cu_path,
+        cu_path, admin_pending,
     )

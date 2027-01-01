@@ -30,6 +30,47 @@ afterEach(() => {
 });
 
 describe("same-origin API proxy", () => {
+  it.each([200, 307])("keeps video responses private and never forwards a provider redirect (%s)", async (status) => {
+    const upstream = new Response("fixture", { status, headers: {
+      ...(status === 307 ? { location: "https://example.invalid/clip" } : {}),
+      "set-cookie": "private=fixture", "x-provider-job": "fixture",
+      "content-type": "video/mp4", "cache-control": "private, no-store", "content-length": "7",
+      "x-ai4ia-video-bytes": "99999",
+    } });
+    const fetchMock = vi.fn().mockResolvedValue(upstream);
+    vi.stubGlobal("fetch", fetchMock);
+    const { GET } = await loadRoute();
+    const path = ["video-jobs", "a".repeat(32), "content"];
+    const response = await GET(new NextRequest(`https://app.example.test/api/${path.join("/")}`), context(path));
+    expect(response.status).toBe(status === 307 ? 502 : 200);
+    expect([...response.headers.keys()].sort()).toEqual(status === 307 ? ["cache-control", "content-type"] :
+      ["cache-control", "content-length", "content-type", "x-ai4ia-video-bytes", "x-content-type-options"]);
+    expect(response.headers.get("x-ai4ia-video-bytes")).toBe(status === 307 ? null : "7");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe(status === 307 ? '{"detail":"Video redirect refused."}' : "fixture");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["content-length", "0"], ["content-length", "33554433"], ["content-length", "7, 7"],
+    ["content-length", "6"], ["content-length", "8"], ["connection", "content-length"], ["transfer-encoding", "chunked"],
+    ["content-encoding", "gzip"], ["content-range", "bytes 0-6/8"], ["location", "/clip"],
+    ["link", "</clip>"], ["cache-control", "public"], ["content-type", "text/html"],
+  ])("refuses an invalid private clip (%s: %s) without retrying", async (key, value) => {
+    const upstream = new Response("fixture", { headers: {
+      "content-length": "7", "content-type": "video/mp4", "cache-control": "no-store", [key]: value,
+    } });
+    const fetchMock = vi.fn().mockResolvedValue(upstream);
+    vi.stubGlobal("fetch", fetchMock);
+    const { GET } = await loadRoute();
+    const path = ["video-jobs", "a".repeat(32), "download"];
+    const res = await GET(new NextRequest(`https://app.example.test/api/${path.join("/")}`), context(path));
+    expect(res.status).toBe(502);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.text()).not.toContain("fixture");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])("preserves chat throttling without resubmitting (pilot=%s)", async (pilotEnabled) => {
     const body = JSON.stringify({ detail: "Model gateway throttled this request. Try again in 17 seconds." });
     const fetchMock = vi.fn().mockResolvedValue(new Response(body, {
@@ -220,7 +261,7 @@ describe("same-origin API proxy", () => {
     },
   );
 
-  it.each(["decisions/options", "models"])("forwards cancelled availability reads only on Decision (%s)", async (path) => {
+  it.each(["decisions/options", "video-jobs/capability", "video-jobs", "models"])("scopes cancelled availability reads (%s)", async (path) => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await loadRoute();
@@ -228,7 +269,7 @@ describe("same-origin API proxy", () => {
     const request = new NextRequest(`https://app.example.test/api/${path}`, { signal: controller.signal });
     await GET(request, context(path.split("/")));
     const init = fetchMock.mock.calls[0][1] as RequestInit;
-    if (path === "decisions/options") {
+    if (path !== "models") {
       expect(init.signal).toBe(request.signal);
       controller.abort();
       expect(init.signal?.aborted).toBe(true);
@@ -237,7 +278,7 @@ describe("same-origin API proxy", () => {
     }
   });
 
-  it.each(["decisions/run", "chat"])("scopes disconnect propagation to Decision (%s)", async (path) => {
+  it.each(["decisions/run", "chat", "video-jobs"])("scopes POST disconnect propagation to Decision (%s)", async (path) => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
     const { POST } = await loadRoute();
@@ -296,6 +337,9 @@ describe("same-origin API proxy", () => {
           connection: "x-client-hop",
           "x-client-hop": "secret",
           "x-dev-user": "attacker",
+          "X-Gw-End-User": "untrusted",
+          "x-gw-session": "untrusted",
+          "x-gw-feature": "untrusted",
           "x-kept": "browser",
         },
       },
@@ -309,6 +353,9 @@ describe("same-origin API proxy", () => {
     const headers = init.headers as Headers;
     expect(headers.get("x-client-hop")).toBeNull();
     expect(headers.get("x-dev-user")).toBeNull();
+    expect(headers.has("x-gw-end-user")).toBe(false);
+    expect(headers.has("x-gw-session")).toBe(false);
+    expect(headers.has("x-gw-feature")).toBe(false);
     expect(headers.get("x-kept")).toBe("browser");
     expect(response.headers.get("x-upstream-hop")).toBeNull();
     expect(response.headers.get("x-kept")).toBe("upstream");
@@ -384,6 +431,10 @@ describe("same-origin API proxy", () => {
     ["tools", "GET", ["tools"]],
     ["attachment capabilities", "GET", ["attachments", "capabilities"]],
     ["image options", "GET", ["images", "options"]],
+    ["video options", "GET", ["video-jobs", "capability"]],
+    ["video submit", "POST", ["video-jobs"]],
+    ["video qualification", "POST", ["video-jobs", "qualify"]],
+    ["video content", "GET", ["video-jobs", "a".repeat(32), "content"]],
     ["library", "GET", ["library", "documents"]],
     ["voice", "GET", ["voice", "live", "config"]],
     ["chat continuation", "POST", ["chat", "continue"]],

@@ -19,7 +19,10 @@ from ai4ia_api.workflows.automation_access import WorkflowAccess, WorkflowSelect
 from ai4ia_api.workflows.automation_common import AutomationError, ExecutionLimits
 from ai4ia_api.workflows.automation_service import WorkflowAutomationService
 from ai4ia_api.workflows.automation_store import InMemoryAutomationStore
-from ai4ia_api.workflows.durable import DurableScheduleAcceptanceUnknownError
+from ai4ia_api.workflows.durable import (
+    DurableScheduleAcceptanceUnknownError,
+    DurableScheduleRejectedError,
+)
 from tests.test_agent_runtime import _assistant_text, _assistant_tool_call
 
 
@@ -251,6 +254,38 @@ def test_start_ack_cannot_overwrite_a_worker_approval_wait(client):
     assert reviewed.draft.state == "pending"
 
 
+@pytest.mark.parametrize("via", ["service", "http"])
+def test_recover_start_maps_a_definite_rejection_like_start(client, via):
+    service, calls, _ = install(client)
+
+    async def lost(state):
+        raise DurableScheduleAcceptanceUnknownError("ack lost")
+
+    service.host.start_run = lost
+    user, run = begin(client, service)
+    owner = user.internal_user_id
+    handle = client.portal.call(service.owner, owner).value.runs[run.runId]
+    assert run.status == "acceptance_unknown" and handle.active and not handle.terminal
+
+    async def rejected(state):
+        raise DurableScheduleRejectedError("permission denied")
+
+    service.host.start_run = rejected
+    if via == "service":
+        result = client.portal.call(service.recover_start, owner, run.runId)
+        status, reason = result.status, result.reason
+    else:
+        response = client.post(f"/api/workflows/automation/runs/{run.runId}/recover-start")
+        assert response.status_code == 202, response.text
+        status, reason = response.json()["status"], response.json()["reason"]
+    assert (status, reason) == ("failed", "schedule_rejected")
+    state, _ = client.portal.call(service.load, owner, run.runId)
+    assert (state.status, state.reason) == ("failed", "schedule_rejected")
+    handle = client.portal.call(service.owner, owner).value.runs[run.runId]
+    assert handle.terminal and not handle.active
+    assert calls == []
+
+
 def test_rejected_legacy_session_does_not_poison_workflow_admission(client):
     service, calls, _ = install(client)
     client.app.state.session_repo = InMemorySessionRepository(deletion_enabled=False)
@@ -308,6 +343,23 @@ def test_http_inbox_and_one_time_review_are_owner_scoped(client):
     assert client.post(decision_url, json=exact).status_code == 409
     client.portal.call(service.advance, user.internal_user_id, run.runId)
     assert sent == ["hello"] and len(calls) == 2
+
+
+def test_own_run_id_without_automation_history_is_not_found(client):
+    service, _, _ = install(client)
+    newcomer = {"X-Dev-User": "never-automated"}
+    session = client.post(
+        "/api/sessions",
+        json={"model": "gpt-5.4", "libraryDocumentIds": []},
+        headers=newcomer,
+    ).json()
+    owner = session["userId"]
+    assert client.portal.call(service.store.read_owner, owner) is None
+    # Same 404 as a foreign prefix, not a 503 that looks like an outage.
+    for run_id in (f"{owner}:missing", "different-owner:missing"):
+        response = client.get(f"/api/workflows/automation/runs/{run_id}", headers=newcomer)
+        assert response.status_code == 404, response.text
+        assert response.json()["code"] == "run_not_found"
 
 
 def test_http_run_rejects_blanket_approval_and_unsupported_dollar_caps(client):

@@ -9,6 +9,7 @@ import { MemoryPreferenceProvider, type MemoryPreferenceOwner } from "./MemoryPr
 // re-renders. Every mutation and late result must re-check the live owner.
 
 const mocks = vi.hoisted(() => ({
+  getToolCatalog: vi.fn(async () => ({ tools: [] })),
   listMyAgents: vi.fn(),
   listOfficialMcpServers: vi.fn(),
   createAgent: vi.fn(),

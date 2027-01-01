@@ -2094,6 +2094,19 @@ describe("useVoiceLive live photo avatar", () => {
     expect(FakeWebSocket.instances).toHaveLength(0);
   });
 
+  it.each([null, AVATAR])("does not open the mic or socket without a playable required avatar (%s)", async (avatar) => {
+    Reflect.deleteProperty(window, "MediaSource");
+    const onError = vi.fn();
+    const { result } = renderHook(() => useVoiceLive(
+      { ...CONFIG, avatarRequired: true }, "speech_voice_live", null, null, "ignored", onError, null, [],
+      DEFAULT_VOICE_SETTINGS, DEFAULT_SPEECH_VOICE_LIVE_SETTINGS, false, null, avatar,
+    ));
+    await act(async () => { await result.current.start(); });
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/avatar/i));
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
   it("stays voice only when the player cannot start, and never names the avatar", async () => {
     class ThrowingMediaSource {
       static isTypeSupported() {

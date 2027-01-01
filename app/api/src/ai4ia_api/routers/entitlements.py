@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..auth.admin import require_admin
 from ..auth.base import AuthenticatedUser
@@ -30,6 +30,26 @@ from ..policy.models import PolicyDecision, PolicyError
 
 self_router = APIRouter(prefix="/api/entitlement", tags=["entitlements"])
 admin_router = APIRouter(prefix="/api/admin/entitlements", tags=["entitlements-admin"])
+
+# What a set cap actually counts. The ledger sums dollars only for priced turns
+# and tokens only for usage-reported turns (entitlements/service.py), and the app
+# keeps no tariff for gateway-routed models (main.py), so a cost cap never counts
+# their chat. Shown with the cap so a stored limit is not read as a spend bound.
+COST_CAP_COVERAGE = (
+    "Cost caps count only turns with a known price. This app keeps no price for "
+    "gateway-routed chat, so those turns add nothing toward a cost cap and are "
+    "refused only after priced turns reach it. A request cap counts every metered turn."
+)
+TOKEN_CAP_COVERAGE = "Token caps count only turns whose token usage was reported."
+
+
+def cap_coverage(ent: EntitlementLimits) -> list[str]:
+    notes: list[str] = []
+    if ent.costPerDayMicroUsd is not None or ent.costPerMonthMicroUsd is not None:
+        notes.append(COST_CAP_COVERAGE)
+    if ent.tokensPerDay is not None or ent.tokensPerMonth is not None:
+        notes.append(TOKEN_CAP_COVERAGE)
+    return notes
 
 
 class EntitlementView(BaseModel):
@@ -51,6 +71,8 @@ class EntitlementView(BaseModel):
     note: str | None = None
     updatedAt: datetime | None = None
     updatedBy: str | None = None
+    # Fixed statements of what each set token/cost cap counts (empty otherwise).
+    capCoverage: list[str] = Field(default_factory=list)
 
     @classmethod
     def of(cls, user_id: str, ent: Entitlement) -> "EntitlementView":
@@ -75,6 +97,7 @@ class EntitlementView(BaseModel):
             note=ent.note,
             updatedAt=ent.updatedAt if is_override else None,
             updatedBy=ent.updatedBy if is_override else None,
+            capCoverage=cap_coverage(ent),
         )
 
 

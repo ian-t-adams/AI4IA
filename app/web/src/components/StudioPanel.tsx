@@ -102,7 +102,7 @@ export function StudioPanel({
       >
         <div
           role="tablist"
-          aria-label="Studio sections"
+          aria-label="Build sections"
           className="studio-tabs"
           style={{
             gridTemplateColumns: `repeat(var(--studio-tab-columns, ${tabs.length}), minmax(0, 1fr))`,

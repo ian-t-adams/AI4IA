@@ -28,7 +28,8 @@ export interface ToolHelpCopy {
 export const TOOL_LABELS: Record<string, string> = {
   calculator: "Calculator",
   get_current_time: "Current time",
-  generate_image: "Generate image",
+  generate_image: "Image generation",
+  draft_video: "Video generation",
   edit_image: "Edit image",
   process_document: "Process document",
   run_workflow: "Run workflow",
@@ -53,6 +54,12 @@ export const BUILT_IN_TOOL_HELP: Record<string, ToolHelpCopy> = {
     what: "Generates an image and attaches the resulting file to the chat.",
     when: "Use when the user asks for a picture, illustration, diagram, or visual mockup.",
     tradeoffs: "Counts toward usage like any model call, and typically takes longer than a text reply.",
+    risk: "external",
+  },
+  draft_video: {
+    what: "Prepares a private, editable video draft in chat. It cannot submit a job.",
+    when: "Use to plan a scene and see the estimate for a profile’s default settings.",
+    tradeoffs: "Only you can agree to Fal processing and generate a paid video in the Video composer.",
     risk: "safe",
   },
   edit_image: {

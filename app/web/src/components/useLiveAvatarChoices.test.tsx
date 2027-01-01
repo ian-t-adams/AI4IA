@@ -72,6 +72,7 @@ describe("useLiveAvatarChoices", () => {
 
   it.each([
     ["disabled", { ...ENABLED, enabled: false }],
+    ["use denied", { ...ENABLED, useAvailable: false }],
     ["unavailable", { ...ENABLED, available: false, reason: "capability_unavailable" as const }],
   ])("offers nothing and lists nothing while %s", async (_label, config) => {
     mocks.getPhotoAvatarConfig.mockResolvedValue(config);
@@ -80,6 +81,12 @@ describe("useLiveAvatarChoices", () => {
     await Promise.resolve();
     expect(result.current.avatars).toEqual([]);
     expect(mocks.listPhotoAvatars).not.toHaveBeenCalled();
+  });
+
+  it("offers usable owned records with a use grant but no creation grant", async () => {
+    mocks.getPhotoAvatarConfig.mockResolvedValue({ ...ENABLED, available: false, canCreate: false, useAvailable: true });
+    const { result } = renderHook(() => useLiveAvatarChoices("owner-1", true));
+    await waitFor(() => expect(result.current.avatars).toEqual([READY]));
   });
 
   it("offers nothing when no avatar is usable or the list cannot be read", async () => {

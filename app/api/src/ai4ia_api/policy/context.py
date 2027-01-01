@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from ..auth.base import AuthenticatedUser
 from ..auth.identity import admin_is_unrestricted
 from ..catalog import DeploymentOption
+from ..admin_pending import admin_pending_scope, set_admin_pending_admission
 from .models import (
     EffectivePolicy, PolicyDecision, PolicyError, PolicyRequest, RestrictedProfile, policy_digest,
 )
@@ -61,6 +62,7 @@ def clear_policy_context() -> None:
     _current.set(None)
     _source_check.set(None)
     _tool.set(None)
+    set_admin_pending_admission(False)
     from ..publishing.execution import clear_publication_execution
 
     clear_publication_execution()
@@ -98,7 +100,9 @@ def unattended_policy_scope(service: PolicyService, owner_id: str) -> Iterator[N
     ))
     source = _source_check.set(None)
     try:
-        yield
+        # Unattended work never inherits an admin's admin-pending admission.
+        with admin_pending_scope(False):
+            yield
     finally:
         _source_check.reset(source)
         _current.reset(token)

@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
-from ..agents.tool_exec import SELECTABLE_SYNTHETIC_TOOL_NAMES
+from ..agents.tool_exec import INTERACTIVE_MEDIA_TOOLS, SELECTABLE_SYNTHETIC_TOOL_NAMES
 from ..agents.consent_service import tool_auto_approve_available
 from ..agents.synthetic_governance import synthetic_spec
 from ..agents.approvals import ApprovalPolicy, requires_invocation_approval
@@ -15,8 +15,10 @@ from ..agents.tools import ToolRisk
 from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
 from ..conversations.policy import default_conversation_tools, resolve_conversation_policy
-from ..images.availability import NO_IMAGE_EDIT_MODEL_DETAIL, state_image_edit_availability
+from ..images.availability import NO_IMAGE_EDIT_MODEL_DETAIL, image_generation_available, state_image_edit_availability
+from ..video_jobs.capability import DRAFT_VIDEO_TOOL_NAME, UNAVAILABLE, draft_profiles
 from ..memory.context import MemoryContextGuard
+from ..websearch.client import CredentialStatus
 from ..websearch.contracts import MAX_CONTENT_CHARS, MAX_RESULTS, WEBIQ_TOOL_NAMES, tool_schema
 from ..policy.context import current_binding, tool_allowed
 
@@ -25,6 +27,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/tools", tags=["tools"])
 
 _SYNTHETIC_DESCRIPTIONS = {
+    DRAFT_VIDEO_TOOL_NAME: "Prepare an editable draft. Only you can consent and generate in Video.",
     "generate_image": "Generate an image and attach the authenticated artifact to the chat.",
     "edit_image": "Edit an image already in this conversation and attach the new artifact to the chat.",
     "process_document": "Process a ready library document with governed document tools.",
@@ -108,9 +111,15 @@ async def list_tools(
             available = getattr(request.app.state, "document_retrieval", None) is not None
         elif name == "generate_image":
             available = (
-                settings.image_generation_enabled
-                and getattr(request.app.state, "image_artifacts", None) is not None
+                image_generation_available(
+                    settings, getattr(request.app.state, "image_artifacts", None), request.app.state.catalog,
+                )
+                and (await request.app.state.entitlements.check(user.internal_user_id)).allowed
             )
+        elif name == DRAFT_VIDEO_TOOL_NAME:
+            available = bool(await draft_profiles(request.app.state, user))
+            if not available:
+                detail = UNAVAILABLE
         elif name == "edit_image":
             editing = state_image_edit_availability(request.app.state)
             available = editing == "available"
@@ -123,7 +132,9 @@ async def list_tools(
         items.append(
             ToolCatalogItem(
                 name=name,
-                label=name.replace("_", " ").title(),
+                label={"generate_image": "Image generation", DRAFT_VIDEO_TOOL_NAME: "Video generation"}.get(
+                    name, name.replace("_", " ").title(),
+                ),
                 description=_SYNTHETIC_DESCRIPTIONS[name],
                 source="capability",
                 risk=spec.risk if spec is not None else None,
@@ -135,7 +146,7 @@ async def list_tools(
                     if spec is not None else None
                 ),
                 available=available,
-                selectable=name in selectable,
+                selectable=name in selectable and (available or name not in INTERACTIVE_MEDIA_TOOLS),
                 detail=detail,
                 typed=True,
                 voice=False,
@@ -143,6 +154,17 @@ async def list_tools(
         )
     default_tools = default_conversation_tools(request.app.state)
     web_available = bool(default_tools)
+    web_service = getattr(request.app.state, "web_search", None)
+    read_status = getattr(web_service, "credential_status", None)
+    web_status = read_status() if callable(read_status) else None
+    # Availability stays a configuration fact: this replica's rejection must not
+    # flip another replica's conversation tool choices. The detail is honest.
+    web_detail = (
+        "Web IQ rejected this server's credential. Searches return an error until "
+        "an administrator fixes it."
+        if isinstance(web_status, CredentialStatus) and web_status.rejected
+        else "On by default in chat. You can turn it off for this conversation."
+    )
     for name in sorted(WEBIQ_TOOL_NAMES):
         spec = synthetic_spec(name)
         schema = tool_schema(
@@ -163,8 +185,7 @@ async def list_tools(
             scopes=sorted(spec.scopes) if spec is not None else None,
             available=available, selectable=available, typed=True, voice=False,
             detail=(
-                "On by default in chat. You can turn it off for this conversation."
-                if available else "WebIQ is disabled or unavailable on this server."
+                web_detail if available else "WebIQ is disabled or unavailable on this server."
             ),
         ))
     mcp_service = getattr(request.app.state, "mcp_service", None)
@@ -308,7 +329,9 @@ async def list_tools(
             if not tool_allowed(item.name):
                 item.available = False
                 item.selectable = False
-                item.detail = "This tool is not permitted by the current application policy."
+                item.detail = UNAVAILABLE if item.name == DRAFT_VIDEO_TOOL_NAME else (
+                    "This tool is not permitted by the current application policy."
+                )
     return ToolCatalogResponse(
         tools=sorted(items, key=lambda item: (item.source, item.label)),
         inheritedTools=list(inherited_tools),

@@ -1,6 +1,7 @@
 """Partition/ETag/transaction fake, with no artificial conflict counters."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import re
 from collections.abc import Awaitable, Callable
@@ -18,6 +19,24 @@ from azure.cosmos.exceptions import (
 
 from ai4ia_api.sessions.cosmos_repo import CosmosSessionRepository
 from ai4ia_api.sessions.deletion_models import FENCE_ID
+
+# The only conditional-patch grammar the repository emits. Anything else is a
+# test failure rather than a guess at Cosmos semantics.
+_ACTIVE_PREDICATE = re.compile(
+    r"FROM c WHERE c\.kind = 'session_v1' AND c\.deletionProtocol = 1 "
+    r"AND c\.deletionEpoch = '([A-Za-z0-9_-]{1,64})'"
+)
+
+
+def predicate_holds(filter_predicate: str, current: dict) -> bool:
+    match = _ACTIVE_PREDICATE.fullmatch(filter_predicate)
+    assert match, f"unsupported filter predicate: {filter_predicate!r}"
+    protocol = current.get("deletionProtocol")
+    return (
+        current.get("kind") == "session_v1"
+        and type(protocol) is int and protocol == 1
+        and current.get("deletionEpoch") == match[1]
+    )
 
 
 class Response(dict):
@@ -46,11 +65,25 @@ class Container:
         self.writes: list[tuple[str, str, str]] = []
         self.properties = {"partitionKey": {"paths": ["/" + partition]}}
         self.now = datetime(2026, 9, 10, tzinfo=timezone.utc)
+        # Off by default. When on, every data-plane call yields once first, as a
+        # network round-trip would, so concurrent requests actually interleave.
+        self.yield_calls = False
+        # A lagging replica: the next N point reads of a key observe the version
+        # committed before its latest write (session reads from another client).
+        self.lagging_reads: dict[tuple[str, str], int] = {}
+        self.previous: dict[tuple[str, str], dict | None] = {}
+        self.patch_predicates: list[str] = []
+
+    async def _round_trip(self):
+        if self.yield_calls:
+            await asyncio.sleep(0)
 
     def _put(self, body):
         self.version += 1
         stored = copy.deepcopy(body) | {"_etag": str(self.version), "_lsn": self.version}
-        self.items[(body[self.partition], body["id"])] = stored
+        key = (body[self.partition], body["id"])
+        self.previous[key] = self.items.get(key)
+        self.items[key] = stored
         return Response(stored, self._token(body[self.partition], self.version), self.now)
 
     def _token(self, partition_key, version):
@@ -60,9 +93,13 @@ class Container:
         return copy.deepcopy(self.properties)
 
     async def read_item(self, *, item, partition_key):
+        await self._round_trip()
         key = (partition_key, item)
         if key in self.stale_reads:
             raw = self.stale_reads[key]
+        elif self.lagging_reads.get(key, 0) > 0 and key in self.previous:
+            self.lagging_reads[key] -= 1
+            raw = self.previous[key]
         else:
             raw = self.items.get(key)
         if raw is None:
@@ -70,6 +107,7 @@ class Container:
         return Response(raw, self._token(partition_key, raw["_lsn"]), self.now)
 
     async def create_item(self, body):
+        await self._round_trip()
         key = (body[self.partition], body["id"])
         if key in self.items:
             raise CosmosResourceExistsError(message="exists")
@@ -80,10 +118,15 @@ class Container:
         return saved
 
     async def upsert_item(self, body):
+        await self._round_trip()
         self.writes.append(("upsert", body[self.partition], body["id"]))
         return self._put(body)
 
     async def replace_item(self, *, item, body, etag=None, match_condition=None, **kwargs):
+        await self._round_trip()
+        return await self._replace(item=item, body=body, etag=etag)
+
+    async def _replace(self, *, item, body, etag=None):
         if self.before_replace:
             await self.before_replace(item, body)
         key = (body[self.partition], item)
@@ -108,25 +151,32 @@ class Container:
         return body
 
     async def patch_item(
-        self, *, item, partition_key, patch_operations, etag=None, match_condition=None, **kwargs
+        self, *, item, partition_key, patch_operations, etag=None, match_condition=None,
+        filter_predicate=None, **kwargs
     ):
+        await self._round_trip()
         current = self.items.get((partition_key, item))
         if current is None:
             raise CosmosResourceNotFoundError(message="missing")
+        if filter_predicate is not None:
+            self.patch_predicates.append(filter_predicate)
+            # Evaluated by the server against the current committed version.
+            if not predicate_holds(filter_predicate, current):
+                raise CosmosAccessConditionFailedError(message="predicate")
         body = self._patch(current, patch_operations)
-        return await self.replace_item(
-            item=item, body=body, etag=etag, match_condition=match_condition
-        )
+        return await self._replace(item=item, body=body, etag=etag)
 
     async def delete_item(self, *, item, partition_key, **kwargs):
+        await self._round_trip()
         key = (partition_key, item)
         if key not in self.items:
             raise CosmosResourceNotFoundError(message="missing")
-        del self.items[key]
+        self.previous[key] = self.items.pop(key)
         self.version += 1
         self.writes.append(("delete", *key))
 
     async def execute_item_batch(self, *, batch_operations, partition_key):
+        await self._round_trip()
         if self.before_batch:
             await self.before_batch(batch_operations, partition_key)
         staged = copy.deepcopy(self.items)
@@ -165,6 +215,9 @@ class Container:
                 assert body[self.partition] == partition_key
                 version += 1
                 staged[key] = copy.deepcopy(body) | {"_etag": str(version), "_lsn": version}
+        for key in set(self.items) | set(staged):
+            if self.items.get(key) != staged.get(key):
+                self.previous[key] = self.items.get(key)
         self.items = staged
         self.version = version
         self.writes.append(("batch", partition_key, str(len(batch_operations))))
@@ -176,6 +229,7 @@ class Container:
         self.queries.append({
             "query": query, "partition_key": partition_key, "session_token": session_token
         })
+        await self._round_trip()
         if self.before_query:
             await self.before_query(query, partition_key)
         if self.stale_queries:

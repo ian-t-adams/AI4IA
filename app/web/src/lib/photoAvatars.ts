@@ -164,6 +164,7 @@ export interface PhotoAvatarDisclosureInfo {
 export interface PhotoAvatarPricing {
   currency: string;
   estimatedUsdPerAvatar: number | null;
+  estimatedUsdPerLiveMinute?: number | null;
   known: boolean;
   priceVersion: string | null;
 }
@@ -178,6 +179,10 @@ export interface PhotoAvatarFeedback {
 export interface PhotoAvatarConfig {
   enabled: boolean;
   available: boolean;
+  useAvailable?: boolean | null;
+  creationEnabled?: boolean | null;
+  canDelete?: boolean | null;
+  liveMaxSeconds?: number | null;
   reason: PhotoAvatarAvailabilityReason;
   canCreate: boolean;
   limits: PhotoAvatarLimits | null;
@@ -413,6 +418,7 @@ export async function createPhotoAvatar(
   return jsonOrThrow(
     await apiFetch(PHOTO_AVATARS_PATH, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(request),
     }),
@@ -423,7 +429,13 @@ export async function getPhotoAvatar(
   id: string,
   signal?: AbortSignal,
 ): Promise<PhotoAvatar> {
-  return jsonOrThrow(await apiFetch(recordPath(id), { cache: "no-store", signal }));
+  const record = await jsonOrThrow<unknown>(
+    await apiFetch(recordPath(id), { cache: "no-store", redirect: "error", signal }),
+  );
+  if (!isPhotoAvatarRecord(record) || record.id !== id) {
+    throw new PhotoAvatarApiError({ status: 502, code: "invalid_response", detail: "This avatar is unavailable." });
+  }
+  return record;
 }
 
 export async function deletePhotoAvatar(id: string): Promise<void> {
@@ -505,6 +517,7 @@ export function attestationRecognized(
   const ids = attestation.statements.map((statement) => statement.id);
   return (
     ids.length === PHOTO_AVATAR_ATTESTATION_IDS.length &&
+    attestation.statements.every((statement) => typeof statement.text === "string" && statement.text.trim()) &&
     PHOTO_AVATAR_ATTESTATION_IDS.every((id) => ids.includes(id))
   );
 }

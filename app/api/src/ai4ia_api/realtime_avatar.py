@@ -246,19 +246,15 @@ def idle_warning_seconds(idle_timeout_seconds: float) -> int:
 
 
 def effective_max_seconds(settings: Settings, *, unrestricted: bool = False) -> float:
-    """The avatar cap, tightened by ``realtime_max_session_seconds`` when that is set.
-
-    An unrestricted admin skips the per-user live minute cap, so only a positive
-    ``realtime_max_session_seconds`` bounds their session; ``0.0`` means no cap.
-    The idle timeout and its watchdog still end a session nobody is talking in.
-    """
-    realtime_cap = settings.realtime_max_session_seconds
-    if unrestricted:
-        return float(realtime_cap) if realtime_cap and realtime_cap > 0 else 0.0
-    cap = float(settings.photo_avatar_live_max_minutes_per_session * 60)
-    if realtime_cap and realtime_cap > 0:
-        cap = min(cap, float(realtime_cap))
-    return cap
+    """Admins may skip the owner limit, never the apps transport deadline."""
+    limits: list[float] = []
+    if settings.apps_avatars_enabled:
+        limits.append(settings.apps_avatar_live_max_seconds)
+    if not unrestricted:
+        limits.append(settings.photo_avatar_live_max_minutes_per_session * 60)
+    if settings.realtime_max_session_seconds and settings.realtime_max_session_seconds > 0:
+        limits.append(settings.realtime_max_session_seconds)
+    return min(limits, default=0.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,8 +290,7 @@ class LiveAvatarSession:
     home_region: str
     billing_model_id: str
     pricing: PricingBook = field(repr=False)
-    # 0.0 means no session cap: an unrestricted admin without a positive
-    # realtime_max_session_seconds. The idle timeout always applies.
+    # Only the legacy transport can have no cap (0.0). Idle timeout still applies.
     max_seconds: float
     idle_timeout_seconds: float
     configured: bool = False

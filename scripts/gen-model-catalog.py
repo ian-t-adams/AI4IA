@@ -81,6 +81,17 @@ def build_catalog(models: dict) -> dict:
                 **({"imageEditingDefault": True} if image_editing_default(model) else {}),
                 "reasoningEffort": model.get("reasoningEffort"),
                 **({"deploymentTarget": target} if target != "source" else {}),
+                **({"transcriptionGatewayPlacement": {
+                    "region": placement["region"],
+                    "sku": placement["sku"],
+                    "modelVersion": placement["version"],
+                    "dataZone": regions[placement["region"]]["dataZone"],
+                }} if (placement := model.get("transcriptionGatewayPlacement")) else {}),
+                **({"chatGatewayPlacement": {
+                    "sku": chat_placement["sku"],
+                    "modelVersion": chat_placement["version"],
+                    **({"dataZone": chat_placement["dataZone"]} if "dataZone" in chat_placement else {}),
+                }} if (chat_placement := model.get("chatGatewayPlacement")) else {}),
                 **{key: model[key] for key in (
                     "samplingSupported", "samplingRequiresNoReasoning", "maxTokensParameter",
                     "defaultMaxOutputTokens", "anthropicThinking", "defaultReasoningEffort",

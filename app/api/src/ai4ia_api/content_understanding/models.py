@@ -43,17 +43,28 @@ _PAGE_USAGE_METERS = {
 # ``match`` + ``$``) so a trailing newline can never sneak through — ``$`` alone
 # matches just before a final "\n", which ``fullmatch`` correctly rejects.
 #
-# Shared between the request-model validator (``AnalyzerCreate.baseAnalyzerId`` in
-# routers/library.py) and :meth:`ContentUnderstandingClient.submit_url` below, so a
-# persisted/legacy analyzer id that predates or otherwise bypasses the request
-# model (the ``Analyzer`` domain model itself has no such validator) can never be
-# interpolated into a live CU request URL.
+# The CU client checks every analyzer id against this contract before building a
+# request URL, so a persisted/legacy analyzer id that predates or otherwise
+# bypasses the request model (the ``Analyzer`` domain model itself has no such
+# validator) can never be interpolated into a live CU request URL.
 ANALYZER_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+# The apps gateway issues a narrower contract: the same characters, but the first
+# must be a letter or digit. A custom analyzer's ``baseAnalyzerId`` is stored
+# independently of the selected lane, so the request-model validator
+# (``AnalyzerCreate.baseAnalyzerId`` in routers/library.py) and the gateway
+# client's own check both use this pattern and cannot drift apart.
+GATEWAY_ANALYZER_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 def is_valid_analyzer_id(value: str) -> bool:
     """Whether ``value`` satisfies the CU analyzer-id contract above."""
     return bool(ANALYZER_ID_RE.fullmatch(value))
+
+
+def is_valid_gateway_analyzer_id(value: str) -> bool:
+    """Whether ``value`` satisfies the apps-gateway analyzer-id contract above."""
+    return bool(GATEWAY_ANALYZER_ID_RE.fullmatch(value))
 
 
 @dataclass(slots=True)

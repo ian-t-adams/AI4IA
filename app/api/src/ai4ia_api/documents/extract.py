@@ -17,8 +17,8 @@ Safety properties:
 - Null / control bytes are stripped and the result is capped at
   :data:`MAX_DOC_CHARS`.
 
-Out of scope here (deferred): OCR / Azure AI Content Understanding for scanned
-images, spreadsheets (xlsx), and audio/video.
+This session extractor does not parse spreadsheets or run OCR. The document
+library handles scanned images and audio/video separately.
 """
 from __future__ import annotations
 

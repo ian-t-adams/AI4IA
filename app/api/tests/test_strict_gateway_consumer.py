@@ -139,7 +139,7 @@ def test_image_edit_default_stays_valid_in_model_listing(mode):
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("operation", [
     "chat", "stream", "responses", "responses_stream", "embeddings", "images", "image_edits",
-    "speech", "transcription", "ocr", "mai", "mai_stream", "anthropic", "anthropic_stream", "decision",
+    "speech", "transcription", "ocr", "anthropic", "anthropic_stream", "decision",
 ])
 async def test_unissued_and_provider_operations_never_send_in_strict_mode(strict, operation, tmp_path):
     catalog_path = str(write_decision_catalog(tmp_path))
@@ -152,11 +152,11 @@ async def test_unissued_and_provider_operations_never_send_in_strict_mode(strict
         deployment = original.resolve_deployment(entry.id).deploymentName
 
     async def invoke(gateway):
-        if operation in {"stream", "responses_stream", "mai_stream", "anthropic_stream"}:
+        if operation in {"stream", "responses_stream", "anthropic_stream"}:
             api = {"stream": "chat", "responses_stream": "responses",
-                   "mai_stream": "mai", "anthropic_stream": "anthropic"}[operation]
+                   "anthropic_stream": "anthropic"}[operation]
             return [chunk async for chunk in gateway.stream(deployment=deployment, messages=[], api=api)]
-        if operation in {"chat", "responses", "mai", "anthropic"}:
+        if operation in {"chat", "responses", "anthropic"}:
             return await gateway.complete(
                 deployment=deployment, messages=[], api="chat" if operation == "chat" else operation,
             )
@@ -210,7 +210,7 @@ async def test_unissued_and_provider_operations_never_send_in_strict_mode(strict
 
 
 @pytest.mark.parametrize("scope", [
-    "images", "image_edits", "speech", "transcription", "document_ocr", "decision", "mai_chat", "video",
+    "images", "image_edits", "speech", "transcription", "document_ocr", "decision", "video",
 ])
 async def test_issued_name_does_not_authorize_provider_operation(scope):
     async with httpx.AsyncClient(transport=httpx.MockTransport(_legacy_send)) as http:
@@ -270,6 +270,7 @@ async def test_issued_operations_remain_shared_only_without_proxy_credentials(st
 def test_separate_realtime_transports_cannot_resolve_in_strict_mode(provider, strict):
     settings = _settings(
         shared_gateway_strict=strict, speech_voice_live_enabled=True,
+        speech_transport="legacy_gateway",
         speech_voice_live_base_url="https://legacy.example.invalid/voice",
         speech_voice_live_gateway_api_key="unused",
         voice_provider_allowlist="azure_openai,speech_voice_live",
@@ -284,7 +285,7 @@ def test_separate_realtime_transports_cannot_resolve_in_strict_mode(provider, st
 
 @pytest.mark.parametrize("strict", [False, True])
 async def test_separate_legacy_clients_cannot_be_constructed_in_strict_mode(strict):
-    settings = _settings(shared_gateway_strict=strict)
+    settings = _settings(shared_gateway_strict=strict, speech_transport="legacy_gateway")
     async with httpx.AsyncClient(transport=httpx.MockTransport(_legacy_send)) as http:
         if strict:
             with pytest.raises(CodeInterpreterError, match="strict shared gateway"):

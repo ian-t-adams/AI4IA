@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from pydantic import (
-    BaseModel, Field, SerializerFunctionWrapHandler, StrictBool, computed_field,
+    BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, StrictBool, computed_field,
     model_serializer, model_validator,
 )
 
@@ -62,6 +62,16 @@ class DeploymentOption(BaseModel):
     sku: str
     deploymentName: str
     modelVersion: str | None = None
+    # Gateway choice awaiting live proof: admin-only until promoted. Omitted
+    # from serialization when false so existing payloads and digests are unchanged.
+    adminPending: StrictBool = False
+
+    @model_serializer(mode="wrap")
+    def _sparse_pending(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if not self.adminPending:
+            data.pop("adminPending", None)
+        return data
 
     @computed_field
     @property
@@ -110,6 +120,36 @@ class DeploymentOption(BaseModel):
         return self.residency == policy
 
 
+class TranscriptionGatewayPlacement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    region: str
+    dataZone: Literal["US", "EU"]
+    sku: Literal["DataZoneStandard"]
+    modelVersion: str
+
+
+class ChatGatewayPlacement(BaseModel):
+    """Gateway-issued chat/Responses target with no app-owned deployment.
+
+    The issued name is the route; this records only the processing scope and
+    baseline version. A data-zone placement is a single target, never an alias
+    of a Global name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sku: Literal["GlobalStandard", "DataZoneStandard"]
+    dataZone: Literal["US", "EU"] | None = None
+    modelVersion: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def zone_matches_sku(self) -> ChatGatewayPlacement:
+        if (self.sku == "DataZoneStandard") is (self.dataZone is None):
+            raise ValueError("A DataZoneStandard placement requires exactly one data zone.")
+        return self
+
+
 class RoutingModel(BaseModel):
     format: str
     name: str = Field(min_length=1, max_length=128)
@@ -132,10 +172,12 @@ class ModelEntry(BaseModel):
     runtimeEnabled: StrictBool = True
     # Which provider surface serves this model: "chat" (Chat Completions, the
     # default), "responses" (gpt-6-astra/gpt-5.4-pro/gpt-5.3-codex),
-    # "anthropic" (Claude Messages), "mai" (MAI chat/image surfaces on /mai/v1),
+    # "anthropic" (Claude Messages), "mai" (MAI image surface on /mai/v1),
     # or "bfl" (Black Forest Labs image generation).
     # The gateway routes by this flag; the field is informational to the UI.
     api: str = "chat"
+    transcriptionGatewayPlacement: TranscriptionGatewayPlacement | None = None
+    chatGatewayPlacement: ChatGatewayPlacement | None = None
     routing: ModelRouting | None = None
     deploymentTarget: Literal["source", "external-claude"] = "source"
     samplingSupported: bool | None = None
@@ -181,6 +223,7 @@ class ModelEntry(BaseModel):
     def compatible_profile(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         result = handler(self)
         for key, default in (
+            ("transcriptionGatewayPlacement", None), ("chatGatewayPlacement", None),
             ("deploymentTarget", "source"), ("samplingSupported", None), ("anthropicThinking", None),
             ("runtimeEnabled", True), ("imageEditing", False), ("imageEditingDefault", False),
             ("routing", None),
@@ -195,6 +238,16 @@ class ModelEntry(BaseModel):
     @model_validator(mode="after")
     def external_profile(self) -> ModelEntry:
         self.require_external_profile()
+        if self.transcriptionGatewayPlacement is not None and (
+            self.category != "transcription" or self.api != "chat" or self.format != "OpenAI"
+        ):
+            raise ValueError("Gateway transcription placement requires an OpenAI transcription profile.")
+        if self.chatGatewayPlacement is not None and (
+            not self.conversational or self.api not in {"chat", "responses"}
+            or self.deploymentTarget != "source" or self.routing is not None
+            or self.transcriptionGatewayPlacement is not None
+        ):
+            raise ValueError("Gateway chat placement requires a conversational chat/Responses profile.")
         if (self.api == "decision" or self.category == "decision") and (
             self.api != "decision" or self.category != "decision" or self.format != "Microsoft"
             or self.toolCalling is not False or self.samplingSupported is not False
@@ -335,7 +388,10 @@ class ModelCatalog(BaseModel):
     # model. Informational only: ``models`` remains the sole callable set.
     gatewayDiscovery: list[GatewayDiscoveryEntry] | None = None
 
-    def with_gateway_models(self, models: dict[str, str], *, strict: bool = False) -> ModelCatalog:
+    def with_gateway_models(
+        self, models: dict[str, str], *, strict: bool = False,
+        pending: frozenset[str] = frozenset(),
+    ) -> ModelCatalog:
         """Replace selected physical options with logical, non-geographic targets."""
         # Transitional: app capabilities, authorization and quota seams still
         # consume catalog metadata; these options carry no Azure SKU/location.
@@ -347,21 +403,59 @@ class ModelCatalog(BaseModel):
                 or not (entry.conversational and entry.api in {"chat", "responses"}
                         or entry.category == "embedding"
                         or entry.category == "document-ocr" and entry.api == "mistral_ocr"
-                        or entry.category == "transcription" and entry.id == "whisper"
+                        or entry.category == "transcription" and entry.format == "OpenAI"
                         and entry.api == "chat"
                         or entry.category == "tts" and entry.api == "chat"
-                        or entry.category == "image" and entry.api in {"chat", "mai"})
+                        or entry.category == "image" and entry.api in {"chat", "mai", "bfl"})
             ):
                 raise RuntimeError("Thin gateway model is unavailable or uses an unsupported operation.")
+        if not pending <= models.keys():
+            raise RuntimeError("Admin-pending gateway models must be issued and mapped.")
         for entry in self.models:
             if strict and entry.id not in models:
                 continue
             if entry.id in models:
+                # The collapsed option carries no real SKU/region, so residency
+                # would otherwise fail open to "global" for every model (see
+                # DeploymentOption.residency). When the model declares an
+                # explicit transcriptionGatewayPlacement (e.g. apps
+                # transcription), that placement's sku/region/dataZone is
+                # authoritative -- the gateway only exposes that operation at a
+                # specific zonal placement. Otherwise derive the residency this
+                # model's own first eligible physical option would have
+                # reported -- data-driven from infra/models.json's option
+                # ordering, exactly like the dev/non-thin resolve_deployment()
+                # default -- and carry it forward as dataZone, mirroring the
+                # external-Claude us-data-zone sentinel in
+                # thin_gateway_contract.py. A model whose preferred option is
+                # GlobalStandard keeps reporting "global"; one whose preferred
+                # option is zonal (e.g. a DataZoneStandard OCR deployment) now
+                # reports its real zone instead of silently claiming "global"
+                # once routed through the gateway.
+                placement = entry.transcriptionGatewayPlacement
+                chat_placement = entry.chatGatewayPlacement
+                if placement is not None:
+                    option = DeploymentOption(
+                        deploymentName=models[entry.id], region=placement.region,
+                        dataZone=placement.dataZone, sku=placement.sku,
+                        modelVersion=placement.modelVersion,
+                    )
+                elif chat_placement is not None:
+                    option = DeploymentOption(
+                        deploymentName=models[entry.id], region="gateway",
+                        dataZone=chat_placement.dataZone, sku=chat_placement.sku,
+                        modelVersion=chat_placement.modelVersion,
+                    )
+                else:
+                    physical = self.eligible_options(entry)
+                    preferred_residency = physical[0].residency if physical else GLOBAL_RESIDENCY
+                    option = DeploymentOption(
+                        deploymentName=models[entry.id], sku="gateway", region="gateway",
+                        dataZone=None if preferred_residency == GLOBAL_RESIDENCY else preferred_residency,
+                    )
                 entry = entry.model_copy(update={
                     "imageEditing": False, "imageEditingDefault": False,
-                    "options": [DeploymentOption(
-                        deploymentName=models[entry.id], sku="gateway", region="gateway",
-                    )],
+                    "options": [option.model_copy(update={"adminPending": entry.id in pending})],
                 })
             entries.append(entry)
         return self.model_copy(update={"models": entries})
@@ -384,15 +478,20 @@ class ModelCatalog(BaseModel):
 
         A runtime-disabled model has none, whatever the policy: that single
         answer is what keeps ``available``, ``resolve_deployment``, the model
-        listing and every capability predicate in agreement.
+        listing and every capability predicate in agreement. An admin-pending
+        gateway option is eligible only in a request admitted for a verified
+        admin, independent of ``policy_filter``.
         """
+        from .admin_pending import admin_pending_admitted
         from .policy.context import model_allowed
 
         if not entry.runtimeEnabled:
             return []
+        admitted = admin_pending_admitted()
         return [
             o for o in entry.options
-            if o.satisfies(self.residencyPolicy)
+            if (admitted or not o.adminPending)
+            and o.satisfies(self.residencyPolicy)
             and (not policy_filter or model_allowed(entry.category, o))
         ]
 
@@ -475,12 +574,19 @@ def _transform_infra_models(raw: dict[str, Any]) -> dict[str, Any]:
         for dep in model["deployments"]:
             region = dep["region"]
             sku = dep["sku"]
+            override = dep.get("deploymentNameOverride")
+            if override is not None:
+                if not isinstance(override, str) or re.fullmatch(r"[a-z][a-z0-9-]{0,63}", override) is None:
+                    raise ValueError("deploymentNameOverride requires an Azure-safe, lowercase resource name")
+                deployment_name = override
+            else:
+                deployment_name = f"{name_base}-{token}-{region}-{sku_short[sku]}"
             options.append(
                 {
                     "region": region,
                     "dataZone": regions.get(region, {}).get("dataZone"),
                     "sku": sku,
-                    "deploymentName": f"{name_base}-{token}-{region}-{sku_short[sku]}",
+                    "deploymentName": deployment_name,
                     "modelVersion": dep.get("version"),
                 }
             )
@@ -492,6 +598,17 @@ def _transform_infra_models(raw: dict[str, Any]) -> dict[str, Any]:
                 "runtimeEnabled": model.get("runtimeEnabled", True),
                 "format": model["format"],
                 "api": model.get("api", "chat"),
+                **({"transcriptionGatewayPlacement": {
+                    "region": placement["region"],
+                    "sku": placement["sku"],
+                    "modelVersion": placement["version"],
+                    "dataZone": regions[placement["region"]]["dataZone"],
+                }} if (placement := model.get("transcriptionGatewayPlacement")) else {}),
+                **({"chatGatewayPlacement": {
+                    "sku": chat_placement["sku"],
+                    "modelVersion": chat_placement["version"],
+                    **({"dataZone": chat_placement["dataZone"]} if "dataZone" in chat_placement else {}),
+                }} if (chat_placement := model.get("chatGatewayPlacement")) else {}),
                 **({"routing": model["routing"]} if "routing" in model else {}),
                 "requiredRealtimeProtocol": model.get("requiredRealtimeProtocol"),
                 "contextWindow": model.get("contextWindow"),
@@ -534,14 +651,13 @@ def load_catalog(
 ) -> ModelCatalog:
     """Load the catalog under a data-residency and provider entitlement policy.
 
-    An unrecognised policy fails closed to the most permissive value rather than
-    silently filtering everything out; ``Settings`` validates the value first, so
-    reaching that branch means a caller bypassed configuration.
+    An unrecognised policy falls back to ``global``, the most permissive value.
+    ``Settings`` rejects invalid policies before calling this loader.
 
-    ``claude_enabled`` defaults true for catalog tooling/tests that inspect the
-    complete source of truth. The running API always passes its default-off
-    setting explicitly, so an Anthropic model cannot appear in chat or agent
-    pickers before its Marketplace fulfillment is ready.
+    ``claude_enabled`` defaults to true for tooling and tests. The API passes
+    ``Settings.claude_runtime_enabled``. On the apps lane, Messages defaults
+    on if the manifest has a qualified Claude binding. Legacy mode requires
+    Claude enabled and exactly one of the external or gateway transports.
     """
     raw = _load_raw(explicit_path)
     if any(
@@ -558,4 +674,8 @@ def load_catalog(
     catalog = ModelCatalog(models=models, residencyPolicy=policy)
     for model in catalog.models:
         model.require_external_profile(source_only=True)
+        if model.transcriptionGatewayPlacement is not None and model.options:
+            raise ValueError("Gateway transcription placement cannot declare a legacy deployment.")
+        if model.chatGatewayPlacement is not None and model.options:
+            raise ValueError("Gateway chat placement cannot declare a legacy deployment.")
     return catalog

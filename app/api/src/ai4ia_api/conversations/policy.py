@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..agents.agent_catalog import AgentSpec
-from ..images.availability import image_editing_available_for_state
+from ..images.availability import image_editing_available_for_state, image_generation_available
 from ..sessions.models import Session
 from ..policy.context import current_binding, tool_allowed
 from ..policy.models import PolicyDecision, PolicyError
@@ -74,7 +74,9 @@ async def resolve_conversation_policy(
     settings = getattr(state, "settings", None)
     # Image editing shares its availability predicate with execution.
     media_enabled = {
-        "generate_image": getattr(settings, "image_generation_enabled", False),
+        "generate_image": image_generation_available(
+            settings, getattr(state, "image_artifacts", None), getattr(state, "catalog", None),
+        ),
         "edit_image": image_editing_available_for_state(state),
     }
     effective = tuple(

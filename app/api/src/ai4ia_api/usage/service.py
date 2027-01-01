@@ -42,7 +42,7 @@ DEFAULT_SUMMARY_DAYS = 30
 MAX_SUMMARY_DAYS = 90
 
 
-def _telemetry_identifier(kind: str, value: str) -> str:
+def telemetry_identifier(kind: str, value: str) -> str:
     """Stable one-way identifier for logs/events; never emit ledger keys raw."""
     material = f"ai4ia:{kind}:{value}".encode("utf-8")
     return hashlib.sha256(material).hexdigest()[:24]
@@ -100,6 +100,8 @@ class UsageService:
         image_size: str | None = None,
         image_quality: str | None = None,
         resource_ref: str | None = None,
+        audio_seconds: float | None = None,
+        token_prices: PricingBook | None = None,
     ) -> UsageRecord:
         from ..hard_quota.dispatch import current_admission_evidence
 
@@ -113,7 +115,11 @@ class UsageService:
             and billable_units > 0
         )
         unit_count = billable_units if unit_billable else None
-        billable = unit_billable or (completed and usage.known and usage.complete)
+        reported_audio_seconds = audio_seconds if completed else None
+        billable = (
+            unit_billable or (reported_audio_seconds is not None and reported_audio_seconds > 0)
+            or (completed and usage.known and usage.complete)
+        )
         rec = UsageRecord(
             userId=user_id,
             sessionId=session_id,
@@ -134,8 +140,8 @@ class UsageService:
             completionTokens=usage.completion if usage.known else None,
             totalTokens=usage.total if usage.known else None,
             nativeUsage=usage.nativeUsage,
-            billableUnits=float(unit_count) if unit_count is not None else None,
-            billingUnit=billing_unit if unit_billable else None,
+            billableUnits=float(unit_count) if unit_count is not None else reported_audio_seconds,
+            billingUnit=billing_unit if unit_billable else "second" if reported_audio_seconds is not None else None,
             imageSize=image_size,
             imageQuality=image_quality,
             resourceRef=resource_ref,
@@ -181,8 +187,8 @@ class UsageService:
             if operation_est.known and operation_est.micro_usd is not None:
                 rec.costKnown = True
                 rec.estCostMicroUsd = operation_est.micro_usd
-        elif billable:
-            est = self._pricing.estimate(
+        elif billable and reported_audio_seconds is None:
+            est = (token_prices or self._pricing).estimate(
                 model_id,
                 prompt_tokens=usage.prompt,
                 completion_tokens=usage.completion,
@@ -222,6 +228,7 @@ class UsageService:
         image_size: str | None = None,
         image_quality: str | None = None,
         resource_ref: str | None = None,
+        audio_seconds: float | None = None,
     ) -> None:
         """Meter one turn. Never raises: ledger/log failures are swallowed."""
         if not self._enabled:
@@ -238,7 +245,7 @@ class UsageService:
                 provider_completed=provider_completed, agent=agent,
                 correlation_id=correlation_id, billable_units=billable_units,
                 billing_unit=billing_unit, image_size=image_size, image_quality=image_quality,
-                resource_ref=resource_ref,
+                resource_ref=resource_ref, audio_seconds=audio_seconds,
             ))
             return
         try:
@@ -258,6 +265,7 @@ class UsageService:
                 image_size=image_size,
                 image_quality=image_quality,
                 resource_ref=resource_ref,
+                audio_seconds=audio_seconds,
             )
         except Exception:  # noqa: BLE001 - metering must never break a turn
             logger.warning("usage record build failed", exc_info=True)
@@ -303,8 +311,10 @@ class UsageService:
         status: UsageStatus,
         provider_completed: bool,
         correlation_id: str | None = None,
+        resource_ref: str | None = None,
         billable_units: int | None = None,
         billing_unit: str | None = None,
+        token_prices: PricingBook | None = None,
     ) -> bool:
         """Meter one provider operation at most once under a deterministic row id.
 
@@ -323,7 +333,7 @@ class UsageService:
                 user_id=user_id, session_id=session_id, model_id=model_id, target=target,
                 usage=usage, status=status, provider_completed=provider_completed, agent=None,
                 correlation_id=correlation_id, billable_units=billable_units,
-                billing_unit=billing_unit,
+                billing_unit=billing_unit, resource_ref=resource_ref, token_prices=token_prices,
             ).model_copy(update={"id": record_id})
         except Exception:  # noqa: BLE001 - metering must never break the request
             logger.warning("usage record build failed", exc_info=True)
@@ -353,8 +363,8 @@ class UsageService:
         alongside the stdout signal. No-op unless telemetry is configured (i.e.
         an Application Insights connection string is set); best-effort."""
         attributes: dict[str, object] = {
-            "userHash": _telemetry_identifier("user", rec.userId),
-            "sessionHash": _telemetry_identifier("session", rec.sessionId),
+            "userHash": telemetry_identifier("user", rec.userId),
+            "sessionHash": telemetry_identifier("session", rec.sessionId),
             "provider": rec.provider,
             "model": rec.model,
             "deployment": rec.deployment,

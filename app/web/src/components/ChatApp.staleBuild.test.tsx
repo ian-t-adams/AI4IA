@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   updateMemory: vi.fn(),
   deleteMemory: vi.fn(),
   appendVoiceTurns: vi.fn(),
+  getCompareOptions: vi.fn(async () => ({ enabled: false })),
   getImageOptions: vi.fn(async () => ({
     maxSelectedModels: 3, currency: "USD", priceVersion: null, models: [],
   })),

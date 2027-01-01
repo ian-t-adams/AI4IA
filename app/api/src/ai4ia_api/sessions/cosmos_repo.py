@@ -23,15 +23,22 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..agents.consent import ToolConsentState
-from .cosmos_deletion import CosmosDeletionMixin, batch_failed_at, require_etag
+from .composer import Candidate, ComposerConflict, ComposerIntent, selected_exchange
+from .cosmos_deletion import (
+    CosmosDeletionMixin,
+    active_generation_predicate,
+    batch_failed_at,
+    require_etag,
+)
 from .deletion_models import (
     CAS_ATTEMPTS,
+    ConversationBusyError,
     DeletionDisabledError,
     DeletionIntegrityError,
     DeletionMigrationRequiredError,
-    DeletionUnavailableError,
 )
 from .models import (
+    MAX_LIBRARY_DOCUMENTS_PER_SESSION,
     Document,
     Message,
     MessageRole,
@@ -40,7 +47,11 @@ from .models import (
     normalize_session_patch_changes,
     normalize_session_title,
 )
-from .repository import SessionConflictError, SessionNotFoundError
+from .repository import (
+    SessionConflictError,
+    SessionLibraryDocumentLimitError,
+    SessionNotFoundError,
+)
 from .chat_continuation import CHAT_HEAD_ID, CHAT_HEAD_KIND, is_chat_head, validate_chat_transition
 
 
@@ -126,28 +137,44 @@ class CosmosSessionRepository(CosmosDeletionMixin):
         the session's normal 404. ``etag`` makes the patch conditional
         (``IfNotModified``) so a concurrent *edit* instead raises
         ``CosmosAccessConditionFailedError`` for the caller's own retry loop.
+        Without one, a v1 record is guarded only by its active generation: an
+        unrelated concurrent write is not a conflict, a tombstone refuses it.
         """
-        from azure.cosmos.exceptions import CosmosResourceNotFoundError
+        from azure.cosmos.exceptions import (
+            CosmosAccessConditionFailedError,
+            CosmosResourceNotFoundError,
+        )
 
-        raw = await self._read_session_raw(user_id, session_id)
-        self._assert_active(raw, user_id, session_id)
-        if raw.get("deletionProtocol") == 1 and etag is None:
-            etag = require_etag(raw)
-        kwargs: dict[str, Any] = {}
-        if etag is not None:
-            from azure.core import MatchConditions
+        first: dict[str, Any] | None = None
+        for _ in range(CAS_ATTEMPTS):
+            raw = await self._read_session_raw(user_id, session_id)
+            self._assert_active(raw, user_id, session_id)
+            self._assert_same_generation(first, raw)
+            first = first or raw
+            kwargs: dict[str, Any] = {}
+            if etag is not None:
+                from azure.core import MatchConditions
 
-            kwargs["etag"] = etag
-            kwargs["match_condition"] = MatchConditions.IfNotModified
-        try:
-            await self._sessions.patch_item(
-                item=session_id,
-                partition_key=user_id,
-                patch_operations=patch_operations,
-                **kwargs,
-            )
-        except CosmosResourceNotFoundError as exc:
-            raise SessionNotFoundError(session_id) from exc
+                kwargs["etag"] = etag
+                kwargs["match_condition"] = MatchConditions.IfNotModified
+            elif raw.get("deletionProtocol") == 1:
+                kwargs["filter_predicate"] = active_generation_predicate(raw)
+            try:
+                await self._sessions.patch_item(
+                    item=session_id,
+                    partition_key=user_id,
+                    patch_operations=patch_operations,
+                    **kwargs,
+                )
+                return
+            except CosmosResourceNotFoundError as exc:
+                raise SessionNotFoundError(session_id) from exc
+            except CosmosAccessConditionFailedError:
+                if "filter_predicate" not in kwargs:
+                    raise
+                # Nothing was applied; re-read (a tombstone becomes not found).
+                continue
+        raise ConversationBusyError("session_patch", "Conversation update is contended")
 
     async def create_session(self, session: Session) -> Session:
         if self._deletion_enabled:
@@ -375,6 +402,8 @@ class CosmosSessionRepository(CosmosDeletionMixin):
             else:
                 values = list(current)
             if add and document_id not in values:
+                if len(values) >= MAX_LIBRARY_DOCUMENTS_PER_SESSION:
+                    raise SessionLibraryDocumentLimitError(session_id)
                 values.append(document_id)
             elif not add:
                 values = [value for value in values if value != document_id]
@@ -617,6 +646,7 @@ class CosmosSessionRepository(CosmosDeletionMixin):
     async def _advance_chat_turn(
         self, user_id: str, session_id: str, message: Message | None,
         *, extra_operations: list[tuple] | None = None, claim: bool = False,
+        expected: list[Message] | None = None,
     ) -> bool:
         from azure.cosmos.exceptions import CosmosBatchOperationError
 
@@ -627,6 +657,9 @@ class CosmosSessionRepository(CosmosDeletionMixin):
                 return True
             if head is not None and not is_chat_head(head, user_id, session_id):
                 raise DeletionIntegrityError("Chat turn ownership mismatch")
+            # Read between the head read and CAS, never advance a stale review on retry.
+            if expected is not None and await self.list_messages(user_id, session_id) != expected:
+                return False
             updated = {
                 "id": CHAT_HEAD_ID, "kind": CHAT_HEAD_KIND, "userId": user_id,
                 "sessionId": session_id, "turnId": message.id if message is not None else None,
@@ -671,6 +704,92 @@ class CosmosSessionRepository(CosmosDeletionMixin):
                     continue
                 raise
         raise SessionConflictError("The conversation changed; refresh before continuing.")
+
+    async def read_composer_intent(self, intent: ComposerIntent) -> ComposerIntent | None:
+        await self._owned_session(intent.userId, intent.sessionId)
+        raw = await self._chat_raw(intent.sessionId, intent.id)
+        if raw is None:
+            return None
+        return ComposerIntent.persisted(raw, intent.userId, intent.sessionId)
+
+    async def claim_composer_intent(
+        self, intent: ComposerIntent, prompt: Message, expected: list[Message],
+    ) -> bool:
+        intent.check_messages(prompt, [])
+        self._assert_child_id(prompt.id)
+        return await self._advance_chat_turn(
+            intent.userId, intent.sessionId, prompt, claim=True, expected=expected,
+            extra_operations=[("create", (intent.model_dump(mode="json"),), {})],
+        )
+
+    async def finish_composer_intent(
+        self, intent: ComposerIntent, prompt: Message, results: list[Message],
+    ) -> None:
+        from azure.cosmos.exceptions import CosmosBatchOperationError
+
+        intent.check_messages(prompt, results)
+        session = await self._owned_session(intent.userId, intent.sessionId)
+        raw = await self._chat_raw(session.id, intent.id)
+        if raw is None or ComposerIntent.persisted(raw, intent.userId, session.id) != intent:
+            raise ComposerConflict("intent_outcome_unknown")
+        operations: list[tuple] = [(
+            "replace", (intent.id, intent.finished(results).model_dump(mode="json")),
+            {"if_match_etag": require_etag(raw)},
+        )]
+        if results:
+            # A clear between dispatch and completion must not resurrect an exchange.
+            original = await self._chat_raw(session.id, intent.promptId)
+            if original is None or Message.model_validate(original) != prompt:
+                raise ComposerConflict()
+            operations.append((
+                "replace", (prompt.id, self._to_doc(prompt)), {"if_match_etag": require_etag(original)},
+            ))
+            for result in results:
+                self._assert_child_id(result.id)
+                operations.append(("create", (self._to_doc(result),), {}))
+        try:
+            await self._chat_batch(session, operations)
+        except CosmosBatchOperationError as exc:
+            offset = int(session.deletionProtocol == 1)
+            if any(batch_failed_at(exc, i + offset, 404, 409, 412) for i in range(len(operations))):
+                raise ComposerConflict() from exc
+            raise
+
+    async def select_comparison(
+        self, user_id: str, session_id: str, comparison_id: str, candidate: Candidate,
+    ) -> list[Message]:
+        from azure.cosmos.exceptions import CosmosBatchOperationError
+
+        for _ in range(CAS_ATTEMPTS):
+            session = await self._owned_session(user_id, session_id)
+            head = await self._chat_raw(session_id, CHAT_HEAD_ID)
+            messages = await self.list_messages(user_id, session_id)
+            exchange = selected_exchange(messages, comparison_id, candidate)
+            if (
+                not head or not is_chat_head(head, user_id, session_id)
+                or head["turnId"] != exchange[0].id or head["assistantId"] is not None
+            ):
+                raise ComposerConflict()
+            operations: list[tuple] = [(
+                "replace", (CHAT_HEAD_ID, {k: v for k, v in head.items() if not k.startswith("_")}),
+                {"if_match_etag": require_etag(head)},
+            )]
+            for before, after in zip(messages[-3:], exchange, strict=True):
+                raw = await self._chat_raw(session_id, before.id)
+                if raw is None or Message.model_validate(raw) != before:
+                    break
+                operations.append((
+                    "replace", (after.id, self._to_doc(after)), {"if_match_etag": require_etag(raw)},
+                ))
+            else:
+                try:
+                    await self._chat_batch(session, operations)
+                    return exchange
+                except CosmosBatchOperationError as exc:
+                    offset = int(session.deletionProtocol == 1)
+                    if not any(batch_failed_at(exc, i + offset, 404, 412) for i in range(len(operations))):
+                        raise
+        raise ComposerConflict()
 
     async def invalidate_chat_turn(self, user_id: str, session_id: str) -> None:
         await self._advance_chat_turn(user_id, session_id, None)
@@ -975,7 +1094,7 @@ class CosmosSessionRepository(CosmosDeletionMixin):
                 if batch_failed_at(exc, 1, 404, 409, 412):
                     continue
                 raise
-        raise DeletionUnavailableError("Message write is contended")
+        raise ConversationBusyError("message_write", "Message write is contended")
 
     async def consume_tool_approval(
         self, user_id: str, session_id: str, message_id: str, request_id: str
