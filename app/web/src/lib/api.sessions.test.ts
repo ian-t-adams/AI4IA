@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deleteSession, getSessionDeletion, listSessionDeletions, listSessionInitializations, reconcileSessionDeletion } from "./api";
+import {
+  ApiError, deleteAgent, deleteDocument, deleteLibraryAnnotation, deleteLibraryDocument, deleteMcpServer,
+  deleteSession, deleteWorkflow, getSessionDeletion, listSessionDeletions, listSessionInitializations,
+  reconcileSessionDeletion,
+} from "./api";
 import { apiFetch } from "./auth";
 import { INITIALIZING_SESSION, PENDING_DELETION, VERIFIED_DELETION } from "./deletionTestFixtures";
 import type { InitializationPage } from "./types";
@@ -153,5 +157,45 @@ describe("conversation deletion API", () => {
     fetchMock.mockRejectedValue(new TypeError("Network unavailable"));
     await expect(reconcileSessionDeletion("s1")).rejects.toThrow("Network unavailable");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("resource deletion errors", () => {
+  const deletes = [
+    ["agent", "/api/agents/a%20b", () => deleteAgent("a b")],
+    ["workflow", "/api/workflows/w", () => deleteWorkflow("w")],
+    ["MCP server", "/api/agents/mcp-servers/m", () => deleteMcpServer("m")],
+    ["document", "/api/sessions/s1/documents/d1", () => deleteDocument("s1", "d1")],
+    ["document", "/api/library/documents/d1", () => deleteLibraryDocument("d1")],
+    ["annotation", "/api/library/documents/d1/annotations/n1", () => deleteLibraryAnnotation("d1", "n1")],
+  ] as const;
+
+  it.each(deletes)("surfaces the API's reason when deleting the %s at %s is refused", async (_label, path, remove) => {
+    const detail = "Could not update memory right now; document was not deleted.";
+    fetchMock.mockResolvedValue(json({ detail, code: "conflict", correlation_id: "corr-1" }, 409));
+    const error = await remove().catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ status: 409, detail, code: "conflict", message: `409: ${detail}` });
+    expect(error).toBeInstanceOf(ApiError);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(path, { method: "DELETE" });
+  });
+
+  it.each(deletes)("keeps the generic failure for the %s at %s when the error body is empty or not JSON", async (label, _path, remove) => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response("<html>Bad Gateway</html>", { status: 502, statusText: "Bad Gateway" }))
+      .mockResolvedValueOnce(json({ code: "conflict" }, 409));
+    for (const status of [403, 502, 409]) {
+      const error = await remove().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status, detail: `failed to delete ${label}`, message: `${status}: failed to delete ${label}` });
+    }
+  });
+
+  it.each(deletes)("resolves deleting the %s at %s without reading a body", async (_label, path, remove) => {
+    const response = new Response(null, { status: 204 });
+    const parse = vi.spyOn(response, "json");
+    fetchMock.mockResolvedValue(response);
+    await expect(remove()).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(path, { method: "DELETE" });
+    expect(parse).not.toHaveBeenCalled();
   });
 });

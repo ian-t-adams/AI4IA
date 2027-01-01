@@ -14,8 +14,9 @@ AI4IA is a governed, multi-model, multi-region agentic chat app on Azure Contain
 Apps. The browser uses the Next.js web app; FastAPI owns auth, sessions, tools,
 memory, document/library access, usage, and model routing. Model traffic flows
 only through the gateway-owned shared apps route (`AI4IA_APPS_GATEWAY_ENABLED`).
-Realtime, Voice Live, photo avatars and Code Interpreter are not served
-(refused under apps-lane strict mode). Claude uses only the separately issued
+Azure OpenAI realtime, legacy Speech routes and Code Interpreter are not served
+(refused under apps-lane strict mode). Speech Voice Live with or without an owned avatar and
+photo avatar management are default off on the existing apps lane. Claude uses only the separately issued
 nonstreaming apps Messages bridge, not the legacy Claude transports.
 
 ## Monorepo map
@@ -50,8 +51,10 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    gateway-owned shared apps route; FastAPI translates provider schemas but never
    turns that into direct provider egress. The app-local SimpleL7Proxy, its APIM
    `openai` model API and their generated policies are removed from source.
-   Realtime/Voice Live, photo avatars and Code Interpreter are **not
-   served (refused under apps-lane strict mode)**. The only accepted exceptions
+   Azure OpenAI realtime, legacy Speech routes and Code Interpreter are **not
+   served (refused under apps-lane strict mode)**. The optional apps Speech
+   transport is restricted to catalog-bound Voice Live and photo avatar management.
+   The accepted non-model exceptions
    are direct non-model control/data planes
    such as WebIQ grounding, Azure Monitor, Key Vault,
    Blob, Cosmos, and Azure AI Search (Content Understanding is direct only off
@@ -98,7 +101,7 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    every other field is refused before egress. `tts-hd` is retired and a saved
    tts-hd choice is served by gpt-4o-mini-tts.
    Activation still requires the resolved owner manifest, synthetic hub proof,
-   reviewed canary plan and operator approval. Review capture and user
+   reviewed canary plan and operator approval. Review capture and general user
    attribution remain unavailable; never reuse memory/tool consent, invent
    headers or add a speculative sink. See the configuration reference's
    shared-gateway canary boundary before changing it.
@@ -152,8 +155,8 @@ existing gateway parents; exact MCP child bindings allow one writer per child.
    tariff. See the [apps gateway configuration](docs/configuration-reference.md).
    The default-off `AI4IA_SHARED_GATEWAY_STRICT` thin consumer exposes only
    manifest-issued chat/Responses/embedding models and forbids every legacy
-   model route, including separately configured realtime/Voice Live, Claude,
-   photo-avatar and Code Interpreter transports. Legacy credentials are ignored,
+   model route, including separately configured Azure OpenAI realtime, legacy
+   Speech, Claude and Code Interpreter transports. Legacy credentials are ignored,
    not fallback authority; see the deployment runbook's strict-mode boundary.
    `infra/models.json` is the source of truth; generated runtime catalog data must
    match it. `runtimeEnabled` is a strict optional Boolean, default true: false
@@ -468,7 +471,9 @@ rollback/retire take no receipt. Rollout derives a new `gwon-` revision from the
 single unlabeled 100% `gwon-` template, drops the explicit `LEGACY_ENV` rows,
 refuses a remaining legacy `secretRef`, and moves traffic only after health.
 Rollback swaps 100% to the single other active healthy `gwon-` revision (re-run
-rolls forward); retire deactivates every other active gw/gwon/c2/c3 revision.
+rolls forward for ordinary releases). With several eligible, it swaps only to the
+exact one named in `apps_rollback_revision`: traffic only, refused if the active
+inventory moves. Retire deactivates every other active gw/gwon/c2/c3 revision.
 Flag-off is not a rollback: startup refuses it. After retire, roll back by
 reverting main, producing a new image and running `apps-rollout`; a prior digest
 cannot be reused once API inputs change. The exact production gateway peering is
@@ -487,6 +492,78 @@ dispatch receipts bind writes without claiming a distributed ARM CAS.
 Never replay an uncertain write.
 `scripts.tests.test_apps_gateway_release` runs in quality with offline ARM state
 and paired rollout/rollback/retire refusal controls.
+
+`media_profile=video-qualification-v1` is an explicit, preview-bound API
+exception to image-only rollout. It requires separate masked approval, exact
+main and signed receipt, the full issued package and one retired lane. It
+adds only five API rows. Never inherit or roll forward into a pilot or retire
+its rollback. See [signed video qualification](docs/runbooks/deployment.md#signed-video-qualification).
+The scoped model and videoModels grants intersect existing policy only for
+that admin pilot. Both require the same verified role, group or explicit
+release-bound Entra tenant/OID selector. `subject` belongs only to the signed
+video window, never to group policy or an implicit admin grant. The masked
+approval must include a unique operator-issued `authorizationId`. Its digest
+scopes the v2 window marker, gates and paid slots, independent of receipts
+and deployments. Never fall back to, reset or migrate spent control data.
+A single create-only window, at most five serial default-only
+paper-boat attempts and playback/usage-bound operator acceptance do not grant
+ordinary generation, change gateway quotas or authorize another attempt.
+Keep qualification free of user and item headers. The pinned five-entry
+grant leaves generation off and the provider-free CLI refused before any
+claim or egress. Never expose provider URLs or media credentials.
+
+`media_profile=video-member-v1` is the separate ordinary-member exception
+([signed member video profile](docs/runbooks/deployment.md#signed-member-video-profile)).
+It reads no approval secret (admission refuses one) and adds exactly
+`MEMBER_ROWS` to an unchanged serving env: paid mode, the five priced IDs,
+`AI4IA_APPS_VIDEO_MEMBER_ACCESS=true` and the three video attribution
+features. It requires a video-isolated serving template needing no cleanup,
+no `models`, `videoModels` or `zones` policy domain, the home tenant allowed,
+chat-pilot isolation off, current prices and any serving avatar profile to
+re-project exactly. Members send only a prompt for one of the five fixed
+default bodies (no option or override), never use the release ledger, and the
+app keeps no spend counter; the gateway owns rate. Ordinary rollouts and retirement carry
+member rows only as an exact re-projection (prices included); rollback may
+keep identical member rows or remove them, never enable or change them.
+Do not retire while the member-off revision must remain the rollback.
+
+The separate [signed avatar profiles](docs/runbooks/deployment.md#signed-avatar-profiles)
+use the same reviewed API binding with an existing exact role or group, or the
+default-absent avatars-only `admins` selector, which names `AI4IA_ADMIN_SUBJECTS`
+(never an identity) and matches only those existing verified admin subjects
+in the home tenant through `designated_admin_subject`, never admin emails or
+the `admin` role. It creates no grant or directory object.
+`avatar-use-v1` permits owner reads and live use only; `avatar-text-v1` also
+requires separately approved preview copying and text creation. Neither
+permits provider deletion. Preserve unrelated domains. Ordinary rollouts and
+retirement accept a serving profile only while its rows equal an exact
+re-projection under current checks and the configured web domain; rollback may
+keep identical avatar settings or turn them off, never enable or change them.
+Retirement commits the profile, so later disabling needs a reviewed change.
+Never project either with a video window: an avatar candidate refuses any
+`AI4IA_APPS_VIDEO_*`, `AI4IA_APPS_MEDIA_*` or `AI4IA_APPS_GATEWAY_CONFIG_PATH`
+row and pins the live model to `gpt-realtime`. The sole pairing is a video
+window over an already-serving `avatar-text-v1` `admins` 60-second profile:
+only Turbo is eligible, once. Acceptance never opens a second gate.
+`video_avatar` keeps its rows unchanged only while the serving env needs no
+cleanup and still re-projects exactly. Other or markerless avatar rows refuse,
+as does any video candidate carrying an `AI4IA_APPS_AVATAR_*`,
+`AI4IA_APPS_SPEECH_*` or `AI4IA_SPEECH_APPS_*` name outside `AVATAR_ROWS`.
+
+The separate `AI4IA_WEB_RELEASE_ENABLED` job admits only manual main
+`web-preview`, `web-rollout`, `web-rollback` and `web-retire` at the exact
+`image_source_sha`, private phase and `provision=false`. Preview/rollout
+reverify both signed `private-pair` subjects and original SPDX fingerprints
+but use only web. Ordinarily copy the serving template with image and suffix only.
+The bound `avatar-web-v1` exception adds only the verified app API relay
+origin and requires the API's avatar-only signal. For either path,
+preserve raw configuration and pin traffic through candidate health, then
+check the configured public domain. Rollback names the sole other active
+revision; retire never touches serving. Keep an exclusive receipt before
+each write. Require terminal inventory including inactive history within 16
+pages and fewer than 256 received rows for web only (API stays below 128).
+See the [web release runbook](docs/runbooks/deployment.md#signed-web-release)
+and offline `scripts.tests.test_web_release`.
 
 `scripts/evaluations` drives real API, provider-adapter, orchestration, ownership,
 approval and receipt seams with committed synthetic fixtures, not live models.
@@ -518,7 +595,11 @@ controls and existing offline no-export controls must stay non-vacuous.
 The request-local `TraceSummarySource` projection is independent of export sampling.
 Keep `gwtrace.summary/v1` bounded and content-free; save it only inside existing
 owner records, never in a new store. Extend its wire shape additively and do not
-enable gateway identity headers or raw gateway response enrichment.
+enable gateway identity headers or raw gateway response enrichment in tracing.
+The separate default-empty `AI4IA_APPS_MEDIA_ATTRIBUTION_FEATURES` is for
+gateway-approved, owner-bound media operations only. Generate correlation at
+dispatch, never from browser headers or for probes. Never put app item links,
+user labels, provider IDs or content on spans.
 
 Request spans instrument the actual `create_app` instance through the public
 FastAPI instrumentor, not the distro's replacement of a prebound constructor.
@@ -826,10 +907,10 @@ never provisions, deploys or shifts traffic. It still uses the existing deploy
 job's Azure/registry identity; do not describe it as a new registry-only role or
 as a compatible API+web release. The separate `operation=private-pair` producer
 uses `AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED` to build/scan/attest web and API from
-the exact same main source; its receipt is not a deployment or runtime
-compatibility proof, and no paired staging/rollback path is implied. The
+the exact same main source; its receipt can feed the web-only release but
+is not a deployment, API release authorization or runtime compatibility proof. The
 candidate-phase `operation=image` remains separately gated. A complete release
-freeze must disable all three release variables, drain already admitted runs,
+freeze must disable ordinary deployment, both producers and both release lanes, drain already admitted runs,
 and separately hold `foundry-assets` manual dispatch;
 the ordinary deployment flag does not control that workflow's manual path.
 See the release runbook's private image and freeze sections.
@@ -880,6 +961,13 @@ never foundation replay or root reconciliation. It binds the serving API's
 private, Entra-only account and reuses the endpoint subnet without VNet writes.
 Document Blob public access stays Disabled in phase `private`; other phases
 retain their previous setting. See the runbook's document Blob repair subsection.
+Generated media has a separate `private_step=media-blob` job in `deploy.yml`.
+Only a manual first attempt on exact current main, phase `private`, ordinary
+deployment and model canaries explicitly off, may preview or apply exactly two
+Creates: the media Blob private endpoint and its `default` DNS zone group.
+Reuse the document endpoint's tags, zone/link and endpoint subnet; never write
+the account, ACLs, role assignments or app. `provision=true` selects this direct
+module only, not azd. See the [approval and read-only acceptance limits](docs/runbooks/deployment.md#media-blob-private-path-standalone).
 Pending migration pushes are terminal previews on trusted main, not resource
 deployment. Every later mutation/canary/rollback step needs the separate
 execution gate. Foundation and candidate use direct RG modules,
@@ -1104,10 +1192,31 @@ Its behavioral tests must record stub calls even while preview mode is on.
 
 Runtime media gates must be explicit Booleans, not inferred from artifact-store
 construction or Blob URLs. Enabled image generation outside local requires
-durable storage. Video generation, clip playback and the Sora desired deployments
+durable storage. Legacy video generation, clip playback and the Sora desired deployments
 are removed; stored `kind: "video"` attachments render as an inert unavailable
 notice with no serve route or Blob configuration. Do not delete retained clips,
-records or cloud resources without separate approval.
+records or cloud resources without separate approval. The separate apps-lane
+Fal jobs path uses owner-private media, reviewed model/option tuples and one
+consented submit. The packaged five-ID grant does not activate any caller;
+keep the pilot playback permit list empty. Only the default-off member path
+plays owner clips, under its live member checks, the fixed-v1 prompt rule and
+each profile's fixed default settings.
+The pinned v2 display rates are per requested second, keyed by exact resolution
+or Kling audio; unknown rates and automatic durations never imply zero. Keep
+the five original default wire bodies and qualification fixed. Never store a
+prompt or negative prompt in a job or accept raw provider settings.
+The signed provider-free CLI is separate: only an exact verified first-step
+400 may identify a fixed refusal; status or response size alone never does.
+Signed qualification submits have their own eight-code HTTP 400 allowlist.
+Require the matching bounded JSON/header pair and request UUID; preserve the
+rejection, receipt, unknown charge and consumed claim. The distinct
+[one-shot header observation](docs/runbooks/deployment.md#one-shot-video-submit-header-observation)
+is workload-only, non-pilot and inert at startup. Keep its singleton marker
+separate, its body exactly `{}` and its transport shared with the actual submit.
+It does not reopen the proof or authorize a paid attempt. The later
+[one-shot cleanup verification](docs/runbooks/deployment.md#one-shot-video-cleanup-verification)
+keeps that boundary with its own fixed command and marker and accepts only the
+gateway cleanup mode's `{"result":"verified"}`; it never reuses another slot.
 Platform metrics use single-resource ARM GETs and Monitoring Reader on the app
 resource group, not the subscription batch API. Regional metrics endpoint settings
 are retained for compatibility but ignored. Preprovision naming validation
@@ -1364,6 +1473,18 @@ Four rules follow:
 ## How to add things
 
 ### Add a chat tool
+
+`generate_image` is a chat-only synthetic capability. Keep the create-only,
+owner/session/call-bound image claim before generation, even on ambiguous failure.
+`draft_video` is a separate chat-only proposal, never the retired `generate_video`
+tool. Accept only prompt and profile ID, recheck ordinary video capability,
+and use the profile's fixed default settings and estimate. Never expose a
+submit, consent, qualification or paid-claim path to the model. Drafts stay on
+owner messages. Only the editable Video composer submits with fresh Fal consent.
+Send live media from the same structured sink as saved attachments, never parse
+assistant Markdown for results. Keep both tools chat-only: ordinary workflow
+steps report them unavailable without rejecting saved runs or building handlers.
+Preserve the stricter automation and nested workflow contract checks.
 
 - For safe built-ins, add a `ToolDefinition` in
   `app/api/src/ai4ia_api/agents/tool_exec.py` with a `ToolSpec`, JSON schema, and
@@ -1749,7 +1870,7 @@ validators share `app/web/test-fixtures/workflow_money.json`.
 
 **Not served (refused under apps-lane strict mode).** The realtime, GA and
 Speech Voice Live APIM APIs, keys and base URLs are removed from IaC; the apps
-lane forces realtime, GA realtime and Voice Live off. The relay/adapter source
+lane forces Azure OpenAI realtime and legacy Speech off. The relay/adapter source
 contract below remains for a future reviewed gateway-owned route.
 
 `AI4IA_REALTIME_GA_ENABLED=false` stages no GA infrastructure; enabling it only
@@ -1841,11 +1962,30 @@ Issue #413 stays open for its realtime/model/cutover and approved cleanup criter
 
 ## Live photo avatars on Speech Voice Live
 
-**Not served (refused under apps-lane strict mode).** The photo-avatar and Voice
-Live APIM APIs are removed; records and previews are retained, not deleted. The
-source contract below applies only if a reviewed route is restored.
+The photo-avatar and Voice Live APIM APIs are removed; records and previews are
+retained, not deleted. Only `AI4IA_SPEECH_TRANSPORT=apps_gateway` admits these
+features on the apps lane. Use its existing bearer and app-bound project,
+with no runtime project creation, alternate host, redirect, retry or fallback.
+Only the signed workload's explicitly invoked `photo_avatars.verify_gateway`
+checks the two eligibility GETs without a user or feature activation. Never
+mix it with the video proof. The relay uses a separately issued APIM WSS
+origin. The signed avatar-only profile requires one owned avatar; separately
+configured ordinary Speech can still run voice-only. Policy checks the managed Speech model at open and on each
+frame, never by looking up a same-named OpenAI deployment.
+Keep runtime configuration separate from rollout authority; see the
+[feature runbook](docs/runbooks/feature-enablement.md#custom-photo-avatars).
 
-Live avatars reused the relay → APIM Voice Live WebSocket path. `output_protocol: websocket` is mandatory: never enable
+Apps avatar access needs one exact verified role or group mapping with no
+default allow, plus record ownership by the canonical Entra identity
+(`verified_entra_identity`: allowed tenant, canonical issuer, provider-derived
+subject and internal user ID), never raw token `oid`/`sub`/`tid` claims. Require `use` for private gallery and live use, and a separate
+`create` mapping action plus the default-off text control for a fictional
+adult description. Neither profile grants deletion. Never follow a provider
+preview link in use-only mode. The temporary text-mode preview exception
+retains pinned public DNS, the single catalog host, no bearer or redirects,
+byte and PNG checks and no signed URI disclosure.
+
+Live avatars reuse the selected Speech Voice Live WebSocket path. `output_protocol: websocket` is mandatory: never enable
 WebRTC, forward ICE/TURN credentials or SDP, or open a browser media plane without
 a new owner-approved exception.
 
@@ -1878,9 +2018,10 @@ a new owner-approved exception.
   - Avatar sessions bill while idle, so every one ends at the idle timeout and is
     capped by the smaller of `realtime_max_session_seconds` and the live minutes
     setting. An unrestricted admin (`admin_is_unrestricted`) skips the live
-    minutes setting: only a positive `realtime_max_session_seconds` caps theirs
-    (`max_seconds` 0 means none), and the idle timeout and its watchdog still
-    apply. Microphone audio, video and the guard-exempt output stop
+    minutes setting. `AI4IA_APPS_AVATAR_LIVE_MAX_SECONDS` is a hard apps
+    deadline including token, admission, handshake and relay for everyone,
+    even admins. Idle timeout and its watchdog still apply. Microphone
+    audio, video and the guard-exempt output stop
     events (`OUTPUT_STOP_EVENT_TYPES`) are not activity.
   - The countdown holds while the avatar speaks (`switch_to_speaking` until
     `switch_to_idle`), for at most five minutes.
@@ -1893,8 +2034,8 @@ a new owner-approved exception.
   auto-reconnect around the re-verification cooldown.
 - **Web.** Avatar mode plays no PCM, because the speech is inside the video. The
   MediaSource player appends strictly in order through its bounded queue, and
-  fails the avatar rather than dropping a fragment. An unsupported browser stays
-  voice only before connecting. The `AI-generated` disclosure label stays visible
+  fails the avatar rather than dropping a fragment. An unsupported browser
+  cannot start an avatar-only session. The `AI-generated` disclosure label stays visible
   for the whole session at every stage size: nothing (the state badge, the unmute
   overlay, captions) may cover it. **Full screen** enlarges the whole stage, label
   included; the video element itself never enters full screen or
@@ -1903,7 +2044,8 @@ a new owner-approved exception.
   record and Azure Speech; only **Start talking** or the microphone starts the
   session. Invalidate cached choices while a gallery refresh is pending. Failed
   reads and unavailable saved avatars must not silently start voice-only; keep an
-  explicit **Voice only** recovery and never block Stop for a live connection.
+  explicit **Voice only** recovery where supported, **Clear avatar** otherwise,
+  and never block Stop for a live connection.
   Gallery use and settings edits stay locked during a connection or transcript
   save. This is UI posture, not a second grant or a reason to weaken the relay.
 - **Model cleanup.** An HTTP model addition is not a Speech managed-model
@@ -1981,6 +2123,9 @@ a new owner-approved exception.
 
 - `policy` is the shared default-off application restriction layer; only
   post-verification exact Entra role values/group IDs may match claim mappings.
+  The sole exception is the allow-only `avatars` `admins` selector over the
+  existing `AI4IA_ADMIN_SUBJECTS` (`designated_admin_subject`); do not extend it
+  to another domain, admin emails or roles.
   Do not add Graph lookups, writable user grant fields, or user-ID-only authority
   caches. Keep unavailable distinct from deny; limits remain per-user soft
   restrictions, never a group pool or Azure bill cap.

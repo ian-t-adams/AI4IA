@@ -222,16 +222,23 @@ references preserve current default names, endpoint derivation and consumed
 outputs; they require those resources to exist already. Conditional features
 still require their corresponding existing APIs/subscriptions/projects. No
 existing resource, assignment or data is deleted by removing a declaration.
-`AI4IA_DEPLOYMENT_ENABLED=false` must remain unchanged. The single exception
-this guard admits is the reviewed direct-module Document Blob packet
-(`workflow_dispatch` on main, `operation` `preview` or `deploy`,
-`private_step=blob`, `provision=true`). It writes only the app-owned Blob private
+`AI4IA_DEPLOYMENT_ENABLED=false` must remain unchanged. The direct-module
+Document Blob packet requires `workflow_dispatch` on main, `operation` `preview`
+or `deploy`, `private_step=blob` and `provision=true`. It writes only the app-owned Blob private
 endpoint, `privatelink.blob` zone, VNet link and zone group, and no gateway-owned
 resource. See "Document Blob private-path repair" in `deployment.md`. Its
 read-only companion, `private_step=blob-verify` (`operation=preview`,
 `provision=false`), runs only an ARM what-if of the same packet and applies
 nothing; it is the repeatable proof that resource-group-scoped deploy rights
 still cover the packet.
+
+The separate [media Blob job](deployment.md#media-blob-private-path-standalone)
+admits only `private_step=media-blob` on manual, exact current main with ordinary
+deployment and canaries explicitly disabled. It may create one app-owned media
+private endpoint and its `default` DNS zone group after a separately reviewed
+Provider preview. The existing shared zone, VNet link, subnet, storage account,
+workload identity, role assignments and gateway peering are read-only. Do not
+use the document packet, a broad provision or gateway permissions for this job.
 
 Before any actual handoff, the gateway owner collects exact subscription/RG,
 names/IDs and import/adoption order for the legacy proxy, APIM parent/model APIs,

@@ -1021,6 +1021,10 @@ def test_pilot_streaming_chat_uses_startup_validated_contract(
         models = client.get("/api/models")
         assert models.status_code == 200
         assert [model["id"] for model in models.json()["models"]] == ["gpt-5.2"]
+        for path in ("/api/chat/compare/options", "/api/images/options"):
+            assert client.get(path).json()["code"] == "chat_pilot_route_disabled"
+        for action in ("/api/chat/compare", "/api/images/session-generations"):
+            assert client.post(action, json={}).json()["code"] == "chat_pilot_route_disabled"
 
         created = client.post(
             "/api/sessions",

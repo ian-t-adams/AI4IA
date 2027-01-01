@@ -37,6 +37,17 @@ describe("deletionFeedbackFor", () => {
     );
     expect(unavailable).toMatchObject({ kind: "unavailable", retryable: true, blocksRemoval: false });
     expect(unavailable.message).toMatch(/nothing is assumed removed/);
+    const busy = deletionFeedbackFor(
+      new ApiError(503, "This conversation is busy with another change.", "conversation_busy"),
+    );
+    expect(busy).toMatchObject({ kind: "unavailable", retryable: true, blocksRemoval: false });
+    expect(busy.message).toMatch(/busy.*nothing is assumed removed/);
+    // A consistency refusal isn't helped by re-sending the same request.
+    const integrity = deletionFeedbackFor(
+      new ApiError(503, "Stored records failed a consistency check.", "conversation_integrity"),
+    );
+    expect(integrity).toMatchObject({ kind: "refused", retryable: false, blocksRemoval: false });
+    expect(integrity.message).toMatch(/safety check, so nothing was removed/);
     for (const reason of [
       new TypeError("Failed to fetch"),
       new Error("The server did not confirm deletion status for this conversation."),

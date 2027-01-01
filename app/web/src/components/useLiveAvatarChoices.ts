@@ -51,7 +51,7 @@ export function useLiveAvatarChoices(
     (async () => {
       try {
         const config = await getPhotoAvatarConfig(controller.signal);
-        if (config?.enabled !== true || config.available !== true) {
+        if (config?.enabled !== true || (config.useAvailable ?? config.available) !== true) {
           settle({ ...NONE, error: photoAvatarUnavailableText(config?.reason ?? "disabled") });
           return;
         }

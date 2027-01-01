@@ -248,8 +248,9 @@ def new_configuration_revision() -> str:
 
 
 class UserMcpServerCreate(BaseModel):
-    """Client payload for registering an MCP server. ``secret`` is transient —
-    used for the initial connection and never stored."""
+    """Client payload for registering an MCP server. After a successful
+    connection, ``secret`` is written to the MCP secret store (Key Vault outside
+    local development), never to the server record."""
 
     name: str
     displayName: str | None = None
@@ -281,8 +282,8 @@ class UserMcpServerUpdate(BaseModel):
 
 
 class UserMcpServerTest(BaseModel):
-    """Optional payload for the ``/test`` endpoint: an authed re-discovery may
-    need the secret re-supplied (we never stored it)."""
+    """Optional payload for ``/test``. A supplied ``secret`` is used only for this
+    re-discovery and is not saved; otherwise the stored secret is used."""
 
     secret: str | None = None
 

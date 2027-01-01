@@ -48,7 +48,7 @@ describe("Studio navigation protection", () => {
     fireEvent.click(screen.getByText("Studio"));
     fireEvent.click(screen.getByText("Chat"));
     expect(screen.getByLabelText("Draft")).toHaveValue("Retained draft");
-    expect(location.hash).toBe("#/studio");
+    expect(location.hash).toBe("#/build");
     fireEvent.click(screen.getByText("Chat"));
     expect(screen.queryByLabelText("Draft")).toBeNull();
     expect(confirm).toHaveBeenCalledTimes(2);
@@ -63,7 +63,7 @@ describe("Studio navigation protection", () => {
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     expect(screen.getByLabelText("Draft")).toHaveValue("Retained draft");
-    expect(location.hash).toBe("#/studio");
+    expect(location.hash).toBe("#/build");
     expect(window.confirm).toHaveBeenCalledTimes(1);
   });
   it("blocks unload for edits and in-flight saves, not clean editors", () => {

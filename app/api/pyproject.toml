@@ -24,6 +24,9 @@ dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.15.0",
     "httpx>=0.27",
+    # RFC 9562 UUIDv7 for the apps video-job Idempotency-Key: Python 3.12 has no
+    # uuid.uuid7 (added in 3.14). Pure Python, so the Alpine image needs no build.
+    "uuid6>=2025.0.1,<2026",
     # JWT validation for Microsoft Entra bearer tokens (auth/entra.py), RS256
     # only. PyJWT (cryptography backend) replaces python-jose, which transitively
     # pulled in the pure-Python `ecdsa` package — vulnerable to the unpatched

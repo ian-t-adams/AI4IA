@@ -172,6 +172,7 @@ export interface ImageGenerationPreferences {
 }
 
 export interface MessageAttachment {
+  videoDraft?: import("./videoJobs").VideoDraft | null;
   id: string;
   kind: string;
   mimeType: string;
@@ -329,6 +330,7 @@ export interface ReceiptToolCall {
 
 export interface ReceiptRuntime {
   modelId?: string | null;
+  requestedModelVersion?: string | null;
   deployment?: string | null;
   region?: string | null;
   sku?: string | null;
@@ -450,9 +452,21 @@ export interface ReceiptModelRequest {
 }
 
 export interface ExecutionReceipt {
+  timing?: {
+    totalMs: number | null;
+    firstContentMs: number | null;
+    gatewayMs: number | null;
+    persistenceMs: number | null;
+    gatewayCalls: number | null;
+    stream: boolean;
+  } | null;
   version: number;
   correlationId?: string | null;
   runtime: ReceiptRuntime;
+  traceSummary?: {
+    spans: { gateway?: { xGwAttempts?: number | null; xGwRegion?: string | null } | null }[];
+    spansTruncated?: boolean;
+  } | null;
   prompt: ReceiptPromptMessage[];
   promptMessageCount: number;
   promptBytes: number;
@@ -595,6 +609,13 @@ export interface ToolApprovalDecision {
 }
 
 export interface Message {
+  intentId?: string | null;
+  comparison?: {
+    id: string;
+    candidate: "A" | "B" | null;
+    selected: boolean | null;
+  } | null;
+  fromCommand?: boolean;
   continuationStatus?: string | null;
   workflowRunId?: string | null;
   workflowRunStatus?: string | null;
@@ -870,6 +891,7 @@ export interface ImageModelOption {
 }
 
 export interface ImageOptionsResponse {
+  directGeneration?: boolean;
   // Older API revisions omit this field; execution is always server-enforced.
   enabled?: boolean;
   maxSelectedModels: number;
@@ -880,6 +902,40 @@ export interface ImageOptionsResponse {
   // it; the edit endpoint re-checks on every request.
   editingEnabled?: boolean;
   defaultEditModel?: string | null;
+}
+
+export interface ComparePrice {
+  priceVersion: string | null;
+  priceInputPer1M: number | null;
+  priceOutputPer1M: number | null;
+}
+
+export interface CompareOptions {
+  enabled: boolean;
+  maxCandidates: 2;
+  models: (ComparePrice & { id: string; displayName: string; minOutputTokens: number })[];
+}
+
+export interface CompareCandidate {
+  model: string;
+  region?: string;
+  dataZone?: string;
+  params: ChatParams;
+  reviewed: ComparePrice & { deploymentName: string; residency: string; modelVersion: string | null };
+}
+
+export interface ComparisonRequest {
+  content: string;
+  checkpointMessageId: string | null;
+  reviewedSystemPrompt: string | null;
+  candidates: [CompareCandidate, CompareCandidate];
+}
+
+export interface GenerationRequest {
+  prompt: string;
+  model: string;
+  size?: string;
+  quality?: string;
 }
 
 // --- Image editing ---

@@ -7,6 +7,7 @@ closed (never 500) when either MCP source errors.
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -17,6 +18,28 @@ from ai4ia_api.routers.sessions import (
     MAX_SESSION_SYSTEM_PROMPT_CHARS,
     CreateSessionRequest,
 )
+from tests.test_chat_memory_api import CapturingGateway
+
+
+@pytest.fixture
+def mcp_lookups(client):
+    calls = {"byo": 0, "official": 0}
+
+    async def list_for(_user_id):
+        calls["byo"] += 1
+        return []
+
+    async def list_all():
+        calls["official"] += 1
+        return [
+            SimpleNamespace(
+                name="curated", discoveredTools=[SimpleNamespace(name="search")]
+            )
+        ]
+
+    client.app.state.mcp_service = SimpleNamespace(list_for=list_for)
+    client.app.state.official_mcp_service = SimpleNamespace(list_all=list_all)
+    return calls
 
 
 class _RaisingMcpService:
@@ -68,6 +91,62 @@ def test_session_system_prompt_has_request_boundary():
 def test_create_session_accepts_static_tool_override(client):
     resp = _create(client, toolOverrides={"added": ["calculator"], "removed": []})
     assert resp.status_code == 201, resp.text
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"toolOverrides": {"added": [], "removed": []}}],
+    ids=["omitted-overrides", "explicit-empty-overrides"],
+)
+def test_fresh_toolless_chat_and_usage_skip_mcp_discovery(client, mcp_lookups, fields):
+    gateway = CapturingGateway()
+    client.app.state.gateway = gateway
+    created = _create(client, model="gpt-5.2", toolsEnabled=False, **fields)
+    assert created.status_code == 201, created.text
+    session = created.json()
+    assert session["title"] == "Chat"
+    assert session["titleSource"] == "manual"
+    assert session["toolsEnabled"] is False
+    assert session["toolOverrides"] == {"added": [], "removed": []}
+    assert mcp_lookups == {"byo": 0, "official": 0}
+
+    chat = client.post("/api/chat", json={
+        "sessionId": session["id"],
+        "content": "A fixed synthetic request",
+        "stream": False,
+        "allowTools": False,
+        "allowAutomaticMemory": False,
+        "params": {"max_tokens": 64},
+    })
+    assert chat.status_code == 200, chat.text
+    usage = client.get(f"/api/usage/sessions/{session['id']}")
+    assert usage.status_code == 200, usage.text
+    assert gateway.calls == 1
+    assert mcp_lookups == {"byo": 0, "official": 0}
+
+
+def test_create_session_discovers_and_accepts_available_mcp_override(client, mcp_lookups):
+    overrides = {"added": ["mcp:curated/search"], "removed": []}
+    created = _create(client, toolOverrides=overrides)
+    assert created.status_code == 201, created.text
+    assert created.json()["toolOverrides"] == overrides
+    assert mcp_lookups == {"byo": 1, "official": 1}
+
+
+def test_create_session_removal_only_skips_discovery_after_normalization(client, mcp_lookups):
+    created = _create(client, toolOverrides={"added": [" "], "removed": ["calculator"]})
+    assert created.status_code == 201, created.text
+    assert created.json()["toolOverrides"] == {"added": [], "removed": ["calculator"]}
+    assert mcp_lookups == {"byo": 0, "official": 0}
+
+
+def test_create_session_malformed_overrides_still_fail_normalization(client, mcp_lookups):
+    created = _create(
+        client, toolOverrides={"added": [" calculator "], "removed": ["calculator"]}
+    )
+    assert created.status_code == 422, created.text
+    assert created.json()["detail"] == "Tools cannot be both added and removed: calculator"
+    assert mcp_lookups == {"byo": 0, "official": 0}
 
 
 def test_session_image_preferences_are_catalog_validated_and_patchable(client):
@@ -145,10 +224,24 @@ def test_session_patch_revalidates_image_preferences_before_persisting(client):
     }
 
 
-def test_create_session_rejects_unknown_tool_override(client):
+def test_create_session_rejects_unknown_tool_override(client, mcp_lookups):
     resp = _create(client, toolOverrides={"added": ["no-such-tool"], "removed": []})
     assert resp.status_code == 422, resp.text
     assert "no-such-tool" in resp.json()["detail"]
+    assert mcp_lookups == {"byo": 1, "official": 1}
+
+
+def test_patch_session_rejects_unknown_added_tool_override(client, mcp_lookups):
+    created = _create(client)
+    assert created.status_code == 201, created.text
+    assert mcp_lookups == {"byo": 0, "official": 0}
+    path = f"/api/sessions/{created.json()['id']}"
+
+    updated = client.patch(path, json={"toolOverrides": {"added": ["no-such-tool"]}})
+    assert updated.status_code == 422, updated.text
+    assert "no-such-tool" in updated.json()["detail"]
+    assert mcp_lookups == {"byo": 1, "official": 1}
+    assert client.get(path).json()["toolOverrides"] == {"added": [], "removed": []}
 
 
 def test_mcp_lookup_failure_fails_closed_and_logs(client, caplog):

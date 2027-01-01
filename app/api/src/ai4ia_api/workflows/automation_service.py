@@ -320,7 +320,11 @@ class WorkflowAutomationService:
     async def load(self, owner: str, run_id: str) -> tuple[WorkflowCheckpoint, Message]:
         if run_id.partition(":")[0] != owner:
             raise AutomationError("run_not_found", "The run is unavailable.", status=404)
-        current = await self.owner(owner)
+        current = await self.store.read_owner(owner)
+        # A caller who never used automation has no owner record, so their own-
+        # prefixed id names no run: answer the same 404, not an outage-like 503.
+        if current is None:
+            raise AutomationError("run_not_found", "The run is unavailable.", status=404)
         handle = current.value.runs.get(run_id)
         if handle is None or run_id.partition(":")[0] != owner:
             raise AutomationError("run_not_found", "The run is unavailable.", status=404)
@@ -472,6 +476,16 @@ class WorkflowAutomationService:
                 owner, run_id, "acceptance_unknown", "scheduler_ack_unknown",
                 only_from=frozenset({"pending", "acceptance_unknown"}),
             )
+        except DurableScheduleRejectedError:
+            failed = await self.set_status(
+                owner,
+                run_id,
+                "failed",
+                "schedule_rejected",
+                only_from=frozenset({"pending", "acceptance_unknown"}),
+            )
+            if failed.status == "failed" and failed.reason == "schedule_rejected":
+                await self.finish_handle(owner, run_id)
         return (await self.load(owner, run_id))[0]
 
     async def review(

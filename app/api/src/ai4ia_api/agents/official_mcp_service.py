@@ -19,10 +19,8 @@ Design notes:
 * **Projection.** Each catalog entry becomes a :class:`UserMcpServer` with
   ``userId="__official__"``, ``trusted=True`` (curated for discovery/attachment,
   not invocation approval), and egress scoped to its configured gateway host.
-  Interactive external/destructive
-  invocations still pass through the exact-argument approval policy used by BYO
-  tools. No per-server secret is stored — the subscription key is app-global and
-  supplied by :meth:`secret_for`.
+  Interactive external or destructive calls still require the same exact-argument
+  approval as BYO tools. No per-server secret is stored.
 * **Lazy, cached discovery.** There is no registration step, so tools and
   explicitly enabled MCP resources are discovered the first time the plane is
   used and cached on the in-memory records. A server that fails tool discovery
@@ -30,9 +28,9 @@ Design notes:
   and retries later. Resource-enabled servers refresh periodically so a toolbox
   reconciled just after an app deploy becomes visible without restarting; calls
   between refreshes remain lock-free and network-free.
-* **Default-OFF / empty.** With the feature flag off (the default) this service
-  is never constructed; with an empty catalog (also the default) ``list_all``
-  returns ``[]`` and nothing is wired into a turn.
+* **Availability.** With official MCP off, the app skips this service and the
+  router returns an empty list. With it on, startup rejects an empty catalog.
+  The apps lane requires exactly one entry: ``ai4ia-toolbox``.
 """
 from __future__ import annotations
 
@@ -97,8 +95,6 @@ def build_official_servers(
                 # approval remains independent and covers both MCP planes.
                 trusted=True,
                 enabled=True,
-                # No per-server secret: the APIM subscription key is app-global
-                # and supplied by ``secret_for`` at call time.
                 secretRef=None,
                 resourcesEnabled=entry.resourcesEnabled,
                 # Replicas/restarts must agree on consent identity. Discovery
@@ -154,9 +150,8 @@ class OfficialMcpService:
     async def close(self) -> None:
         """No persistent resources to release.
 
-        The connector creates a short-lived, IP-pinned client per call (it owns no
-        pooled connection of its own), and the records are in-memory. Present for
-        lifecycle symmetry with :class:`McpServerService`.
+        The app owns the shared apps-gateway client. The legacy connector
+        uses a short-lived, IP-pinned client per call. Records are in memory.
         """
         return None
 
@@ -225,12 +220,7 @@ class OfficialMcpService:
             server.discoveredResources = []
 
     async def secret_for(self, server: UserMcpServer) -> str | None:
-        """Resolve the credential for an official server — the app-global APIM key.
-
-        A :class:`~ai4ia_api.agents.mcp_execution.SecretResolver`. The key is the
-        same for every official server (it authenticates to the one MCP APIM front
-        door), so the per-server record is irrelevant.
-        """
+        """Return no secret for managed identity, or the shared key for legacy APIM."""
         return None if self._apps_toolbox else self._subscription_key
 
     async def read_resource(

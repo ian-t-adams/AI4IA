@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "priceId": "a3f1463e5ca788b530db158e95cb152c5ddc394830764f91fa5c4ebbe09c5f13",
+  "validFrom": "2026-12-28T20:57:57Z",
+  "validUntil": "2027-01-27T20:57:57Z",
+  "models": [
+    {
+      "id": "fal-kling-v3-pro-dz",
+      "rateBy": "generate_audio",
+      "usdPerSecond": {
+        "false": 0.1232,
+        "true": 0.1848
+      }
+    },
+    {
+      "id": "fal-ltx-2-5-fast",
+      "rateBy": "resolution",
+      "usdPerSecond": {
+        "720p": 0.09,
+        "1080p": 0.13,
+        "1440p": 0.19,
+        "2160p": 0.3
+      }
+    },
+    {
+      "id": "fal-ltx-2-5-pro",
+      "rateBy": "resolution",
+      "usdPerSecond": {
+        "720p": 0.12,
+        "1080p": 0.17
+      }
+    },
+    {
+      "id": "fal-minimax-h3-max",
+      "rateBy": "resolution",
+      "usdPerSecond": {
+        "480P": 0.05,
+        "768P": 0.08,
+        "1080P": 0.16
+      }
+    },
+    {
+      "id": "fal-minimax-h3-max-turbo",
+      "rateBy": "resolution",
+      "usdPerSecond": {
+        "480P": 0.025,
+        "768P": 0.04,
+        "1080P": 0.08
+      }
+    }
+  ]
+}

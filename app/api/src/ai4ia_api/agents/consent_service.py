@@ -268,6 +268,14 @@ async def _chat_schemas(
             session_id=session.id, sink=[], preferences=session.imagePreferences,
         )
         schemas.extend(extra)
+    if "draft_video" in tool_names:
+        from ..video_jobs.capability import draft_profiles, draft_schema
+
+        binding = current_binding()
+        if binding is not None and binding.owner_id == user_id and binding.user is not None:
+            profiles = await draft_profiles(state, binding.user)
+            if profiles:
+                schemas.append(draft_schema(profiles))
     if "edit_image" in tool_names and image_editing_available_for_state(
         state, policy_filter=not publication_metadata,
     ):

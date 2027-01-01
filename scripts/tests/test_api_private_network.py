@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -479,6 +480,64 @@ class PeeredPrivateNetworkTests(unittest.TestCase):
         return self.env(operation, **{"AI4IA_PRIVATE_STEP": "blob", "AI4IA_RELEASE_PROVISION": "true", **overrides})
 
     PINNED = ("ca-web-test", "ca-api-private-test")
+
+    def test_media_blob_reads_only_the_single_pinned_healthy_revision_in_its_own_job(self):
+        for operation, preview in (("preview", True), ("deploy", True), ("deploy", False)):
+            env = self.blob_env(operation, AI4IA_PRIVATE_STEP="media-blob", GITHUB_JOB="media-blob",
+                                GITHUB_RUN_ATTEMPT="1", AI4IA_DEPLOYMENT_ENABLED="false")
+            cloud = self.multiple(self.cloud(), *self.PINNED)
+            result = self.admit(cloud, env, preview)
+            self.assertEqual(result["AI4IA_PRIVATE_MIGRATION_PENDING"], "false")
+            self.assertNotIn("AI4IA_PRIVATE_WEB_IMAGE", result)
+            revisions = [call[call.index("--revision") + 1] for call in cloud.calls if "--revision" in call]
+            self.assertIn("ca-api-private-test--ready", revisions)
+            self.assertFalse(any(name.endswith("--newer") for name in revisions))
+            for field, value in (("GITHUB_JOB", "deploy"), ("GITHUB_RUN_ATTEMPT", "2"),
+                                 ("AI4IA_PRIVATE_STEP", "blob"), ("AI4IA_RELEASE_PROVISION", "false"),
+                                 ("AI4IA_DEPLOY_VERIFY_CANARY", "true"), ("AI4IA_DEPLOYMENT_ENABLED", "true")):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "own private main release job"):
+                    self.admit(self.multiple(self.cloud(), *self.PINNED), {**env, field: value}, preview)
+            with self.assertRaisesRegex(ValueError, "approved gateway peering"):
+                self.admit(self.multiple(self.cloud(peerings=[]), *self.PINNED), env, preview)
+            for name in self.PINNED:
+                cloud = self.multiple(self.cloud(), *self.PINNED)
+                cloud.apps[name]["properties"]["configuration"]["ingress"]["traffic"][0]["label"] = "staged"
+                with self.assertRaisesRegex(ValueError, "exactly one named revision"):
+                    self.admit(cloud, env, preview)
+                cloud = self.multiple(self.cloud(), *self.PINNED)
+                cloud.details[name]["properties"]["healthState"] = "Unhealthy"
+                with self.assertRaisesRegex(ValueError, "not healthy"):
+                    self.admit(cloud, env, preview)
+
+    def test_media_blob_selection_exports_only_unblocked_observed_state_and_never_runs_azd(self):
+        env = self.blob_env(AI4IA_PRIVATE_STEP="media-blob", GITHUB_JOB="media-blob",
+                            GITHUB_RUN_ATTEMPT="1", AI4IA_DEPLOYMENT_ENABLED="false")
+        state = self.admit(self.multiple(self.cloud(), *self.PINNED), env)
+        for arg, operation, change in (
+            ("--release-mode", "preview", {}), ("--release-mode", "deploy", {}),
+            ("--release-mode", "preview", {"AI4IA_PRIVATE_MIGRATION_PENDING": "true"}),
+            ("--release-mode", "preview", {"AI4IA_PRIVATE_EXECUTION_BLOCKERS": '["candidate_not_activated"]'}),
+            ("--release-mode", "auto", {}), ("--azd-env", "preview", {}),
+        ):
+            with self.subTest(arg=arg, operation=operation, change=change), tempfile.TemporaryDirectory() as directory:
+                output, export = Path(directory) / "output", Path(directory) / "env"
+                dispatch = {**env, "GITHUB_OUTPUT": str(output), "GITHUB_ENV": str(export),
+                            "AI4IA_RELEASE_OPERATION": operation}
+                if operation == "deploy":
+                    dispatch["AI4IA_PRIVATE_PREVIEW_BINDING"] = "1792860000:" + "f" * 64
+                with patch.dict(os.environ, dispatch, clear=True), \
+                        patch.object(sys, "argv", ["check-api-private-network.py", arg]), \
+                        patch.object(MODULE, "admission", return_value={**state, **change}), \
+                        patch.object(MODULE.subprocess, "run", side_effect=AssertionError("azd hook reached")), \
+                        patch.object(sys, "stderr", io.StringIO()), patch.object(sys, "stdout", io.StringIO()):
+                    result = MODULE.main()
+                if change or operation == "auto" or arg == "--azd-env":
+                    self.assertEqual(result, 1)
+                    self.assertFalse(output.exists() or export.exists())
+                else:
+                    self.assertEqual(result, 0)
+                    self.assertIn("operation=" + operation, output.read_text().splitlines())
+                    self.assertEqual(dict(line.split("=", 1) for line in export.read_text().splitlines()), state)
 
     def test_blob_packet_accepts_pinned_multiple_and_single_without_recovery_evidence(self):
         for operation in ("preview", "deploy"):

@@ -25,6 +25,7 @@ from __future__ import annotations
 import threading
 from collections import deque
 from datetime import datetime, timezone
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -56,6 +57,59 @@ CATEGORY_ORDER: tuple[str, ...] = (
 RECENT_MAX = 20
 DETAIL_MAX = 200
 
+_KEY_REJECTED = (
+    "Web IQ rejected the API key in the webiq-api-key Container App secret "
+    "(AI4IA_WEBIQ_API_KEY). Store a valid key entitled to Web IQ and move the API "
+    "onto a new or restarted revision, or remove the key so the API uses its "
+    "managed identity, which must itself be entitled. The app never switches "
+    "credentials on its own."
+)
+_IDENTITY_REJECTED = (
+    "Web IQ rejected the API's managed identity. Entitle that identity to Web IQ, "
+    "or store a valid key in the webiq-api-key Container App secret. Each replica "
+    "rechecks at most once every five minutes."
+)
+_IDENTITY_UNAVAILABLE = (
+    "The API could not obtain a managed-identity token for Web IQ. Fix the "
+    "Container App's managed identity, or store a valid key in the webiq-api-key "
+    "Container App secret. Each replica rechecks at most once every five minutes."
+)
+_UNCONFIGURED = (
+    "Web search is enabled without a credential. Store a key in the webiq-api-key "
+    "Container App secret (AI4IA_WEBIQ_API_KEY), or set AI4IA_WEBIQ_USE_ENTRA=true "
+    "with a managed identity entitled to Web IQ, or disable web search."
+)
+
+
+def apply_posture(
+    report: WebSearchHealthReport, *, enabled: bool, auth_mode: str, status: Any,
+) -> WebSearchHealthReport:
+    """Fill config posture and readiness from settings and this replica's
+    ``CredentialStatus`` (``None`` when web search is not constructed)."""
+    report.enabled = enabled
+    report.authMode = auth_mode
+    if not enabled:
+        report.readiness = "disabled"
+    elif auth_mode == "unconfigured":
+        report.readiness = "unconfigured"
+        report.operatorAction = _UNCONFIGURED
+    elif status is not None and status.rejected:
+        report.readiness = "credential_rejected"
+        report.credentialRejectedAt = status.rejectedAt
+        report.recheckAfter = status.recheckAfter
+        report.operatorAction = (
+            _KEY_REJECTED if auth_mode == "api_key"
+            else _IDENTITY_UNAVAILABLE if status.category == "credential"
+            else _IDENTITY_REJECTED
+        )
+    elif status is not None and status.verifiedAt is not None:
+        report.readiness = "ready"
+    else:
+        report.readiness = "unverified"
+    if status is not None:
+        report.lastVerifiedAt = status.verifiedAt
+    return report
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -86,6 +140,16 @@ class WebSearchHealthReport(BaseModel):
     enabled: bool = False
     # "api_key" | "managed_identity" | "unconfigured" (never the key itself).
     authMode: str = "unconfigured"
+    # Filled by the admin endpoint from config and this replica's client:
+    # "disabled" | "unconfigured" | "unverified" (nothing has reached Web IQ
+    # here yet) | "ready" (Web IQ accepted the credential) |
+    # "credential_rejected" (calls are held until recheckAfter).
+    readiness: str = "disabled"
+    credentialRejectedAt: datetime | None = None
+    recheckAfter: datetime | None = None
+    lastVerifiedAt: datetime | None = None
+    # Fixed remediation text for the current readiness; never a secret.
+    operatorAction: str | None = None
 
     startedAt: datetime
     generatedAt: datetime = Field(default_factory=_now)
@@ -93,6 +157,9 @@ class WebSearchHealthReport(BaseModel):
     totalCalls: int = 0
     successes: int = 0
     failures: int = 0
+    # Tool calls refused on this replica without contacting Web IQ, because it
+    # had rejected the credential. Not counted in totalCalls.
+    blockedAttempts: int = 0
     lastSuccessAt: datetime | None = None
     lastFailureAt: datetime | None = None
 
@@ -114,6 +181,7 @@ class WebSearchHealth:
         self._started = _now()
         self._successes = 0
         self._failures = 0
+        self._blocked = 0
         self._last_success: datetime | None = None
         self._last_failure: datetime | None = None
         self._by_category: dict[str, int] = {}
@@ -150,6 +218,14 @@ class WebSearchHealth:
         except Exception:  # noqa: BLE001 - diagnostics must never affect a turn
             pass
 
+    def record_blocked(self) -> None:
+        """Count a call refused locally after a credential rejection (best-effort)."""
+        try:
+            with self._lock:
+                self._blocked += 1
+        except Exception:  # noqa: BLE001 - diagnostics must never affect a turn
+            pass
+
     def snapshot(self) -> WebSearchHealthReport:
         """Point-in-time, de-identified report (config posture filled by caller)."""
         with self._lock:
@@ -165,6 +241,7 @@ class WebSearchHealth:
                 totalCalls=self._successes + self._failures,
                 successes=self._successes,
                 failures=self._failures,
+                blockedAttempts=self._blocked,
                 lastSuccessAt=self._last_success,
                 lastFailureAt=self._last_failure,
                 byCategory=[

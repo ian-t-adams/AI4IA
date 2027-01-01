@@ -162,7 +162,10 @@ class Blob(httpx.AsyncBaseTransport):
 
 class Harness:
     def __init__(self, **settings) -> None:
-        values = dict(photo_avatars_enabled=True, model_gateway_url="https://proxy.test/openai")
+        values = dict(
+            photo_avatars_enabled=True, speech_transport="legacy_gateway",
+            model_gateway_url="https://proxy.test/openai",
+        )
         values.update(settings)
         self.app = create_app(make_settings(**values))
         self.client = TestClient(self.app)
@@ -227,7 +230,7 @@ def test_the_service_exists_only_while_the_flag_is_on():
     off = create_app(make_settings())
     with TestClient(off):
         assert off.state.photo_avatars is None
-    on = create_app(make_settings(photo_avatars_enabled=True))
+    on = create_app(make_settings(photo_avatars_enabled=True, speech_transport="legacy_gateway"))
     with TestClient(on):
         assert on.state.photo_avatars is not None
 
@@ -240,6 +243,7 @@ def test_create_generate_ready_preview_list_and_meter_once(h, caplog):
         assert config["available"] is True and config["reason"] == "available" and config["canCreate"]
         assert config["pricing"] == {
             "currency": "USD", "estimatedUsdPerAvatar": 2.0, "known": True,
+            "estimatedUsdPerLiveMinute": 0.6,
             "priceVersion": h.app.state.usage.pricing.version,
         }
         created = h.create()
@@ -270,6 +274,7 @@ def test_create_generate_ready_preview_list_and_meter_once(h, caplog):
         (row,) = h.usage_rows()
         assert row.id == f"photo-avatar-create-{avatar['id']}"
         assert row.costKnown is True and row.estCostMicroUsd == 2_000_000
+        assert row.resourceRef == avatar["id"][:8]
         assert row.billingUnit == "avatar" and row.providerCompleted is True
         # The signed link reached the fetch and nowhere else.
         assert TOKEN in str(h.blob.requests[0].url)
@@ -808,6 +813,19 @@ def test_the_avatars_policy_domain_gates_creation_and_preview_only(allowed):
             assert harness.call("GET", f"/{avatar['id']}/preview").status_code == 200
     finally:
         harness.close()
+
+
+def test_use_only_owner_can_keep_using_an_existing_avatar_without_creation_permission(h):
+    record = h.create().json()
+    h.provider.finish()
+    assert h.poll(record["id"])["usable"]
+    h.app.state.settings.group_policy_enabled = True
+    h.app.state.settings.group_policy_json = json.dumps({"domains": {"avatars": {"default": {"allow": ["use"]}}}})
+    config = h.call("GET", "/config").json()
+    assert config["useAvailable"] and not config["available"] and not config["canCreate"]
+    assert h.create().status_code == 403
+    assert h.poll(record["id"])["usable"]
+    assert h.call("GET", f"/{record['id']}/preview").status_code == 200
 
 
 def test_a_user_outside_the_pilot_keeps_their_avatars_visible_and_deletable():

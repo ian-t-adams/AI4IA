@@ -1,14 +1,9 @@
 """Per-user document library API.
 
-Feature-flagged and default-OFF: when ``document_understanding_enabled`` is
-false the library repository is never constructed (``app.state.document_library``
-is ``None``) and every route here refuses with 404, so the app's default
-behavior is unchanged. When enabled, this exposes the user's cross-session
-document manifests (list/get/delete) and the analyzer registry (built-ins +
-per-user custom CRUD). Ownership is enforced on every operation.
-
-Content Understanding ingest (upload → blob → crack → index) lands in 11B; 11A
-ships only the storage spine so the data model and governance are settled first.
+These routes cover upload, analysis, media and timelines, index inspection
+and rebuilds, chunk purge, deletion, memory, sharing, annotations and custom
+analyzers. Version downloads also require document compute. Disabled libraries
+return 404.
 """
 from __future__ import annotations
 
@@ -36,13 +31,14 @@ from ..auth.dependencies import get_current_user
 from ..auth.identity import admin_is_unrestricted
 from ..config import Settings
 from ..entitlements.service import EntitlementService
+from ..gateway.client import ModelGatewayError
 from ..logging_setup import emit_custom_event
 from ..memory.telemetry import emit_memory_operation
 from ..content_understanding.models import (
     CU_SYNC_MAX_BYTES,
     GATEWAY_TOO_LARGE_MESSAGE,
     CU_SYNC_MAX_PDF_PAGES,
-    is_valid_analyzer_id,
+    is_valid_gateway_analyzer_id,
 )
 from ..library.access import (
     can_access,
@@ -51,11 +47,13 @@ from ..library.access import (
     require_owner,
     valid_grantee_email,
 )
+from ..library.ai_search_chunks import SearchIndexBatchError, SearchIndexQuotaError
 from ..library.chunking import chunk_markdown
 from ..library.compute_factory import DocumentComputeService
 from ..library.blob_store import BlobNotFoundError
 from ..library.ingest import (
     DocumentIngestor,
+    EnrichmentNotEntitledError,
     EnrichScheduleOutcome,
     ReindexUnavailableError,
 )
@@ -87,6 +85,9 @@ from ..library.repository import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Retry-After (seconds) for a retryable reindex failure without an upstream hint.
+_REINDEX_RETRY_AFTER = "5"
 
 
 def _analyzer_available(request: Request, analyzer: Analyzer) -> bool:
@@ -259,11 +260,12 @@ class LibrarySummary(BaseModel):
 
 # A custom analyzer's baseAnalyzerId is interpolated directly into the Content
 # Understanding request URL path (see ContentUnderstandingClient.submit_url), so
-# it is restricted to the same charset the CU service itself uses for analyzer
-# ids. This blocks "/", "?", "#", whitespace, and control characters (including
-# a trailing newline) from reaching URL construction. The rule lives in
-# ``content_understanding.models`` so this validator and the CU client's own
-# defense-in-depth check can never drift apart.
+# it is restricted to the analyzer-id charset the apps gateway issues, which
+# also requires a letter or digit first. This blocks "/", "?", "#", whitespace,
+# and control characters (including a trailing newline) from reaching URL
+# construction, and refuses ids the gateway lane would reject on every upload.
+# The rule lives in ``content_understanding.models`` so this validator and the
+# gateway client's own check can never drift apart.
 
 
 class AnalyzerCreate(BaseModel):
@@ -276,10 +278,10 @@ class AnalyzerCreate(BaseModel):
     @field_validator("baseAnalyzerId")
     @classmethod
     def validate_base_analyzer_id(cls, value: str | None) -> str | None:
-        if value is not None and not is_valid_analyzer_id(value):
+        if value is not None and not is_valid_gateway_analyzer_id(value):
             raise ValueError(
-                "baseAnalyzerId may only contain letters, digits, '.', '-' and "
-                "'_' (1-64 characters)."
+                "baseAnalyzerId must start with a letter or digit and may only "
+                "contain letters, digits, '.', '-' and '_' (1-64 characters)."
             )
         return value
 
@@ -463,11 +465,9 @@ async def upload_document(
 ) -> UserDocumentSummary:
     """Ingest an upload into the user's library.
 
-    Persists the bytes + creates the manifest synchronously (status ``stored``),
-    then schedules Content Understanding enrichment as a tracked background task
-    (so a subsequent delete can cancel an in-flight crack). Identical re-uploads
-    (same bytes + analyzer) return the existing manifest without re-cracking.
-    Flag-gated: 404 when document understanding is disabled.
+    Store the bytes and manifest before analysis. Synchronous preview waits
+    for the result; other analyzers run in the background. Matching bytes
+    and analyzer can reuse a manifest or retry a failed analysis.
     """
     started = time.monotonic()
     repo = _library(request)
@@ -624,9 +624,7 @@ async def upload_document(
         analyzer_id=analyzer_id,
     )
     doc = result.document
-    # Schedule CU enrichment only for a freshly stored document (a dedupe hit is
-    # already terminal). schedule_enrich is a no-op when CU is not configured and
-    # tracks the task so a delete can cancel it mid-crack.
+    # A dedupe hit may still be in progress. Do not schedule a second analysis.
     if (
         not result.deduped
         and doc.status == DocumentStatus.stored
@@ -929,7 +927,8 @@ async def reindex_document(
     """Rebuild one document's chunks from stored artifacts.
 
     Costs embeddings, not a re-analysis: the analyzer's output is already
-    durable. Gated like the other spend paths.
+    durable. Gated like the other spend paths. Embedding, index and
+    entitlement failures map to the standard error body instead of a 500.
     """
     uid = user.internal_user_id
     await _block_disabled(request, uid)
@@ -943,6 +942,44 @@ async def reindex_document(
     except ReindexUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except EnrichmentNotEntitledError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except SearchIndexQuotaError as exc:
+        logger.warning("reindex refused: search index quota reached", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The search service has reached its index quota, so this "
+                "document cannot be reindexed. Contact an administrator."
+            ),
+        ) from exc
+    except SearchIndexBatchError as exc:
+        logger.warning("reindex failed: partial search index batch", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The search index did not accept every chunk. Retry the reindex shortly.",
+            headers={"Retry-After": _REINDEX_RETRY_AFTER},
+        ) from exc
+    except ModelGatewayError as exc:
+        # Never echo exc.detail: off the shared gateway it is the raw upstream body.
+        logger.warning("reindex embedding failed (status=%s)", exc.status_code)
+        if exc.status_code in (429, 503):
+            delay = exc.retry_after_seconds
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The embedding model is busy. Retry the reindex shortly.",
+                headers={"Retry-After": str(delay) if delay is not None else _REINDEX_RETRY_AFTER},
+            ) from exc
+        if exc.status_code == 413:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="A chunk batch is too large for the embedding model.",
+            ) from exc
+        # Same convention as chat and voice: other upstream failures are 502.
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The embedding model could not rebuild this document's index.",
         ) from exc
     return {"documentId": document_id, "chunkCount": chunks}
 

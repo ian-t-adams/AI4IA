@@ -54,7 +54,7 @@ import secrets
 import time
 from ..request_constraints import tools_allowed, tools_still_allowed
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from ..gateway.client import (
@@ -1312,7 +1312,7 @@ async def run_agent_turn(
                     if approved_call:
                         record_decision("approval", "approved")
                     with tool_policy_scope(canonical):
-                        raw_result = await handlers[name](parsed, ctx)
+                        raw_result = await handlers[name](parsed, replace(ctx, tool_call_id=call_id))
                 except (PolicyError, PublicationError) as exc:
                     if await deny(
                         name=name, safe_name=safe_name, call_id=call_id, reason=str(exc),

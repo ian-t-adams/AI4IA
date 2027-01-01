@@ -1,7 +1,8 @@
 """Owner-partition photo avatar records and the per-user limit ledger.
 
-Container ``photoAvatars`` (partition ``/userId``), created by
-``infra/modules/data.bicep`` only while the feature flag is on. Access goes
+The signed profile requires an existing ``photoAvatars`` container partitioned
+by ``/userId``. ``main.bicep`` does not set ``deployPhotoAvatarStorage``
+in ``infra/modules/data.bicep``. Access goes
 through the shared conditional :class:`~ai4ia_api.publishing.store.RecordStore`
 (ETag reads, owner-partition atomic batches with fresh per-call options, and
 ``recordKind`` queries), so the Cosmos and in-memory stores share one contract.

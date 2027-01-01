@@ -299,6 +299,7 @@ async def _agentic_stream(
     sentinel = object()
     backpressure_logged = False
     observed_steps: list[AgentStep] = []
+    sent_media: set[str] = set()
     runner_result: AgentRunResult | None = None
     runner_cancelled = False
 
@@ -322,6 +323,12 @@ async def _agentic_stream(
         view = serialize_step(step)
         if view is not None:
             await enqueue(("step", view))
+        # Only the owner-bound sink can supply artifacts, never model prose or step previews.
+        if step.kind in {"delegate", "tool_result"} and get_attachments is not None:
+            for attachment in get_attachments():
+                if attachment.kind in {"image", "video_draft"} and attachment.id not in sent_media:
+                    await enqueue(("mediaAttachment", attachment))
+                    sent_media.add(attachment.id)
 
     async def on_delta(text: str) -> None:
         if text:
@@ -432,6 +439,8 @@ async def _agentic_stream(
             kind, payload = item
             if kind == "step":
                 yield f"data: {json.dumps({'step': payload.model_dump(exclude_none=True)})}\n\n"
+            elif kind == "mediaAttachment":
+                yield f"data: {json.dumps({'mediaAttachment': payload.model_dump(mode='json')})}\n\n"
             elif kind == "delta":
                 # Track what was actually put on the wire, not what the runtime
                 # says it produced: on a disconnect mid-turn this is the only

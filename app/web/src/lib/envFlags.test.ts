@@ -21,6 +21,25 @@ describe("parseEnabledFlag", () => {
 });
 
 describe("server feature configs", () => {
+  it("publishes only a matching canonical app relay for the separate avatar-only profile", () => {
+    const origin = "https://api.synthetic.eastus2.azurecontainerapps.io";
+    vi.stubEnv("API_BASE_URL", origin);
+    vi.stubEnv("VOICE_LIVE_ENABLED", "false");
+    vi.stubEnv("VOICE_LIVE_TOOLS_ENABLED", "true");
+    vi.stubEnv("AVATAR_LIVE_API_PUBLIC_URL", undefined);
+    expect(getVoiceLiveServerConfig().enabled).toBe(false);
+    vi.stubEnv("AVATAR_LIVE_API_PUBLIC_URL", origin);
+    expect(getVoiceLiveServerConfig()).toEqual({
+      enabled: true, wsUrl: `${origin.replace("https:", "wss:")}/api/voice/live`,
+      devUser: "", avatarRequired: true, toolsAvailable: false,
+    });
+    for (const bad of [origin + "/api", origin + "?key=test", origin.replace("https:", "http:"),
+      "https://other.azurecontainerapps.io", "https://voice.azure-api.net"]) {
+      vi.stubEnv("AVATAR_LIVE_API_PUBLIC_URL", bad);
+      expect(getVoiceLiveServerConfig().enabled).toBe(false);
+    }
+  });
+
   it("applies the same whitespace-tolerant flag parsing", () => {
     vi.stubEnv("CUSTOM_TOOLS_ENABLED", " true ");
     vi.stubEnv("DOCUMENT_LIBRARY_ENABLED", " TRUE ");

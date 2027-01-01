@@ -491,6 +491,7 @@ module data 'modules/data.bicep' = {
     // Generated-image blob storage. Dedicated, independent of the
     // library account; gated on the image-generation flag — default OFF.
     deployImageStorage: imageGenerationEnabled
+    mediaStoragePrivate: apiNetworkPhase == 'private'
   }
 }
 
