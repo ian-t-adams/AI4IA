@@ -1,17 +1,16 @@
-"""Read-only listing of the curated **official** MCP servers — for discovery.
+"""Read-only listing of the curated **official** MCP servers for discovery.
 
-``/api/agents/official-mcp-servers`` lets the agent-builder UI enumerate the
-admin-curated MCP servers (reached through the shared active APIM front door) and
-their discovered tools, so a user can *attach* official tools to an agent the same
-way they attach their own BYO tools. Unlike the BYO surface this is **read-only**:
-the catalog is provisioned by operators, the credential is app-global, and no
-per-user record exists to mutate.
+``/api/agents/official-mcp-servers`` lets the agent builder list the curated
+MCP servers and their discovered tools, so a user can attach official tools to an
+agent as they attach their own. On the apps lane the only server is the Foundry
+toolbox, reached through the issued apps-gateway path with managed identity.
+Unlike the BYO surface this is **read-only**: operators provision the catalog
+and no per-user record exists to mutate.
 
-The surface is intentionally never a hard 404 when the feature is off — it simply
-returns an empty list (``app.state.official_mcp_service`` is ``None``), so the
-frontend can always call it and render nothing when the plane is disabled or the
-catalog is empty. No secret is ever exposed: official records carry no
-``secretRef`` and the subscription key lives only inside the service.
+The surface never returns 404 when the feature is off. It returns an empty list
+(``app.state.official_mcp_service`` is ``None``), so the frontend can always call
+it. Official records carry no ``secretRef``, and this router never handles a
+credential.
 """
 from __future__ import annotations
 

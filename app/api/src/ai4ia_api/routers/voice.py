@@ -1,12 +1,12 @@
-"""Voice endpoints: speech-to-text and text-to-speech.
+"""Voice configuration, speech-to-text and text-to-speech.
 
-Both ride the same model gateway as chat and share its governance: the caller is
-authenticated, the entitlement gate runs (a disabled user is blocked; an admin
-rate/budget limit applies), and every successful request is metered into the
-per-user usage ledger so voice traffic counts toward rolling rate windows.
+Both POST routes use the chat model gateway, authenticate the caller, check
+entitlements and record successful requests in the user's usage ledger.
 
+- ``GET /api/voice/live/config`` — unauthenticated, read-only provider catalog
+  and browser switches, including whether an avatar is required. No user data.
 - ``POST /api/voice/transcriptions`` — multipart audio upload -> ``{text}``
-  (whisper). Audio bytes are size-capped and never logged.
+  using a catalog-selected model. Audio bytes are size-capped and never logged.
 - ``POST /api/voice/speech`` — JSON ``{input, voice, format}`` -> audio bytes
   (gpt-4o-mini-tts). Input length, voice and format are closed allowlists, and
   any other request field is refused. The retired ``tts-hd`` choice maps to
@@ -39,6 +39,7 @@ from ..voice_provider_catalog import (
     VoiceLiveRuntimeConfig,
     load_voice_provider_catalog,
 )
+from ..config import SpeechTransport
 from ..usage.models import TokenUsage
 from ..usage.service import UsageService
 
@@ -46,9 +47,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
 
-# Categories whose models serve the audio REST endpoints. Only whisper
-# (category "transcription") serves /audio/transcriptions, and only the tts
-# family (gpt-4o-mini-tts; category "tts") serves /audio/speech.
+# Categories whose models serve the audio REST endpoints.
 # gpt-audio (category "audio") is a chat-completions audio model and is NOT a
 # REST speech/transcription model, so it is deliberately excluded here.
 STT_CATEGORIES = {"transcription"}
@@ -136,7 +135,14 @@ async def get_live_voice_config(request: Request) -> VoiceLiveRuntimeConfig:
     return VoiceLiveRuntimeConfig(
         defaultProviderId=settings.voice_default_provider_id,
         enabledProviderIds=enabled_provider_ids,
-        providers=catalog.public_providers(enabled_provider_ids),
+        toolsAvailable=settings.realtime_tools_enabled,
+        avatarRequired=settings.apps_speech_avatar_only,
+        providers=catalog.public_providers(
+            enabled_provider_ids,
+            apps_speech_model=(
+                settings.speech_apps_model if settings.speech_transport == SpeechTransport.apps_gateway else None
+            ),
+        ),
         openaiRealtimeProtocol=settings.realtime_protocol.value,
     )
 
@@ -152,9 +158,11 @@ def _resolve_model(
     catalog: ModelCatalog, model_id: str | None, *, categories: set[str], kind: str
 ):
     if not model_id:
-        first = next((
-            m for m in catalog.models if m.category in categories and catalog.available(m)
-        ), None)
+        available = [m for m in catalog.models if m.category in categories and catalog.available(m)]
+        first = next(
+            (m for m in available if m.transcriptionGatewayPlacement is not None),
+            available[0] if available else None,
+        )
         if first is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -416,6 +424,7 @@ async def transcribe_audio(
         model_id=model_id,
         deployment=deployment,
         usage=_audio_usage(),
+        audio_seconds=result.get("audio_seconds") if request.app.state.settings.apps_gateway_enabled else None,
         status="complete",
         correlation_id=correlation_id,
     )

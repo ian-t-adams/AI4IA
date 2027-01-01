@@ -26,7 +26,6 @@ from tests.test_shared_gateway_v21 import resolved
 from tests.test_shared_gateway_v22_lane import LANE, lane
 
 ROUTES = {
-    "mai_chat": ("MAI-Thinking-1", "/deployments/{deployment}/chat/completions"),
     "images": ("gpt-image-2", "/deployments/{deployment}/images/generations"),
     "images_mai": ("MAI-Image-2.6", "/deployments/{deployment}/images/generations"),
     "images_bfl": ("FLUX.2-pro", "/deployments/{deployment}/images/generations"),
@@ -109,9 +108,7 @@ class Recorder:
                 self.status, headers={"Location": "https://existing-gateway.example.invalid/x"},
                 text="Synthetic provider detail",
             )
-        if self.route == "mai_chat":
-            body = {"choices": [{"message": {"role": "assistant", "content": "Synthetic"}}]}
-        elif self.route.startswith("images"):
+        if self.route.startswith("images"):
             body = {"data": [{"b64_json": "AA=="}]}
         elif self.route == "document_ocr":
             body = {"pages": [{"markdown": "# Synthetic"}]}
@@ -126,12 +123,6 @@ class Recorder:
 
 async def _call(gateway: ModelGatewayClient, route: str, option, entry):
     deployment = option.deploymentName
-    if route == "mai_chat":
-        # Mirrors the plain-chat router, which resolves its own eligibility.
-        return await gateway.complete(
-            deployment=deployment, messages=[{"role": "user", "content": "Synthetic"}], api="mai",
-            shared_gateway_eligible=True, shared_gateway_sku=option.sku,
-        )
     if route.startswith("images"):
         return await gateway.generate_image(deployment=deployment, prompt="Synthetic", api=entry.api)
     if route == "document_ocr":
@@ -211,9 +202,6 @@ async def test_provider_routes_are_default_off_and_exactly_bound(
     assert request.url.query == baseline.url.query
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
     expected = json.loads(baseline.content)
-    if route == "mai_chat":
-        assert "model" not in expected
-        expected["model"] = option.deploymentName
     assert json.loads(request.content) == expected
 
 
@@ -244,26 +232,7 @@ async def test_provider_routes_never_follow_redirects_or_echo_provider_detail(ro
     assert "Synthetic provider detail" not in str(raised.value)
 
 
-async def test_mai_streaming_stays_on_the_legacy_route():
-    settings, option = provider_settings("mai_chat")
-    recorder = Recorder("mai_chat")
-
-    def handle(request):
-        recorder.requests.append(request)
-        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text="data: [DONE]\n\n")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-        gateway = ModelGatewayClient(settings, http_client=http, shared_gateway_token_provider=recorder.token)
-        async for _ in gateway.stream(
-            deployment=option.deploymentName,
-            messages=[{"role": "user", "content": "Synthetic"}], api="mai",
-        ):
-            pass
-    assert recorder.tokens == []
-    assert recorder.requests[0].url.host == "existing-gateway.example.invalid"
-
-
-@pytest.mark.parametrize("route", ["images", "document_ocr", "decision", "mai_chat", "speech"])
+@pytest.mark.parametrize("route", ["images", "document_ocr", "decision", "speech"])
 def test_startup_requires_the_routes_own_scope(route):
     settings, _ = provider_settings(route, scopes="tool_loop")
     with pytest.raises(RuntimeError, match=repr(_scope(route))):
@@ -278,7 +247,7 @@ def test_startup_requires_a_deployment_name_binding_for_provider_paths():
         settings.validate_shared_gateway_catalog()
 
 
-@pytest.mark.parametrize("scope", ["images", "document_ocr", "decision", "mai_chat", "speech"])
+@pytest.mark.parametrize("scope", ["images", "document_ocr", "decision", "speech"])
 def test_new_scopes_refuse_when_shared_routing_is_off(scope):
     settings = _settings(enabled=True, manifest=lane(), scopes=scope).model_copy(
         update={"shared_gateway_enabled": False},
@@ -319,231 +288,6 @@ async def test_shared_image_and_ocr_keep_their_operation_timeout(route):
     assert expected != 120
     for request in (legacy.requests[0], recorder.requests[0]):
         assert request.extensions["timeout"]["read"] == expected
-
-
-async def test_mai_chat_scope_alone_never_moves_an_unopted_caller():
-    settings, option = provider_settings("mai_chat")
-    recorder = Recorder("mai_chat")
-    async with httpx.AsyncClient(transport=httpx.MockTransport(recorder.handle)) as http:
-        gateway = ModelGatewayClient(settings, http_client=http, shared_gateway_token_provider=recorder.token)
-        await gateway.complete(
-            deployment=option.deploymentName,
-            messages=[{"role": "user", "content": "Synthetic"}], api="mai",
-        )
-        assert recorder.tokens == []
-        assert recorder.requests[0].url.host == "existing-gateway.example.invalid"
-        # An eligible caller whose catalog SKU contradicts the binding fails
-        # closed before dispatch, matching the chat/Responses route.
-        with pytest.raises(ModelGatewayError) as raised:
-            await gateway.complete(
-                deployment=option.deploymentName,
-                messages=[{"role": "user", "content": "Synthetic"}], api="mai",
-                shared_gateway_eligible=True, shared_gateway_sku="SyntheticOtherSku",
-            )
-    assert raised.value.shared_gateway is True
-    assert len(recorder.requests) == 1 and recorder.tokens == []
-
-
-@pytest.mark.parametrize("scopes,shared", [
-    ("mai_chat", False), ("summarization", False), ("mai_chat,summarization", True),
-])
-async def test_mai_background_callers_need_their_own_scope_and_mai_chat(scopes, shared):
-    from ai4ia_api.agents.summarization import SummarizationService
-    from ai4ia_api.gateway.client import shared_gateway_options_for
-    from tests.test_summarization import _FakeRepo, _msg, _session
-
-    settings, option = provider_settings("mai_chat", scopes=scopes)
-    recorder = Recorder("mai_chat")
-    async with httpx.AsyncClient(transport=httpx.MockTransport(recorder.handle)) as http:
-        gateway = ModelGatewayClient(settings, http_client=http, shared_gateway_token_provider=recorder.token)
-        for scope in ("summarization", "memory_planner", "document_processing", "tool_loop"):
-            expected = shared and scope == "summarization"
-            assert bool(shared_gateway_options_for(
-                gateway, option.deploymentName, "mai", scope=scope,
-            )) is expected
-            assert shared_gateway_options_for(
-                gateway, option.deploymentName, "mai", scope=scope, streaming=True,
-            ) == {}
-        await SummarizationService().summarize_now(
-            gateway=gateway, repo=_FakeRepo(), session=_session(), user_id="u",
-            deployment=option.deploymentName, prior=[_msg("Synthetic")], api="mai",
-        )
-    assert len(recorder.requests) == 1
-    assert recorder.requests[0].url.host == ("gateway.test" if shared else "existing-gateway.example.invalid")
-    assert recorder.tokens == ([SCOPE] if shared else [])
-
-
-@pytest.mark.parametrize("scopes", ["mai_chat", "mai_chat,tool_loop"])
-@pytest.mark.parametrize("first_result", ["empty", "timeout", "tool"])
-def test_mai_tool_turn_never_replays_a_shared_dispatch(scopes, first_result, monkeypatch):
-    """Real router + runtime: ``mai_chat`` alone keeps the tool loop and its
-    fallback legacy; with ``tool_loop`` an empty or unknown-outcome shared
-    dispatch is terminal, never retried without tools."""
-    from fastapi.testclient import TestClient
-
-    from ai4ia_api.auth.base import AuthenticatedUser
-    from ai4ia_api.auth.dependencies import get_current_user
-    from ai4ia_api.config import Settings
-    from ai4ia_api.main import create_app
-    from tests.test_chat_websearch_api import FakeWebClient, _inject_web
-    from tests.test_shared_gateway_tool_fallback import _tool_call
-
-    monkeypatch.setattr(
-        Settings, "settings_customise_sources",
-        classmethod(lambda cls, settings_cls, init_settings, **kwargs: (init_settings,)),
-    )
-    settings, option = provider_settings("mai_chat", scopes=scopes)
-    settings = settings.model_copy(update={
-        "model_gateway_auth_mode": "api_key",
-        "model_gateway_api_key": "synthetic-proxy-key",
-        "model_gateway_url": "https://existing-gateway.example.invalid/openai",
-        "model_gateway_api_key_header": "S7P-KEY",
-    })
-    shared = "tool_loop" in scopes
-    app = create_app(settings)
-    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
-        internal_user_id="synthetic-owner", subject="synthetic-subject",
-        issuer="synthetic-issuer", provider="entra",
-    )
-    recorder = Recorder("mai_chat")
-    web = FakeWebClient()
-
-    def handler(request):
-        recorder.requests.append(request)
-        if len(recorder.requests) == 1:
-            if first_result == "timeout":
-                raise httpx.ReadTimeout("synthetic unknown outcome", request=request)
-            if first_result == "empty":
-                return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": ""}}]})
-            return _tool_call("chat")
-        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Synthetic answer"}}]})
-
-    with TestClient(app) as client:
-        _inject_web(client, web)
-        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        app.state.gateway = ModelGatewayClient(
-            settings, http_client=http, shared_gateway_token_provider=recorder.token,
-        )
-        try:
-            created = client.post("/api/sessions", json={"title": "Synthetic", "model": "MAI-Thinking-1"})
-            assert created.status_code == 201, created.text
-            response = client.post("/api/chat", json={
-                "sessionId": created.json()["id"], "content": "Search synthetic headlines.",
-                "stream": False, "allowTools": True, "allowAutomaticMemory": False,
-            })
-        finally:
-            assert client.portal is not None
-            client.portal.call(http.aclose)
-
-    assert json.loads(recorder.requests[0].content).get("tools")
-    hosts = {request.url.host for request in recorder.requests}
-    assert hosts == {"gateway.test" if shared else "existing-gateway.example.invalid"}
-    if shared and first_result != "tool":
-        assert len(recorder.requests) == 1
-        assert recorder.tokens == [SCOPE]
-        assert response.status_code == 502, response.text
-        assert web.calls == []
-        return
-    assert response.status_code == 200, response.text
-    assert len(recorder.requests) == 2
-    assert recorder.tokens == ([SCOPE] * 2 if shared else [])
-    assert len(web.calls) == (1 if first_result == "tool" else 0)
-
-
-@pytest.mark.parametrize("scopes", ["mai_chat", "mai_chat,tool_loop"])
-@pytest.mark.parametrize("stream,first_result", [
-    (True, "status_503"), (True, "empty"), (True, "timeout"), (True, "prepare_failure"),
-    (False, "prepare_failure"),
-])
-def test_mai_streaming_tool_turn_fallback_keeps_the_legacy_lane(
-    scopes, stream, first_result, monkeypatch,
-):
-    """Real router + runtime: a streaming MAI tool turn runs on legacy, so its
-    non-stream fallback (after an error, empty or unknown-outcome stream, or a
-    pre-dispatch failure) must stay legacy. A non-stream MAI turn's legitimate
-    pre-dispatch fallback still uses the scoped shared lane."""
-    from fastapi.testclient import TestClient
-
-    from ai4ia_api.auth.base import AuthenticatedUser
-    from ai4ia_api.auth.dependencies import get_current_user
-    from ai4ia_api.config import Settings
-    from ai4ia_api.main import create_app
-    from ai4ia_api.memory.context import MemoryContextGuard
-    from tests.test_chat_websearch_api import FakeWebClient, _inject_web
-
-    monkeypatch.setattr(
-        Settings, "settings_customise_sources",
-        classmethod(lambda cls, settings_cls, init_settings, **kwargs: (init_settings,)),
-    )
-    if first_result == "prepare_failure":
-        original_prepare = MemoryContextGuard.prepare
-        prepared: list[int] = []
-
-        async def failing_prepare(self, messages):
-            prepared.append(1)
-            if len(prepared) == 1:
-                raise RuntimeError("synthetic pre-dispatch failure")
-            return await original_prepare(self, messages)
-
-        monkeypatch.setattr(MemoryContextGuard, "prepare", failing_prepare)
-    settings, option = provider_settings("mai_chat", scopes=scopes)
-    settings = settings.model_copy(update={
-        "model_gateway_auth_mode": "api_key",
-        "model_gateway_api_key": "synthetic-proxy-key",
-        "model_gateway_url": "https://existing-gateway.example.invalid/openai",
-        "model_gateway_api_key_header": "S7P-KEY",
-    })
-    app = create_app(settings)
-    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
-        internal_user_id="synthetic-owner", subject="synthetic-subject",
-        issuer="synthetic-issuer", provider="entra",
-    )
-    recorder = Recorder("mai_chat")
-    web = FakeWebClient()
-
-    def handler(request):
-        recorder.requests.append(request)
-        if json.loads(request.content).get("stream") is True:
-            if first_result == "timeout":
-                raise httpx.ReadTimeout("synthetic unknown outcome", request=request)
-            if first_result == "status_503":
-                return httpx.Response(503, json={"error": {"message": "synthetic"}})
-            return httpx.Response(
-                200, headers={"content-type": "text/event-stream"},
-                content=b'data: {"choices":[{"delta":{"content":""}}]}\n\ndata: [DONE]\n\n',
-            )
-        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Synthetic answer"}}]})
-
-    with TestClient(app) as client:
-        _inject_web(client, web)
-        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        app.state.gateway = ModelGatewayClient(
-            settings, http_client=http, shared_gateway_token_provider=recorder.token,
-        )
-        try:
-            created = client.post("/api/sessions", json={"title": "Synthetic", "model": "MAI-Thinking-1"})
-            assert created.status_code == 201, created.text
-            response = client.post("/api/chat", json={
-                "sessionId": created.json()["id"], "content": "Search synthetic headlines.",
-                "stream": stream, "allowTools": True, "allowAutomaticMemory": False,
-            })
-            body = response.text
-        finally:
-            assert client.portal is not None
-            client.portal.call(http.aclose)
-
-    assert response.status_code == 200, body
-    flags = [json.loads(request.content).get("stream") is True for request in recorder.requests]
-    hosts = [request.url.host for request in recorder.requests]
-    if first_result == "prepare_failure":
-        assert flags == [False]
-    else:
-        assert flags == [True, False]
-    shared = not stream and "tool_loop" in scopes
-    assert hosts == ["gateway.test" if shared else "existing-gateway.example.invalid"] * len(hosts)
-    assert recorder.tokens == ([SCOPE] * len(hosts) if shared else [])
-    assert "Synthetic answer" in body
-    assert web.calls == []
 
 
 @pytest.mark.parametrize("payload,expected", [
@@ -614,22 +358,6 @@ def test_speech_router_keeps_binary_and_payload_guards_when_shared(payload, expe
         assert "Synthetic provider detail" not in response.text
 
 
-async def test_shared_mai_transport_failure_is_flagged_as_unknown_outcome():
-    settings, option = provider_settings("mai_chat")
-
-    def handler(request):
-        raise httpx.ReadTimeout("synthetic unknown outcome", request=request)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        gateway = ModelGatewayClient(settings, http_client=http, shared_gateway_token_provider=_token)
-        for eligible in (True, False):
-            with pytest.raises(ModelGatewayError) as raised:
-                await gateway.complete(
-                    deployment=option.deploymentName,
-                    messages=[{"role": "user", "content": "Synthetic"}], api="mai",
-                    shared_gateway_eligible=eligible, shared_gateway_sku=option.sku,
-                )
-            assert raised.value.shared_gateway is eligible
 # --- Shared terminal error contract (timeouts, unreadable 200s, accounting) ---
 
 

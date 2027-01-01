@@ -31,9 +31,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
+from azure.core.exceptions import AzureError
+
 from ..agents.tool_exec import ToolContext
 from ..catalog import DeploymentOption, ModelCatalog
 from ..entitlements.service import EntitlementService
+from ..request_constraints import tools_still_allowed
 from ..sessions.models import MessageAttachment
 from ..sessions.models import ImageGenerationPreferences
 from ..usage.models import UsageStatus, UsageTarget
@@ -90,9 +93,9 @@ def build_image_capability(
         return [], {}
     budget = {"used": 0}
     image_ids = _image_model_ids(catalog)
-    models_hint = (
-        f" Available image models: {', '.join(image_ids)}." if image_ids else ""
-    )
+    if not image_ids:
+        return [], {}
+    models_hint = f" Available image models: {', '.join(image_ids)}."
     constrained = [
         f"{model.id} supports sizes {', '.join(model.imageSizes or [])} and "
         f"qualities {', '.join(model.imageQualities or [])}"
@@ -137,7 +140,7 @@ def build_image_capability(
                     "prompt": {
                         "type": "string",
                         "description": (
-                            "A detailed description of the image to generate."
+                            "Only the requested scene. Do not include chat history, files or private memory."
                         ),
                     },
                     "model": {
@@ -191,22 +194,23 @@ def build_image_capability(
     async def _handler(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         if not image_service.enabled:
             return {"error": "Image generation is disabled."}
-        prompt = str(args.get("prompt") or "").strip()
-        if not prompt:
+        if not isinstance(ctx.tool_call_id, str) or not ctx.tool_call_id.strip():
+            return {"error": "Missing image tool call identity. Nothing was generated."}
+        if not isinstance(args.get("prompt"), str) or not args["prompt"].strip():
             return {"error": "prompt must be a non-empty string."}
-        requested_model = (
-            args.get("model") if isinstance(args.get("model"), str) else None
-        )
-        requested_models = (
-            [model for model in args.get("models", []) if isinstance(model, str)]
-            if isinstance(args.get("models"), list)
-            else []
-        )
+        prompt = args["prompt"].strip()
+        if (
+            args.keys() - schema["function"]["parameters"]["properties"].keys()
+            or any(not isinstance(args[k], str) or not args[k] for k in ("size", "quality", "model") if k in args)
+            or not isinstance(args.get("models", []), list)
+            or not all(isinstance(item, str) and item for item in args.get("models", []))
+        ):
+            return {"error": "Invalid image generation settings."}
         candidates: list[str] = list(preferred.models)
         if not candidates:
-            candidates.extend(requested_models)
-            if requested_model:
-                candidates.append(requested_model)
+            candidates.extend(args.get("models", []))
+            if "model" in args:
+                candidates.append(args["model"])
         selected_models: list[str] = list(dict.fromkeys(candidates))
         # An empty list preserves the service's existing default-model behavior.
         models_to_run: list[str | None] = (
@@ -222,19 +226,19 @@ def build_image_capability(
                     "in one turn."
                 )
             }
-        requested_size = args.get("size") if isinstance(args.get("size"), str) else None
-        requested_quality = (
-            args.get("quality") if isinstance(args.get("quality"), str) else None
-        )
-        size = preferred.size or requested_size
-        quality = preferred.quality or requested_quality
-        budget["used"] += len(models_to_run)
-
+        size = preferred.size or args.get("size")
+        quality = preferred.quality or args.get("quality")
         # Entitlement gate (mirrors the HTTP endpoint): a disabled user is blocked
         # and any admin-set rate/budget limit applies before we spend on a call.
         decision = await entitlements.check(user_id)
         if not decision.allowed:
             return {"error": _one_line(decision.reason or "image generation is not permitted.")}
+        try:
+            if not await artifact_store.claim_generation(user_id, session_id, ctx.tool_call_id):
+                return {"error": "This image call was already claimed. Check the conversation; do not retry."}
+        except (AzureError, OSError):
+            return {"error": "Image generation could not be confirmed. Do not retry."}
+        budget["used"] += len(models_to_run)
 
         generated: list[dict[str, Any]] = []
         errors: list[str] = []
@@ -297,6 +301,8 @@ def build_image_capability(
             )
 
         for model in models_to_run:
+            if not await tools_still_allowed():
+                return {"error": "Image generation is unavailable."}
             try:
                 result = await image_service.generate(
                     prompt=prompt,

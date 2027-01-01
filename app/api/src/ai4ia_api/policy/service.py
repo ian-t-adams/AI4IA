@@ -10,14 +10,16 @@ from typing import Any, TYPE_CHECKING
 from azure.core.exceptions import AzureError
 
 from ..auth.base import AuthenticatedUser
-from ..auth.identity import admin_is_unrestricted, identity_is_admin
+from ..auth.identity import (
+    admin_is_unrestricted, designated_admin_subject, identity_is_admin, verified_entra_identity,
+)
 from ..auth.userid import internal_user_id
 from ..catalog import DeploymentOption, ModelCatalog
 from ..entitlements.models import Entitlement, EntitlementLimits
 from ..entitlements.service import EntitlementService
 from .models import (
     ADMIN_OPERATIONS, DOCUMENT_TOOL_FEATURES, LIMIT_FIELDS,
-    ActorRestrictions, ClaimRule, DomainPolicy, EffectivePolicy, PolicyConfig, PolicyDecision,
+    ActorRestrictions, AdminSubjectsRule, ClaimRule, DomainPolicy, EffectivePolicy, PolicyConfig, PolicyDecision,
     PolicyDomain, PolicyError, PolicyRequest, ResolvedDomain, SpendMapping,
     RestrictedProfile, parse_policy_config, policy_digest,
 )
@@ -54,13 +56,20 @@ def _expanded(values: Iterable[str], domain: str) -> set[str]:
     return result
 
 
-def _matched(rule: ClaimRule | SpendMapping, user: AuthenticatedUser | None) -> bool:
+def _matched(
+    rule: ClaimRule | AdminSubjectsRule | SpendMapping, user: AuthenticatedUser | None, admin: bool = False,
+) -> bool:
     evidence = user.policy_claims if user is not None and user.provider == "entra" else None
+    if isinstance(rule, AdminSubjectsRule):
+        return evidence is not None and admin
     return evidence is not None and rule.value in getattr(evidence, rule.claim)
 
 
-def _complete(rule: ClaimRule | SpendMapping, user: AuthenticatedUser | None) -> bool:
+def _complete(rule: ClaimRule | AdminSubjectsRule | SpendMapping, user: AuthenticatedUser | None) -> bool:
     evidence = user.policy_claims if user is not None and user.provider == "entra" else None
+    if isinstance(rule, AdminSubjectsRule):
+        # Allow-only: complete when the token's claim evidence is complete.
+        return evidence is not None and evidence.roles_complete and evidence.groups_complete
     if evidence is None or not getattr(evidence, f"{rule.claim}_complete"):
         return False
     negative = (
@@ -70,8 +79,10 @@ def _complete(rule: ClaimRule | SpendMapping, user: AuthenticatedUser | None) ->
     return not negative or getattr(evidence, f"{rule.claim}_present")
 
 
-def _compose(name: str, domain: DomainPolicy, user: AuthenticatedUser | None) -> ResolvedDomain:
-    rules = [domain.default, *(rule for rule in domain.mappings if _matched(rule, user))]
+def _compose(
+    name: str, domain: DomainPolicy, user: AuthenticatedUser | None, *, admin: bool = False,
+) -> ResolvedDomain:
+    rules = [domain.default, *(rule for rule in domain.mappings if _matched(rule, user, admin))]
     allowed: set[str] = set()
     denied: set[str] = set()
     restricted: set[str] | None = None
@@ -94,12 +105,16 @@ def _compose(name: str, domain: DomainPolicy, user: AuthenticatedUser | None) ->
 class PolicyService:
     def __init__(
         self, settings: Settings, *, catalog: ModelCatalog, entitlements: EntitlementService,
+        video_catalog: ModelCatalog | None = None,
+        video_pilot: Callable[[AuthenticatedUser], bool] | None = None,
         canary_guard_provider: Callable[[], CanaryDispatchGuard | None] | None = None,
         evaluation_guard_provider: Callable[[], CanaryDispatchGuard | None] | None = None,
         realtime_guard_provider: Callable[[], CanaryDispatchGuard | None] | None = None,
     ) -> None:
         self.settings = settings
         self.catalog = catalog
+        self.video_catalog = video_catalog or ModelCatalog(models=[])
+        self._video_pilot = video_pilot
         self.entitlements = entitlements
         self._binding = object()
         self._canary_guard_provider = canary_guard_provider
@@ -148,12 +163,23 @@ class PolicyService:
         if raw != self._raw or self._config is None:
             try:
                 parsed = parse_policy_config(raw)
+                if self.settings.apps_avatars_enabled:
+                    parsed.require_avatar_mapping(create=self.settings.apps_avatar_text_create_enabled)
                 domain = parsed.domains.get("models")
                 known = {model.category for model in self.catalog.models}
                 if domain is not None:
+                    categories = known | {"video"}
+                    if self.settings.apps_speech_base:
+                        categories.add("realtime")
                     for rule in (domain.default, *domain.mappings):
-                        if (set(rule.allow) | set(rule.deny) | set(rule.restrict or ())) - known:
+                        if (set(rule.allow) | set(rule.deny) | set(rule.restrict or ())) - categories:
                             raise ValueError("Unknown model category in policy.")
+                videos = parsed.domains.get("videoModels")
+                if videos is not None:
+                    known_ids = {row.id for row in self.video_catalog.models}
+                    for rule in (videos.default, *videos.mappings):
+                        if (set(rule.allow) | set(rule.deny) | set(rule.restrict or ())) - known_ids:
+                            raise ValueError("Unknown video model in policy.")
                 for marker in (parsed.canaryActor, parsed.evaluationActor, parsed.realtimeCanaryActor):
                     if marker is not None and marker.restrictions is not None:
                         if set(marker.restrictions.models) - known:
@@ -189,8 +215,9 @@ class PolicyService:
     def _domains(
         self, config: PolicyConfig, user: AuthenticatedUser | None,
     ) -> dict[str, ResolvedDomain]:
+        admin = user is not None and config.uses_admin_subjects and designated_admin_subject(user, self.settings)
         domains = {
-            name: _compose(name, domain, user) for name, domain in config.domains.items()
+            name: _compose(name, domain, user, admin=admin) for name, domain in config.domains.items()
         }
         restrictions = self._actor_restrictions(config, user)
         if restrictions is None:
@@ -390,9 +417,35 @@ class PolicyService:
             if not result.allowed:
                 return result
         if operation.startswith("avatar."):
+            if self.settings.apps_avatars_enabled:
+                user = policy.user
+                if (
+                    user is None or not verified_entra_identity(user, self.settings)
+                    or user.internal_user_id != policy.owner_id or user.policy_claims is None
+                    or not user.policy_claims.roles_complete or not user.policy_claims.groups_complete
+                    or "avatars" not in policy.domains
+                    or (operation == "avatar.create" and not self.settings.apps_avatar_text_create_enabled)
+                ):
+                    return PolicyDecision("deny", "policy_denied")
             result = self._domain(policy, "avatars", operation.split(".", 1)[1])
             if not result.allowed:
                 return result
+        if operation == "speech.invoke":
+            # Speech manages this target. It is not an OpenAI deployment,
+            # even when both catalogs contain the same logical model name.
+            if profile is not None or policy.user is None:
+                return PolicyDecision("deny", "policy_denied")
+            if (
+                not self.settings.apps_speech_base or not self.settings.speech_voice_live_enabled
+                or not request.model_id or request.model_id != self.settings.speech_apps_model
+            ):
+                return PolicyDecision("deny", "model_unavailable")
+            if "zones" in policy.domains:
+                return PolicyDecision("unavailable", "policy_surface_unsupported")
+            for domain, value in (("models", "realtime"), ("tools", "unscoped_service")):
+                result = self._domain(policy, domain, value)
+                if not result.allowed:
+                    return result
         if operation == "tool.invoke":
             if not request.tool_name:
                 return PolicyDecision("deny", "policy_denied")
@@ -405,10 +458,53 @@ class PolicyService:
                 if not result.allowed:
                     return result
         if operation == "model.invoke":
-            entry = self.catalog.get(request.model_id or "")
+            model_id = request.model_id or ""
+            video = self.video_catalog.get(model_id)
+            catalog = self.video_catalog if video else self.catalog
+            entry = catalog.get(model_id)
             deployment = request.deployment
-            if entry is None or deployment is None or deployment not in self.catalog.eligible_options(entry):
+            if entry is None or deployment is None or deployment not in catalog.eligible_options(entry):
                 return PolicyDecision("deny", "model_unavailable")
+            if video:
+                if profile is not None:
+                    return PolicyDecision("deny", "canary_policy_incompatible")
+                user = policy.user
+                window = self.settings.video_qualification
+                if (
+                    user is None or user.provider != "entra" or not user.tid or not user.oid or user.subject != user.oid
+                    or self._video_pilot is None or not self._video_pilot(user)
+                    or user.tenant_id != user.tid or user.policy_claims is None
+                    or not user.policy_claims.roles_complete or not user.policy_claims.groups_complete
+                    or internal_user_id(
+                        provider=user.provider, issuer=user.issuer, subject=user.subject, tenant_id=user.tenant_id,
+                    ) != policy.owner_id
+                ):
+                    return PolicyDecision("deny", "policy_denied")
+                if window is None:
+                    present = ("models" in policy.domains, "videoModels" in policy.domains)
+                    if self.settings.apps_video_member_access and present == (False, False):
+                        # Default-off member access supplies the video-only grant on a policy
+                        # without model domains. Never fill a missing half of an existing pair.
+                        # Startup validated this list; the video service rechecks it per call.
+                        paid = self.settings.apps_video_jobs_paid_models or ""
+                        if entry.category != "video" or model_id not in {item.strip() for item in paid.split(",")}:
+                            return PolicyDecision("deny", "policy_denied")
+                    elif not all(present):
+                        return PolicyDecision("deny", "policy_denied")
+                else:
+                    # The two positive window grants share one exact selector. Apply
+                    # them in addition to, never instead of, the original domains below.
+                    rule = window.video_grant
+                    matched = _matched(rule, user) if isinstance(rule, ClaimRule) else (
+                        user.tid == self.settings.entra_tenant_id
+                        and user.issuer == f"https://login.microsoftonline.com/{user.tid}/v2.0"
+                        and rule.matches(window.release, user.tid, user.oid)
+                    )
+                    if not matched or entry.category != "video" or model_id not in rule.allow:
+                        return PolicyDecision("deny", "policy_denied")
+                grant = self._domain(policy, "videoModels", model_id)
+                if not grant.allowed:
+                    return grant
             if profile == "realtime-setup-canary" and entry.category != "realtime":
                 return PolicyDecision("deny", "canary_policy_incompatible")
             for domain, value in (("models", entry.category), ("zones", deployment.residency)):
@@ -416,7 +512,7 @@ class PolicyService:
                 if not result.allowed:
                     return result
         if operation in {
-            "model.invoke", "tool.invoke", "document.process", "document.compute", "avatar.create",
+            "model.invoke", "tool.invoke", "speech.invoke", "document.process", "document.compute", "avatar.create",
         }:
             return self.consumption_state(policy)
         return PolicyDecision("allow", "allowed")
@@ -451,7 +547,7 @@ class PolicyService:
         if not decision.allowed or not self.enabled:
             return decision
         if request.operation in {
-            "model.invoke", "tool.invoke", "document.process", "document.compute", "avatar.create",
+            "model.invoke", "tool.invoke", "speech.invoke", "document.process", "document.compute", "avatar.create",
         }:
             budget = await self.entitlements.check_limits(
                 current.owner_id, current.limits,

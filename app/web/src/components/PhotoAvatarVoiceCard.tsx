@@ -16,6 +16,7 @@ import { PhotoAvatarPreview } from "./PhotoAvatarPreview";
 
 export function PhotoAvatarVoiceCard({
   avatar,
+  avatarRequired = false,
   voice,
   disabledReason,
   locked,
@@ -27,6 +28,7 @@ export function PhotoAvatarVoiceCard({
   onToggleSize,
 }: {
   avatar: Pick<PhotoAvatar, "id" | "displayName" | "preview" | "disclosure"> | null;
+  avatarRequired?: boolean;
   voice: string;
   disabledReason: string | null;
   locked: boolean;
@@ -69,7 +71,7 @@ export function PhotoAvatarVoiceCard({
         Choose avatar
       </button>
       <button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={onClear}>
-        Voice only
+        {avatarRequired ? "Clear avatar" : "Voice only"}
       </button>
     </>
   );

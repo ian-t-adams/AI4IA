@@ -25,7 +25,7 @@ steps by construction), ``run_code`` / ``export_document`` and
 ``analyze_attachment`` (gated on a per-turn classification and on inline session
 attachments), MCP tools (they replace the registry/executor pair rather than add
 to it), ``run_workflow`` (chat-only to prevent recursion), and
-``generate_image`` / ``process_document``. The media/document
+``generate_image`` / ``draft_video`` / ``process_document``. The media/document
 tools write into a *sink* list that the chat router drains onto the
 assistant message; a durable workflow activity finishes in a different process
 from the one that persists the run's message, so a sink filled there would be
@@ -194,13 +194,11 @@ def build_shared_capabilities(
         else:
             unavailable[REMEMBER_TOOL_NAME] = "memory is not enabled"
 
-    # Chat-only capabilities. A workflow step may legitimately carry one, because
-    # `attachable_tool_names` governs what a user may attach to an *agent*, not
-    # which execution mode later runs it. Nothing here can build them, so record
-    # them: until this existed the step simply ran without the tool, the model
-    # narrated work it had not done, and the run was persisted as a success with
-    # zero server-side signal — precisely the failure `unavailable` exists to
-    # make visible. ``run_workflow`` is also chat-only to prevent recursion.
+    # An agent can carry chat-only tools into a workflow step. Direct and
+    # durable runs log `unavailable` at INFO and continue without those tools,
+    # so the run can still succeed. When tools are enabled, automation
+    # rejects chat-only tools at admission. This includes `run_workflow`
+    # to prevent recursion.
     for name in sorted(CHAT_ONLY_SYNTHETIC_TOOL_NAMES & set(attached_tool_names)):
         unavailable[name] = "chat only: results are delivered as message attachments"
 

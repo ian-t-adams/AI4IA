@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hashForView, viewFromHash, type WorkspaceView } from "./workspaceView";
+import { hashForView, mediaIdFromHash, viewFromHash, type WorkspaceView } from "./workspaceView";
 
 describe("workspace view routing", () => {
   it("round-trips every destination through the URL hash", () => {
@@ -11,6 +11,7 @@ describe("workspace view routing", () => {
     expect(hashForView("chat")).toBe("");
     expect(hashForView("avatars")).toBe("#/avatars");
     expect(hashForView("decisions")).toBe("#/decisions");
+    expect(hashForView("studio")).toBe("#/build");
   });
 
   it("accepts the short and slash forms, case-insensitively, ignoring any tail", () => {
@@ -18,6 +19,7 @@ describe("workspace view routing", () => {
     expect(viewFromHash("#/Library")).toBe("library");
     expect(viewFromHash("#/Decisions")).toBe("decisions");
     expect(viewFromHash("#/studio/runs/abc")).toBe("studio");
+    expect(viewFromHash("#/Build/runs/abc")).toBe("studio");
     expect(viewFromHash("#/settings?tab=appearance")).toBe("settings");
   });
 
@@ -25,5 +27,17 @@ describe("workspace view routing", () => {
     for (const hash of ["", "#", "#/", "#/admin", "#chat", "#/avatarsX", "#/../settings"]) {
       expect(viewFromHash(hash)).toBe("chat");
     }
+  });
+
+  it("treats only exact media references as app IDs", () => {
+    const id = "ab".repeat(16);
+    expect(viewFromHash(`#/video/${id}`)).toBe("video");
+    for (const slug of ["avatars", "video"]) {
+      expect(mediaIdFromHash(`#/${slug}/${id}`)).toBe(id);
+      for (const value of ["..", id.toUpperCase(), `${id}?x=1`, `${id}/content`, `${id}%2f`]) {
+        expect(mediaIdFromHash(`#/${slug}/${value}`)).toBeNull();
+      }
+    }
+    expect(mediaIdFromHash(`#/chat/${id}`)).toBeNull();
   });
 });

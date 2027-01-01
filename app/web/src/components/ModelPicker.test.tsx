@@ -46,6 +46,37 @@ describe("ModelPicker", () => {
     expect(container.querySelector('optgroup[label="Image"]')).toBeNull();
   });
 
+  it("labels admin-pending choices and leaves established ones unlabeled", () => {
+    const option = (over: Partial<DeploymentOption>): DeploymentOption => ({
+      region: "eastus2",
+      dataZone: "us",
+      sku: "GlobalStandard",
+      deploymentName: "synthetic",
+      residency: "global",
+      ...over,
+    });
+    render(
+      <ModelPicker
+        value={null}
+        onChange={vi.fn()}
+        models={[
+          model({ id: "pending", displayName: "Pending", options: [option({ adminPending: true })] }),
+          model({ id: "normal", displayName: "Normal", options: [option({})] }),
+          model({
+            id: "mixed",
+            displayName: "Mixed",
+            options: [option({ adminPending: true }), option({ deploymentName: "other" })],
+          }),
+        ]}
+      />,
+    );
+    expect(
+      screen.getByRole("option", { name: "Pending — Preview (admin, pending proof)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Normal" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Mixed" })).toBeInTheDocument();
+  });
+
   it("renders a disabled placeholder option", () => {
     render(<ModelPicker value={null} onChange={vi.fn()} models={[]} />);
     expect(screen.getByRole("option", { name: "Select a model…" })).toBeDisabled();

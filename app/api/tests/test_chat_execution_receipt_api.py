@@ -213,6 +213,15 @@ def test_non_streaming_plain_turn_persists_a_receipt(rc_client):
     assert receipt is not None
     assert receipt["version"] == 1
     assert receipt["runtime"]["modelId"] == "gpt-5.2"
+    assert receipt["runtime"]["requestedModelVersion"] == (
+        rc_client.app.state.catalog.resolve_deployment("gpt-5.2").modelVersion
+    )
+    timing = receipt["timing"]
+    assert timing["stream"] is False
+    assert 0 <= timing["firstContentMs"] <= timing["totalMs"]
+    assert timing["persistenceMs"] is not None
+    # PlainGateway is a stub: it never entered the client timing boundary.
+    assert timing["gatewayMs"] is None and timing["gatewayCalls"] is None
     assert receipt["runtime"]["deployment"]
     assert receipt["runtime"]["residency"]
     assert receipt["runtime"]["instructionSource"] == "default"
@@ -238,6 +247,8 @@ def test_streaming_plain_turn_persists_the_same_receipt_shape(rc_client):
     assert row["status"] == "complete"
     receipt = row["executionReceipt"]
     assert receipt is not None
+    assert receipt["timing"]["stream"] is True
+    assert 0 <= receipt["timing"]["firstContentMs"] <= receipt["timing"]["totalMs"]
     assert receipt["status"] == "complete" and receipt["partial"] is False
     assert any("hello there" in m["content"]["text"] for m in receipt["prompt"])
 

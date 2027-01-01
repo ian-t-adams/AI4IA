@@ -110,6 +110,7 @@ def test_candidate_never_registers_dts_run_or_schedule_work(monkeypatch, candida
     app = main.create_app(settings)
     with TestClient(app):
         automation = app.state.workflow_automation
+        assert app.state.durable_workflows_unavailable_reason == ("isolated" if candidate else None)
         if candidate:
             assert workers == []
             assert app.state.durable_workflows is None

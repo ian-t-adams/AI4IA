@@ -33,6 +33,15 @@ ImageEditAvailability = Literal["available", "disabled", "storage_unavailable", 
 NO_IMAGE_EDIT_MODEL_DETAIL = "No runtime-enabled image editing model is available."
 
 
+def image_generation_available(settings: Any, artifact_store: object | None, catalog: ModelCatalog | None) -> bool:
+    return (
+        getattr(settings, "image_generation_enabled", False)
+        and not getattr(settings, "chat_pilot_isolation_enabled", False)
+        and artifact_store is not None and catalog is not None
+        and any(m.category == "image" and catalog.available(m) for m in catalog.models)
+    )
+
+
 def _routable(catalog: ModelCatalog, entry: ModelEntry, *, policy_filter: bool) -> bool:
     if entry.category != "image" or not entry.imageEditing:
         return False

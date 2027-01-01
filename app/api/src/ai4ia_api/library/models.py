@@ -37,11 +37,11 @@ SYSTEM_OWNER = "__system__"
 class DocumentStatus(str, Enum):
     # Manifest created; bytes not yet persisted.
     pending = "pending"
-    # Raw bytes stored (blob); not yet cracked by Content Understanding.
+    # Raw bytes stored; enrichment has not started.
     stored = "stored"
-    # Content Understanding ingest in flight.
+    # Content Understanding or Mistral OCR enrichment in progress.
     analyzing = "analyzing"
-    # Cracked + indexed; available for retrieval.
+    # Enrichment complete; available for retrieval.
     ready = "ready"
     # Ingest failed; ``error`` carries the reason.
     failed = "failed"
@@ -108,12 +108,9 @@ class Analyzer(BaseModel):
     preview: bool = False
     # Modalities this analyzer is appropriate for (UI filtering + validation).
     modalities: list[Modality] = Field(default_factory=lambda: [Modality.document])
-    # CU base analyzer id this one derives from (e.g. a prebuilt). Used by the
-    # 11B ingest worker; unset for a from-scratch custom analyzer.
+    # Optional CU analyzer from which this custom analyzer derives.
     baseAnalyzerId: str | None = None
-    # Opaque CU analyzer configuration (field schema, etc.). Validated/consumed
-    # in 11B; kept as a free-form dict so the registry isn't coupled to the CU
-    # schema version.
+    # Keep the registry independent of the CU configuration schema version.
     config: dict = Field(default_factory=dict)
     createdAt: datetime = Field(default_factory=_now)
     updatedAt: datetime = Field(default_factory=_now)
@@ -372,10 +369,9 @@ class DocumentAnalysis(BaseModel):
 class UserDocument(BaseModel):
     """A document in a user's cross-session library (manifest; PK ``/userId``).
 
-    The raw bytes and any parsed artifacts live in blob storage (added with the
-    11B ingest path); this manifest holds identity, status, dedupe hash, and the
-    artifact pointers. ``userId`` is the partition key *and* is ownership-checked
-    on every access (defense in depth).
+    Blob storage holds raw bytes and parsed artifacts. The manifest records
+    their paths, identity, status and dedupe hash. ``userId`` is the partition
+    key and is checked on every access.
     """
 
     id: str = Field(default_factory=_new_id)
@@ -405,16 +401,14 @@ class UserDocument(BaseModel):
     analysisSku: str | None = None
     analysisDataZone: str | None = None
     analysisResidency: str | None = None
-    # One-line summary produced by Content Understanding (filled in 11B).
+    # One-line summary from enrichment.
     summary: str = ""
-    # Blob artifact paths (filled by the 11B ingest path): raw upload, parsed
-    # markdown, and the chunk sidecar. Kept as nullable pointers so the manifest
-    # is valid the moment it is created, before any artifact exists.
+    # The manifest can exist before ingestion writes the corresponding blobs.
     rawPath: str | None = None
     parsedPath: str | None = None
     chunksPath: str | None = None
     analysisPath: str | None = None
-    # Number of embedded chunks indexed for retrieval (filled in 11B).
+    # Stored count, not a live query of the index.
     chunkCount: int = 0
     # Failure reason when ``status == failed``.
     error: str | None = None

@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => ({
   updateSession: vi.fn(),
   setSessionToolConsent: vi.fn(),
   getImageOptions: vi.fn(),
+  getCompareOptions: vi.fn(async () => ({ enabled: false })),
   fetchImageArtifact: vi.fn(),
   fetchLibraryImageSource: vi.fn(),
   editImage: vi.fn(),

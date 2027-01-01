@@ -15,7 +15,13 @@ from uuid import UUID
 import httpx
 import jwt
 
-from .base import AuthCredentials, AuthError, AuthenticatedUser
+from .base import (
+    AuthCredentials,
+    AuthError,
+    AuthenticatedUser,
+    IdentityProviderUnavailableError,
+    TokenValidationError,
+)
 from .policy_claims import verified_policy_claims
 from .userid import InternalUserIdProvider
 
@@ -121,9 +127,15 @@ class EntraAuthProvider:
             resp = await client.get(url)
             resp.raise_for_status()
             keys = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise IdentityProviderUnavailableError(
+                f"JWKS fetch failed ({type(exc).__name__})"
+            ) from exc
         finally:
             if self._http is None:
                 await client.aclose()
+        if not isinstance(keys, dict):
+            raise IdentityProviderUnavailableError("JWKS response is not a JSON object")
         self._jwks_cache[tenant_id] = (time.time() + _JWKS_TTL_SECONDS, keys)
         return keys
 
@@ -182,7 +194,7 @@ class EntraAuthProvider:
         try:
             unverified = jwt.decode(token, options={"verify_signature": False})
         except jwt.PyJWTError as exc:  # malformed token
-            raise AuthError(f"Invalid token: {exc}") from exc
+            raise TokenValidationError(f"Invalid token: {exc}") from exc
 
         unverified_tenant = unverified.get("tid")
         if self._pilot_admission is not None and not isinstance(unverified_tenant, str):
@@ -217,7 +229,7 @@ class EntraAuthProvider:
                 options={"require": ["exp", "iat"], "verify_aud": False},
             )
         except jwt.PyJWTError as exc:
-            raise AuthError(f"Token validation failed: {exc}") from exc
+            raise TokenValidationError(f"Token validation failed: {exc}") from exc
 
         aud = claims.get("aud")
         if self._pilot_admission is not None:

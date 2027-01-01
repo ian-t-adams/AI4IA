@@ -1,6 +1,6 @@
 """Fixed permission metadata or web state with the existing production OIDC identity.
 
-Select four permission GETs OR one content-free web state projection. No resource
+Select four shared permission GETs OR one web permission or state GET. No resource
 bodies are emitted; no role assignments, model traffic, pagination, retries or writes.
 Permission lists describe reported actions, not successful writes or effective access
 in the presence of conditions, deny assignments, policy or linked-scope requirements.
@@ -28,7 +28,7 @@ TRANSPORT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(TRANSPORT)
 OIDC = TRANSPORT._oidc()
 GATE = "AI4IA_GATEWAY_PERMISSIONS_READ_ENABLED"
-READ_KINDS = ("shared-permissions", "web-state")
+READ_KINDS = ("shared-permissions", "web-state", "web-permissions")
 GATEWAY_RG = (
     f"/subscriptions/{TRANSPORT.SUBSCRIPTION}"
     "/resourceGroups/rg-planetexpress-gateway-eastus2"
@@ -151,7 +151,7 @@ def web_state(body: bytes) -> dict:
 def execute(env: dict[str, str], *, http=TRANSPORT.http_request, now=time.time) -> dict:
     validate_environment(env)
     kind = env.get("AI4IA_GATEWAY_READ_KIND", "shared-permissions")
-    is_web = kind == "web-state"
+    state_only = kind == "web-state"
     timestamp = now()
     receipt = {
         "phase": "credential",
@@ -168,8 +168,8 @@ def execute(env: dict[str, str], *, http=TRANSPORT.http_request, now=time.time) 
     except TRANSPORT.Refused as error:
         receipt.update(phase=error.phase, status=error.status)
         return receipt
-    targets = (("web-app", TRANSPORT.APPS["web"]),) if is_web else SCOPES
-    field = "state" if is_web else "permissions"
+    targets = SCOPES if kind == "shared-permissions" else (("web-app", TRANSPORT.APPS["web"]),)
+    field = "state" if state_only else "permissions"
     for name, scope in targets:
         row = {"name": name, "scope": scope, "status": None,
                "observed": False, field: None}
@@ -178,17 +178,17 @@ def execute(env: dict[str, str], *, http=TRANSPORT.http_request, now=time.time) 
             status, _, body = http(
                 "GET",
                 TRANSPORT.Arm.url(
-                    scope if is_web else scope + "/providers/Microsoft.Authorization/permissions",
-                    api=TRANSPORT.APP_API if is_web else "2022-04-01",
+                    scope if state_only else scope + "/providers/Microsoft.Authorization/permissions",
+                    api=TRANSPORT.APP_API if state_only else "2022-04-01",
                 ),
                 hosts={TRANSPORT.ARM_HOST},
                 headers={"Authorization": "Bearer " + token},
-                limit=1024 * 1024 if is_web else MAX_BODY, timeout=10, phase=field,
+                limit=1024 * 1024 if state_only else MAX_BODY, timeout=10, phase=field,
             )
             row["status"] = status
             if status != 200:
                 raise TRANSPORT.Refused(field, status)
-            row[field] = web_state(body) if is_web else permissions(body)
+            row[field] = web_state(body) if state_only else permissions(body)
             row.update(observed=True, sha256=hashlib.sha256(body).hexdigest())
         except TRANSPORT.Refused as error:
             row["phase"] = error.phase

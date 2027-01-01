@@ -100,6 +100,13 @@ export function ModelResidencyNote({
   );
 }
 
+export const ADMIN_PENDING_LABEL = "Preview (admin, pending proof)";
+
+/** Every option the server listed is an admin-only choice still pending proof. */
+export function isAdminPending(model: ModelEntry): boolean {
+  return model.options.length > 0 && model.options.every((o) => o.adminPending === true);
+}
+
 export function ModelPicker({
   models,
   value,
@@ -156,6 +163,7 @@ export function ModelPicker({
                 {m.contextWindow != null
                   ? ` — ${formatContextWindow(m.contextWindow)} ctx`
                   : ""}
+                {isAdminPending(m) ? ` — ${ADMIN_PENDING_LABEL}` : ""}
               </option>
             ))}
           </optgroup>

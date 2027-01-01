@@ -43,6 +43,9 @@ param inlineAttachmentBlobContainer string = 'ephemeral-attachments'
 @description('Provision the generated-image blob storage account + container. Gated on the image-generation flag so nothing is created by default. Independent of the document library storage — zero regression to either.')
 param deployImageStorage bool = false
 
+@description('Keep generated-media Blob public access disabled after private API cutover. The endpoint and DNS come only from a separately approved standalone deployment, never this template.')
+param mediaStoragePrivate bool = false
+
 @description('Blob container holding tool-generated images, scoped per-user as {userId}/generated/{id}.png.')
 param imageBlobContainer string = 'images'
 
@@ -472,7 +475,7 @@ resource imageStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (deplo
     allowSharedKeyAccess: false
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: mediaStoragePrivate ? 'Disabled' : 'Enabled'
     networkAcls: {
       defaultAction: 'Allow'
       bypass: 'AzureServices'

@@ -235,6 +235,16 @@ def test_astra_uses_published_azure_short_context_estimate():
     assert estimate.micro_usd == 60_000_000
 
 
+def test_transcription_retail_candidate_is_not_runtime_pricing():
+    path = Path(__file__).parents[1] / "src" / "ai4ia_api" / "data" / "pricing.json"
+    reference = json.loads(path.read_text(encoding="utf-8"))["referenceModalityModels"]["gpt-transcribe"]
+    assert reference["basis"] == "per_audio_hour" and reference["audio"]["perHourUsd"] == 0.297
+    assert reference["runtimeEstimate"] == "unknown" and reference["azureBillingVerified"] is False
+    assert reference["retailSource"]["meterId"] == "1b91bea6-9590-5683-bc7b-cb9fced28e3a"
+    estimate = load_pricing().estimate("gpt-transcribe", prompt_tokens=1_000_000, completion_tokens=1_000_000)
+    assert not estimate.known and estimate.micro_usd is None
+
+
 def test_realtime_modality_reference_is_not_a_flat_azure_price():
     root = Path(__file__).resolve().parents[3]
     raw = json.loads(

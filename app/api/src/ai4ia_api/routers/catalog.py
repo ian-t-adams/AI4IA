@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
 from ..catalog import ModelCatalog
+from ..gateway_discovery import discovery_for_caller
 from ..policy.context import current_binding
 
 router = APIRouter(prefix="/api", tags=["catalog"])
@@ -52,10 +53,7 @@ async def list_models(
         if options:
             models.append(entry.model_copy(update={"options": options}))
     listed = {entry.id for entry in models}
-    discovery = catalog.gatewayDiscovery
-    if discovery is not None:
-        # Never advertise a callable model this caller's policy/residency removed.
-        discovery = [item for item in discovery if not item.callable or item.id in listed]
     return ModelCatalog(
-        residencyPolicy=catalog.residencyPolicy, models=models, gatewayDiscovery=discovery,
+        residencyPolicy=catalog.residencyPolicy, models=models,
+        gatewayDiscovery=discovery_for_caller(catalog, listed),
     )

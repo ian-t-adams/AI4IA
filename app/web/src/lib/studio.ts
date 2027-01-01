@@ -36,6 +36,7 @@ export const ATTACHABLE_TOOLS = [
   "calculator",
   "get_current_time",
   "generate_image",
+  "draft_video",
   "edit_image",
   "process_document",
   "recall_memory",

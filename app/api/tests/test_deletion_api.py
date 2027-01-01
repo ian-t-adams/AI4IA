@@ -151,7 +151,7 @@ def test_cosmos_api_falls_back_to_legacy_delete_only_for_an_unmarked_record(mark
         else:
             # Damaged or unknown protocol metadata fails closed: nothing removed.
             assert response.status_code == 503
-            assert response.json()["code"] == "deletion_unavailable"
+            assert response.json()["code"] == "conversation_integrity"
             assert state.sessions.items[(uid, "older")] == before
 
 

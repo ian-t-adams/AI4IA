@@ -16,34 +16,45 @@ export function isCurrentSessionGeneration(
   );
 }
 
+function subMillisecondMicros(timestamp: string): number {
+  const digits = /\.\d{3}(\d{1,3})/.exec(timestamp)?.[1];
+  return digits ? Number(digits.padEnd(3, "0")) : 0;
+}
+
 export function reconcileMessages(
   previous: Message[],
   fresh: Message[],
   removeIds: ReadonlySet<string> = new Set(),
 ): Message[] {
-  const previousById = new Map(previous.map((message) => [message.id, message]));
-  const byId = new Map<string, Message>(
-    fresh.map((message) => {
-      const existing = previousById.get(message.id);
-      if (
-        existing &&
-        existing.status !== "streaming" &&
-        message.status === "streaming"
-      ) {
-        return [message.id, existing] as [string, Message];
-      }
-      return [message.id, message] as [string, Message];
-    }),
-  );
-  for (const message of previous) {
-    if (!removeIds.has(message.id) && !byId.has(message.id)) {
+  const positions = new Map(fresh.map((message, index) => [message.id, index]));
+  const byId = new Map<string, Message>();
+  let cursor = 0;
+  function appendFresh(end: number) {
+    while (cursor < end) {
+      const message = fresh[cursor++];
       byId.set(message.id, message);
     }
   }
+  // A refresh may be just one turn. Use shared IDs as anchors so a full
+  // response sets the order, but a partial one doesn't jump ahead of its prefix.
+  for (const message of previous) {
+    const index = positions.get(message.id);
+    if (index === undefined) {
+      if (!removeIds.has(message.id)) byId.set(message.id, message);
+      continue;
+    }
+    appendFresh(index + 1);
+    if (message.status !== "streaming" && fresh[index].status === "streaming") {
+      byId.set(message.id, message);
+    }
+  }
+  appendFresh(fresh.length);
+  // Date.parse drops API microseconds. For exact ties, keep the server's
+  // order: random IDs can otherwise change the comparison checkpoint.
   return [...byId.values()].sort(
     (left, right) =>
       Date.parse(left.createdAt) - Date.parse(right.createdAt) ||
-      left.id.localeCompare(right.id),
+      subMillisecondMicros(left.createdAt) - subMillisecondMicros(right.createdAt),
   );
 }
 

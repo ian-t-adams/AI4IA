@@ -19,15 +19,18 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, PrivateAttr, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agents.approvals import ApprovalPolicy as ToolApprovalMode
 from .official_mcp_catalog import load_official_mcp_catalog
 from .realtime_protocol import RealtimeProtocol
 from .voice_provider_catalog import (
+    APPS_AVATAR_SPEECH_MODEL,
     EXPECTED_PROVIDER_IDS,
+    SPEECH_APPS_REALTIME_API_VERSION,
     SPEECH_VOICE_LIVE_PROVIDER_ID,
+    SpeechVoiceProvider,
     load_voice_provider_catalog,
 )
 
@@ -35,6 +38,7 @@ if TYPE_CHECKING:
     from .catalog import ModelCatalog, ModelEntry
     from .http_retry import RetryPolicy
     from .thin_gateway_contract import ThinGatewayManifest
+    from .video_jobs.qualification import PilotWindow
 
 class Environment(str, Enum):
     local = "local"
@@ -58,6 +62,26 @@ class GatewayAuthMode(str, Enum):
     none = "none"
     api_key = "api_key"
     bearer = "bearer"
+
+
+class SpeechTransport(str, Enum):
+    off = "off"
+    legacy_gateway = "legacy_gateway"
+    apps_gateway = "apps_gateway"
+
+
+def speech_apps_realtime_base(value: str) -> str:
+    """Canonical ``wss://host`` for the separately configured apps Voice Live origin.
+
+    The origin is its own gateway setting: it is never derived from or
+    compared to the apps REST base, and nothing falls back to that host.
+    """
+    match = re.fullmatch(r"wss://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.azure-api\.net)(?::443)?/?", value)
+    if not match:
+        raise RuntimeError(
+            "AI4IA_SPEECH_APPS_REALTIME_ORIGIN requires the issued wss://<service>.azure-api.net origin."
+        )
+    return f"wss://{match[1]}"
 
 
 _DIRECT_MODEL_GATEWAY_HOST_SUFFIXES = (
@@ -89,7 +113,7 @@ def _csv_items(
 # Shared-gateway surfaces beyond the default ordinary chat-router final dispatch.
 SHARED_GATEWAY_SCOPES = frozenset({
     "tool_loop", "summarization", "memory_planner", "document_processing", "embeddings",
-    "images", "document_ocr", "decision", "mai_chat", "speech",
+    "images", "document_ocr", "decision", "speech",
     "image_edits", "transcription",
 })
 
@@ -116,8 +140,6 @@ def shared_gateway_route(entry: ModelEntry | None) -> tuple[str, str | None] | N
         return "/deployments/{deployment}/audio/transcriptions", "transcription"
     if not entry.conversational:
         return None
-    if entry.api == "mai":
-        return "/deployments/{deployment}/chat/completions", "mai_chat"
     path = {"chat": "/chat/completions", "responses": "/responses"}.get(entry.api)
     return (path, None) if path is not None else None
 
@@ -197,15 +219,15 @@ class Settings(BaseSettings):
     gateway_provider_style: GatewayProviderStyle = GatewayProviderStyle.azure_openai_native
     gateway_api_version: str = "2025-04-01-preview"
     gateway_timeout_seconds: float = 120.0
-    # Versioned, default-OFF stateless HTTP/SSE transport. The private manifest is
-    # required and validated before the selector can be enabled; capture remains
-    # unavailable in contract v2.
+    # Outside the apps lane these selectors default to legacy routing.
+    # The checked-in profile enables the apps lane, which forces shared,
+    # thin and strict routing and loads its own manifest.
     shared_gateway_enabled: bool = False
     shared_gateway_consumer_mode: Literal["legacy", "thin"] = "legacy"
     shared_gateway_strict: bool = False
     apps_gateway_enabled: bool = False
     apps_gateway_config_path: str | None = None
-    # Unset follows issuance of the exact Whisper operation in the apps manifest.
+    # Unset follows issuance of a transcription operation in the apps manifest.
     apps_gateway_transcription_enabled: bool | None = None
     # Unset follows issuance of an OCR operation in the apps manifest.
     apps_gateway_document_ocr_large_body_enabled: bool | None = None
@@ -215,10 +237,29 @@ class Settings(BaseSettings):
     apps_gateway_claude_max_tokens: int = Field(default=1024, ge=1, le=2**31 - 1)
     shared_gateway_claude_messages_enabled: bool = False
     shared_gateway_video_jobs_enabled: bool = False
+    apps_media_attribution_features: str = ""
+    _media_attribution_features: frozenset[str] = PrivateAttr(default=frozenset())
+    # read_only never submits. Paid jobs need an issued model on the paid
+    # list and fresh consent. Pilots need a release allowance and a separate
+    # permit for ordinary playback. Members use fixed settings and verified
+    # home-tenant access instead. Qualification is a separate gate.
+    apps_video_jobs_mode: Literal["off", "read_only", "paid"] = "off"
+    apps_video_jobs_pilot_principals: str | None = Field(default=None, repr=False)
+    apps_video_jobs_paid_models: str | None = None
+    # Default-off ordinary access for verified home-tenant members instead of
+    # enrolled pilots: no principal list, invite code, admin prerequisite or
+    # release ledger. It still needs group policy, entitlements, metering and all
+    # three video attribution labels; the gateway enforces rate, the app no budget.
+    apps_video_member_access: bool = False
+    # Unset = no qualification. Names the one release whose operator-written,
+    # per-model private gates may each admit one attempt (video_jobs/qualification).
+    apps_video_qualification_release: str | None = None
+    apps_video_qualification_window: str | None = Field(default=None, repr=False)
+    _video_qualification: PilotWindow | None = PrivateAttr(default=None)
     shared_gateway_activation_manifest: str | None = None
-    # Explicit comma-separated opt-in of exact catalog deployment names for
-    # non-pilot shared routing. Unlisted deployments, and stateful Responses,
-    # deliberately stay on the legacy proxy. Must be empty when the selector is off.
+    # Legacy v2 only: opt in exact deployment names outside the pilot.
+    # The apps lane clears this list and the scope list below. It never
+    # sends unlisted deployments to a fallback proxy.
     shared_gateway_deployments: str | None = None
     # Reduction-preserving surface opt-in. Empty keeps shared routing limited to
     # the ordinary chat router's final stateless dispatch; each named scope
@@ -259,29 +300,21 @@ class Settings(BaseSettings):
     # SDKs retry internally. See ai4ia_api.http_retry.
     outbound_retry_max_attempts: int = 3
     outbound_retry_deadline_seconds: float = 20.0
-    # --- Voice Live: real-time speech-to-speech relay ---
-    # Feature-flagged and default-OFF: with realtime_enabled=False the
-    # ``/api/voice/live`` WebSocket refuses (closes immediately), so the app's
-    # default behavior is byte-for-byte unchanged. When enabled, the browser
-    # connects to the API's external ingress (the Next.js HTTP proxy can't proxy
-    # WebSockets) and the relay opens the upstream realtime socket through APIM,
-    # bypassing the HTTP/SSE-only SimpleL7Proxy. The browser never sees the
-    # deployment or gateway credential. Governance (auth + entitlement gate +
-    # metering + Origin/auth validation) is enforced in the relay.
+    # The apps route disables Azure OpenAI Realtime. Speech Voice Live has a
+    # separate transport and can use the relay even when realtime_enabled is false.
+    # The browser connects to the API, which checks the origin and caller and
+    # keeps the upstream gateway credential server-side.
     realtime_enabled: bool = False
     # Azure OpenAI realtime preview api-version. The preview surface is reached at
     # ``{base}/realtime?api-version=<v>&deployment=<dep>`` (the GA surface uses
     # ``/v1/realtime?model=`` instead); 2025-04-01-preview is verified against the
     # deployed gpt-realtime (version 2025-08-28) on Microsoft Learn.
     realtime_api_version: str = "2025-04-01-preview"
-    # Upstream APIM base for the realtime WebSocket. Deployed IaC sets this
-    # separately from the SimpleL7Proxy model gateway URL. Local-only setups may
-    # omit it and use the model-gateway fallback. http(s) is converted to ws(s).
+    # Legacy realtime endpoint. IaC does not set it; the apps lane disables Azure OpenAI realtime.
     realtime_base_url: str | None = None
     # Scoped APIM realtime subscription. It must never reuse the proxy ingress key.
     realtime_gateway_api_key: str | None = None
-    # Staging provisions a separate, scoped APIM WebSocket API; it does NOT
-    # select GA. Selection is server-only and stays preview until approved.
+    # Retained GA selector. The apps route clears it and resets the protocol.
     realtime_ga_enabled: bool = False
     realtime_protocol: RealtimeProtocol = RealtimeProtocol.preview
     realtime_ga_base_url: str = ""
@@ -299,19 +332,16 @@ class Settings(BaseSettings):
     realtime_allowed_origins: str | None = None
     # Voice provider rollout. The browser may only select an allowlisted provider;
     # the API validates the allowlist and default provider at startup.
+    speech_transport: SpeechTransport = SpeechTransport.off
+    speech_apps_model: str = ""
+    speech_apps_realtime_origin: str = ""
     speech_voice_live_enabled: bool = False
     voice_provider_allowlist: str = "azure_openai"
     voice_default_provider: str = "azure_openai"
     speech_voice_live_base_url: str = ""
     speech_voice_live_gateway_api_key: str = ""
-    # Server-side governed tool calling inside a live session. Default OFF and, like
-    # every realtime knob, inert unless ``realtime_enabled`` is also true — so the
-    # app's default behavior stays byte-for-byte unchanged. When BOTH are on, the
-    # relay injects the safe built-in tools (calculator, get_current_time) into the
-    # client's ``session.update`` and executes the model's function calls in-process
-    # through the same governed registry/executor as chat (authorize -> validate ->
-    # run), so the browser never gains a new capability surface. Disabling this
-    # leaves the relay a transparent pump.
+    # The relay advertises eligible tools only when both this flag and the
+    # caller's per-session opt-in are set. The server still authorizes each call.
     realtime_tools_enabled: bool = False
     # Override the chat-completions path template (placeholders: {deployment}).
     # When unset, a sensible default is derived from the provider style.
@@ -407,8 +437,8 @@ class Settings(BaseSettings):
     # memory save/forget. The existing per-session upload path
     # (``/api/sessions/{id}/documents``) is independent and always available.
     document_understanding_enabled: bool = False
-    # Max bytes accepted for a single library upload (bound resource use). Reused
-    # by the 11B ingest path; declared here so the cap is one source of truth.
+    # Configured library maximum. Use document_upload_limit_bytes for admission:
+    # the apps gateway caps Content Understanding uploads at 44,040,192 bytes.
     document_max_upload_bytes: int = 50_000_000
     # Max documents retained per user in the library (0 = unlimited).
     document_max_per_user: int = 200
@@ -460,16 +490,9 @@ class Settings(BaseSettings):
     # revocable session or workflow-run tool-contract snapshot.
     tool_auto_approve_enabled: bool = False
 
-    # --- Official MCP plane (curated servers behind the shared active APIM) ---
-    # Distinct from BYO custom tools above. These are admin-curated MCP servers
-    # reached **through the shared active APIM front door** (service owned by
-    # ``apimcore.bicep``; MCP children by ``mcpgateway.bicep``) and gated on an APIM subscription key,
-    # so MCP egress is governed by APIM auth rather than called directly. The
-    # catalog is packaged (``official_mcp_catalog.json``, projected from
-    # ``infra/mcp-servers.json``). This repo's packaged catalog contains the
-    # activated ``ai4ia-toolbox`` entry, while the code flag still defaults OFF so
-    # no official server is wired unless enabled. Startup requires a manifest
-    # route on the apps lane, or both legacy APIM settings off it.
+    # Official MCP uses the packaged catalog, not user connections. The apps
+    # route requires the issued toolbox path and managed identity. It clears
+    # both legacy APIM settings below; they are required only off that route.
     official_mcp_enabled: bool = False
     # Base URL of the MCP APIM gateway, e.g. ``https://apim-mcp-….azure-api.net``.
     # The per-server endpoint is composed as ``<url>/<catalog path>`` at call time.
@@ -477,6 +500,7 @@ class Settings(BaseSettings):
     # Legacy lane only: app-global APIM subscription key.
     official_mcp_subscription_key: str | None = None
     _apps_toolbox_mcp_endpoint: str | None = PrivateAttr(default=None)
+    _apps_speech_base: str | None = PrivateAttr(default=None)
     _apps_content_understanding: bool = PrivateAttr(default=False)
     # Optional explicit path to the packaged catalog (tests/overrides). When unset
     # the loader uses the packaged copy, then the infra dev fallback.
@@ -491,19 +515,14 @@ class Settings(BaseSettings):
     # Required for enabled document libraries outside local. An omitted endpoint
     # selects ephemeral chunks only in local mode, never in deployed dev/prod.
     search_endpoint: str | None = None
-    # Name of the document-chunk index. Created lazily (idempotently) on first use
-    # when ``search_endpoint`` is set. A single shared index, scoped per-user by a
-    # filterable ``user_id`` field, mirroring the pgvector ``doc_chunks`` table.
+    # Base name of the Search index, created on first chunk-store use.
     search_index_name: str = "ai4ia-doc-chunks"
     # Tenancy model for the chunk index. ON: each user gets their own index,
     # named ``<search_index_name>-u<hash>``. OFF: one shared index filtered by
     # ``user_id``.
     #
-    # Per-user indexes give physical isolation, but the tier's index limit then
-    # becomes a hard ceiling on *users* -- 15 on basic, 50 on standard (S1), 200
-    # on S2/S3 -- and the user past that ceiling cannot upload at all. The
-    # per-user ``user_id`` filter is retained either way, so isolation never
-    # depends on index routing alone.
+    # Both modes filter by user_id. When index slots run out, a new user's
+    # upload succeeds but enrichment fails after billable analysis.
     search_index_per_user: bool = True
     # When a query carries text (RAG retrieval always does), the Azure AI Search
     # backend issues a *hybrid* query (vector + BM25 keyword) and, when this flag is
@@ -571,29 +590,21 @@ class Settings(BaseSettings):
 
     # --- Media generation and retained artifacts ---
     image_generation_enabled: bool = False
-    # Image editing reads and writes generated-image artifacts, so it requires
-    # image generation (and therefore its durable storage outside local).
+    # Editing requires image generation. The apps route disables editing.
     image_editing_enabled: bool = False
 
-    # --- Generated-image blob storage ---
-    # Durable home for images produced by the ``generate_image`` agent tool. Each
-    # artifact lives under ``{userId}/generated/{id}.png`` and is reached ONLY via
-    # the api managed identity (AAD) — the browser fetches it through an
-    # authenticated serve endpoint, never a public blob URL. Unset locally/in
-    # tests, where a process-local in-memory store is used instead. Independent of
-    # the document library: image generation ships live, so its storage is not
-    # gated on the document-understanding flag.
+    # Images, video job records and clips share a private container. Signed
+    # avatar profiles require the same account with a separate avatars container.
     image_blob_account_url: str | None = None
     image_blob_container: str = "images"
 
-    # --- Legacy video blob storage (read-only) ---
-    # --- Custom photo avatars (Phase 1, default OFF) ---
-    # Create, status, preview, list, delete and report for avatars generated
-    # from a text description. The home account, api-version, attribute enums
-    # and the Limited Access feature name come from the ``photoAvatars`` block
-    # of the voice catalog (docs/photo-avatars.md). While off, every route
-    # except ``GET /api/photo-avatars/config`` answers 404 and nothing is built.
+    # Signed avatar-use-v1 and avatar-text-v1 profiles require apps Speech.
+    # Only avatar-text-v1 enables creation. Both keep deletion off.
     photo_avatars_enabled: bool = False
+    apps_avatar_text_create_enabled: bool = False
+    apps_avatar_delete_enabled: bool = False
+    apps_speech_avatar_only: bool = False
+    apps_avatar_live_max_seconds: int = 600
     # Durable preview images under ``{userId}/avatars/{recordId}.png``, reached
     # only through the authenticated preview route. Required outside local.
     photo_avatar_blob_account_url: str | None = None
@@ -630,15 +641,9 @@ class Settings(BaseSettings):
     # unchanged. Requires document_understanding_enabled (enforced in
     # validate_runtime), since compute reads the same ready library.
     document_compute_enabled: bool = False
-    # Code Interpreter rides the Azure OpenAI **Responses API** built-in
-    # ``code_interpreter`` tool (a sandboxed Azure-managed Python container), NOT
-    # an APIM/chat-completions deployment. Verified on Microsoft Learn: ``POST
-    # {code_interpreter_base_url}/openai/v1/responses`` with
-    # ``tools:[{type:"code_interpreter",container:{type:"auto"}}]``. The v1 GA
-    # surface omits ``api-version``; set ``preview`` to opt into latest preview
-    # features. Base url is the bare resource endpoint, e.g.
-    # ``https://<resource>.openai.azure.com`` (``/openai/v1`` is appended by the
-    # client). Required (with the model) when compute is enabled outside local.
+    # The apps route disables both document compute paths. Legacy validation
+    # outside local requires the dedicated HTTPS /code-interpreter APIM endpoint
+    # and scoped key. A direct Foundry resource URL is never a fallback.
     code_interpreter_base_url: str | None = None
     # Deployment/model name that serves the Responses API CI tool (e.g. gpt-4.1).
     code_interpreter_model: str | None = None
@@ -735,8 +740,7 @@ class Settings(BaseSettings):
     #
     # Durable Task Scheduler is compute-decoupled (it is NOT Azure Functions), so
     # the worker runs inside this same Container App and needs no new compute.
-    # Model calls issued from a durable run still go proxy -> APIM -> Foundry like
-    # every other turn; durability changes where the loop runs, not its egress.
+    # Durable runs use the same model gateway as interactive requests.
     durable_workflows_enabled: bool = False
     # gRPC endpoint of the scheduler, e.g.
     # ``https://<name>.<region>.durabletask.io``. Managed identity is the only
@@ -846,12 +850,12 @@ class Settings(BaseSettings):
 
     # Optional path override for the bundled model catalog (tests/dev).
     model_catalog_path: str | None = None
-    # Anthropic Marketplace entitlement gate. Default OFF: the packaged catalog
-    # may contain Claude, but the server removes it before any route, agent, or UI
-    # can select it. IaC uses the same switch to omit the paid deployment.
+    # Legacy Claude selectors only. The apps lane clears these flags and
+    # uses the issued Messages bindings instead. The gateway owns deployments;
+    # no flag here accepts Marketplace terms or provisions a model.
     claude_enabled: bool = False
-    # Staging/selection, not proof of target identity or entitlement. The operator
-    # preflight reads both tenants; APIM enforces the fixed binding on every call.
+    # Legacy mode requires exactly one transport when Claude is enabled.
+    # Selecting a transport does not establish entitlement.
     claude_external_enabled: bool = False
     # The API knows the mode, never the upstream gateway URL or subscription key.
     claude_gateway_enabled: bool = False
@@ -1134,6 +1138,13 @@ class Settings(BaseSettings):
             "single tenant."
         )
 
+    @field_validator("webiq_api_key", mode="before")
+    @classmethod
+    def blank_webiq_key_is_unset(cls, value: object) -> object:
+        # A whitespace-only secret is no credential: report it as unconfigured
+        # (and fail validate_runtime) rather than as an API key Web IQ rejects.
+        return None if isinstance(value, str) and not value.strip() else value
+
     @model_validator(mode="after")
     def select_apps_gateway(self) -> Settings:
         """One process setting selects the strict apps lane; off preserves legacy."""
@@ -1156,17 +1167,24 @@ class Settings(BaseSettings):
         self.shared_gateway_claude_messages_enabled = False
         self.shared_gateway_video_jobs_enabled = False
         for name in (
-            "realtime_enabled", "realtime_ga_enabled", "speech_voice_live_enabled",
+            "realtime_enabled", "realtime_ga_enabled",
             "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
-            "photo_avatars_enabled", "document_compute_enabled", "inline_document_compute_enabled",
+            "document_compute_enabled", "inline_document_compute_enabled",
             "image_editing_enabled",
         ):
             setattr(self, name, False)
-        # Realtime/voice are off in this lane; retained legacy selectors must not refuse startup.
         self.realtime_protocol = RealtimeProtocol.preview
-        self.voice_provider_allowlist = "azure_openai"
-        self.voice_default_provider = "azure_openai"
+        # Retained legacy selectors must not enable Speech or refuse apps startup.
+        if self.speech_transport != SpeechTransport.apps_gateway:
+            self.speech_voice_live_enabled = False
+            self.photo_avatars_enabled = False
+        if not self.speech_voice_live_enabled:
+            self.voice_provider_allowlist = "azure_openai"
+            self.voice_default_provider = "azure_openai"
         manifest = self.validate_shared_gateway()
+        self._apps_speech_base = manifest.base_url if manifest and (
+            self.speech_transport == SpeechTransport.apps_gateway
+        ) else None
         self.official_mcp_gateway_url = None
         self.official_mcp_subscription_key = None
         self._apps_toolbox_mcp_endpoint = (
@@ -1183,8 +1201,10 @@ class Settings(BaseSettings):
             from .thin_gateway_contract import TRANSCRIPTION_OPERATION_PATH
 
             self.apps_gateway_transcription_enabled = bool(
-                manifest and manifest.model_operations
-                and TRANSCRIPTION_OPERATION_PATH in manifest.model_operations.get("whisper", ())
+                manifest and manifest.model_operations and any(
+                    TRANSCRIPTION_OPERATION_PATH in operations
+                    for operations in manifest.model_operations.values()
+                )
             )
         if self.apps_gateway_document_ocr_large_body_enabled is None:
             self.apps_gateway_document_ocr_large_body_enabled = bool(
@@ -1206,18 +1226,25 @@ class Settings(BaseSettings):
         return self._apps_toolbox_mcp_endpoint if self.apps_gateway_enabled else None
 
     @property
+    def apps_speech_base(self) -> str | None:
+        return self._apps_speech_base if self.apps_gateway_enabled else None
+
+    @property
+    def apps_avatars_enabled(self) -> bool:
+        return self.photo_avatars_enabled and self.speech_transport == SpeechTransport.apps_gateway
+
+    @property
     def apps_content_understanding_enabled(self) -> bool:
         """Content Understanding goes only through the issued apps gateway route."""
         return self.apps_gateway_enabled and self._apps_content_understanding
 
     @property
     def document_upload_limit_bytes(self) -> int:
-        """Library (Content Understanding entry) upload cap; GR-6 lowers it for the gateway route.
+        """Library admission limit on the Content Understanding route.
 
-        Every library upload not sent to Mistral (already capped at 30 MB) is
-        analyzed by Content Understanding, so the gateway limit is the library limit.
-        Generic attachment capabilities and other upload paths keep
-        ``document_max_upload_bytes`` unchanged.
+        The library summary reports the effective limit. Generic attachment
+        capabilities report the configured maximum instead. Session uploads
+        have a separate 10 MB limit. Mistral OCR accepts at most 30 MiB.
         """
         if self.apps_content_understanding_enabled:
             from .content_understanding.models import CU_GATEWAY_MAX_UPLOAD_BYTES
@@ -1240,10 +1267,12 @@ class Settings(BaseSettings):
                     "and AI4IA_SHARED_GATEWAY_CONSUMER_MODE=thin."
                 )
             unsupported = (
-                "realtime_enabled", "realtime_ga_enabled", "speech_voice_live_enabled",
+                "realtime_enabled", "realtime_ga_enabled",
                 "claude_enabled", "claude_external_enabled", "claude_gateway_enabled",
-                "photo_avatars_enabled", "document_compute_enabled", "inline_document_compute_enabled",
+                "document_compute_enabled", "inline_document_compute_enabled",
             )
+            if self.speech_transport != SpeechTransport.apps_gateway:
+                unsupported += ("speech_voice_live_enabled", "photo_avatars_enabled")
             if any(getattr(self, name) for name in unsupported):
                 raise RuntimeError(
                     "AI4IA_SHARED_GATEWAY_STRICT disables legacy model routes; set "
@@ -1414,7 +1443,9 @@ class Settings(BaseSettings):
         manifest = self.validate_shared_gateway()
         if manifest is None:
             raise RuntimeError("Thin gateway configuration is unavailable.")
-        projected = catalog.with_gateway_models(manifest.models, strict=self.shared_gateway_strict)
+        projected = catalog.with_gateway_models(
+            manifest.models, strict=self.shared_gateway_strict, pending=manifest.admin_pending,
+        )
         if manifest.model_operations is not None:
             from .thin_gateway_contract import thin_gateway_operation
 
@@ -1426,7 +1457,7 @@ class Settings(BaseSettings):
         if self.apps_gateway_enabled:
             if not self.apps_gateway_transcription_enabled:
                 projected = projected.model_copy(update={
-                    "models": [entry for entry in projected.models if entry.id != "whisper"],
+                    "models": [entry for entry in projected.models if entry.category != "transcription"],
                 })
             if self.apps_gateway_claude_messages_enabled:
                 projected = projected.model_copy(update={
@@ -1462,6 +1493,13 @@ class Settings(BaseSettings):
             if not item.callable and item.id in manifest.models
             and manifest.models[item.id] in listed
         }
+        # A transcription manifest entry is not sufficient without the owner
+        # snapshot's matching name and operation grant.
+        callable_ids = {item.id for item in preliminary if item.callable}
+        refused.update(
+            entry.id for entry in projected.models
+            if entry.category == "transcription" and entry.id not in callable_ids
+        )
         if refused:
             projected = projected.model_copy(update={
                 "models": [entry for entry in projected.models if entry.id not in refused],
@@ -1639,6 +1677,34 @@ class Settings(BaseSettings):
                 "Staging does not supply a verified runtime capability."
             )
 
+    def validate_speech_transport(self) -> None:
+        if (self.apps_avatar_text_create_enabled or self.apps_avatar_delete_enabled) and not self.apps_avatars_enabled:
+            raise RuntimeError("Apps avatar writes require the enabled apps avatar transport.")
+        if self.apps_speech_avatar_only and not (self.apps_avatars_enabled and self.speech_voice_live_enabled):
+            raise RuntimeError("Apps avatar-only Speech requires apps avatars and Speech Voice Live.")
+        if self.speech_transport == SpeechTransport.apps_gateway:
+            if not self.apps_speech_base:
+                raise RuntimeError(
+                    "AI4IA_SPEECH_TRANSPORT=apps_gateway requires the existing apps gateway lane."
+                )
+            if self.speech_voice_live_enabled:
+                speech_apps_realtime_base(self.speech_apps_realtime_origin)
+                speech = load_voice_provider_catalog().get(SPEECH_VOICE_LIVE_PROVIDER_ID)
+                model = speech.get_managed_model(self.speech_apps_model) if isinstance(speech, SpeechVoiceProvider) else None
+                if model is None or model.apiVersion != SPEECH_APPS_REALTIME_API_VERSION:
+                    raise RuntimeError(
+                        "Apps Speech Voice Live requires AI4IA_SPEECH_APPS_MODEL to name a catalog model "
+                        "offered at the pinned apps Voice Live API version."
+                    )
+                if self.apps_avatars_enabled and model.id != APPS_AVATAR_SPEECH_MODEL:
+                    raise RuntimeError(
+                        f"Apps avatar Voice Live requires AI4IA_SPEECH_APPS_MODEL={APPS_AVATAR_SPEECH_MODEL}."
+                    )
+        elif self.speech_transport == SpeechTransport.off and (
+            self.speech_voice_live_enabled or self.photo_avatars_enabled
+        ):
+            raise RuntimeError("Photo avatars and Speech Voice Live require an enabled AI4IA_SPEECH_TRANSPORT.")
+
     def validate_photo_avatars(self) -> None:
         """Fail closed on an enabled photo avatar feature without its prerequisites.
 
@@ -1648,6 +1714,11 @@ class Settings(BaseSettings):
         """
         if not self.photo_avatars_enabled:
             return
+        if self.apps_avatars_enabled:
+            if not 1 <= self.apps_avatar_live_max_seconds <= 3600:
+                raise RuntimeError("Apps avatar live sessions require a 1-3600 second wall-clock limit.")
+            if not self.group_policy_enabled or self.auth_provider != AuthProviderKind.entra:
+                raise RuntimeError("Apps avatars require Entra and explicit group policy.")
         for name, value in (
             ("AI4IA_PHOTO_AVATAR_MAX_PER_USER", self.photo_avatar_max_per_user),
             ("AI4IA_PHOTO_AVATAR_MAX_CREATIONS_PER_DAY", self.photo_avatar_max_creations_per_day),
@@ -1796,6 +1867,8 @@ class Settings(BaseSettings):
             for name in disabled_features
             if getattr(self, name)
         )
+        if self.apps_video_jobs_mode != "off":
+            violations.append("AI4IA_APPS_VIDEO_JOBS_MODE=off")
         if self.group_policy_json and self.group_policy_json.strip():
             violations.append("no inherited group-policy configuration")
 
@@ -1836,12 +1909,106 @@ class Settings(BaseSettings):
                 + ". No pilot side effects were started."
             )
 
+    @property
+    def media_attribution_features(self) -> frozenset[str]:
+        return self._media_attribution_features
+
+    @property
+    def video_qualification(self) -> PilotWindow | None:
+        return self._video_qualification
+
+    def validate_apps_video_jobs(self) -> None:
+        """Validate the video transport, storage and mutually exclusive access modes."""
+        from .video_jobs.allowance import parse_paid_models
+        from .video_jobs.qualification import PILOT_ORDER, PilotWindow, SubjectRule, principal_digest, valid_release
+        from .video_jobs.service import parse_pilot_principals
+
+        try:
+            paid = parse_paid_models(self.apps_video_jobs_paid_models)
+        except ValueError as exc:
+            raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PAID_MODELS is invalid: {exc}") from exc
+        try:
+            pilots = parse_pilot_principals(self.apps_video_jobs_pilot_principals)
+        except ValueError as exc:
+            raise RuntimeError(f"AI4IA_APPS_VIDEO_JOBS_PILOT_PRINCIPALS is invalid: {exc}") from exc
+        if self.apps_video_qualification_release is not None and (
+            not valid_release(self.apps_video_qualification_release)
+            or self.apps_video_jobs_mode != "paid" or not self.group_policy_enabled
+            or self.auth_provider != AuthProviderKind.entra or len(pilots) != 1 or not paid
+        ):
+            raise RuntimeError(
+                "Video qualification requires a release label, paid mode, paid models, one Entra pilot and group policy."
+            )
+        if self.apps_video_qualification_window is not None and self.apps_video_qualification_release is None:
+            raise RuntimeError("Video qualification window requires an approved release.")
+        from .video_jobs.contract import MEMBER_FEATURES
+
+        if self.apps_video_member_access and (
+            self.apps_video_jobs_mode != "paid" or pilots or not paid
+            or self.apps_video_qualification_release is not None or self.apps_video_qualification_window is not None
+            or self.auth_provider != AuthProviderKind.entra or self.auth_provider_is_spoofable
+            or not self.entra_tenant_id or self.entra_tenant_id not in self.allowed_tenants
+            or not self.group_policy_enabled or not self.entitlements_enabled or not self.usage_metering_enabled
+            or self.apps_gateway_config_path or not MEMBER_FEATURES <= self.media_attribution_features
+        ):
+            raise RuntimeError(
+                "Video member access requires paid mode with paid models and no pilot principals or qualification, "
+                "Entra with the home tenant, group policy, entitlements, metering and the three video attribution "
+                "features."
+            )
+        if self.apps_video_jobs_mode == "off":
+            return
+        if not (self.apps_gateway_enabled and self.shared_gateway_strict):
+            raise RuntimeError("AI4IA_APPS_VIDEO_JOBS_MODE requires the strict apps gateway lane.")
+        if self.hard_quota_enabled:
+            raise RuntimeError(
+                "AI4IA_APPS_VIDEO_JOBS_MODE cannot run under hard quota: the asynchronous video meter is unbounded."
+            )
+        if not (self.image_blob_account_url or "").strip() and self.env != Environment.local:
+            raise RuntimeError("AI4IA_APPS_VIDEO_JOBS_MODE requires durable private Blob storage.")
+        from .video_jobs.issuance import load_issued_profiles, load_video_prices
+
+        try:
+            issued = load_issued_profiles()
+            load_video_prices()
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("The packaged video grant or pinned price data is invalid.") from exc
+        if self.apps_video_member_access and not paid <= {item.id for item in issued}:
+            raise RuntimeError("Video member access is limited to issued profiles.")
+        if self.apps_video_qualification_window is not None:
+            try:
+                window = PilotWindow.parse(self.apps_video_qualification_window)
+            except (ValueError, RecursionError):
+                raise RuntimeError("Invalid video qualification window or claim mapping.") from None
+            tenant, subject = next(iter(pilots))
+            if (
+                window.release != self.apps_video_qualification_release
+                or window.principal != principal_digest(window.release, tenant, subject)
+                or (isinstance(window.video_grant, SubjectRule) and (
+                    tenant != self.entra_tenant_id or not window.video_grant.matches(window.release, tenant, subject)
+                ))
+                or self.apps_video_jobs_pilot_principals != f"{tenant}/{subject}"
+                or tenant not in self.allowed_tenants or subject not in self.admin_subject_set
+                or not self.usage_metering_enabled or not self.entitlements_enabled
+                or {item.id for item in issued} != set(PILOT_ORDER)
+                or paid != set(window.video_grant.allow)
+                or (self.apps_speech_avatar_only and paid != {PILOT_ORDER[0]})
+                or self.apps_gateway_config_path or self.data_residency != "global"
+            ):
+                raise RuntimeError("Video qualification requires the exact approved admin, model scope and accounting.")
+            self._video_qualification = window
+
     def validate_runtime(self) -> None:
         """Enforce fail-closed invariants. Call at startup."""
+        from .gateway.media_attribution import selected_features
+
+        self._media_attribution_features = selected_features(self)
         if self.activity_enabled and self.session_store == SessionStoreKind.cosmos and not self.cosmos_endpoint:
             raise RuntimeError("AI4IA_ACTIVITY_ENABLED requires AI4IA_COSMOS_ENDPOINT for the Cosmos store.")
         self.validate_chat_pilot_isolation()
         self.validate_shared_gateway()
+        self.validate_apps_video_jobs()
+        self.validate_speech_transport()
         if self.claude_external_enabled and self.claude_gateway_enabled:
             raise RuntimeError("Claude gateway-key and federated authentication modes are mutually exclusive.")
         if self.claude_enabled and not (self.claude_external_enabled or self.claude_gateway_enabled):
@@ -1853,7 +2020,23 @@ class Settings(BaseSettings):
         if self.group_policy_enabled or self.asset_publishing_enabled or self.group_policy_json:
             from .policy.models import parse_policy_config
 
-            policy = parse_policy_config(self.group_policy_json or "")
+            try:
+                policy = parse_policy_config(self.group_policy_json or "")
+                if self.apps_avatars_enabled:
+                    policy.require_avatar_mapping(create=self.apps_avatar_text_create_enabled)
+            except ValueError:
+                if not self.apps_avatars_enabled:
+                    raise
+                raise RuntimeError(
+                    "Apps avatars require an exact default-deny role, group or admins mapping."
+                ) from None
+            if policy.uses_admin_subjects and (
+                self.auth_provider != AuthProviderKind.entra or self.auth_provider_is_spoofable
+                or not self.entra_tenant_id or not self.admin_subject_set
+            ):
+                raise RuntimeError(
+                    "The avatars admins selector requires Entra, AI4IA_ENTRA_TENANT_ID and AI4IA_ADMIN_SUBJECTS."
+                )
             if self.group_policy_enabled and self.env != Environment.local:
                 if self.auth_provider != AuthProviderKind.entra:
                     raise RuntimeError("AI4IA_GROUP_POLICY_ENABLED requires Entra outside local.")
@@ -2042,7 +2225,10 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "speech_voice_live requires AI4IA_SPEECH_VOICE_LIVE_ENABLED=true."
             )
-        if self.speech_voice_live_enabled and not self.realtime_enabled:
+        if (
+            self.speech_voice_live_enabled and not self.realtime_enabled
+            and self.speech_transport != SpeechTransport.apps_gateway
+        ):
             raise RuntimeError(
                 "Speech Voice Live requires AI4IA_REALTIME_ENABLED=true."
             )
@@ -2051,7 +2237,12 @@ class Settings(BaseSettings):
                 "Speech Voice Live requires AI4IA_VOICE_PROVIDER_ALLOWLIST to include "
                 "speech_voice_live."
             )
-        if self.speech_voice_live_enabled:
+        if self.speech_voice_live_enabled and self.speech_transport == SpeechTransport.apps_gateway:
+            if not self.realtime_enabled and "azure_openai" in allowlist:
+                raise RuntimeError(
+                    "Apps Speech Voice Live requires a Speech-only voice provider allowlist."
+                )
+        if self.speech_voice_live_enabled and self.speech_transport == SpeechTransport.legacy_gateway:
             if not self.speech_voice_live_base_url or not self.speech_voice_live_gateway_api_key:
                 raise RuntimeError(
                     "Speech Voice Live requires AI4IA_SPEECH_VOICE_LIVE_BASE_URL and "
@@ -2076,7 +2267,7 @@ class Settings(BaseSettings):
                     "Speech Voice Live requires an APIM-style HTTPS/WSS base URL at "
                     "/speech/voice-live."
                 )
-        if self.speech_voice_live_gateway_api_key:
+        if self.speech_transport == SpeechTransport.legacy_gateway and self.speech_voice_live_gateway_api_key:
             if self.speech_voice_live_gateway_api_key == self.realtime_gateway_api_key:
                 raise RuntimeError(
                     "Speech Voice Live requires a distinct gateway key; do not reuse "
@@ -2087,7 +2278,7 @@ class Settings(BaseSettings):
                     "Speech Voice Live requires a distinct gateway key; do not reuse "
                     "AI4IA_MODEL_GATEWAY_API_KEY."
                 )
-        if self.realtime_enabled and self.env != Environment.local and (
+        if (self.realtime_enabled or self.speech_voice_live_enabled) and self.env != Environment.local and (
             not self.realtime_allowed_origin_list
         ):
             # An empty Origin allowlist reflects (allows any) only in local. In a
@@ -2098,7 +2289,7 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "Voice Live requires an Origin allowlist outside local. Set "
                 "AI4IA_REALTIME_ALLOWED_ORIGINS to the web origin(s), or disable "
-                "the feature with AI4IA_REALTIME_ENABLED=false."
+                "the enabled live voice features."
             )
         if (
             self.document_understanding_enabled
@@ -2130,11 +2321,9 @@ class Settings(BaseSettings):
             and self.env != Environment.local
             and (not self.cu_base_url or not self.document_blob_account_url)
         ):
-            # The 11B ingest path needs both the Content Understanding endpoint
-            # (the parse front door) and the blob account (raw + parsed artifacts).
-            # A deployed enable without them would accept uploads it can't store or
-            # crack, so fail closed rather than ship a half-wired feature. Local/dev
-            # may run with an in-memory blob store and CU disabled.
+            # Deployed libraries need Blob storage and a CU endpoint. On the
+            # apps lane the preceding manifest check already established that
+            # endpoint, so only a missing Blob URL can trigger this error.
             raise RuntimeError(
                 "Document understanding requires AI4IA_CU_BASE_URL and "
                 "AI4IA_DOCUMENT_BLOB_ACCOUNT_URL outside local, or disable it with "

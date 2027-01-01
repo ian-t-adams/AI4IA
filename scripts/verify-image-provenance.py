@@ -537,6 +537,57 @@ def consume_private_api(receipt: dict, env: Mapping[str, str]) -> dict:
             "invalid or changed API image producer receipt")
     changed_paths = unchanged_api_image_inputs(receipt["sourceCommit"], current["sourceCommit"])
     image = release_images([f"api={receipt['image']}"], env.get("AZURE_ENV_NAME", ""), private_api=True)["api"]
+    statements = _published_statements(image, receipt["sbomCanonicalSha256"], receipt, current, env)
+    result = {"receipt": receipt, "statements": statements}
+    if changed_paths is not None:
+        result.update(imageReuse="ancestor, no image inputs changed", changedPaths=changed_paths)
+    return result
+
+
+def private_pair_images(receipt: dict, env: Mapping[str, str]) -> dict[str, str]:
+    """Validate the exact producer shape before selecting a registry for login."""
+    current = identity(env)
+    require(env.get("AI4IA_RELEASE_OPERATION") in ("web-preview", "web-rollout")
+            and current["event"] == "workflow_dispatch"
+            and env.get("AI4IA_API_NETWORK_PHASE") == "private"
+            and env.get("AI4IA_WEB_RELEASE_ENABLED") == "true"
+            and env.get("AI4IA_RELEASE_PROVISION") == "false"
+            and env.get("AI4IA_RELEASE_SOURCE_SHA") == current["sourceCommit"],
+            "pair consumption requires an exact-source web preview/rollout")
+    require(isinstance(receipt, dict)
+            and set(receipt) == {"schemaVersion", "operation", "repository", "sourceCommit",
+                                 "runId", "runAttempt", "images", "sbomCanonicalSha256"}
+            and type(receipt["schemaVersion"]) is int and receipt["schemaVersion"] == 1
+            and receipt["operation"] == "private-api-web-images"
+            and receipt["repository"] == current["repository"]
+            and receipt["sourceCommit"] == current["sourceCommit"]
+            and isinstance(receipt["runId"], str) and re.fullmatch(r"[1-9][0-9]{0,19}", receipt["runId"]) is not None
+            and receipt["runId"] != env["GITHUB_RUN_ID"]
+            and isinstance(receipt["runAttempt"], str) and re.fullmatch(r"[1-9][0-9]{0,5}", receipt["runAttempt"]) is not None,
+            "invalid or changed pair producer receipt")
+    images, fingerprints = receipt["images"], receipt["sbomCanonicalSha256"]
+    require(isinstance(images, dict) and isinstance(fingerprints, dict)
+            and set(images) == set(fingerprints) == {"web", "api"}
+            and all(isinstance(v, str) and HEX256.fullmatch(v) for v in fingerprints.values())
+            and all(isinstance(v, str) for v in images.values()),
+            "invalid pair image inventory")
+    return release_images([f"{k}={v}" for k, v in images.items()], env.get("AZURE_ENV_NAME", ""),
+                          private_api_web=True)
+
+
+def consume_private_pair(receipt: dict, env: Mapping[str, str]) -> dict:
+    images = private_pair_images(receipt, env)
+    current = identity(env)
+    statements = {
+        service: _published_statements(images[service], receipt["sbomCanonicalSha256"][service],
+                                       receipt, current, env)
+        for service in ("web", "api")
+    }
+    return {"receipt": receipt, "statements": statements}
+
+
+def _published_statements(image: str, fingerprint: str, receipt: dict, current: dict,
+                          env: Mapping[str, str]) -> dict[str, str]:
     expected = {
         **current, "sourceCommit": receipt["sourceCommit"], "event": "workflow_dispatch",
         "runInvocation": f"https://github.com/{current['repository']}/actions/runs/"
@@ -572,20 +623,14 @@ def consume_private_api(receipt: dict, env: Mapping[str, str]) -> dict:
     # This expected fingerprint is emitted from the producer's generated file
     # AFTER its existing local-file/signature parity check. Never infer it from
     # the consumer response, or the inventory comparison would be tautological.
-    require(hashlib.sha256(encode(sbom)).hexdigest() == receipt["sbomCanonicalSha256"],
+    require(hashlib.sha256(encode(sbom)).hexdigest() == fingerprint,
             "published SPDX differs from the reviewed producer inventory")
     for kind, value in selected.items():
         validate_verification(value, image, kind, expected, sbom)
-    result = {
-        "receipt": receipt,
-        "statements": {
-            kind: hashlib.sha256(encode(value[0]["verificationResult"]["statement"])).hexdigest()
-            for kind, value in selected.items()
-        },
+    return {
+        kind: hashlib.sha256(encode(value[0]["verificationResult"]["statement"])).hexdigest()
+        for kind, value in selected.items()
     }
-    if changed_paths is not None:
-        result.update(imageReuse="ancestor, no image inputs changed", changedPaths=changed_paths)
-    return result
 
 
 def github_output(env: Mapping[str, str], values: dict[str, str]) -> None:

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any, Literal
 
+from ..chat_timing import ChatTiming
 from ..receipts import (
     with_trace_summary,
     MAX_DETAIL_CHARS,
@@ -149,6 +150,7 @@ class ReceiptDraft:
     partial: bool = False
     notes: list[str] = field(default_factory=list)
     model_evidence: ModelCallRecorder | None = None
+    timing: ChatTiming | None = None
 
     def build(
         self,
@@ -216,6 +218,9 @@ class ReceiptDraft:
                 partial=partial or self.partial,
                 notes=self.notes,
             )
+            if self.timing is not None:
+                receipt.timing = self.timing.snapshot()
+                receipt = enforce_receipt_budget(receipt)
             return with_trace_summary(receipt)
         except Exception:  # noqa: BLE001 - a receipt must never break a turn
             return ExecutionReceipt(

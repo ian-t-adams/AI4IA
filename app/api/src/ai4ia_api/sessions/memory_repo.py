@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..workflows.automation_models import WorkflowCheckpoint
 
 from ..agents.consent import ToolConsentState
+from .composer import Candidate, ComposerConflict, ComposerIntent, selected_exchange
 from .deletion_models import (
     CLEANUP_ITEMS,
     LEASE_SECONDS,
@@ -33,6 +34,7 @@ from .deletion_models import (
     now_utc,
 )
 from .models import (
+    MAX_LIBRARY_DOCUMENTS_PER_SESSION,
     Document,
     Message,
     MessageRole,
@@ -41,7 +43,11 @@ from .models import (
     normalize_session_patch_changes,
     normalize_session_title,
 )
-from .repository import SessionConflictError, SessionNotFoundError
+from .repository import (
+    SessionConflictError,
+    SessionLibraryDocumentLimitError,
+    SessionNotFoundError,
+)
 from .chat_continuation import validate_chat_transition
 
 
@@ -61,6 +67,7 @@ class InMemorySessionRepository:
         self._uploads: dict[str, UploadIntent] = {}
         self._workflow_checkpoints: dict[tuple[str, str], WorkflowCheckpoint] = {}
         self._chat_heads: dict[str, tuple[str, str | None]] = {}
+        self._intents: dict[tuple[str, str], ComposerIntent] = {}
 
     async def check_ready(self) -> None:
         return None
@@ -174,6 +181,8 @@ class InMemorySessionRepository:
             else:
                 current = list(current)
             if add and document_id not in current:
+                if len(current) >= MAX_LIBRARY_DOCUMENTS_PER_SESSION:
+                    raise SessionLibraryDocumentLimitError(session_id)
                 current.append(document_id)
             elif not add:
                 current = [value for value in current if value != document_id]
@@ -238,6 +247,55 @@ class InMemorySessionRepository:
             self._sessions.pop(session_id, None)
             self._messages.pop(session_id, None)
             self._documents.pop(session_id, None)
+            for key in [key for key in self._intents if key[0] == session_id]:
+                del self._intents[key]
+
+    async def read_composer_intent(self, intent: ComposerIntent) -> ComposerIntent | None:
+        await self._owned_session(intent.userId, intent.sessionId)
+        return self._intents.get((intent.sessionId, intent.id))
+
+    async def claim_composer_intent(
+        self, intent: ComposerIntent, prompt: Message, expected: list[Message],
+    ) -> bool:
+        intent.check_messages(prompt, [])
+        async with self._lock:
+            sid = intent.sessionId
+            if await self.read_composer_intent(intent) is not None:
+                return False
+            if await self.list_messages(intent.userId, sid) != expected:
+                raise ComposerConflict()
+            self._invalidate_chat_turn(sid)
+            self._chat_heads[sid] = (prompt.id, None)
+            self._intents[(sid, intent.id)] = intent
+            self._messages[sid].append(prompt.model_copy(deep=True))
+            return True
+
+    async def finish_composer_intent(
+        self, intent: ComposerIntent, prompt: Message, results: list[Message],
+    ) -> None:
+        intent.check_messages(prompt, results)
+        async with self._lock:
+            if await self.read_composer_intent(intent) != intent:
+                raise ComposerConflict("intent_outcome_unknown")
+            rows = self._messages[intent.sessionId]
+            if results and prompt not in rows:
+                raise ComposerConflict()
+            self._intents[(intent.sessionId, intent.id)] = intent.finished(results)
+            rows.extend(item.model_copy(deep=True) for item in results)
+
+    async def select_comparison(
+        self, user_id: str, session_id: str, comparison_id: str, candidate: Candidate,
+    ) -> list[Message]:
+        async with self._lock:
+            messages = await self.list_messages(user_id, session_id)
+            exchange = selected_exchange(messages, comparison_id, candidate)
+            if self._chat_heads.get(session_id) != (exchange[0].id, None):
+                raise ComposerConflict()
+            rows = self._messages[session_id]
+            for before, after in zip(messages[-3:], exchange, strict=True):
+                if before != after:
+                    rows[rows.index(before)] = after
+            return exchange
 
     async def add_message(self, user_id: str, message: Message) -> Message:
         if message.id.startswith("__ai4ia_"):
@@ -652,7 +710,14 @@ class InMemorySessionRepository:
                 if state.userId != lease.record.userId or state.deletionEpoch != lease.record.deletionEpoch:
                     raise DeletionIntegrityError("Unexpected workflow checkpoint")
                 del self._workflow_checkpoints[key]
-            return not rows and not controls
+            intents = [] if documents else [
+                key for key in self._intents if key[0] == lease.record.id
+            ][:max(0, CLEANUP_ITEMS - len(rows) - len(controls))]
+            for key in intents:
+                if self._intents[key].userId != lease.record.userId:
+                    raise DeletionIntegrityError("Unexpected composer control")
+                del self._intents[key]
+            return not rows and not controls and not intents
 
     async def deletion_uploads(
         self, lease: DeletionLease, *, unsettled_only: bool

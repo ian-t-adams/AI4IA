@@ -6,10 +6,11 @@
     "partition": "ai4ia"
   },
   "status": "open",
-  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. The two OCR entries, whisper transcription and gpt-4o-mini-tts speech are source-callable candidates, not runtime-qualified: live app-origin acceptance remains open. tts-hd is retired as an AI4IA speech choice (see retiredRequirements); a saved tts-hd choice is served by gpt-4o-mini-tts. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default; the other eight granted placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
+  "currentState": "Unissued model operations fail closed; there is no direct, legacy proxy or APIM fallback. The two OCR entries, gpt-transcribe and Whisper transcription, gpt-4o-mini-tts speech, the two FLUX.2 image-generation entries and embed-v-4-0 embeddings are source-callable candidates, not runtime-qualified: live app-origin acceptance remains open. The optional GPT-6 chat choices gpt-6-1-terra, gpt-6-2-sol-dz, gpt-6-2-astra-dz and gpt-6-3-astra are issued, mapped by exact name and likewise candidate-not-qualified; they are not open requirements, and the bare gpt-6-2-sol/gpt-6-2-astra names remain not granted. tts-hd is retired as an AI4IA speech choice (see retiredRequirements); a saved tts-hd choice is served by gpt-4o-mini-tts. Claude entries track placement qualification through the separate apps Messages bridge in apps_gateway.json. Only Claude Sonnet 5 Global is qualified by default. Claude Sonnet 5.5, Opus 5.5 and Haiku 5.5 Global and Claude Opus 5 US Data Zone (its only placement), like the four optional GPT-6 choices, are admin-pending, not qualified: pending proof; admin-only until promoted with recorded evidence. Only a verified app admin can list or call them, and promotion happens per proven name in a later release. Each is bound to exactly one placement with no Global/Data Zone fallback; the other four granted US Data Zone placements stay behind the default-off API gate. Realtime/Voice Live, photo avatars, document compute and image editing remain unavailable under the strict lane. Discovery annotations never grant execution.",
   "requirements": [
     {
       "catalogId": "FLUX.2-pro",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "Black Forest Labs",
         "name": "FLUX.2-pro",
@@ -53,10 +54,11 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-pro with width/height, num_images, output_format=png and server-owned safety_tolerance=2. The gateway may translate the OpenAI-shaped body; AI4IA needs only a canonical model name and an operation entry."
+      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-pro with width/height, num_images, output_format=png and server-owned safety_tolerance=2. Mapped in apps_gateway.json with only /images/generations as an optional, generation-only choice (never the default image model and never offered for editing). The body carries exactly model, prompt, n=1 and an optional size of 1024x1024, 1024x1536 or 1536x1024; the gateway owns every provider field. Only a single PNG data[0].b64_json is accepted; URL, empty, multi-item or non-PNG responses fail closed. Shares the image request bucket; cost is a retail estimate, not billed usage. Live app-origin acceptance remains open."
     },
     {
       "catalogId": "FLUX.2-flex",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "Black Forest Labs",
         "name": "FLUX.2-flex",
@@ -100,7 +102,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-flex with width/height, num_images, output_format=png and server-owned safety_tolerance=2. The gateway may translate the OpenAI-shaped body; AI4IA needs only a canonical model name and an operation entry."
+      "notes": "Legacy route was APIM providers/blackforestlabs/v1/flux-2-flex with width/height, num_images, output_format=png and server-owned safety_tolerance=2. Mapped in apps_gateway.json with only /images/generations as an optional, generation-only choice (never the default image model and never offered for editing). The body carries exactly model, prompt, n=1 and an optional size of 1024x1024, 1024x1536 or 1536x1024; the gateway owns every provider field. Only a single PNG data[0].b64_json is accepted; URL, empty, multi-item or non-PNG responses fail closed. Shares the image request bucket; cost is a retail estimate, not billed usage. Live app-origin acceptance remains open."
     },
     {
       "catalogId": "mistral-document-ai-2512",
@@ -155,7 +157,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Source-callable through the owner-published ai4ia operation delta pinned in gateway_consumer_catalog.json; live app-origin acceptance remains open. Non-streaming JSON with Content-Length, 44040192-byte request cap, one attempt, no replay after 502/504/timeout. Prefer OCR 4.0: 2512 deprecates 2026-12-15 and retires 2027-02-15."
+      "notes": "Source-callable through the owner-published ai4ia operation delta pinned in gateway_consumer_catalog.json; live app-origin acceptance remains open. Non-streaming JSON with Content-Length, 44040192-byte request cap, one attempt, no replay after 502/504/timeout. GR-1 (approved 2026-12-14) retargets AI4IA's OCR selection to mistral-ocr-4-0's US Data Zone deployment ahead of this model's 2027-02-15 retirement; 2512 is retained only as a fallback option while the gateway keeps it mapped here, and must be removed if the gateway withdraws it."
     },
     {
       "catalogId": "mistral-ocr-4-0",
@@ -175,6 +177,13 @@
           "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
           "region": "swedencentral",
           "deployment": "mistral-ocr-4-0-slurmfactory-swedencentral-glbl"
+        },
+        {
+          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
+          "region": "eastus2",
+          "deployment": "mistral-ocr-4-0-dz",
+          "dataZone": "us",
+          "_comment": "GR-1 (approved 2026-12-14, confirmed same-day): the gateway's canonical physical deployment/alias is exactly mistral-ocr-4-0-dz; AI4IA's catalog row uses deploymentNameOverride to pin it rather than deriving the usual generated name."
         }
       ],
       "operation": "document OCR",
@@ -210,10 +219,11 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Preferred OCR source-callable candidate through the owner-published ai4ia operation delta pinned in gateway_consumer_catalog.json; live app-origin acceptance remains open. Non-streaming JSON with Content-Length, 44040192-byte request cap, one attempt, no replay after 502/504/timeout."
+      "notes": "Preferred OCR source-callable candidate through the owner-published ai4ia operation delta pinned in gateway_consumer_catalog.json; live app-origin acceptance remains open. Non-streaming JSON with Content-Length, 44040192-byte request cap, one attempt, no replay after 502/504/timeout. GR-1 (approved 2026-12-14) makes this AI4IA's default OCR selection: infra/models.json now orders its US Data Zone deployment first, so ModelCatalog.resolve_deployment() and the thin-gateway collapse in with_gateway_models() both report residency=us ahead of the existing global deployments."
     },
     {
       "catalogId": "embed-v-4-0",
+      "runtimeQualification": "candidate-not-qualified",
       "providerModel": {
         "format": "Cohere",
         "name": "embed-v-4-0",
@@ -264,7 +274,7 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "/embeddings already exists on the gateway; only a canonical model name and its operation entry are missing."
+      "notes": "Source-callable through the packaged /embeddings mapping with float encoding. Existing embedding defaults and dimensions are unchanged. Qualify an app-origin call and verify index and vector compatibility before selecting this backend."
     },
     {
       "catalogId": "gpt-audio-1.5",
@@ -377,7 +387,36 @@
         "partition": "ai4ia",
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
-      "notes": "Gateway owner confirmed LIVE 2026-12-11T21:58:13Z at b3fe67c2; candidate-not-qualified until app-origin acceptance. Packaged manifest selects Whisper with no env change; unset AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED follows issuance, explicit false disables. Owner-authorized snapshot delta and manifest provenance retained; only #767 hold lifted. Boundary-bearing multipart, no model form field or query; fixed Content-Length <=26214400, existing 25000000-byte file cap, no chunked upload or Content-Encoding. Gateway pins api-version 2024-10-21; 6 requests/minute, one attempt, no retry/failover/direct fallback. Honor Retry-After on 429/5xx for a later user action only. Whisper deprecates 2027-02-26; successor transcription models are not admitted."
+      "notes": "Gateway owner confirmed LIVE 2026-12-11T21:58:13Z at b3fe67c2; candidate-not-qualified until app-origin acceptance. Whisper remains selectable and is the default fallback only when the preferred gpt-transcribe choice is unavailable before dispatch. It retires 2027-02-26. Unset AI4IA_APPS_GATEWAY_TRANSCRIPTION_ENABLED follows issuance; explicit false disables transcription. Boundary-bearing multipart, no model form field or query; fixed Content-Length <=26214400, existing 25000000-byte file cap, no chunked upload or Content-Encoding. Gateway pins api-version 2024-10-21; it shares the 6 requests/minute counter with gpt-transcribe. One attempt, no retry/failover/direct fallback. Honor Retry-After on 429/5xx for a later user action only."
+    },
+    {
+      "catalogId": "gpt-transcribe",
+      "runtimeQualification": "candidate-not-qualified",
+      "providerModel": {
+        "format": "OpenAI",
+        "name": "gpt-transcribe",
+        "version": "2026-07-28"
+      },
+      "operation": "audio/transcriptions",
+      "gatewayPath": "/deployments/gpt-transcribe/audio/transcriptions",
+      "streaming": false,
+      "request": {
+        "contentType": "multipart/form-data; boundary=<boundary>",
+        "maxBodyBytes": 26214400,
+        "contentLengthRequired": true,
+        "query": false,
+        "chunked": false,
+        "contentEncoding": false,
+        "fields": {
+          "file": "audio bytes (at most 25000000 bytes)",
+          "response_format": "json",
+          "language": "optional ISO-639-1 hint, forwarded unchanged"
+        }
+      },
+      "response": {
+        "text": "string"
+      },
+      "notes": "Gateway workstream C live notice 2026-12-15T12:47Z. Both packages issue gpt-transcribe, the default when eligible, backed exclusively by eastus2 DataZoneStandard (US Data Zone). Send the issued name only in the path. Azure OpenAI 2024-10-21 accepts json or text; AI4IA requests json. 240 s backend timeout and minimum app read timeout; 6 requests/minute shared with Whisper, one attempt, no retries or failover. App-origin acceptance remains separate; target cutover 2027-02-19."
     },
     {
       "catalogId": "gpt-4o-mini-tts",
@@ -418,55 +457,6 @@
         "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
       },
       "notes": "Gateway workstream C contract, mapped in apps_gateway.json with only /audio/speech. The body carries exactly model, input, voice and optional response_format; instructions, speed, stream_format and stream=true are refused upstream as invalid_speech_request, so AI4IA never sends them. Binary response body returned unchanged; 60 rpm, unpriced, one attempt and no app retry."
-    },
-    {
-      "catalogId": "MAI-Thinking-1",
-      "providerModel": {
-        "format": "Microsoft",
-        "name": "MAI-Thinking-1",
-        "version": "2026-06-01"
-      },
-      "deployments": [
-        {
-          "account": "mf-aiforia-slurmfactory-eastus2-vypvgrncoed2o",
-          "region": "eastus2",
-          "deployment": "MAI-Thinking-1-slurmfactory-eastus2-glbl"
-        },
-        {
-          "account": "mf-aiforia-slurmfactory-swedencentral-vypvgrncoed2o",
-          "region": "swedencentral",
-          "deployment": "MAI-Thinking-1-slurmfactory-swedencentral-glbl"
-        }
-      ],
-      "operation": "MAI chat completions",
-      "gatewayPath": "/mai/chat/completions (new; legacy APIM mai/v1/chat/completions)",
-      "streaming": false,
-      "request": {
-        "model": "<canonical>",
-        "messages": [],
-        "max_tokens": 0
-      },
-      "response": {
-        "choices": [
-          {
-            "message": {
-              "content": "string"
-            }
-          }
-        ],
-        "usage": {}
-      },
-      "acceptance": {
-        "status": 200,
-        "origin": "AI4IA API app-origin call through the apps S7P lane",
-        "requiredHeaders": [
-          "x-gw-request-id",
-          "apim-request-id"
-        ],
-        "partition": "ai4ia",
-        "callerClientId": "39f0bdd7-4df0-4862-858c-fd96208d87cc"
-      },
-      "notes": "MAI-native chat surface with native model in body; no tools; no reasoning effort parameter."
     },
     {
       "catalogId": "claude-opus-5",
@@ -761,6 +751,18 @@
       "replacement": "gpt-4o-mini-tts",
       "decision": "Gateway workstream C remap (eaf4dd22), approved 2026-12-11.",
       "notes": "tts-hd 001 deprecates 2027-01-20 and no US gateway account will be created. infra/models.json sets runtimeEnabled=false (the deployment row is retained, not deleted); POST /api/voice/speech serves a saved or selected tts-hd choice with gpt-4o-mini-tts."
+    },
+    {
+      "catalogId": "MAI-Thinking-1",
+      "providerModel": {
+        "format": "Microsoft",
+        "name": "MAI-Thinking-1",
+        "version": "2026-06-01"
+      },
+      "operation": "MAI chat completions",
+      "replacement": null,
+      "decision": "Ian approved 2026-12-14 via the gateway coordinator (PR #765 tracking issue).",
+      "notes": "MAI-Thinking-1 (Preview) retires 2027-03-02 with no successor; the gateway withdraws mai/chat/completions after 2027-02-23. AI4IA drops MAI chat entirely: the model, its deployments and the /mai/chat/completions requirement are removed from infra/models.json, apps_gateway.json, gateway_consumer_catalog.json, pricing.json and model_traits.py/gateway_discovery.py. No replacement model is offered."
     }
   ],
   "separateRequirements": [

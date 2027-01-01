@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   updateSession: vi.fn(), getInspector: vi.fn(), listMemories: vi.fn(),
   getLibrarySummary: vi.fn(), createMemory: vi.fn(), updateMemory: vi.fn(),
   deleteMemory: vi.fn(), appendVoiceTurns: vi.fn(), getImageOptions: vi.fn(),
+  getCompareOptions: vi.fn(async () => ({ enabled: false })),
   messageListProps: vi.fn<(props: Parameters<typeof import("./MessageList").MessageList>[0]) => void>(),
   reviewToolApproval: vi.fn(), denyToolApproval: vi.fn(),
   apiErrorDetail: (reason: unknown) => reason instanceof Error ? reason.message : "Save failed",
@@ -528,6 +529,8 @@ describe("ChatApp conversation tools", () => {
     await openTools(user);
     await act(async () => resolve({ ...makeChatSession("A"), toolsEnabled: false }));
     expect(master()).toBeChecked();
+    expect(textarea()).toHaveValue("");
+    await user.type(textarea(), "Session B draft");
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(streams[0].input.sessionId).toBe("B");
   });

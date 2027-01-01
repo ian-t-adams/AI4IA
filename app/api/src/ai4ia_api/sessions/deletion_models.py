@@ -28,6 +28,20 @@ class DeletionUnavailableError(Exception):
     """The authoritative deletion/write state could not be established."""
 
 
+class ConversationBusyError(DeletionUnavailableError):
+    """A bounded precondition loop lost every attempt to concurrent changes.
+
+    The refused operation itself committed nothing (each attempt failed its
+    server-side precondition), so retrying it is never a duplicate. Earlier
+    writes by the same request are not covered by that statement. ``guard`` is
+    a fixed label for telemetry, never request data.
+    """
+
+    def __init__(self, guard: str, message: str) -> None:
+        super().__init__(message)
+        self.guard = guard
+
+
 class DeletionMigrationRequiredError(Exception):
     """An unversioned conversation requires separately approved enrollment."""
 

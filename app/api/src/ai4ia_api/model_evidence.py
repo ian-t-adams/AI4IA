@@ -170,7 +170,7 @@ def _parameters(body: dict[str, Any]) -> tuple[EffectiveModelParameters, bool]:
         return EffectiveModelParameters.model_validate(values), False
 
 
-def _usage(raw: dict[str, Any] | None) -> TokenUsage:
+def observed_token_usage(raw: dict[str, Any] | None) -> TokenUsage:
     # TokenUsage's legacy parser accepts totals-only reports. Those cannot price
     # input/output independently, so they must not turn into a free estimate.
     parsed = TokenUsage.parse(raw)
@@ -303,7 +303,7 @@ class CapturedModelCall:
 
     def report_usage(self, raw: dict[str, Any] | None, *, completed: bool = False) -> None:
         if raw is not None:
-            self.usage = _usage(raw)
+            self.usage = observed_token_usage(raw)
         self.completed = self.completed or completed
 
     def snapshot(self) -> ModelCallEvidence:

@@ -13,11 +13,12 @@
     "Names are opaque; applications must not infer physical deployments, routing or fallback.",
     "enabled is configuration eligibility, not application integration, release or runtime qualification.",
     "Unknown capability values are null, never inferred from model families.",
-    "No video, transcription, realtime, stateful/background Responses or Claude operation is issued here.",
-    "Only the two OCR entries incorporate the owner-authorized ai4ia operation delta recorded in their operationSource; candidate-not-qualified is not app-origin runtime acceptance.",
+    "The baseline snapshot issues no video, transcription, realtime, stateful/background Responses or Claude operation.",
+    "Rows with operationSource retain owner-authorized ai4ia operation deltas; candidate-not-qualified is not app-origin runtime acceptance.",
     "Responses requires store:false; no previous_response_id or background mode.",
     "Preserve existing app release holds, embedding dimensions and approved direct-service exceptions.",
     "GPT-6.2 Astra/Sol are deployed DataZoneStandard but omitted by current fleet routing and not granted.",
+    "Bare gpt-6-2-astra and gpt-6-2-sol remain not granted; the -dz names are separate issued identities with no Global fallback.",
     "Mistral-Large-3 has an unresolved AI4IA-origin backend 429 then 400; do not label it runtime-qualified.",
     "model-router is a routing promise, not a fixed model, and should not be a normal model picker default."
   ],
@@ -928,14 +929,32 @@
       "name": "gpt-6-1-terra",
       "displayModel": "gpt-6.1-terra",
       "modelVersion": "2026-10-26",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "sourceStatus": "owner-published-delta",
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
+      },
       "ai4ia": {
         "modelNameGranted": true,
-        "enabledOperations": [],
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "operation-not-enabled"
+        "availability": "enabled"
       },
-      "capabilitiesVersionMatched": false,
-      "providerCapabilities": null
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text,image",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "10/26/2027 00:00:00 +00:00"
+      }
     },
     {
       "name": "gpt-6-2-astra",
@@ -946,6 +965,37 @@
         "enabledOperations": [],
         "configuredButUnavailableOperations": [],
         "availability": "not-granted"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "11/17/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-2-astra-dz",
+      "displayModel": "gpt-6.2-astra",
+      "modelVersion": "2026-11-17",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "sourceStatus": "owner-published-delta",
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
+      },
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": true,
       "providerCapabilities": {
@@ -981,6 +1031,68 @@
         "temperatureSupported": null,
         "lifecycle": "Generally Available",
         "inferenceDeprecationDate": "11/17/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-2-sol-dz",
+      "displayModel": "gpt-6.2-sol",
+      "modelVersion": "2026-11-17",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "sourceStatus": "owner-published-delta",
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
+      },
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": "11/17/2027 00:00:00 +00:00"
+      }
+    },
+    {
+      "name": "gpt-6-3-astra",
+      "displayModel": "gpt-6.3-astra",
+      "modelVersion": "2026-12-11",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "sourceStatus": "owner-published-delta",
+        "sha256": "9773c4cd866280d3d54e6ac216fc9e2f29f7bfb263361be3734c164c90b641e8"
+      },
+      "ai4ia": {
+        "modelNameGranted": true,
+        "enabledOperations": [
+          "chat/completions",
+          "responses"
+        ],
+        "configuredButUnavailableOperations": [],
+        "availability": "enabled"
+      },
+      "capabilitiesVersionMatched": true,
+      "providerCapabilities": {
+        "inputModalities": "text,image,audio",
+        "outputModalities": "text",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "features": "agentsV2,reasoning,tool-calling,streaming",
+        "reasoningEfforts": null,
+        "temperatureSupported": null,
+        "lifecycle": "Generally Available",
+        "inferenceDeprecationDate": null
       }
     },
     {
@@ -1394,11 +1506,22 @@
       "name": "gpt-transcribe",
       "displayModel": "gpt-transcribe",
       "modelVersion": "2026-07-28",
+      "runtimeQualification": "candidate-not-qualified",
+      "operationSource": {
+        "gatewaySourceCommit": "2e02c5e85dc459cbb5be950e1ce91daccb1d78c4",
+        "path": "infra/generated/ai4ia-transcription-v2/manifest.json",
+        "sha256": "2a6c4d5c5ce0625099e4639604ffa49830b5efe339045caeef3eeadcbda62b94",
+        "contractPath": "docs/ai4ia-transcription-operation.md",
+        "sourceStatus": "source-only-not-applied",
+        "publicationDecision": "gateway workstream C live notice 2026-12-15T12:47Z (gateway PR #174, lease apim-transcription-v2-20261215)"
+      },
       "ai4ia": {
         "modelNameGranted": true,
-        "enabledOperations": [],
+        "enabledOperations": [
+          "deployments/{deployment}/audio/transcriptions"
+        ],
         "configuredButUnavailableOperations": [],
-        "availability": "operation-not-enabled"
+        "availability": "enabled"
       },
       "capabilitiesVersionMatched": false,
       "providerCapabilities": null
@@ -1651,81 +1774,6 @@
         "temperatureSupported": null,
         "lifecycle": "Generally Available",
         "inferenceDeprecationDate": "05/01/2027 00:00:00 +00:00"
-      }
-    },
-    {
-      "name": "mai-image-2-7",
-      "displayModel": "MAI-Image-2.7",
-      "modelVersion": "2026-11-02",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/images/generations"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text,image",
-        "outputModalities": "image",
-        "contextWindow": 32000,
-        "maxOutputTokens": 4096,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
-      }
-    },
-    {
-      "name": "mai-image-2-7-flash",
-      "displayModel": "MAI-Image-2.7-Flash",
-      "modelVersion": "2026-11-02",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/images/generations"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text,image",
-        "outputModalities": "image",
-        "contextWindow": 32000,
-        "maxOutputTokens": 4096,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "02/17/2027 00:00:00 +00:00"
-      }
-    },
-    {
-      "name": "mai-thinking-1",
-      "displayModel": "MAI-Thinking-1",
-      "modelVersion": "2026-06-01",
-      "ai4ia": {
-        "modelNameGranted": true,
-        "enabledOperations": [
-          "mai/chat/completions"
-        ],
-        "configuredButUnavailableOperations": [],
-        "availability": "enabled"
-      },
-      "capabilitiesVersionMatched": true,
-      "providerCapabilities": {
-        "inputModalities": "text",
-        "outputModalities": "text",
-        "contextWindow": 256000,
-        "maxOutputTokens": 64000,
-        "features": null,
-        "reasoningEfforts": null,
-        "temperatureSupported": null,
-        "lifecycle": "Preview",
-        "inferenceDeprecationDate": "03/02/2027 00:00:00 +00:00"
       }
     },
     {
