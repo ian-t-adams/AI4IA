@@ -32,7 +32,7 @@ What it does
 
 The bridge, in one line: the toolbox is consumed as a single "official MCP server";
 tools reuse the official MCP execution path and skills use its MCP resources through
-the governed progressive-disclosure loader. Everything is public preview; do not use
+the governed progressive-disclosure loader. The MCP bridge remains preview; do not use
 in production without validation.
 """
 
@@ -60,7 +60,6 @@ TOOLBOX_FEATURES_HEADER = {
     "Foundry-Features": "Toolboxes=V1Preview,Skills=V1Preview"
 }
 TOOLBOX_API_VERSION_QUERY = {"api-version": "v1"}
-SKILLS_FEATURES_HEADER = {"Foundry-Features": "Skills=V1Preview"}
 
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{0,38}[a-z0-9]$")  # matches infra/mcp-servers.schema.json
 _SKILL_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
@@ -363,6 +362,12 @@ def _public_https_url_error(value: str) -> str | None:
     return None
 
 
+def _forwards_client_headers(tool: dict[str, Any]) -> bool:
+    return tool.get("type") == "mcp" and (
+        "requestHeaderBindings" in tool or "request_header_bindings" in tool
+    )
+
+
 def validate_manifest(manifest: dict[str, Any]) -> list[str]:
     """Return a list of human-readable validation errors (empty => valid to provision).
 
@@ -408,6 +413,8 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
         if ttype not in _ALLOWED_TOOL_TYPES:
             errors.append(f"tools[{i}].type '{ttype}' is not one of {sorted(_ALLOWED_TOOL_TYPES)}.")
             continue
+        if _forwards_client_headers(tool):
+            errors.append(f"tools[{i}]: MCP client header forwarding is not supported.")
         if ttype in {"a2a", "a2a_preview"} and "baseUrl" in tool:
             base_url = tool["baseUrl"]
             if not isinstance(base_url, str):
@@ -599,7 +606,7 @@ def _project_client(project_endpoint: str) -> Any:
     except ImportError as exc:  # pragma: no cover - exercised only on live provisioning
         raise SystemExit(
             "azure-ai-projects is not installed. Install the optional provisioning group:\n"
-            '  uv pip install -e "app/api[foundry]"   # or: pip install azure-ai-projects==2.9.0 azure-identity'
+            '  uv pip install -e "app/api[foundry]"   # or: pip install azure-ai-projects==2.12.0 azure-identity'
         ) from exc
     return AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential())
 
@@ -610,7 +617,7 @@ def _sdk_models() -> Any:
     except ImportError as exc:  # pragma: no cover - exercised only without provisioning extra
         raise SystemExit(
             "azure-ai-projects is not installed. Install the optional provisioning group:\n"
-            '  uv pip install -e "app/api[foundry]"   # or: pip install azure-ai-projects==2.9.0 azure-identity'
+            '  uv pip install -e "app/api[foundry]"   # or: pip install azure-ai-projects==2.12.0 azure-identity'
         ) from exc
     return models
 
@@ -642,13 +649,7 @@ def _skill_content_from_download(chunks: Any) -> str:
 def _download_skill_version(
     project: Any, name: str, version: str
 ) -> str:
-    return _skill_content_from_download(
-        project.beta.skills.download_version(
-            name,
-            version,
-            headers=SKILLS_FEATURES_HEADER,
-        )
-    )
+    return _skill_content_from_download(project.skills.download_version(name, version))
 
 
 def create_skill_version(
@@ -657,13 +658,12 @@ def create_skill_version(
     """Create and activate one immutable Foundry skill version."""
     project = project or _project_client(project_endpoint)
     models = _sdk_models()
-    result = project.beta.skills.create_from_files(
+    result = project.skills.create_from_files(
         source.name,
         content=models.CreateSkillVersionFromFilesBody(
             files=[("SKILL.md", source.content.encode("utf-8"))],
             default=True,
         ),
-        headers=SKILLS_FEATURES_HEADER,
     )
     version = getattr(result, "version", None)
     if not version:
@@ -674,11 +674,7 @@ def create_skill_version(
     # Keep activation explicit even though the upload asks for default=True. If
     # this second call fails, ensure_skill() will find and reuse the immutable
     # matching version on retry rather than append a duplicate.
-    project.beta.skills.update(
-        source.name,
-        default_version=version,
-        headers=SKILLS_FEATURES_HEADER,
-    )
+    project.skills.update(source.name, default_version=version)
     return result
 
 
@@ -690,10 +686,7 @@ def ensure_skill(
 
     project = project or _project_client(project_endpoint)
     try:
-        skill = project.beta.skills.get(
-            source.name,
-            headers=SKILLS_FEATURES_HEADER,
-        )
+        skill = project.skills.get(source.name)
     except ResourceNotFoundError:
         return create_skill_version(source, project_endpoint, project=project), True
 
@@ -705,27 +698,16 @@ def ensure_skill(
         )
     current = _download_skill_version(project, source.name, default_version)
     if current == source.content:
-        return project.beta.skills.get_version(
-            source.name,
-            default_version,
-            headers=SKILLS_FEATURES_HEADER,
-        ), False
+        return project.skills.get_version(source.name, default_version), False
 
     # Reuse a matching version left behind by an interrupted activation.
-    for candidate in project.beta.skills.list_versions(
-        source.name,
-        headers=SKILLS_FEATURES_HEADER,
-    ):
+    for candidate in project.skills.list_versions(source.name):
         version = getattr(candidate, "version", None)
         if not version:
             continue
         if _download_skill_version(project, source.name, version) != source.content:
             continue
-        project.beta.skills.update(
-            source.name,
-            default_version=version,
-            headers=SKILLS_FEATURES_HEADER,
-        )
+        project.skills.update(source.name, default_version=version)
         return candidate, False
     return create_skill_version(source, project_endpoint, project=project), True
 
@@ -759,6 +741,8 @@ def _build_toolbox_kwargs(manifest: dict[str, Any], models: Any) -> dict[str, An
                 f"tool type '{tool['type']}' is not supported by the AI4IA toolbox adapter "
                 f"(creatable types: {sorted(_ALLOWED_TOOL_TYPES)})."
             )
+        if _forwards_client_headers(tool):
+            raise SystemExit("MCP client header forwarding is not supported.")
         model_cls = getattr(models, cls_name)
         fields = {k: v for k, v in _convert_keys(tool).items() if k != "type"}
         tools.append(model_cls(**fields))

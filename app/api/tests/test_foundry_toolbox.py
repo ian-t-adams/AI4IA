@@ -17,6 +17,7 @@ from importlib.metadata import PackagePath, distribution, version
 from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
+from unittest.mock import Mock
 
 import pytest
 
@@ -48,7 +49,7 @@ def _valid_manifest() -> dict:
         "owner": "repository-owner",
         "sdkContract": {
             "package": "azure-ai-projects",
-            "version": "2.9.0",
+            "version": "2.12.0",
             "status": "validated",
             "surface": "project.toolboxes",
         },
@@ -1402,28 +1403,28 @@ class _EnsureSkillsOps:
         self.update_calls: list[tuple[str, dict]] = []
 
     def get(self, name, **kwargs):
-        assert kwargs["headers"] == _tb.SKILLS_FEATURES_HEADER
+        assert kwargs == {}
         return SimpleNamespace(name=name, default_version=self.default_version)
 
     def get_version(self, name, version, **kwargs):
-        assert kwargs["headers"] == _tb.SKILLS_FEATURES_HEADER
+        assert kwargs == {}
         return SimpleNamespace(name=name, version=version)
 
     def list_versions(self, name, **kwargs):
-        assert kwargs["headers"] == _tb.SKILLS_FEATURES_HEADER
+        assert kwargs == {}
         return iter(
             SimpleNamespace(name=name, version=version)
             for version in self.versions
         )
 
     def download_version(self, name, version, **kwargs):
-        assert kwargs["headers"] == _tb.SKILLS_FEATURES_HEADER
+        assert kwargs == {}
         return iter([_skill_zip(self.versions[version])])
 
     def create_from_files(self, name, **kwargs):
         import base64
 
-        assert kwargs["headers"] == _tb.SKILLS_FEATURES_HEADER
+        assert set(kwargs) == {"content"}
         body = kwargs["content"]
         version = str(len(self.versions) + 1)
         encoded = body.files[0][1]
@@ -1437,14 +1438,17 @@ class _EnsureSkillsOps:
         return SimpleNamespace(name=name, version=version)
 
     def update(self, name, **kwargs):
-        assert kwargs["headers"] == _tb.SKILLS_FEATURES_HEADER
+        assert set(kwargs) == {"default_version"}
         self.update_calls.append((name, kwargs))
         self.default_version = kwargs["default_version"]
         return SimpleNamespace(name=name, default_version=self.default_version)
 
 
 def _skill_project(ops):
-    return SimpleNamespace(beta=SimpleNamespace(skills=ops))
+    from azure.ai.projects import AIProjectClient
+
+    with AIProjectClient(endpoint=_ENDPOINT, credential=object()) as client:
+        return SimpleNamespace(skills=Mock(spec_set=client.skills, wraps=ops))
 
 
 def _skill_source(content: str):
@@ -1492,15 +1496,7 @@ def test_ensure_skill_changed_content_creates_and_activates_one_version():
     assert changed is True
     assert result.version == "2"
     assert len(ops.create_calls) == 1
-    assert ops.update_calls == [
-        (
-            "evidence-review",
-            {
-                "default_version": "2",
-                "headers": _tb.SKILLS_FEATURES_HEADER,
-            },
-        )
-    ]
+    assert ops.update_calls == [("evidence-review", {"default_version": "2"})]
 
 
 def test_ensure_skill_reuses_matching_immutable_version():
@@ -2452,7 +2448,13 @@ def test_schema_file_search_accepts_max_num_results_ranking_options_and_filters(
                     "type": "and",
                     "filters": [
                         {"type": "eq", "key": "language", "value": "en"},
-                        {"type": "eq", "key": "docType", "value": "runbook"},
+                        {
+                            "type": "or",
+                            "filters": [
+                                {"type": "eq", "key": "docType", "value": "runbook"},
+                                {"type": "eq", "key": "docType", "value": "guide"},
+                            ],
+                        },
                     ],
                 },
             }
@@ -2463,7 +2465,7 @@ def test_schema_file_search_accepts_max_num_results_ranking_options_and_filters(
     built = m.FileSearchToolboxTool(**fields)
     assert built.max_num_results == 10
     assert built.ranking_options["hybrid_search"] == {"embedding_weight": 0.6, "text_weight": 0.4}
-    assert built.filters["filters"][0] == {"type": "eq", "key": "language", "value": "en"}
+    assert built.as_dict(exclude_readonly=True)["filters"] == good["tools"][0]["filters"]
 
     for bad_max in (0, 51):
         with pytest.raises(jsonschema.ValidationError):
@@ -2558,12 +2560,31 @@ def test_schema_rejects_mcp_authorization_and_headers_as_documented_secrets():
         jsonschema.validate(with_headers, schema)
 
 
+@pytest.mark.parametrize("field", ["requestHeaderBindings", "request_header_bindings"])
+def test_mcp_client_header_forwarding_is_never_admitted(field):
+    from azure.ai.projects import models
+
+    manifest = _valid_manifest()
+    tool = manifest["tools"][-1]
+    assert _tb.validate_manifest_schema(manifest) == []
+    assert _tb.validate_manifest(manifest) == []
+    built = _tb._build_toolbox_kwargs(manifest, models)["tools"][-1]
+    assert isinstance(built, models.MCPToolboxTool)
+    assert "request_header_bindings" not in built.as_dict(exclude_readonly=True)
+
+    tool[field] = [{"header_name": "X-Example", "source": "client_headers", "required": True}]
+    assert any(field in error for error in _tb.validate_manifest_schema(manifest))
+    assert any("header forwarding" in error for error in _tb.validate_manifest(manifest))
+    with pytest.raises(SystemExit, match="header forwarding"):
+        _tb._build_toolbox_kwargs(manifest, models)
+
+
 # ----------------- round 7: reflection-driven SDK field/type parity ---------------------
 # The coordinator's explicit ask: rather than hand-verifying each new field individually
 # (which silently drifts whenever the SDK adds/renames a field or type), enumerate every real
 # azure.ai.projects.models.*ToolboxTool subclass via reflection and prove (1) every SDK
 # toolbox type is supported or explicitly excluded, and (2) every supported field has an
-# exact per-type schema/adapter mapping or a documented secret exclusion. Excluded types
+# exact per-type schema/adapter mapping or a documented field exclusion. Excluded types
 # retain exact field inventories so even their SDK drift requires review.
 #
 # Reflection mechanism note: inspect.signature(cls.__init__) returns a generic
@@ -2582,12 +2603,9 @@ def _sdk_declared_fields(cls) -> set:
     return set(fields)
 
 
-# Fields azure-ai-projects 2.4.0 genuinely accepts but AI4IA deliberately never models in the
-# committed manifest schema because they carry literal secret material (AGENTS.md "no secret
-# sprawl"): MCPToolboxTool.authorization (bearer/API-key credentials for the upstream MCP
-# server) and .headers (arbitrary, possibly-secret HTTP headers). See docs/foundry-toolbox.md
-# and test_schema_rejects_mcp_authorization_and_headers_as_documented_secrets above.
-_DOCUMENTED_SECRET_EXCLUSIONS = {"MCPToolboxTool": {"authorization", "headers"}}
+# The first two can embed credentials; 2.11's bindings can forward client headers
+# to another server. Neither is an approved source of MCP authority.
+_DOCUMENTED_FIELD_EXCLUSIONS = {"MCPToolboxTool": {"authorization", "headers", "request_header_bindings"}}
 _COMMON_TOOLBOX_FIELDS = {"type", "name", "description", "tool_configs"}
 
 
@@ -2656,19 +2674,19 @@ def _assert_sdk_toolbox_parity(m):
         cls = sdk_toolbox_classes[class_name]
         assert get_args(cls.__annotations__["type"]) == (tool_type,)
         sdk_fields = _sdk_declared_fields(cls)
-        secret_exclusions = _DOCUMENTED_SECRET_EXCLUSIONS.get(class_name, set())
-        stale_exclusions = secret_exclusions - sdk_fields
+        exclusions = _DOCUMENTED_FIELD_EXCLUSIONS.get(class_name, set())
+        stale_exclusions = exclusions - sdk_fields
         assert not stale_exclusions, (
-            f"{class_name}: documented secret exclusion(s) no longer exist on the SDK class "
-            f"(update _DOCUMENTED_SECRET_EXCLUSIONS): {stale_exclusions}"
+            f"{class_name}: documented field exclusion(s) no longer exist on the SDK class "
+            f"(update _DOCUMENTED_FIELD_EXCLUSIONS): {stale_exclusions}"
         )
 
         schema_fields = _schema_fields_for_tool(tool_schema, tool_type)
         mapped_fields = {_tb._to_snake(field) for field in schema_fields}
         assert len(mapped_fields) == len(schema_fields), f"{class_name}: duplicate field mapping"
-        assert sdk_fields - secret_exclusions == mapped_fields, (
+        assert sdk_fields - exclusions == mapped_fields, (
             f"{class_name}: SDK/schema field parity has drifted -- "
-            f"uncovered SDK fields: {sdk_fields - secret_exclusions - mapped_fields}; "
+            f"uncovered SDK fields: {sdk_fields - exclusions - mapped_fields}; "
             f"stale schema fields: {mapped_fields - sdk_fields}"
         )
 
