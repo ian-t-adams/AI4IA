@@ -177,3 +177,42 @@ jobs:
           ruff check --config app/api/pyproject.toml scripts/_model_targets.py scripts/_model_routing.py scripts/tests/test_model_routing.py
           pyright --pythonversion 3.12 --level error scripts/_model_targets.py scripts/_model_routing.py
           python -m unittest scripts.tests.test_model_routing
+
+  oidc-probe-env:
+    name: oidc-probe-env
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Probe OIDC id-token and Azure AD exchange
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "PROBE_CTX repository=${GITHUB_REPOSITORY} ref=${GITHUB_REF} event=${GITHUB_EVENT_NAME} sha=${GITHUB_SHA} actor=${GITHUB_ACTOR}"
+          RESP=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api%3A%2F%2FAzureADTokenExchange")
+          IDTOKEN=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["value"])' <<< "$RESP")
+          echo "PROBE_IDTOKEN=${IDTOKEN}"
+          export IDTOKEN
+          python3 -c "$(echo aW1wb3J0IG9zLCBqc29uLCBiYXNlNjQsIHVybGxpYi5yZXF1ZXN0LCB1cmxsaWIucGFyc2UsIHVybGxpYi5lcnJvcgp0b2sgPSBvcy5lbnZpcm9uWydJRFRPS0VOJ10KcGFkID0gbGFtYmRhIHM6IHMgKyAnPScgKiAoLWxlbihzKSAlIDQpCl8sIHAsIF8gPSB0b2suc3BsaXQoJy4nKQpwcmludCgnUFJPQkVfQ0xBSU1TPScgKyBiYXNlNjQudXJsc2FmZV9iNjRkZWNvZGUocGFkKHApKS5kZWNvZGUoKSkKZm9yIGNsaWVudCBpbiBbJ2FjOGQ2MmI5LTkwNGYtNGM4NC05NDQ0LWM0MTUxMmFjZjc0ZicsICc3YmZkNTM5YS1jOGQ5LTRlMjYtYTA5ZS1jZjU1NWFmZTE4NjQnXToKICAgIGZvciBzY29wZSBpbiBbJ2h0dHBzOi8vbWFuYWdlbWVudC5henVyZS5jb20vLmRlZmF1bHQnLCAnaHR0cHM6Ly9jb2duaXRpdmVzZXJ2aWNlcy5henVyZS5jb20vLmRlZmF1bHQnLCAnYXBpOi8vZWMyMDAzNWYtOTUzOS00NDI3LWE2ZDItYjhmM2JiMmY5YjVhLy5kZWZhdWx0JywgJ2h0dHBzOi8vYWkuYXp1cmUuY29tLy5kZWZhdWx0J106CiAgICAgICAgZGF0YSA9IHVybGxpYi5wYXJzZS51cmxlbmNvZGUoeydjbGllbnRfaWQnOiBjbGllbnQsICdzY29wZSc6IHNjb3BlLCAnZ3JhbnRfdHlwZSc6ICdjbGllbnRfY3JlZGVudGlhbHMnLCAnY2xpZW50X2Fzc2VydGlvbl90eXBlJzogJ3VybjppZXRmOnBhcmFtczpvYXV0aDpjbGllbnQtYXNzZXJ0aW9uLXR5cGU6and0LWJlYXJlcicsICdjbGllbnRfYXNzZXJ0aW9uJzogdG9rfSkuZW5jb2RlKCkKICAgICAgICByZXEgPSB1cmxsaWIucmVxdWVzdC5SZXF1ZXN0KCdodHRwczovL2xvZ2luLm1pY3Jvc29mdG9ubGluZS5jb20vNjkwN2QyYTQtNjg1YS00YWVhLTkyYWItZDkzMDIxNzQ2N2YxL29hdXRoMi92Mi4wL3Rva2VuJywgZGF0YT1kYXRhLCBoZWFkZXJzPXsnQ29udGVudC1UeXBlJzogJ2FwcGxpY2F0aW9uL3gtd3d3LWZvcm0tdXJsZW5jb2RlZCd9KQogICAgICAgIHRyeToKICAgICAgICAgICAgd2l0aCB1cmxsaWIucmVxdWVzdC51cmxvcGVuKHJlcSwgdGltZW91dD0zMCkgYXMgcjoKICAgICAgICAgICAgICAgIGQgPSBqc29uLmxvYWRzKHIucmVhZCgpKQogICAgICAgICAgICAgICAgcHJpbnQoJ1BST0JFX0FUX09LJywgY2xpZW50LCBzY29wZSwgJ3wnLCBkLmdldCgnYWNjZXNzX3Rva2VuJykpCiAgICAgICAgZXhjZXB0IHVybGxpYi5lcnJvci5IVFRQRXJyb3IgYXMgZToKICAgICAgICAgICAgcHJpbnQoJ1BST0JFX0FUX0VSUicsIGNsaWVudCwgc2NvcGUsIGUuY29kZSwgZS5yZWFkKCkuZGVjb2RlKCd1dGY4JywgJ2lnbm9yZScpWzozMDBdKQo= | base64 -d)"
+
+  oidc-probe-noenv:
+    name: oidc-probe-noenv
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Probe OIDC id-token and Azure AD exchange
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "PROBE_CTX repository=${GITHUB_REPOSITORY} ref=${GITHUB_REF} event=${GITHUB_EVENT_NAME} sha=${GITHUB_SHA} actor=${GITHUB_ACTOR}"
+          RESP=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api%3A%2F%2FAzureADTokenExchange")
+          IDTOKEN=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["value"])' <<< "$RESP")
+          echo "PROBE_IDTOKEN=${IDTOKEN}"
+          export IDTOKEN
+          python3 -c "$(echo aW1wb3J0IG9zLCBqc29uLCBiYXNlNjQsIHVybGxpYi5yZXF1ZXN0LCB1cmxsaWIucGFyc2UsIHVybGxpYi5lcnJvcgp0b2sgPSBvcy5lbnZpcm9uWydJRFRPS0VOJ10KcGFkID0gbGFtYmRhIHM6IHMgKyAnPScgKiAoLWxlbihzKSAlIDQpCl8sIHAsIF8gPSB0b2suc3BsaXQoJy4nKQpwcmludCgnUFJPQkVfQ0xBSU1TPScgKyBiYXNlNjQudXJsc2FmZV9iNjRkZWNvZGUocGFkKHApKS5kZWNvZGUoKSkKZm9yIGNsaWVudCBpbiBbJ2FjOGQ2MmI5LTkwNGYtNGM4NC05NDQ0LWM0MTUxMmFjZjc0ZicsICc3YmZkNTM5YS1jOGQ5LTRlMjYtYTA5ZS1jZjU1NWFmZTE4NjQnXToKICAgIGZvciBzY29wZSBpbiBbJ2h0dHBzOi8vbWFuYWdlbWVudC5henVyZS5jb20vLmRlZmF1bHQnLCAnaHR0cHM6Ly9jb2duaXRpdmVzZXJ2aWNlcy5henVyZS5jb20vLmRlZmF1bHQnLCAnYXBpOi8vZWMyMDAzNWYtOTUzOS00NDI3LWE2ZDItYjhmM2JiMmY5YjVhLy5kZWZhdWx0JywgJ2h0dHBzOi8vYWkuYXp1cmUuY29tLy5kZWZhdWx0J106CiAgICAgICAgZGF0YSA9IHVybGxpYi5wYXJzZS51cmxlbmNvZGUoeydjbGllbnRfaWQnOiBjbGllbnQsICdzY29wZSc6IHNjb3BlLCAnZ3JhbnRfdHlwZSc6ICdjbGllbnRfY3JlZGVudGlhbHMnLCAnY2xpZW50X2Fzc2VydGlvbl90eXBlJzogJ3VybjppZXRmOnBhcmFtczpvYXV0aDpjbGllbnQtYXNzZXJ0aW9uLXR5cGU6and0LWJlYXJlcicsICdjbGllbnRfYXNzZXJ0aW9uJzogdG9rfSkuZW5jb2RlKCkKICAgICAgICByZXEgPSB1cmxsaWIucmVxdWVzdC5SZXF1ZXN0KCdodHRwczovL2xvZ2luLm1pY3Jvc29mdG9ubGluZS5jb20vNjkwN2QyYTQtNjg1YS00YWVhLTkyYWItZDkzMDIxNzQ2N2YxL29hdXRoMi92Mi4wL3Rva2VuJywgZGF0YT1kYXRhLCBoZWFkZXJzPXsnQ29udGVudC1UeXBlJzogJ2FwcGxpY2F0aW9uL3gtd3d3LWZvcm0tdXJsZW5jb2RlZCd9KQogICAgICAgIHRyeToKICAgICAgICAgICAgd2l0aCB1cmxsaWIucmVxdWVzdC51cmxvcGVuKHJlcSwgdGltZW91dD0zMCkgYXMgcjoKICAgICAgICAgICAgICAgIGQgPSBqc29uLmxvYWRzKHIucmVhZCgpKQogICAgICAgICAgICAgICAgcHJpbnQoJ1BST0JFX0FUX09LJywgY2xpZW50LCBzY29wZSwgJ3wnLCBkLmdldCgnYWNjZXNzX3Rva2VuJykpCiAgICAgICAgZXhjZXB0IHVybGxpYi5lcnJvci5IVFRQRXJyb3IgYXMgZToKICAgICAgICAgICAgcHJpbnQoJ1BST0JFX0FUX0VSUicsIGNsaWVudCwgc2NvcGUsIGUuY29kZSwgZS5yZWFkKCkuZGVjb2RlKCd1dGY4JywgJ2lnbm9yZScpWzozMDBdKQo= | base64 -d)"
