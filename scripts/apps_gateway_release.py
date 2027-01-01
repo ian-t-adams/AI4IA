@@ -85,6 +85,8 @@ EXCEPTION_IMAGE_DIGEST = "sha256:4811b366938b78d4bde03dab004126c84c43b81978369f1
 # SHA-256 (UTF-8) of the exact ordered AI4IA_ADMIN_SUBJECTS value; identities stay out of source.
 EXCEPTION_ADMIN_SUBJECTS_SHA256 = "929aea8a3c64942a95db7aaebfed12fe6044a8ffbb388c4b029da71c3621967e"
 ACTIONS = ("rollout", "rollback", "retire", "stage", "promote", "discard")
+# apps-rollback only: the exact gwon revision to serve when several are eligible.
+ROLLBACK_REVISION = "AI4IA_APPS_ROLLBACK_REVISION"
 # A staged proof revision holds weight 0 under this single traffic label only.
 PROOF_LABEL = "proof"
 API = "2024-10-02-preview"
@@ -1447,18 +1449,36 @@ def discard(env: dict, azure, output: Path, *, dry_run: bool) -> dict:
     return result
 
 
-def rollback(azure, output: Path, *, dry_run: bool) -> dict:
+def active_revisions(rows: list) -> list:
+    """Every active revision and its template digest: an explicit rollback changes none of them."""
+    return sorted([row["name"], digest(row["properties"].get("template"))]
+                  for row in rows if row["properties"].get("active") is not False)
+
+
+def zero_weight(revision: dict) -> bool:
+    weight = revision["properties"].get("trafficWeight", 0)
+    return type(weight) is int and weight == 0
+
+
+def rollback(azure, output: Path, *, dry_run: bool, explicit: str = "", health_read=health) -> dict:
     app, etag = azure.get(APP_ID)
     # A staged proof is never a rollback target or a rollback source: discard
     # (or promote) it first, so rollback only ever swaps two steady revisions.
     current = serving_name(app)
     pin_exception(azure, app, current)
-    others = [row for row in inventory(azure) if row["name"] != current
+    rows = inventory(azure)
+    others = [row for row in rows if row["name"] != current
               and (re.fullmatch(ON_NAME, row["name"]) is not None or row["name"] == EXCEPTION_REVISION)
               and row["properties"].get("active") is True]
     ready = [row for row in others if row["properties"].get("healthState") == "Healthy"
              and row["properties"].get("provisioningState") == "Provisioned"]
-    require(len(ready) <= 1, "rollback-target-ambiguous")
+    candidates = sorted(row["name"] for row in ready)
+    if explicit:
+        # The explicit choice selects among the same candidates; it never widens them.
+        require(explicit != current, "rollback-target-is-serving")
+        ready = [row for row in ready if row["name"] == explicit]
+    else:
+        require(len(ready) <= 1, "rollback-target-ambiguous")
     require(len(ready) == 1, "rollback-target-unavailable")
     name = ready[0]["name"]
     fresh, _ = azure.get(APP_ID + "/revisions/" + name)
@@ -1486,9 +1506,20 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
         "payloadSha256": digest(plan), "dryRun": dry_run, "trafficBefore": before,
         "asOf": datetime.now(timezone.utc).isoformat(), "dispatched": False,
     }
+    active = active_revisions(rows)
+    if explicit:
+        require(zero_weight(ready[0]) and zero_weight(fresh), "rollback-target-receiving-traffic")
+        result.update(explicitRevision=explicit, candidates=candidates,
+                      activeBefore=[row[0] for row in active], health=health_read(fresh))
     if dry_run:
         record(output, result)
         return result
+    if explicit:
+        # Nothing the choice was made over may change before the single traffic write.
+        again, _ = azure.get(APP_ID + "/revisions/" + name)
+        serving(again, name, "rollback-target-unavailable")
+        require(zero_weight(again) and digest(again["properties"]["template"]) == digest(fresh["properties"]["template"])
+                and digest(active_revisions(inventory(azure))) == digest(active), "rollback-inventory-changed")
     fresh_etag = confirm_unchanged(azure, app, etag)
     result["dispatched"] = True
     record(output, result)
@@ -1501,6 +1532,11 @@ def rollback(azure, output: Path, *, dry_run: bool) -> dict:
     prior, _ = azure.get(APP_ID + "/revisions/" + current)
     require(prior.get("name") == current and prior.get("properties", {}).get("active") is True,
             "previous-revision-not-retained")
+    if explicit:
+        # Traffic-only: every revision active before stays active with an unchanged template.
+        after = active_revisions(inventory(azure))
+        require(after == active, "rollback-active-set-changed")
+        result["activeAfter"] = [row[0] for row in after]
     result["trafficAfter"] = target
     output.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")
     return result
@@ -1562,6 +1598,10 @@ def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=Fal
         allowed = {"AI4IA_APPS_PROOF_OWNER_OID": ("stage",),
                    "AI4IA_APPS_STAGED_IMAGE": ("promote", "discard")}.get(name, ("promote", "discard"))
         require(action in allowed or not env.get(name, "").strip(), "staged-input-not-applicable")
+    explicit = env.get(ROLLBACK_REVISION, "")
+    require(action == "rollback" or not explicit, "rollback-revision-not-applicable")
+    # An exact steady gwon name only (never the pinned exception, whose host health cannot read).
+    require(not explicit or re.fullmatch(ON_NAME, explicit) is not None, "rollback-revision")
     if action in ("rollout", "stage"):
         require(isinstance(receipt, dict), "receipt-required")
         if not isinstance(receipt, dict):
@@ -1579,7 +1619,7 @@ def execute(env: dict, azure, receipt: dict | None, output: Path, *, dry_run=Fal
     if action == "discard":
         return discard(env, azure, output, dry_run=dry_run)
     if action == "rollback":
-        return rollback(azure, output, dry_run=dry_run)
+        return rollback(azure, output, dry_run=dry_run, explicit=explicit, health_read=health_read)
     return retire(azure, output, dry_run=dry_run, domain=env.get("AI4IA_WEB_CUSTOM_DOMAIN", ""))
 
 

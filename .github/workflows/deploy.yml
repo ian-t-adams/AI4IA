@@ -117,6 +117,10 @@ on:
         description: "web-rollback only: exact other active revision from the reviewed web release receipt"
         type: string
         default: ""
+      apps_rollback_revision:
+        description: "apps-rollback only: exact other active gwon revision to serve; empty keeps the single-candidate rule"
+        type: string
+        default: ""
       provision:
         description: "Ordinary release: reconcile with azd. Scoped preview/deploy: only the selected private packet"
         type: boolean
@@ -231,6 +235,7 @@ jobs:
           AI4IA_APPS_STAGED_REVISION: ${{ inputs.staged_revision }}
           AI4IA_APPS_STAGED_BASELINE: ${{ inputs.staged_baseline }}
           AI4IA_APPS_STAGED_IMAGE: ${{ inputs.staged_image }}
+          AI4IA_APPS_ROLLBACK_REVISION: ${{ inputs.apps_rollback_revision }}
         run: |
           set -euo pipefail
           directory="$RUNNER_TEMP/apps-gateway-release"
@@ -299,7 +304,8 @@ jobs:
           MEDIA_PROFILE: ${{ inputs.media_profile }}
           MEDIA_EXTRA_RELEASE_INPUTS: >-
             ${{ toJSON(inputs.api_image_receipt != '' || inputs.proof_owner_oid != '' ||
-            inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '') }}
+            inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '' ||
+            inputs.apps_rollback_revision != '') }}
           AI4IA_DEPLOYMENT_ENABLED: ${{ vars.AI4IA_DEPLOYMENT_ENABLED }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -336,7 +342,8 @@ jobs:
         ${{ toJSON(inputs.api_image_receipt != '' || inputs.pair_image_receipt != '' ||
         inputs.media_profile != '' ||
         inputs.web_rollback_revision != '' || inputs.proof_owner_oid != '' ||
-        inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '') }}
+        inputs.staged_revision != '' || inputs.staged_baseline != '' || inputs.staged_image != '' ||
+        inputs.apps_rollback_revision != '') }}
       AI4IA_API_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_IMAGE_PRODUCER_ENABLED }}
       AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED: ${{ vars.AI4IA_API_WEB_IMAGE_PRODUCER_ENABLED }}
       AI4IA_WEB_RELEASE_ENABLED: ${{ vars.AI4IA_WEB_RELEASE_ENABLED }}

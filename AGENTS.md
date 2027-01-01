@@ -471,7 +471,9 @@ rollback/retire take no receipt. Rollout derives a new `gwon-` revision from the
 single unlabeled 100% `gwon-` template, drops the explicit `LEGACY_ENV` rows,
 refuses a remaining legacy `secretRef`, and moves traffic only after health.
 Rollback swaps 100% to the single other active healthy `gwon-` revision (re-run
-rolls forward for ordinary releases); retire deactivates every other active gw/gwon/c2/c3 revision.
+rolls forward for ordinary releases). With several eligible, it swaps only to the
+exact one named in `apps_rollback_revision`: traffic only, refused if the active
+inventory moves. Retire deactivates every other active gw/gwon/c2/c3 revision.
 Flag-off is not a rollback: startup refuses it. After retire, roll back by
 reverting main, producing a new image and running `apps-rollout`; a prior digest
 cannot be reused once API inputs change. The exact production gateway peering is

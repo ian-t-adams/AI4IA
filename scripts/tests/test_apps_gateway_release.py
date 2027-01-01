@@ -815,6 +815,141 @@ class RollbackTests(Base):
                 self.assertEqual(cloud.writes, [])
         self.assertEqual(self.release(Cloud(older=True), "rollback")["revision"], OLDER)
 
+    THIRD = MODULE.APP + "--gwon-7654321-47700000001"
+
+    def three(self):
+        """SERVING at 100% with two healthy zero-weight alternatives: the default refuses as ambiguous."""
+        cloud = Cloud(older=True)
+        cloud.revisions[self.THIRD] = Cloud.revision(self.THIRD, template(self.THIRD[len(MODULE.APP) + 2:], "f"))
+        return cloud
+
+    @staticmethod
+    def active(cloud):
+        return sorted(name for name, row in cloud.revisions.items() if row["properties"]["active"])
+
+    def test_explicit_revision_selects_one_of_several_without_deactivating(self):
+        for choice in (OLDER, self.THIRD):
+            with self.subTest(choice=choice):
+                cloud = self.three()
+                active = self.active(cloud)
+                with self.assertRaisesRegex(MODULE.Refused, "^rollback-target-ambiguous$"):
+                    self.release(cloud, "rollback")
+                result = self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=choice)
+                self.assertEqual((result["previousRevision"], result["revision"], result["explicitRevision"]),
+                                 (SERVING, choice, choice))
+                self.assertEqual(result["candidates"], sorted([OLDER, self.THIRD]))
+                self.assertEqual((result["activeBefore"], result["activeAfter"]), (active, active))
+                self.assertEqual(result["health"], HEALTH)
+                self.assertEqual(cloud.writes, [{"properties": {"configuration": {"ingress": {
+                    "traffic": [{"revisionName": choice, "weight": 100}]}}}}])
+                self.assertEqual(cloud.traffic(), [{"revisionName": choice, "weight": 100}])
+                self.assertEqual(self.active(cloud), active)
+                # No implicit roll-forward: still ambiguous, and going back is another explicit choice.
+                with self.assertRaisesRegex(MODULE.Refused, "^rollback-target-ambiguous$"):
+                    self.release(cloud, "rollback")
+                self.assertEqual(self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=SERVING)["revision"],
+                                 SERVING)
+                self.assertEqual(self.active(cloud), active)
+
+    def test_explicit_revision_refusals_never_write(self):
+        def inactive(cloud):
+            cloud.revisions[OLDER]["properties"]["active"] = False
+
+        def unhealthy(cloud):
+            cloud.revisions[OLDER]["properties"]["healthState"] = "Unhealthy"
+
+        def provisioning(cloud):
+            cloud.revisions[OLDER]["properties"]["provisioningState"] = "Provisioning"
+
+        def weighted(cloud):
+            cloud.revisions[OLDER]["properties"]["trafficWeight"] = 10
+
+        def staged(cloud):
+            cloud.app["properties"]["configuration"]["ingress"]["traffic"] = MODULE.staged_traffic(SERVING, OLDER)
+
+        def pilot(cloud):
+            cloud.revisions[OLDER]["properties"]["template"]["containers"][0]["env"].append(
+                {"name": MODULE.VIDEO_WINDOW, "value": "synthetic"})
+
+        cases = [("^rollback-revision$", value, None) for value in (
+            " ", OLDER + "\n", " " + OLDER, OLDER.upper(), OLDER[len(MODULE.APP) + 2:], MODULE.EXCEPTION_REVISION,
+            MODULE.APP + "--gw-1234567-47700000000", MODULE.APP + "--c3-d6f03ff-82642864",
+            "ca-web-slurmfactory--gwon-1234567-47700000000")]
+        cases += [
+            ("^rollback-target-is-serving$", SERVING, None),
+            ("^rollback-target-unavailable$", MODULE.APP + "--gwon-fffffff-1", None),
+            ("^rollback-target-unavailable$", OLDER, inactive),
+            ("^rollback-target-unavailable$", OLDER, unhealthy),
+            ("^rollback-target-unavailable$", OLDER, provisioning),
+            ("^rollback-target-receiving-traffic$", OLDER, weighted),
+            ("^staged-proof-pending$", OLDER, staged),
+            ("^rollback-cannot-enable-video-pilot$", OLDER, pilot),
+        ]
+        for reason, value, change in cases:
+            with self.subTest(reason=reason, value=value):
+                cloud = self.three()
+                if change:
+                    change(cloud)
+                with self.assertRaisesRegex(MODULE.Refused, reason):
+                    self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=value)
+                self.assertEqual(cloud.writes, [])
+        for action in ("rollout", "retire", "stage", "promote", "discard"):
+            with self.subTest(action=action), self.assertRaisesRegex(MODULE.Refused, "^rollback-revision-not-applicable$"):
+                self.release(self.three(), action, AI4IA_APPS_ROLLBACK_REVISION=OLDER)
+        cloud = self.three()
+        with tempfile.TemporaryDirectory() as directory, \
+                self.assertRaisesRegex(MODULE.Refused, "^revision-health$"):
+            MODULE.execute({**ENV, "AI4IA_APPS_RELEASE_ACTION": "rollback", "AI4IA_APPS_ROLLBACK_REVISION": OLDER,
+                            "GITHUB_EVENT_PATH": dispatch_event(directory, "rollback")}, cloud, None,
+                           Path(directory) / "x.json", health_read=lambda _: MODULE.require(False, "revision-health"))
+        self.assertEqual(cloud.writes, [])
+        self.assertEqual(self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=OLDER)["revision"], OLDER)
+
+    def changing(self, cloud, listing: int, change):
+        """Apply ``change`` just before the given revision-inventory read."""
+        real, reads = cloud.get, []
+
+        def get(path):
+            if path == MODULE.APP_ID + "/revisions":
+                reads.append(path)
+                if len(reads) == listing:
+                    change(cloud)
+            return real(path)
+        return patch.object(cloud, "get", side_effect=get)
+
+    def test_explicit_revision_refuses_a_changed_inventory_before_dispatch(self):
+        def deactivate(cloud):
+            cloud.revisions[self.THIRD]["properties"]["active"] = False
+
+        def activate(cloud):
+            extra = MODULE.APP + "--gwon-bbbbbbb-1"
+            cloud.revisions[extra] = Cloud.revision(extra, template(extra[len(MODULE.APP) + 2:], "a"))
+
+        def retemplate(cloud):
+            cloud.revisions[OLDER]["properties"]["template"]["scale"]["maxReplicas"] = 4
+
+        for change in (deactivate, activate, retemplate):
+            with self.subTest(change=change.__name__):
+                cloud = self.three()
+                with self.changing(cloud, 2, change), \
+                        self.assertRaisesRegex(MODULE.Refused, "^rollback-inventory-changed$"):
+                    self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=OLDER)
+                self.assertEqual(cloud.writes, [])
+                self.assertEqual(cloud.traffic(), [{"revisionName": SERVING, "weight": 100}])
+
+    def test_explicit_revision_reports_any_deactivation_after_dispatch(self):
+        cloud = self.three()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "execution.json"
+            with self.changing(cloud, 3, lambda c: c.revisions[self.THIRD]["properties"].update(active=False)), \
+                    self.assertRaisesRegex(MODULE.Refused, "^rollback-active-set-changed$"):
+                MODULE.execute({**ENV, "AI4IA_APPS_RELEASE_ACTION": "rollback", "AI4IA_APPS_ROLLBACK_REVISION": OLDER,
+                                "GITHUB_EVENT_PATH": dispatch_event(directory, "rollback")}, cloud, None, output,
+                               health_read=lambda _: HEALTH)
+            # Uncertain, never replayed: the receipt records the single dispatched write.
+            self.assertIn('"dispatched": true', output.read_text())
+        self.assertEqual(len(cloud.writes), 1)
+
 
 class RetireTests(Base):
     def test_retire_includes_later_pages_and_refuses_foreign_targets_before_writes(self):
@@ -2097,6 +2232,45 @@ class MemberVideoReleaseTests(Base):
                                    ("retire", "keep-member-video-rollback")):
                 with self.subTest(action=action), self.assertRaisesRegex(MODULE.Refused, f"^{reason}$"):
                     self.release(self.cloud, action, dry_run=True, GITHUB_RUN_ID="459", **self.domain)
+
+    def test_explicit_rollback_between_member_and_member_off_alternatives(self):
+        # The live shape after an ordinary release over a retained member-off fallback:
+        # LATER serves, MEMBER (pre-change, member video on) and NEW (member video off, same avatars) stay active.
+        self.enable()
+        self.assertEqual(self.release(self.cloud, GITHUB_RUN_ID="458", **self.domain)["revision"], self.LATER)
+
+        def active(cloud):
+            return sorted(name for name, row in cloud.revisions.items() if row["properties"]["active"])
+
+        expected = sorted([NEW, self.MEMBER, self.LATER])
+        self.assertEqual(active(self.cloud), expected)
+        writes = len(self.cloud.writes)
+        with self.assertRaisesRegex(MODULE.Refused, "^rollback-target-ambiguous$"):
+            self.release(self.cloud, "rollback")
+        self.assertEqual(len(self.cloud.writes), writes)
+        for choice in (self.MEMBER, NEW):
+            with self.subTest(choice=choice):
+                cloud = deepcopy(self.cloud)
+                result = self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=choice)
+                self.assertEqual((result["previousRevision"], result["revision"]), (self.LATER, choice))
+                self.assertEqual(result["candidates"], sorted([NEW, self.MEMBER]))
+                self.assertEqual((result["activeBefore"], result["activeAfter"]), (expected, expected))
+                self.assertEqual(cloud.writes[writes:], [{"properties": {"configuration": {"ingress": {
+                    "traffic": [{"revisionName": choice, "weight": 100}]}}}}])
+                self.assertEqual(active(cloud), expected)
+                rows = MODULE.env_rows(cloud.revisions[choice]["properties"]["template"])
+                self.assertEqual(MODULE.member_settings(rows) is None, choice == NEW)
+                if choice == NEW:
+                    # Member video is now off; no explicit choice can turn it back on.
+                    for forward in (self.MEMBER, self.LATER):
+                        with self.assertRaisesRegex(MODULE.Refused, "^rollback-cannot-enable-member-video$"):
+                            self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=forward)
+                else:
+                    self.assertEqual(self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=self.LATER)["revision"],
+                                     self.LATER)
+                    self.assertEqual(self.release(cloud, "rollback", AI4IA_APPS_ROLLBACK_REVISION=NEW)["revision"], NEW)
+                self.assertEqual(active(cloud), expected)
+                self.assertFalse([write for write in cloud.writes[writes:] if "deactivate" in write])
 
     def test_member_profile_refuses_any_template_it_cannot_govern(self):
         policy = json.loads(MODULE.env_rows(self.restored)["AI4IA_GROUP_POLICY_JSON"]["value"])

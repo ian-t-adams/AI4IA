@@ -3034,6 +3034,33 @@ class MediaPreviewBindingWorkflowTests(unittest.TestCase):
             self.contexts("apps-rollback", "", binding=""))
         release.admit_release(captured, dry_run="--dry-run" in argv)
 
+    def test_apps_rollback_revision_reaches_only_the_apps_rollback_step(self) -> None:
+        declared = self.document.get("on", self.document.get(True))["workflow_dispatch"]["inputs"]
+        self.assertEqual({k: v for k, v in declared["apps_rollback_revision"].items() if k != "description"},
+                         {"type": "string", "default": ""})
+        named = {(path[0], path[-1]) for path, value in workflow_strings(self.jobs) if "apps_rollback_revision" in value}
+        self.assertEqual(named, {("apps-gateway-release", "AI4IA_APPS_ROLLBACK_REVISION"),
+                                 ("web-release", "MEDIA_EXTRA_RELEASE_INPUTS"),
+                                 ("validate-deployment-configuration", "MEDIA_EXTRA_INPUTS")})
+        choice = self.release.APP + "--gwon-aaaaaaa-456"
+        captured, argv = self.run_release_step(
+            "apps-gateway-release", "python scripts/apps_gateway_release.py",
+            self.contexts("apps-rollback", "", binding="", apps_rollback_revision=choice))
+        self.assertEqual((captured["AI4IA_APPS_RELEASE_ACTION"], captured["AI4IA_APPS_ROLLBACK_REVISION"]),
+                         ("rollback", choice))
+        self.assertFalse({"--receipt", "--dry-run"} & set(argv))
+        self.release.admit_release(captured, dry_run=False)
+        # Empty by default, and a web media run still counts it as an extra release input.
+        captured, _ = self.run_release_step(
+            "apps-gateway-release", "python scripts/apps_gateway_release.py",
+            self.contexts("apps-rollback", "", binding=""))
+        self.assertEqual(captured["AI4IA_APPS_ROLLBACK_REVISION"], "")
+        step = next(s for s in self.jobs["web-release"]["steps"] if "python scripts/web_release.py" in s.get("run", ""))
+        extra = step["env"]["MEDIA_EXTRA_RELEASE_INPUTS"]
+        self.assertEqual(rendered(extra, self.contexts("web-rollout", "avatar-web-v1")), "false")
+        self.assertEqual(rendered(extra, self.contexts("web-rollout", "avatar-web-v1", apps_rollback_revision=choice)),
+                         "true")
+
 
 if __name__ == "__main__":
     unittest.main()
