@@ -1142,6 +1142,21 @@ tenant-walled rather than anonymous public links.
 
 **Not served (refused under apps-lane strict mode).** Image edits have no apps-gateway route and are forced off while the apps gateway is selected.
 
+The [gateway owner's editing work](https://github.com/ian-t-adams/planetexpress-gateway/issues/11)
+has an **offline** interoperability check. From `app/api`, run
+`python -m pytest -q tests/test_apps_image_edits.py`. The synthetic black square
+and fixed prompt must produce the reviewed 3,638-byte multipart body. The
+candidate accepts one 1024x1024 RGB8 PNG up to 1,000,000 bytes, whole-image
+edits only, with fixed low quality. It checks a bounded, single-image inline
+reply, including separate gateway and provider IDs. `unpriced` means unknown
+cost, not free.
+
+This check has no sender and grants no access. Do not send a test edit to the
+generation path, use legacy credentials or replay an unverified result. Live
+acceptance requires a separately issued edit operation in both the app
+manifest and the gateway consumer snapshot, a reviewed owner-bound dispatcher
+and a signed release. Generation success is not edit approval.
+
 ### Memory
 
 `AI4IA_MEMORY_STORE` selects and gates the backend:
