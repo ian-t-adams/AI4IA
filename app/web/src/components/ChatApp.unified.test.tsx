@@ -8,7 +8,7 @@ import { apiFetch } from "@/lib/auth";
 import { reconcileMessages } from "@/lib/sessionMutation";
 import { ChatApp } from "./ChatApp";
 import { MemoryPreferenceProvider } from "./MemoryPreferenceProvider";
-import { CHAT_MODEL_CATALOG, emptyLibrarySummary, makeChatSession, resetChatAppMocks } from "./chatTestFixtures";
+import { CHAT_MODEL_CATALOG, emptyLibrarySummary, makeChatSession, makeInspectorSnapshot, resetChatAppMocks } from "./chatTestFixtures";
 
 const mocks = await vi.hoisted(async () => {
   const { createChatAppMocks } = await import("./chatTestFixtures");
@@ -139,6 +139,67 @@ it("uses the session selection rather than counting transient chips or treating 
     await waitFor(() => expect(button(`Context: ${label}`)).toBeEnabled());
   }
   expect(mocks.associateLibraryDocument).not.toHaveBeenCalled();
+});
+
+it("keeps an unavailable saved image choice until explicit selection and shows the public schedule", async () => {
+  const user = userEvent.setup();
+  const retirementNotice = "Azure lists retirement on 20 Jan 2027 for version 1. No replacement listed.";
+  mocks.getImageOptions.mockResolvedValue({ ...images, models: [{ ...images.models[0], retirementNotice }] });
+  mocks.listSessions.mockResolvedValue([{
+    ...makeChatSession("A"), imagePreferences: { models: ["old-paint"], size: "square", quality: "standard" },
+  }]);
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: "Session A" }));
+  await user.click(button("Image"));
+  await user.type(screen.getByLabelText("Image prompt"), "A tree");
+  expect(screen.getByLabelText("Image model")).toHaveDisplayValue("old-paint (unavailable)");
+  expect(button("Generate")).toBeDisabled();
+  await user.click(button("Find a model"));
+  const finder = within(screen.getByRole("dialog", { name: "Find a model" }));
+  const choice = finder.getByRole("button", { name: /Paint/ });
+  expect(choice).toHaveTextContent(retirementNotice);
+  expect(finder.getByRole("link", { name: /retirement schedule/i })).toHaveAttribute(
+    "href", "https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule#foundry-models-sold-by-azure",
+  );
+  await user.click(choice);
+  expect(screen.getByText(retirementNotice)).toBeVisible();
+  expect(screen.getByRole("link", { name: /retirement schedule/i })).toBeVisible();
+  expect(screen.getByLabelText("Image prompt")).toHaveValue("A tree");
+  expect(button("Generate")).toBeEnabled();
+  expect(mocks.generateSessionImage).not.toHaveBeenCalled();
+  expect(mocks.updateSession).not.toHaveBeenCalled();
+});
+
+it.each([["ink"], ["paint", "ink"]])("starts saved image setup without substituting a model (%s)", async (...selected) => {
+  const user = userEvent.setup();
+  const imagePreferences = { models: selected, size: "wide", quality: "standard" };
+  mocks.getImageOptions.mockResolvedValue({
+    ...images, models: [...images.models, { ...images.models[0], id: "ink", displayName: "Ink" }],
+  });
+  mocks.listSessions.mockResolvedValue([{ ...makeChatSession("A"), imagePreferences }]);
+  mocks.getInspector.mockResolvedValue({ ...makeInspectorSnapshot("A"), imagePreferences });
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await user.click(await screen.findByRole("button", { name: "Session A" }));
+  await user.click(button("Image"));
+  await user.selectOptions(screen.getByLabelText("Image model"), "paint");
+  await user.type(screen.getByLabelText("Image prompt"), "A lake");
+  await user.click(button("Text"));
+  await user.type(text(), "A tree");
+  const opener = screen.queryByRole("button", { name: "Open conversation inspector" });
+  if (opener) await user.click(opener);
+  const tools = button("Agent & tools");
+  if (tools.getAttribute("aria-expanded") !== "true") await user.click(tools);
+  if (selected.length === 1) {
+    await user.click(await screen.findByRole("button", { name: "Start image in chat" }));
+    expect(screen.getByLabelText("Image model")).toHaveValue("ink");
+    expect(screen.getByLabelText("Size")).toHaveValue("wide");
+    expect(screen.getByLabelText("Image prompt")).toHaveValue("A lake");
+  } else {
+    await user.click(await screen.findByRole("button", { name: "Start comparison in chat" }));
+    expect(text()).toHaveValue("/generate_image A tree");
+  }
+  expect(mocks.streamChat).not.toHaveBeenCalled();
+  expect(mocks.generateSessionImage).not.toHaveBeenCalled();
 });
 
 it("finds runnable models, switches tasks without side effects and retains exact drafts through activation", async () => {

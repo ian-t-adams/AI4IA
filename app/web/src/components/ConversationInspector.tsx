@@ -21,6 +21,7 @@ import type {
   AttachmentCapabilities,
   ChatParams,
   ConversationDraftDefaults,
+  ImageGenerationPreferences,
   ModelEntry,
   Session,
   ToolCatalogItem,
@@ -185,7 +186,7 @@ export function ConversationInspector({
   consentVerification?: SessionConsentView;
   onToolConsentUpdated?: (session: Session) => void;
   onToolConsentSnapshot?: (sessionId: string, inspection: ToolConsentInspection) => void;
-  onStartImagePrompt?: () => void;
+  onStartImagePrompt?: (preferences: ImageGenerationPreferences) => void;
   onOpenLibrary?: () => void;
   memoryTarget?: MemoryInspectorTarget;
   // Required, not defaulted: `/api/library/summary` 404s when the feature is
@@ -1000,7 +1001,7 @@ export function ConversationInspector({
                   <ImageGenerationControls
                     key={sessionId}
                     preferences={snapshot?.imagePreferences ?? null}
-                    disabled={!canMutate}
+                    disabled={!canMutate || chatBusy || voiceLocked}
                     onSave={(imagePreferences) => void patch({ imagePreferences })}
                     onReset={() =>
                       void patch({
@@ -1011,7 +1012,9 @@ export function ConversationInspector({
                         },
                       })
                     }
-                    onStart={() => onStartImagePrompt?.()}
+                    onStart={() => {
+                      if (snapshot?.imagePreferences) onStartImagePrompt?.(snapshot.imagePreferences);
+                    }}
                   />
                 ) : (
                   <p className="inspector-note">

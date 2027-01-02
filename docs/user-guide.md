@@ -546,10 +546,18 @@ the conversation, attachments or memory. Actual cost can differ from the estimat
 
 For images, open **Setup > Agent & tools > Image generation** in a saved
 conversation. Select one to three models and a size/quality they share, then
-save. **Start image in chat** or **Start comparison in chat** adds
-`/generate_image` without discarding your draft. Each request snapshots the setup;
-comparison output stays in selection order and records its model and deployment
-provenance.
+save. **Start image in chat** opens the Image composer with the saved model,
+size and quality when direct generation is available. **Start comparison in chat**
+adds `/generate_image` to your text draft. Neither action sends a request.
+Review the prompt and estimate before sending. Comparison output stays in
+selection order and records its model and deployment provenance.
+
+**Image**, **Find a model** and image setup show version-specific dates from the
+[Azure retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule#foundry-models-sold-by-azure)
+where known. A date is advisory, not a guarantee of availability. If a saved
+model is **unavailable**, choose another for a single image. For chat generation,
+uncheck unavailable models in setup and save your selection, or choose **Use
+automatic**. A saved comparison never runs just the remaining models.
 
 When image editing is enabled, choose **Edit** under an image in the
 conversation, or the ✏️ button on one of your own PNG or JPEG library images

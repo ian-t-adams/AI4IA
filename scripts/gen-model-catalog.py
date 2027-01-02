@@ -75,6 +75,7 @@ def build_catalog(models: dict) -> dict:
                 "inputModalities": model.get("inputModalities", ["text"]),
                 "imageSizes": model.get("imageSizes"),
                 "imageQualities": model.get("imageQualities"),
+                **({"imageRetirement": model["imageRetirement"]} if "imageRetirement" in model else {}),
                 # Sparse: only an editing-capable row records these, so every
                 # other row stays byte-identical.
                 **({"imageEditing": True} if image_editing(model) else {}),

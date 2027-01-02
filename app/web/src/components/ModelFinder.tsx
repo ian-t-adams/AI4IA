@@ -5,11 +5,13 @@ import type { ImageModelOption, ModelEntry } from "@/lib/types";
 import type { VoiceProvider, VoiceProviderId } from "@/lib/voiceLive";
 import { videoSettings, videoStatus, type VideoCapability } from "@/lib/videoJobs";
 import { DialogFrame } from "./DialogFrame";
+import { ImageRetirementLink } from "./ImageRetirementLink";
 
 export type ModelChoice = {
   id: string;
   label: string;
   description: string;
+  retirementNotice?: string | null;
 } & ({ task: "Text" | "Image" | "Video" } | { task: "Voice"; provider: VoiceProviderId });
 
 export function voiceChoices(providers: VoiceProvider[], realtime: ModelEntry[]): ModelChoice[] {
@@ -44,6 +46,7 @@ export function ModelFinder({ models, images, video, voices, choose, close }: {
       task: "Image" as const, id: image.id,
       label: modelLabel(models.find((m) => m.id === image.id) ?? { displayName: image.displayName, options: [], category: "image" }),
       description: `${image.provider} · generates one image`,
+      retirementNotice: image.retirementNotice,
     })),
     ...(video ? video.profiles.map((profile) => ({
       task: "Video" as const, id: profile.id, label: profile.fullName,
@@ -53,7 +56,7 @@ export function ModelFinder({ models, images, video, voices, choose, close }: {
   ];
   const matches = choices.filter((item) =>
     (filter === "All" || item.task === filter) && query.trim().toLowerCase().split(/\s+/).every(
-      (term) => `${item.id} ${item.label} ${item.task} ${item.description}`.toLowerCase().includes(term),
+      (term) => `${item.id} ${item.label} ${item.task} ${item.description} ${item.retirementNotice ?? ""}`.toLowerCase().includes(term),
     ));
   return createPortal(<DialogFrame ariaLabel="Find a model" onClose={close} overlayPadding={12}>
     <section className="model-finder" onClick={(event) => event.stopPropagation()}>
@@ -73,9 +76,10 @@ export function ModelFinder({ models, images, video, voices, choose, close }: {
           key={`${item.task}:${item.task === "Voice" ? item.provider : ""}:${item.id}`}
           onClick={() => choose(item)}>
           <strong>{item.label}</strong> <span>{item.id}</span>
-          <span>{item.task} · {item.description}</span>
+          <span>{item.task} · {item.description}{item.retirementNotice && <> · {item.retirementNotice}</>}</span>
         </button>)}
       </div>
+      {matches.some((item) => item.retirementNotice) && <ImageRetirementLink />}
       <button type="button" className="btn" onClick={close}>Close</button>
     </section>
   </DialogFrame>, document.body);

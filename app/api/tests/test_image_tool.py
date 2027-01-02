@@ -171,6 +171,22 @@ def test_session_image_preferences_override_model_authored_tool_arguments(client
     assert call["extra"] is None
 
 
+def test_unavailable_saved_selection_blocks_the_whole_comparison_until_reselected(client):
+    uid = _internal_id(client, {"X-Dev-User": "ian"})
+    sink: list[MessageAttachment] = []
+    args = {"prompt": "a red bird", "model": "gpt-image-2"}
+    invocation = _invocation()
+    for selected in (["FLUX.2-pro", "unavailable"], ["FLUX.2-pro"]):
+        _, handlers = _build_capability(client, uid, sink, ImageGenerationPreferences(models=selected))
+        result = asyncio.run(handlers[GENERATE_IMAGE_TOOL_NAME](args, invocation))
+        if len(selected) == 2:
+            assert "unavailable" in result["error"]
+            assert not client.app.state.gateway.calls and not sink
+        else:
+            assert result["model"] == "FLUX.2-pro"
+            assert len(client.app.state.gateway.calls) == len(sink) == 1
+
+
 def test_selected_models_generate_side_by_side_with_one_prompt(client):
     uid = _internal_id(client, {"X-Dev-User": "ian"})
     sink: list[MessageAttachment] = []

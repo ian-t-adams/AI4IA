@@ -883,6 +883,7 @@ export interface ImageModelOption {
   dataZones: string[];
   residencies: string[];
   prices: ImagePriceOption[];
+  retirementNotice?: string | null;
   // The catalog declares image editing for this model.
   editing?: boolean;
   // What an edit on this model accepts; `sizes`/`qualities` describe generation.

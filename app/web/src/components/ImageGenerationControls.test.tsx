@@ -123,6 +123,30 @@ describe("ImageGenerationControls", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("shows the advisory and requires removing an unavailable pick before saving or starting", async () => {
+    const notice = "Azure lists retirement on 20 Jan 2027 for version 1. No replacement listed.";
+    mocks.getImageOptions.mockResolvedValue({
+      ...OPTIONS, models: [{ ...OPTIONS.models[0], retirementNotice: notice }],
+    });
+    const onSave = vi.fn();
+    const user = userEvent.setup();
+    render(<ImageGenerationControls
+      preferences={{ models: ["retired", "flux"], size: "1024x1024", quality: "auto" }}
+      disabled={false} onSave={onSave} onReset={vi.fn()} onStart={vi.fn()}
+    />);
+    const unavailable = await screen.findByRole("checkbox", { name: /retired \(unavailable\)/ });
+    expect(unavailable).toBeChecked();
+    expect(screen.getByText(notice)).toBeVisible();
+    expect(screen.getByRole("link", { name: /retirement schedule/i })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start comparison in chat" })).toBeDisabled();
+    const save = screen.getByRole("button", { name: "Save image setup" });
+    expect(save).toBeDisabled();
+    expect(screen.queryByText(/Estimated run total/)).toBeNull();
+    await user.click(unavailable);
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledWith({ models: ["flux"], size: "1024x1024", quality: "auto" });
+  });
+
   it("saves a bounded multi-model comparison with the common options", async () => {
     const onSave = vi.fn();
     const user = userEvent.setup();

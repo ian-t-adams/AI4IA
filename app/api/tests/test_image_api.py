@@ -8,14 +8,18 @@ ledger (so rolling rate/budget windows account for image traffic, not just chat)
 from __future__ import annotations
 
 import base64
+import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from ai4ia_api.catalog import ModelCatalog, _transform_infra_models, load_catalog
 from ai4ia_api.gateway.client import ModelGatewayError
 from ai4ia_api.main import create_app
 from tests.conftest import make_settings
 from tests.image_edit_fixtures import png_bytes
+from tests.test_apps_gateway import _packaged_settings
 
 ADMIN = {"X-Dev-User": "alice"}
 TINY_PNG_B64 = base64.b64encode(png_bytes(1, 1)).decode()
@@ -124,6 +128,44 @@ def test_image_options_expose_compatible_controls_and_honest_prices(client):
     mai_price = by_id["MAI-Image-2.6"]["prices"][0]
     assert mai_price["costKnown"] is False
     assert mai_price["estimatedCostUsd"] is None
+
+
+def test_retirement_advisories_follow_catalog_versions_not_prices_or_eligibility(client):
+    source = Path(__file__).resolve().parents[3] / "infra" / "models.json"
+    dev = ModelCatalog.model_validate(_transform_infra_models(json.loads(source.read_text(encoding="utf-8"))))
+    packaged = load_catalog()
+    projected = _packaged_settings().gateway_consumer_catalog(packaged)
+
+    def notices(catalog):
+        client.app.state.catalog = catalog
+        response = client.get("/api/images/options", headers=ADMIN)
+        assert response.status_code == 200
+        return {m["id"]: m.get("retirementNotice") for m in response.json()["models"]}
+
+    for catalog in (dev, packaged, projected):
+        rows = notices(catalog)
+        for model in ("FLUX.2-pro", "FLUX.2-flex"):
+            assert rows[model] == "Azure lists retirement on 20 Jan 2027 for version 1. No replacement listed."
+        for model, version in (
+            ("gpt-image-1.5", "2025-12-16"), ("gpt-image-1-mini", "2025-10-06"), ("gpt-image-2", "2026-04-21"),
+        ):
+            assert rows[model] == f"Azure lists retirement on 1 Mar 2027 for version {version}."
+        assert rows["MAI-Image-2.6"] is None
+        assert rows["gpt-image-2.5-flare"] is None
+
+    changed = dev.get("FLUX.2-pro")
+    assert changed is not None
+    changed.options[0].modelVersion = "2"
+    assert notices(dev)["FLUX.2-pro"] is None
+    assert projected.gatewayDiscovery is not None
+    for version in ("2", None):
+        discovery = [
+            item.model_copy(update={"modelVersion": version}) if item.id == "FLUX.2-pro" else item
+            for item in projected.gatewayDiscovery
+        ]
+        rows = notices(projected.model_copy(update={"gatewayDiscovery": discovery}))
+        assert rows["FLUX.2-pro"] is None
+        assert rows["FLUX.2-flex"]
 
 
 @pytest.mark.parametrize("policy", ["us", "eu", "zonal"])

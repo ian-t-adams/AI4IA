@@ -6,6 +6,7 @@ import { comparableModels, directModels, modelLabel, replayableMessages } from "
 import type { CompareOptions, ComparisonRequest, GenerationRequest, ImageModelOption, ImageOptionsResponse, Message, ModelEntry } from "@/lib/types";
 import type { VoicePreferences } from "@/lib/voicePreferences";
 import { ComparisonReview } from "./ComparisonReview";
+import { ImageRetirementLink } from "./ImageRetirementLink";
 import { ModelFinder, type ModelChoice } from "./ModelFinder";
 import type { ComposerDraft } from "./useComposerDraft";
 import { VideoPrompt, type useVideoCatalog } from "./VideoPrompt";
@@ -15,14 +16,18 @@ export type ComposerAction =
   | { task: "Compare"; request: ComparisonRequest }
   | { task: "Select"; comparisonId: string; candidate: "A" | "B" };
 
-function ImagePrompt({ models, image, update, busy, run }: {
+function ImagePrompt({ models, savedModels, image, update, busy, run }: {
   models: ImageModelOption[];
+  savedModels: string[];
   image: GenerationRequest;
   update: (image: GenerationRequest) => void;
   busy: boolean;
   run: (action: ComposerAction) => void;
 }) {
-  const model = image.model ? models.find((entry) => entry.id === image.model) : models[0];
+  const selected = image.model ? [image.model] : savedModels;
+  const missing = selected.filter((id) => !models.some((entry) => entry.id === id));
+  const model = selected.length === 0 ? models[0]
+    : selected.length === 1 ? models.find((entry) => entry.id === selected[0]) : undefined;
   const size = image.size ?? model?.sizes[0];
   const quality = image.quality ?? model?.qualities[0];
   const price = model?.prices.find((item) => item.size === size && item.quality === quality);
@@ -33,7 +38,8 @@ function ImagePrompt({ models, image, update, busy, run }: {
       <label>Image model
         <select className="field-control" value={model?.id ?? ""}
           onChange={(event) => update({ model: event.target.value, prompt: image.prompt })}>
-          {!model && <option value="">Choose an available model</option>}
+          {!model && <option value="" disabled>{missing.length
+            ? `${missing.join(", ")} (unavailable)` : "Choose one model"}</option>}
           {models.map((entry) => <option key={entry.id} value={entry.id}>{entry.displayName} ({entry.id})</option>)}
         </select>
       </label>
@@ -48,6 +54,10 @@ function ImagePrompt({ models, image, update, busy, run }: {
         </select>
       </label>
     </div>
+    {!model && <span role="status">Choose an available model to generate one image.</span>}
+    {model?.retirementNotice && <div role="status">
+      <span>{model.retirementNotice}</span>{" "}<ImageRetirementLink />
+    </div>}
     <div className="composer-card">
       <textarea className="composer-textarea" rows={2} aria-label="Image prompt" placeholder="Describe the image"
         value={image.prompt} maxLength={4000} onChange={(event) => update({ ...image, prompt: event.target.value })} />
@@ -65,7 +75,7 @@ function ImagePrompt({ models, image, update, busy, run }: {
 }
 
 export function UnifiedComposer({
-  children, contextAction, pilot, draft, update, sessionId, models, selectedModel, images, video, voices, voice,
+  children, contextAction, pilot, draft, update, sessionId, models, selectedModel, images, savedImageModels = [], video, voices, voice,
   start, startBlocked, messages, agent, systemPrompt, busy, pending, run, live, reviewBlocked,
 }: {
   children: ReactNode;
@@ -77,6 +87,7 @@ export function UnifiedComposer({
   models: ModelEntry[];
   selectedModel: string | null;
   images: ImageOptionsResponse | null;
+  savedImageModels?: string[];
   video: ReturnType<typeof useVideoCatalog>;
   voices: ModelChoice[];
   voice: VoicePreferences;
@@ -207,7 +218,7 @@ export function UnifiedComposer({
         setReview(false);
         reloadOptions();
       }} />}
-      {task === "Image" && <ImagePrompt models={imageModels} image={draft.image}
+      {task === "Image" && <ImagePrompt models={imageModels} savedModels={savedImageModels} image={draft.image}
         busy={locked || Boolean(draft.uncertain || reviewBlocked)}
         update={(image) => update({ image })} run={run} />}
       {task === "Image" && reviewBlocked && <span role="status">{reviewBlocked}</span>}
