@@ -1167,6 +1167,10 @@
       ],
       "imageSizes": null,
       "imageQualities": null,
+      "imageRetirement": {
+        "modelVersion": "2025-12-16",
+        "retirementDate": "2027-03-01"
+      },
       "imageEditing": true,
       "reasoningEffort": null,
       "options": [
@@ -1215,6 +1219,10 @@
       ],
       "imageSizes": null,
       "imageQualities": null,
+      "imageRetirement": {
+        "modelVersion": "2026-04-21",
+        "retirementDate": "2027-03-01"
+      },
       "imageEditing": true,
       "reasoningEffort": null,
       "options": [
@@ -1304,6 +1312,10 @@
       ],
       "imageSizes": null,
       "imageQualities": null,
+      "imageRetirement": {
+        "modelVersion": "2025-10-06",
+        "retirementDate": "2027-03-01"
+      },
       "imageEditing": true,
       "reasoningEffort": null,
       "options": [
@@ -1405,6 +1417,11 @@
       "imageQualities": [
         "auto"
       ],
+      "imageRetirement": {
+        "modelVersion": "1",
+        "retirementDate": "2027-01-20",
+        "noReplacementListed": true
+      },
       "reasoningEffort": null,
       "options": [
         {
@@ -1445,6 +1462,11 @@
       "imageQualities": [
         "auto"
       ],
+      "imageRetirement": {
+        "modelVersion": "1",
+        "retirementDate": "2027-01-20",
+        "noReplacementListed": true
+      },
       "reasoningEffort": null,
       "options": [
         {

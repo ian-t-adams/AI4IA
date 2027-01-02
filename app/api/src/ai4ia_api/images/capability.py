@@ -233,6 +233,8 @@ def build_image_capability(
         decision = await entitlements.check(user_id)
         if not decision.allowed:
             return {"error": _one_line(decision.reason or "image generation is not permitted.")}
+        if preferred.models and not set(preferred.models).issubset(_image_model_ids(catalog)):
+            return {"error": "A saved image model is unavailable. Choose available models in image setup."}
         try:
             if not await artifact_store.claim_generation(user_id, session_id, ctx.tool_call_id):
                 return {"error": "This image call was already claimed. Check the conversation; do not retry."}

@@ -884,6 +884,7 @@
       "name": "gpt-image-1.5",
       "format": "OpenAI",
       "category": "image",
+      "imageRetirement": { "modelVersion": "2025-12-16", "retirementDate": "2027-03-01" },
       "imageEditing": true,
       "deployments": [
         {
@@ -916,6 +917,7 @@
       "name": "gpt-image-2",
       "format": "OpenAI",
       "category": "image",
+      "imageRetirement": { "modelVersion": "2026-04-21", "retirementDate": "2027-03-01" },
       "imageEditing": true,
       "deployments": [
         {
@@ -965,6 +967,7 @@
       "name": "gpt-image-1-mini",
       "format": "OpenAI",
       "category": "image",
+      "imageRetirement": { "modelVersion": "2025-10-06", "retirementDate": "2027-03-01" },
       "imageEditing": true,
       "deployments": [
         {
@@ -1025,6 +1028,7 @@
       "name": "FLUX.2-pro",
       "format": "Black Forest Labs",
       "category": "image",
+      "imageRetirement": { "modelVersion": "1", "retirementDate": "2027-01-20", "noReplacementListed": true },
       "api": "bfl",
       "imageSizes": [
         "1024x1024",
@@ -1054,6 +1058,7 @@
       "name": "FLUX.2-flex",
       "format": "Black Forest Labs",
       "category": "image",
+      "imageRetirement": { "modelVersion": "1", "retirementDate": "2027-01-20", "noReplacementListed": true },
       "api": "bfl",
       "imageSizes": [
         "1024x1024",

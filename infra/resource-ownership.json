@@ -1443,7 +1443,7 @@
     },
     {
       "file": "scripts/gen-model-catalog.py",
-      "sha256": "09d0bfee5f9906d7b32b16b6226345d953dfbb4ba04d44d71bac92c64acb5f9b"
+      "sha256": "a76a3e4aa70e0f57183da2e4ad2f26ce8e14b9baa70788e22b9cfefea6ba6d74"
     },
     {
       "file": "scripts/gen-voice-migration-docs.py",

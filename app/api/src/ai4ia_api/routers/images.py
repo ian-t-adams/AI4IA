@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..auth.base import AuthenticatedUser
 from ..auth.dependencies import get_current_user
 from ..agents.receipt import ReceiptDraft
+from ..catalog import ModelCatalog, ModelEntry
 from ..chat_timing import ChatTiming
 from ..entitlements.service import EntitlementService
 from ..images.artifacts import IMAGE_CONTENT_TYPE, BlobNotFoundError, ImageArtifactStore
@@ -125,6 +126,7 @@ class ImageModelOption(BaseModel):
     dataZones: list[str]
     residencies: list[str]
     prices: list[ImagePriceOption]
+    retirementNotice: str | None = None
     # The catalog declares images/edits for this model (``imageEditing``).
     editing: bool = False
     # Exactly what an edit on this model accepts (null for non-editing models).
@@ -199,6 +201,26 @@ def _direct_generation(request: Request) -> bool:
     )
 
 
+def _retirement_notice(catalog: ModelCatalog, entry: ModelEntry) -> str | None:
+    advisory = entry.imageRetirement
+    if advisory is None:
+        return None
+    # Logical apps targets have no physical version. Use only the callable
+    # gateway snapshot, never the creation baseline of an underlying deployment.
+    if catalog.gatewayDiscovery is not None:
+        versions = {
+            row.modelVersion for row in catalog.gatewayDiscovery
+            if row.id == entry.id and row.category == "image" and row.callable
+        }
+    else:
+        versions = {option.modelVersion for option in catalog.eligible_options(entry)}
+    if versions != {advisory.modelVersion}:
+        return None
+    day = advisory.retirementDate
+    notice = f"Azure lists retirement on {day.day} {day:%b %Y} for version {advisory.modelVersion}."
+    return notice + (" No replacement listed." if advisory.noReplacementListed else "")
+
+
 @router.get("/options", response_model=ImageOptionsResponse)
 async def image_options(
     request: Request,
@@ -249,6 +271,7 @@ async def image_options(
                 ),
                 residencies=sorted({d.residency for d in entry.options}),
                 prices=prices,
+                retirementNotice=_retirement_notice(catalog, entry),
                 editing=entry.imageEditing,
                 editSizes=edit_sizes(entry) if entry.imageEditing else None,
                 editQualities=edit_qualities(entry) if entry.imageEditing else None,

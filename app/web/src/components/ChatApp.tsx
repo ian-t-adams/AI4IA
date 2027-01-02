@@ -28,6 +28,7 @@ import type {
   DeletionStatus,
   DocumentSummary,
   ImageEditSource,
+  ImageGenerationPreferences,
   ImageOptionsResponse,
   Message,
   MessageAttachment,
@@ -473,14 +474,20 @@ export function ChatApp({
     setVoiceProviderConfig(null);
   }
   const directImage = directModels(imageOptions).length > 0;
-  const startImagePrompt = useCallback(() => {
-    if (directImage) {
+  const startImagePrompt = useCallback((setup?: ImageGenerationPreferences) => {
+    if (directImage && !setup) {
       updateDraft({ task: "Image" });
+    } else if (directImage && setup?.models.length === 1) {
+      updateDraft({ task: "Image", image: {
+        model: setup.models[0], prompt: draft.image.prompt,
+        size: setup.size ?? undefined, quality: setup.quality ?? undefined,
+      } });
     } else {
+      // The single-image composer cannot honor a saved comparison.
       updateDraft({ task: "Text" });
       setComposerPrefill((current) => ({ id: (current?.id ?? 0) + 1, text: "/generate_image " }));
     }
-  }, [directImage, updateDraft]);
+  }, [directImage, draft.image.prompt, updateDraft]);
   const [imageEditTarget, setImageEditTarget] = useState<{
     sessionId: string;
     source: ImageEditSource;
@@ -3612,7 +3619,7 @@ export function ChatApp({
       actions.push({ label: "Talk with an avatar", icon: "avatar", onClick: openAvatarsPage });
     }
     if (imageGenerationOffered) {
-      actions.push({ label: "Create an image", icon: "image", onClick: startImagePrompt });
+      actions.push({ label: "Create an image", icon: "image", onClick: () => startImagePrompt() });
     }
     if (video.catalog && !ownerBlocked && !voiceSelectionLocked) {
       actions.push({ label: "Create video", icon: "video", onClick: () => updateDraft({ task: "Video" }) });
@@ -4020,6 +4027,7 @@ export function ChatApp({
               models={models}
               selectedModel={selectedModel}
               images={imageOptions}
+              savedImageModels={sessions.find((session) => session.id === activeId)?.imagePreferences?.models}
               video={video}
               voices={voiceLiveEnabled && inlineVoice.supported ? voiceChoices(voiceProviders, realtimeModelList) : []}
               voice={voicePrefsResolved}

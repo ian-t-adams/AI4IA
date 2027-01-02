@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -161,6 +162,14 @@ class ModelRouting(BaseModel):
     models: list[RoutingModel] = Field(min_length=1, max_length=16)
 
 
+class ImageRetirement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    modelVersion: str = Field(min_length=1, max_length=64)
+    retirementDate: date
+    noReplacementListed: StrictBool = False
+
+
 class ModelEntry(BaseModel):
     id: str
     displayName: str
@@ -205,6 +214,8 @@ class ModelEntry(BaseModel):
     # defaults; a recorded list is authoritative for validation and tooling.
     imageSizes: list[str] | None = None
     imageQualities: list[str] | None = None
+    # Only image options expose the notice after matching the serving catalog version.
+    imageRetirement: ImageRetirement | None = Field(default=None, exclude=True)
     # ``infra/models.json`` ``imageEditing``: this Azure OpenAI image row serves
     # the deployment-scoped ``images/edits`` operation. ``imageEditingDefault``
     # marks the single preferred editing model. Both default false and are
@@ -632,6 +643,7 @@ def _transform_infra_models(raw: dict[str, Any]) -> dict[str, Any]:
                 "toolCalling": model.get("toolCalling"),
                 "inputModalities": model.get("inputModalities", ["text"]),
                 "imageEditing": model.get("imageEditing", False),
+                "imageRetirement": model.get("imageRetirement"),
                 "imageEditingDefault": model.get("imageEditingDefault", False),
                 "options": options,
             }

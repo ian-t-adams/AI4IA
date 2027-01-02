@@ -8,6 +8,7 @@ import type {
   ImageModelOption,
   ImageOptionsResponse,
 } from "@/lib/types";
+import { ImageRetirementLink } from "./ImageRetirementLink";
 
 function intersection(values: string[][]): string[] {
   if (values.length === 0) return [];
@@ -142,12 +143,16 @@ export function ImageGenerationControls({
   if (!options) {
     return <p className="inspector-empty">Loading image models…</p>;
   }
-  if (options.enabled === false) {
-    return <p className="inspector-empty" role="status">Image generation is disabled for this environment.</p>;
+  if (options.enabled === false || options.models.length === 0) {
+    return <>
+      <p className="inspector-empty" role="status">{options.enabled === false
+        ? "Image generation is disabled for this environment."
+        : "No image models are currently available."}</p>
+      {selected.map((id) => <p className="inspector-note" key={id}>{id} (unavailable)</p>)}
+    </>;
   }
-  if (options.models.length === 0) {
-    return <p className="inspector-empty" role="status">No image models are currently available.</p>;
-  }
+  const missing = selected.filter((id) => !selectedOptions.some((model) => model.id === id));
+  const complete = selected.length > 0 && missing.length === 0;
 
   return (
     <div className="image-preferences">
@@ -161,6 +166,12 @@ export function ImageGenerationControls({
       </p>
       <fieldset className="image-model-options" disabled={disabled}>
         <legend className="visually-hidden">Image models</legend>
+        {missing.map((id) => (
+          <label key={id} className="image-model-option">
+            <input type="checkbox" checked onChange={() => toggleModel(id, false)} />
+            <span>{id} (unavailable)</span>
+          </label>
+        ))}
         {options.models.map((model) => {
           const checked = selected.includes(model.id);
           const atLimit =
@@ -185,12 +196,19 @@ export function ImageGenerationControls({
                     ? `Estimated ${formatCost(price.estimatedCostUsd)} per image`
                     : "Cost estimate unavailable"}
                 </small>
+                {model.retirementNotice && <small>{model.retirementNotice}</small>}
               </span>
             </label>
           );
         })}
       </fieldset>
-      {selected.length > 0 ? (
+      {options.models.some((model) => model.retirementNotice) && <ImageRetirementLink />}
+      {missing.length > 0 && (
+        <p className="inspector-error" role="status">
+          Uncheck unavailable models and save your selection, or choose Use automatic.
+        </p>
+      )}
+      {complete ? (
         <div className="image-output-options">
           <label>
             Output size
@@ -228,13 +246,13 @@ export function ImageGenerationControls({
           </label>
         </div>
       ) : null}
-      {selected.length > 0 &&
+      {complete &&
       (commonSizes.length === 0 || commonQualities.length === 0) ? (
         <p className="inspector-error" role="alert">
           Those models do not share a compatible size and quality.
         </p>
       ) : null}
-      {selected.length > 0 && resolvedSize && resolvedQuality ? (
+      {complete && resolvedSize && resolvedQuality ? (
         <p className="inspector-note">
           {unknownPrices === 0
             ? `Estimated run total: ${formatCost(knownTotal)}`
@@ -252,7 +270,7 @@ export function ImageGenerationControls({
           type="button"
           disabled={
             disabled ||
-            selected.length === 0 ||
+            !complete ||
             !resolvedSize ||
             !resolvedQuality ||
             saved
@@ -263,7 +281,7 @@ export function ImageGenerationControls({
         </button>
         <button
           type="button"
-          disabled={disabled || !saved || selected.length === 0}
+          disabled={disabled || !saved || !complete}
           onClick={onStart}
         >
           {selected.length > 1 ? "Start comparison in chat" : "Start image in chat"}
@@ -281,7 +299,7 @@ export function ImageGenerationControls({
           </button>
         ) : null}
       </div>
-      {!saved && selected.length > 0 ? (
+      {!saved && complete ? (
         <small className="inspector-note">Save this setup before starting.</small>
       ) : null}
     </div>

@@ -1142,6 +1142,18 @@ tenant-walled rather than anonymous public links.
 
 ### Image generation acceptance
 
+`/api/images/options` projects an advisory `retirementNotice` from the
+catalog's `imageRetirement` only for the matching callable gateway snapshot
+version (otherwise, off the apps lane, matching eligible deployment versions).
+The [public Azure schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule#foundry-models-sold-by-azure)
+lists FLUX.2 Pro and Flex v1 for January 20, 2027 with no replacement listed,
+and GPT Image 1.5, 1 Mini and 2 for March 1, 2027. Missing or conflicting
+version evidence suppresses the notice, not the model. These dates are not
+subscription deprecation evidence, routing cutoffs, replacement grants or
+price changes. Never reinterpret historical receipts. An unavailable saved
+selection stops the chat image tool before any image claim or dispatch;
+actual failures after dispatch still retain per-model results.
+
 Use the signed-in owner's `/api/images/options` and the current price disclosure
 before testing each model. Unknown estimates are not free. Use one authorized
 attempt per case and stop on an unexpected result; do not replay a timeout or
