@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -16,6 +18,21 @@ MAX_INPUT_CHARS = 16_000
 MAX_QUESTIONS = 8
 MAX_OPTIONS = 12
 DECISION_PROVIDER = "microsoft_decision"
+
+# Published inbound guards of the gateway's AI4IA Decision operation, each with its
+# exact status. Only these, with a gateway request id, prove no provider attempt.
+DECISION_GATEWAY_REFUSALS: dict[str, int] = {
+    "model_operation_not_enabled": 404,
+    "caller_not_authorized": 403,
+    "app_id_mismatch": 403,
+    "unsupported_query_parameter": 400,
+    "user_identity_not_allowed": 400,
+    "invalid_json_body": 400,
+    "length_required": 411,
+    "request_body_too_large": 413,
+    "unsupported_content_encoding": 415,
+    "unsupported_content_type": 415,
+}
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")]
 Description = Annotated[str, Field(min_length=1, max_length=512)]
@@ -112,11 +129,36 @@ class DecisionRequest(BaseModel):
                 "model": deployment, "state": state,
                 "questions": {q.name: q.native() for q in self.questions},
             }
-            if len(json.dumps(payload, ensure_ascii=True, allow_nan=False).encode()) > MAX_REQUEST_BYTES:
-                raise ValueError("Decision request exceeds 64 KiB.")
+            decision_body(payload)
             return payload
         except (RecursionError, UnicodeError) as exc:
             raise ValueError("Input is not bounded valid JSON text.") from exc
+
+
+def decision_body(payload: dict[str, Any]) -> bytes:
+    """The exact UTF-8 bytes sent, so the size bound and Content-Length agree."""
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if not 1 <= len(body) <= MAX_REQUEST_BYTES:
+        raise ValueError("Decision request exceeds 64 KiB.")
+    return body
+
+
+def gateway_request_id(headers: Mapping[str, str]) -> str | None:
+    value = headers.get("x-gw-request-id")
+    if not value or len(value) != 36:
+        return None
+    try:
+        return value if str(UUID(value)) == value.lower() else None
+    except ValueError:
+        return None
+
+
+def gateway_refusal(status: int, headers: Mapping[str, str]) -> str | None:
+    """A documented inbound refusal; anything else may have reached the provider."""
+    code = headers.get("x-gw-error")
+    if code is None or DECISION_GATEWAY_REFUSALS.get(code) != status or gateway_request_id(headers) is None:
+        return None
+    return code
 
 
 def decision_usage(raw: Any) -> TokenUsage:
@@ -183,4 +225,6 @@ class DecisionExecution:
     dispatched: bool = False
     provider_completed: bool = False
     retry_after_seconds: int | None = None
+    gateway_request_id: str | None = None
+    gateway_refusal: str | None = None
     usage: TokenUsage = field(default_factory=lambda: TokenUsage(known=False, complete=False, calls=1))

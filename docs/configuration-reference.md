@@ -847,6 +847,36 @@ to its canonical name and explicitly allow
 `/deployments/{deployment}/document/ocr` in that model's `modelOperations`.
 Missing model/operation bindings or snapshot enablement refuse startup or dispatch.
 
+The Decision preview is offline only. The packaged apps manifest issues no
+Decision model. A synthetic opt-in requires a Microsoft Decision profile in
+`adminPending`, exclusively mapped to `/deployments/{deployment}/systemone` on
+the strict apps lane. Discovery must grant the same name and enable the full
+`deployments/{deployment}/systemone` operation. Neither name discovery nor bare
+`systemone` suffices. Only verified admins allowed by active group policy can
+list or run it. Removing `adminPending` is not a promotion path for Decision.
+The Microsoft-Decision-1.1 v1 fixture uses `GlobalStandard` (global processing).
+A US-only app cannot list or run this choice, even for an approved admin.
+With global processing allowed, the mock sends one native nonstreaming POST to
+`<baseUrl>/deployments/decision-1-1/systemone` with `model: "decision-1-1"`
+and `Accept-Encoding: identity`, without retry or fallback. The mock does not
+establish live availability.
+
+The body is serialized once as compact UTF-8 JSON and sent with
+`Content-Type: application/json` and a fixed `Content-Length`. The 1–65,536-byte
+bound applies to exactly those bytes. There is no query, compression or stream.
+Each user may have only one Run in flight per API replica; a second Run gets
+409 and is never queued or resent. Only a documented inbound gateway refusal
+proves that no provider attempt happened. That means an `x-gw-error` code with
+its exact status plus a UUID `x-gw-request-id`:
+`model_operation_not_enabled` 404, `caller_not_authorized` or `app_id_mismatch`
+403, `unsupported_query_parameter`, `user_identity_not_allowed` or
+`invalid_json_body` 400, `length_required` 411, `request_body_too_large` 413,
+and `unsupported_content_encoding` or `unsupported_content_type` 415.
+Such a refusal records no usage row. Every other failure, including timeouts,
+network loss, missing or mismatched headers, 429 and invalid 2xx responses,
+remains "may have been billed" and is never retried. The API echoes a valid
+gateway request id as `X-Gw-Request-Id` on the Run response for evidence.
+
 The packaged manifest also maps `gpt-4o-mini-tts` with only `/audio/speech`
 (gateway workstream C). `POST /api/voice/speech` sends `POST <baseUrl>/audio/speech`
 with the apps-lane managed identity and a body of exactly `model`, `input`
@@ -1022,7 +1052,9 @@ or Azure bill cap. Hard-quota and finite-workflow refusals remain in force.
 
 Unmapped models are unavailable, not routed elsewhere. Realtime, Speech Voice
 Live/avatar, Code Interpreter, `gpt-audio`, provider-native audio/OCR/Decision,
-legacy Claude and Foundry management/agent APIs are not generic thin operations.
+legacy Claude and Foundry management/agent APIs are not generic thin operations;
+OCR, speech, transcription and Decision are admitted only through their explicit
+per-model apps-lane operations described above.
 The apps-lane Messages bridge is separate. Embeddings retain the existing
 3072-dimensional storage contract; no reduced dimension or embedding-space
 compatibility is inferred. See the [enablement and rollback procedure](runbooks/feature-enablement.md#thin-gateway-consumer).

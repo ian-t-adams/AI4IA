@@ -275,9 +275,11 @@ set `$env:AI4IA_BROWSER_CHANNEL = "msedge"` instead of installing Chromium.
 These synthetic answers prove integration, not model quality or a live deployment.
 A live test still needs separately approved authenticated access, an eligible
 Decision catalog binding and authorization for a potentially billable Run.
-Decision-1 has been removed from the catalog, so the live workspace is currently
-unavailable. The separately declared fleet-owned Decision-1.1 deployment is not
-automatically selected; the offline fixture remains available for adapter testing.
+Decision-1 has been removed from the catalog. The only path back is the
+gateway-issued, admin-pending Decision 1.1 apps operation (see the
+configuration reference's apps gateway section), which is not issued yet. Until
+it is, the live workspace is unavailable; the offline fixture remains available
+for adapter testing.
 
 ### Reviewed shared agents and workflows
 

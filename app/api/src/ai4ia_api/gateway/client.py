@@ -34,7 +34,8 @@ from ..config import (
     Settings,
 )
 from ..decisions import (
-    MAX_RESPONSE_BYTES, DecisionExecution, DecisionRequest, decision_usage, read_json, validate_answers,
+    MAX_RESPONSE_BYTES, DecisionExecution, DecisionRequest, decision_body, decision_usage,
+    gateway_refusal, gateway_request_id, read_json, validate_answers,
 )
 from ..chat_timing import current_chat_timing
 from ..genai_telemetry import ModelSpan, ModelTelemetry
@@ -71,8 +72,8 @@ from .attempts import (
 )
 from ..shared_gateway_contract import SharedGatewayManifest, load_shared_gateway_manifest
 from ..thin_gateway_contract import (
-    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, AppsFluxImageError, AppsSpeechRequestError,
-    ClaudeMessagesBinding, ThinGatewayManifest, apps_flux_image_body, apps_speech_body,
+    APPS_SPEECH_PATH, CLAUDE_MESSAGES_PATH, DECISION_OPERATION_PATH, AppsFluxImageError,
+    AppsSpeechRequestError, ClaudeMessagesBinding, ThinGatewayManifest, apps_flux_image_body, apps_speech_body,
     thin_gateway_operation,
     TRANSCRIPTION_BACKEND_TIMEOUT_SECONDS, TRANSCRIPTION_MAX_BODY_BYTES, TRANSCRIPTION_MAX_FILE_BYTES,
     TRANSCRIPTION_MAX_USAGE_RESPONSE_BYTES, TRANSCRIPTION_MAX_USAGE_SECONDS,
@@ -1239,6 +1240,7 @@ class ModelGatewayClient:
                 scope == "images" and path in {"/images/generations", "/mai/images/generations"}
                 or scope == "document_ocr" and path == "/deployments/{deployment}/document/ocr"
                 or scope == "speech" and path == APPS_SPEECH_PATH
+                or scope == "decision" and path == DECISION_OPERATION_PATH
             ):
                 self._require_thin_path(deployment, path)
                 if scope == "document_ocr" and (
@@ -1387,7 +1389,13 @@ class ModelGatewayClient:
         from ..catalog import load_catalog
         from ..hard_quota.dispatch import current_dispatch_catalog
 
-        catalog = current_dispatch_catalog() or load_catalog(self._catalog_path)
+        # The apps lane resolves only its issued name; the legacy path keeps its catalog.
+        if self._thin_selected(deployment):
+            if self._thin_catalog is None:
+                raise ModelGatewayError(503, "Thin gateway configuration is unavailable.", shared_gateway=True)
+            catalog = self._thin_catalog
+        else:
+            catalog = current_dispatch_catalog() or load_catalog(self._catalog_path)
         entry = catalog.for_deployment(deployment)
         if (
             entry is None or entry.api != "decision" or entry.category != "decision"
@@ -1417,17 +1425,32 @@ class ModelGatewayClient:
                     required=self._hard_quota_enabled, policy_required=self._group_policy_enabled,
                 ) as admission:
                     telemetry.request(admission.payload)
+                    # Serialize once: the checked bytes are exactly the bytes sent.
+                    body = decision_body(admission.payload)
+                    send_headers = {**headers, "Content-Type": "application/json"}
                     execution.dispatched = True
                     with telemetry.http_scope():
                         async with client.stream(
-                            "POST", url, headers=telemetry.headers(headers, url),
-                            json=admission.payload, follow_redirects=False,
+                            "POST", url, headers=telemetry.headers(send_headers, url),
+                            content=body, follow_redirects=False,
                         ) as response:
                             telemetry.http_response(response)
                             execution.provider_completed = response.status_code == 200
+                            if shared_gateway_url is not None:
+                                execution.gateway_request_id = gateway_request_id(response.headers)
                             if shared_gateway_url is not None and 300 <= response.status_code < 400:
                                 raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
                             if response.status_code != 200:
+                                refusal = (
+                                    gateway_refusal(response.status_code, response.headers)
+                                    if shared_gateway_url is not None else None
+                                )
+                                if refusal is not None:
+                                    execution.gateway_refusal = refusal
+                                    raise ModelGatewayError(
+                                        response.status_code, "Decision gateway refused the request.",
+                                        shared_gateway=True,
+                                    )
                                 if response.status_code == 429:
                                     retry = response.headers.get("retry-after", "").strip()
                                     if len(retry) <= 128 and (retry.isascii() and retry.isdigit() or "," in retry):
