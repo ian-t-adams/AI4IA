@@ -11,24 +11,25 @@ from typing import Any
 import httpx
 
 from .._vendor.gwtrace import _TRACEPARENT, new_traceparent
-from ..images.source import PNG_SIGNATURE
+from ..images.source import PNG_SIGNATURE, sha256_hex
 from ..shared_gateway_contract import _guid, _unique_keys
 
 _BOUNDARY = "ai4ia-image-edit-v1"
+_OFFLINE_REQUEST_SHA256 = "075130103c998130caf0c3a5a1387054c4a527ffcb9d6cc747903c6325fccc6f"
 _MAX_SOURCE = 1_000_000
 _MAX_JSON = 8 * 1024 * 1024
 _MAX_PNG = 5 * 1024 * 1024
 _MAX_B64 = 4 * ((_MAX_PNG + 2) // 3)
 _MAX_IDAT = 128
 _REPLY_EVIDENCE = {
-    "Cache-Control": "no-store",
+    "cache-control": "no-store",
     "x-gw-partition": "ai4ia", "x-gw-operation": "images/edits", "x-gw-attempts": "1",
     "x-gw-qualification": "candidate-not-qualified", "x-gw-feature": "image-edit",
     "x-gw-cost-status": "unpriced", "x-gw-cost-reason": "no-binding",
 }
-_UNSAFE_FRAMING = {
-    "Transfer-Encoding", "Content-Encoding", "Trailer", "Location", "Content-Location",
-    "Content-Range", "Accept-Ranges", "Link", "Refresh", "Set-Cookie",
+_REPLY_HEADERS = {
+    *_REPLY_EVIDENCE, "x-gw-model", "content-length", "content-type",
+    "traceparent", "x-gw-trace-id", "x-gw-request-id", "apim-request-id",
 }
 
 
@@ -107,8 +108,9 @@ def encode_image_edit(*, prompt: str, image: bytes) -> bytes:
 
 
 def image_edit_headers(body: bytes) -> dict[str, str]:
-    if not 1 <= len(body) <= 1_048_576:
-        raise ImageEditRequestError("Invalid image edit request size.")
+    """Only the owner's synthetic black square gets an offline header projection."""
+    if len(body) != 3638 or sha256_hex(body) != _OFFLINE_REQUEST_SHA256:
+        raise ImageEditRequestError("Not the offline image edit fixture.")
     return {
         "Content-Type": f"multipart/form-data; boundary={_BOUNDARY}",
         "Content-Length": str(len(body)),
@@ -166,7 +168,7 @@ async def read_image_edit(
     if (
         response.status_code != 200
         or headers.get("Content-Type") not in {"application/json", "application/json; charset=utf-8"}
-        or any(name in headers for name in _UNSAFE_FRAMING)
+        or set(headers) != _REPLY_HEADERS
         or not re.fullmatch(r"[1-9][0-9]{0,6}", length) or int(length) > _MAX_JSON
     ):
         raise ImageEditResponseError("Invalid image edit response framing.")

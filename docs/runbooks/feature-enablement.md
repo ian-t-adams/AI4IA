@@ -1145,13 +1145,15 @@ tenant-walled rather than anonymous public links.
 The [gateway owner's editing work](https://github.com/ian-t-adams/planetexpress-gateway/issues/11)
 has an **offline** interoperability check. From `app/api`, run
 `python -m pytest -q tests/test_apps_image_edits.py`. The synthetic black square
-and fixed prompt must produce the reviewed 3,638-byte multipart body. The
-candidate accepts one 1024x1024 RGB8 PNG up to 1,000,000 bytes, whole-image
-edits only, with fixed low quality. It checks a bounded, single-image inline
+and fixed prompt must produce the reviewed 3,638-byte multipart body. Only
+that exact body receives the offline request headers. The encoder supports
+one 1024x1024 RGB8 PNG up to 1,000,000 bytes, whole-image edits only, with
+fixed low quality. The reader checks a bounded, single-image inline
 reply with `Cache-Control: no-store`, the original trace parent and trace ID,
 and separate gateway and provider request IDs. These headers are evidence,
 not authority or proof of placement. Missing usage and `unpriced` mean
-unknown usage and cost respectively, not zero.
+unknown usage and cost respectively, not zero. Extra headers fail the
+offline check; do not strip unexpected evidence to make it pass.
 
 This check has no sender and grants no access. Do not send a test edit to the
 generation path, use legacy credentials or replay an unverified result. Live

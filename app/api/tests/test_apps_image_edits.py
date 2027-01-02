@@ -29,6 +29,7 @@ SOURCE = (
                   "00000c004944415478daedc1010d000000c2a0f74f6d0e37a0")
     + bytes(3049) + bytes.fromhex("3e0d06d00001e2ad8e2a0000000049454e44ae426082")
 )
+PROMPT = "Add one small white circle in the center of the black square."
 RESULT = base64.b64encode(png_bytes(1024, 1024, seed=0x22)).decode("ascii")
 ENVELOPE = {"created": 1800000000, "data": [{"b64_json": RESULT}]}
 BODY = json.dumps(ENVELOPE).encode()
@@ -74,9 +75,7 @@ async def test_generation_grant_does_not_dispatch_candidate_edits():
 
 
 def test_edit_wire_matches_independent_owner_vector():
-    body = encode_image_edit(
-        prompt="Add one small white circle in the center of the black square.", image=SOURCE,
-    )
+    body = encode_image_edit(prompt=PROMPT, image=SOURCE)
     assert len(body) == 3638
     assert hashlib.sha256(body).hexdigest() == "075130103c998130caf0c3a5a1387054c4a527ffcb9d6cc747903c6325fccc6f"
     headers = image_edit_headers(body)
@@ -88,6 +87,13 @@ def test_edit_wire_matches_independent_owner_vector():
         "Accept": "application/json", "Accept-Encoding": "identity",
         "Content-Length": "3638", "x-gw-feature": "image-edit",
     }
+    # A grammar-valid alternate body, even one of the same size, is not the approved vector.
+    for other in (
+        encode_image_edit(prompt=PROMPT.replace("white", "green"), image=SOURCE),
+        encode_image_edit(prompt="Blue", image=png_bytes(1024, 1024)),
+    ):
+        with pytest.raises(ImageEditRequestError):
+            image_edit_headers(other)
 
 
 def test_exact_prompt_grammar_no_trimming_or_echo():
@@ -205,7 +211,7 @@ async def test_reply_ids_are_canonical_and_trace_echo_is_bound_to_the_original_r
         for value in (EVIDENCE[name].upper(), "00000000-0000-0000-0000-000000000000"):
             with pytest.raises(ImageEditResponseError):
                 await _read(_response(Reply(BODY), **{name: value}))
-    other = image_edit_headers(encode_image_edit(prompt="Blue", image=SOURCE))["traceparent"]
+    other = image_edit_headers(encode_image_edit(prompt=PROMPT, image=SOURCE))["traceparent"]
     echo = {"traceparent": other, "x-gw-trace-id": other.split("-")[1]}
     assert await _read(_response(Reply(BODY), **echo), parent=other) == ENVELOPE
     with pytest.raises(ImageEditResponseError):
@@ -294,6 +300,7 @@ async def test_response_refuses_ambiguous_json_and_framing():
         ("Content-Length", str(len(BODY) - 1)), ("Content-Length", None),
         ("Content-Length", f"0{len(BODY)}"), ("Content-Encoding", "identity"),
         ("Transfer-Encoding", "chunked"), ("Set-Cookie", "a=b"), ("Content-Type", "text/html"),
+        ("x-gw-end-user", "extra"), ("Server-Timing", "extra"), ("Date", "extra"),
         ("Content-Type", "Application/json"), ("Content-Type", "application/json;charset=utf-8"),
         ("Content-Type", "application/json; charset=latin1"), ("Location", "https://example.org/"),
     ):
