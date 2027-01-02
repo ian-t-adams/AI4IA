@@ -362,6 +362,52 @@ it("opens a private video hash as a read-only owner view, not a new conversation
   expect(mocks.createSession).not.toHaveBeenCalled();
 });
 
+it("opens the composer's Video task from a bare #/video link without adding history", async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    path === "/api/video-jobs/capability" ? Response.json(videoCapability) : new Response(null, { status: 404 }));
+  window.history.replaceState(null, "", "/#/video");
+  const entries = window.history.length;
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  expect(await screen.findByRole("button", { name: "Video", pressed: true })).toBeVisible();
+  expect(screen.getByLabelText("Video model")).toBeVisible();
+  expect(window.location.hash).toBe("");
+  expect(window.history.length).toBe(entries);
+  expect(screen.queryByText("This video is unavailable.")).toBeNull();
+  expect(mocks.createSession).not.toHaveBeenCalled();
+});
+
+it("keeps plain chat for a bare #/video link when video is unavailable", async () => {
+  // Control for the test above: only the video capability differs.
+  vi.mocked(apiFetch).mockImplementation(async () => new Response(null, { status: 404 }));
+  window.history.replaceState(null, "", "/#/video");
+  render(<ChatApp />, { wrapper: MemoryPreferenceProvider });
+  await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.map(([path]) => String(path)))
+    .toContain("/api/video-jobs/capability"));
+  expect(await screen.findByRole("button", { name: "Text", pressed: true })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Video" })).toBeNull();
+  expect(screen.queryByText("This video is unavailable.")).toBeNull();
+  expect(window.location.hash).toBe("");
+});
+
+it("waits for the signed-in account before opening the Video task from a #/video link", async () => {
+  // Drafts and the video catalog are per account; a link followed before sign-in
+  // resolves must still open Video for the account that then appears.
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    path === "/api/video-jobs/capability" ? Response.json(videoCapability) : new Response(null, { status: 404 }));
+  let account: string | null = null;
+  const listeners = new Set<() => void>();
+  const owner = {
+    getSnapshot: () => account,
+    subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify); }; },
+  };
+  window.history.replaceState(null, "", "/#/video");
+  render(<ChatApp />, { wrapper: ({ children }) => <MemoryPreferenceProvider owner={owner}>{children}</MemoryPreferenceProvider> });
+  await act(async () => { await Promise.resolve(); });
+  expect(window.location.hash).toBe("");
+  act(() => { account = "dev"; listeners.forEach((notify) => notify()); });
+  expect(await screen.findByRole("button", { name: "Video", pressed: true })).toBeVisible();
+});
+
 it("lets people inspect all five pending video models in Create and Find without submitting or using chat", async () => {
   const user = userEvent.setup();
   vi.mocked(apiFetch).mockImplementation(async (path) =>

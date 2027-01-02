@@ -360,8 +360,8 @@ export function LibraryPanel({
     <>
       <SurfaceFrame
         variant={variant}
-        ariaLabel="Document library"
-        title="Document library"
+        ariaLabel="Library"
+        title="Library"
         closeLabel="Close library"
         onClose={onClose}
         width="min(560px, 94vw)"

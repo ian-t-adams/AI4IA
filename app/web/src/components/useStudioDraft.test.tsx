@@ -31,8 +31,12 @@ afterEach(() => {
 describe("Studio navigation protection", () => {
   it("preserves ordinary deep-link and hash navigation when chat-only mode is off", () => {
     window.history.replaceState(null, "", "/#/studio");
+    const entries = window.history.length;
     render(<Workspace />);
     expect(screen.getByLabelText("Draft")).toBeInTheDocument();
+    // The legacy Studio address shows as Build, replacing rather than adding history.
+    expect(location.hash).toBe("#/build");
+    expect(window.history.length).toBe(entries);
 
     act(() => {
       window.history.replaceState(null, "", "/#/chat");

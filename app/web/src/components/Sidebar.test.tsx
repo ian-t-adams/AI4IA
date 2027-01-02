@@ -47,7 +47,7 @@ describe("responsive sidebar", () => {
       deadline: "2099-01-01T00:00:00Z", approval: null,
     }] });
     render(<Sidebar mode={mode} sessions={[]} activeId={null} onSelect={vi.fn()}
-      onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()} onOpenDeletionStatus={vi.fn()} />);
+      onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()} />);
     expect(await screen.findByRole("button", { name: "Workflow approvals (1)" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Settings & more" })).toBeVisible();
     fireEvent(window, new Event("focus"));
@@ -59,29 +59,34 @@ describe("responsive sidebar", () => {
     const user = userEvent.setup();
     render(<Sidebar sessions={[makeChatSession("A")]} activeId="A"
       onSelect={vi.fn()} onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()}
-      onOpenDeletionStatus={vi.fn()} decisionsAvailable libraryAvailable photoAvatarsAvailable activityAvailable />);
+      decisionsAvailable libraryAvailable photoAvatarsAvailable activityAvailable />);
     const destinations = screen.getByRole("list", { name: "Destinations" });
     expect(within(destinations).getAllByRole("button").map((button) => button.textContent))
-      .toEqual(["Chat", "Build", "Document library", "Decisions", "Photo avatars"]);
-    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
+      .toEqual(["Chat", "Build", "Library", "Decisions"]);
+    for (const name of ["Settings", "Activity", "Photo avatars"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
     expect(screen.getByRole("button", { name: "Session A" })).toBeVisible();
     const toggle = screen.getByRole("button", { name: "Settings & more" });
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const footer = screen.getByRole("group", { name: "Utilities and account" });
     expect(footer.closest('[data-testid="sidebar-scroll"]')).not.toBeNull();
-    for (const name of ["Activity", "Settings", "Deletion status"]) {
+    for (const name of ["Settings", "Activity", "Photo avatars"]) {
       expect(within(footer).getByRole("button", { name })).toBeVisible();
     }
-    for (const name of ["Documentation (opens in new tab)", "Status (opens in new tab)"]) {
-      expect(within(footer).getByRole("link", { name })).toHaveAttribute("target", "_blank");
+    // Deletion status lives once, in Settings › Data & privacy.
+    expect(within(footer).queryByRole("button", { name: "Deletion status" })).toBeNull();
+    for (const name of ["Help & docs (opens in new tab)", "Status (opens in new tab)"]) {
+      const link = within(footer).getByRole("link", { name });
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link.getAttribute("rel")).toContain("noopener");
     }
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.keyboard("{Escape}");
     expect(toggle).toHaveFocus();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "Deletion status" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
   });
 
   it.each(["expanded", "drawer"] as const)("closes open utilities before the drawer when Escape starts on their toggle (%s)", async (mode) => {
@@ -89,7 +94,7 @@ describe("responsive sidebar", () => {
     const user = userEvent.setup();
     render(<Sidebar mode={mode} sessions={[]} activeId={null} onSelect={vi.fn()}
       onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()}
-      onOpenDeletionStatus={vi.fn()} onCollapse={onCollapse} />);
+      onCollapse={onCollapse} />);
     const toggle = screen.getByRole("button", { name: "Settings & more" });
     await user.click(toggle);
     expect(toggle).toHaveFocus();
@@ -107,15 +112,15 @@ describe("responsive sidebar", () => {
     function Harness() {
       const [mode, setMode] = useState<"collapsed" | "drawer">("collapsed");
       return <Sidebar mode={mode} sessions={[]} activeId={null} onSelect={vi.fn()}
-        onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()} onOpenDeletionStatus={vi.fn()}
+        onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()}
         onExpand={() => setMode("drawer")} onCollapse={onCollapse} libraryAvailable />;
     }
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(screen.getByRole("button", { name: "Settings & more" }));
     expect(screen.getByRole("dialog", { name: "Chat sessions" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Document library" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
+    expect(screen.getByRole("button", { name: "Library" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.keyboard("{Escape}");
     expect(onCollapse).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Settings & more" })).toHaveFocus();
@@ -127,7 +132,7 @@ describe("responsive sidebar", () => {
     const retry = vi.fn();
     const user = userEvent.setup();
     render(<Sidebar mode={mode} sessions={[]} activeId={null} onSelect={vi.fn()}
-      onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()} onOpenDeletionStatus={vi.fn()}
+      onNewChat={vi.fn()} onDelete={vi.fn()} onRename={vi.fn()}
       decisionsAvailabilityError onRetryDecisions={retry} />);
     expect(screen.queryByRole("button", { name: "Decisions" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /Retry Decision availability/i }));
@@ -138,7 +143,7 @@ describe("responsive sidebar", () => {
     const beforeSignOut = vi.fn();
     const user = userEvent.setup();
     render(<Sidebar sessions={[]} activeId={null} onSelect={vi.fn()} onNewChat={vi.fn()}
-      onDelete={vi.fn()} onRename={vi.fn()} onOpenDeletionStatus={vi.fn()}
+      onDelete={vi.fn()} onRename={vi.fn()}
       disabled onBeforeSignOut={beforeSignOut} />);
     await user.click(screen.getByRole("button", { name: "Settings & more" }));
     expect(screen.getByText("Admin")).toHaveAttribute("aria-disabled", "true");
@@ -192,7 +197,6 @@ describe("responsive sidebar", () => {
                 onNewChat={vi.fn()}
                 onDelete={vi.fn()}
                 onRename={vi.fn()}
-                onOpenDeletionStatus={vi.fn()}
                 onCollapse={() => setOpen(false)}
                 openerRef={openerRef}
               />
@@ -272,18 +276,18 @@ describe("responsive sidebar", () => {
     expect(dialog).not.toBeInTheDocument();
   });
 
-  it.each([false, true])("keeps deletion status reachable without bypassing navigation locks (locked=%s)", async (disabled) => {
+  it.each([false, true])("keeps Settings, where deletion status lives, reachable without bypassing navigation locks (locked=%s)", async (disabled) => {
     const props = {
       sessions: [makeChatSession("A"), makeChatSession("B")],
       activeId: "A", onSelect: vi.fn(), onNewChat: vi.fn(), onDelete: vi.fn(),
-      onRename: vi.fn(), onOpenDeletionStatus: vi.fn(), disabled,
+      onRename: vi.fn(), onNavigate: vi.fn(), disabled,
       disabledReason: "Wait for the current reply to finish generating.",
     };
     const user = userEvent.setup();
     render(<Sidebar {...props} />);
     await user.click(screen.getByRole("button", { name: "Settings & more" }));
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
-    expect(props.onOpenDeletionStatus).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(props.onNavigate).toHaveBeenCalledExactlyOnceWith("settings");
     expect(props.onSelect).not.toHaveBeenCalled();
     expect(props.onDelete).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Session B" }));
@@ -305,7 +309,7 @@ describe("responsive sidebar", () => {
     const props = {
       sessions: [makeChatSession("A"), makeChatSession("B")],
       activeId: "B", onSelect: vi.fn(), onNewChat: vi.fn(), onDelete: vi.fn(),
-      onRename: vi.fn(), onOpenDeletionStatus: vi.fn(),
+      onRename: vi.fn(),
     };
     const user = userEvent.setup();
     const view = render(<Sidebar {...props} deletingIds={new Set(["A"])} />);
@@ -330,12 +334,12 @@ describe("responsive sidebar", () => {
     const base = {
       sessions: [makeChatSession("A")],
       activeId: "A", onSelect: vi.fn(), onNewChat: vi.fn(), onDelete: vi.fn(),
-      onRename: vi.fn(), onOpenDeletionStatus: vi.fn(), onNavigate,
+      onRename: vi.fn(), onNavigate,
       libraryAvailable: true, photoAvatarsAvailable: true, decisionsAvailable: true,
     };
     const view = render(<Sidebar {...base} />);
     await user.click(screen.getByRole("button", { name: "Settings & more" }));
-    await user.click(screen.getByRole("button", { name: "Document library" }));
+    await user.click(screen.getByRole("button", { name: "Library" }));
     await user.click(screen.getByRole("button", { name: "Photo avatars" }));
     await user.click(screen.getByRole("button", { name: "Build: Agents & workflows" }));
     await user.click(screen.getByRole("button", { name: "Decisions" }));
@@ -352,7 +356,7 @@ describe("responsive sidebar", () => {
     const reason = "Wait for the current reply to finish generating.";
     view.rerender(<Sidebar {...base} view="avatars" disabled disabledReason={reason} />);
     expect(screen.getByRole("button", { name: "Photo avatars" })).toHaveAttribute("aria-current", "page");
-    for (const name of ["Document library", "Build: Agents & workflows", "Decisions"]) {
+    for (const name of ["Library", "Build: Agents & workflows", "Decisions"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toHaveAttribute("aria-disabled", "true");
       expect(button).toHaveAccessibleDescription(reason);
@@ -372,10 +376,9 @@ describe("responsive sidebar", () => {
         onNewChat={vi.fn()}
         onDelete={vi.fn()}
         onRename={vi.fn()}
-        onOpenDeletionStatus={vi.fn()}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Document library" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Library" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Photo avatars" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decisions" })).toBeNull();
     expect(screen.getByRole("button", { name: "Build: Agents & workflows" })).toBeInTheDocument();
@@ -388,7 +391,7 @@ describe("responsive sidebar", () => {
       const onNavigate = vi.fn();
       const props = {
         mode, sessions: [], activeId: null, onSelect: vi.fn(), onNewChat: vi.fn(),
-        onDelete: vi.fn(), onRename: vi.fn(), onOpenDeletionStatus: vi.fn(), onNavigate,
+        onDelete: vi.fn(), onRename: vi.fn(), onNavigate,
       };
       const user = userEvent.setup();
       const view = render(<Sidebar {...props} />);
@@ -421,7 +424,7 @@ describe("responsive sidebar", () => {
     ];
     const props = {
       activeId: null, onSelect: vi.fn(), onNewChat: vi.fn(), onDelete: vi.fn(),
-      onRename: vi.fn(), onOpenDeletionStatus: vi.fn(),
+      onRename: vi.fn(),
     };
     const view = render(<Sidebar {...props} sessions={sessions} />);
     expect(
@@ -461,7 +464,6 @@ describe("responsive sidebar", () => {
         onNewChat={onNewChat}
         onDelete={vi.fn()}
         onRename={vi.fn()}
-        onOpenDeletionStatus={vi.fn()}
         onNavigate={onNavigate}
         onExpand={onExpand}
         libraryAvailable
@@ -489,7 +491,6 @@ describe("responsive sidebar", () => {
         onNewChat: vi.fn(),
         onDelete: vi.fn(),
         onRename: vi.fn(),
-        onOpenDeletionStatus: vi.fn(),
         onDismissDeletionFeedback: vi.fn(),
         ...overrides,
       };

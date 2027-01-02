@@ -2,8 +2,6 @@
 
 import { useId } from "react";
 
-import { DOCS_INDEX_URL, STATUS_URL, USER_GUIDE_URL } from "@/lib/docs";
-import { Icon } from "./Icon";
 import { ThemeName, useTheme } from "./ThemeProvider";
 
 const THEMES: { id: ThemeName; label: string }[] = [
@@ -134,7 +132,8 @@ function SettingsSection({
 
 // Personal preferences and account housekeeping. Conversation configuration
 // (model, instructions, tools, voice) stays in the conversation inspector, where
-// it applies; this page holds what is not tied to one conversation.
+// it applies; this page holds what is not tied to one conversation. Help,
+// documentation and status links live once, under Settings & more.
 export function SettingsPage({
   onOpenDeletionStatus,
 }: {
@@ -176,34 +175,6 @@ export function SettingsPage({
             reviewer access and automatic 30-day deletion must be implemented first.
           </p>
         </div>
-      </SettingsSection>
-      <SettingsSection
-        title="Help & resources"
-        intro="Guides for using AI4IA, its documentation hub and live service status."
-      >
-        <ul className="settings-links">
-          <li>
-            <a href={USER_GUIDE_URL} target="_blank" rel="noopener noreferrer">
-              <Icon name="help" size={18} />
-              User guide
-              <span className="visually-hidden"> (opens in a new tab)</span>
-            </a>
-          </li>
-          <li>
-            <a href={DOCS_INDEX_URL} target="_blank" rel="noopener noreferrer">
-              <Icon name="docs" size={18} />
-              Documentation
-              <span className="visually-hidden"> (opens in a new tab)</span>
-            </a>
-          </li>
-          <li>
-            <a href={STATUS_URL} target="_blank" rel="noopener noreferrer">
-              <Icon name="status" size={18} />
-              Deployment status
-              <span className="visually-hidden"> (opens in a new tab)</span>
-            </a>
-          </li>
-        </ul>
       </SettingsSection>
     </>
   );

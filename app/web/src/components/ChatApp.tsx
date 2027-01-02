@@ -296,6 +296,7 @@ export function ChatApp({
   const {
     view,
     mediaId,
+    videoTaskRequest,
     navigate,
     phone,
     compact,
@@ -2416,6 +2417,16 @@ export function ChatApp({
   const ownerBlocked = activeId !== null && (activeOwnerKey === null || activeOwnerKey !== owner.key);
   const video = useVideoCatalog(owner, chatPilotCompatibilityEnabled);
   const creatingVideo = draft.task === "Video" && video.catalog !== null && !voiceSelectionLocked;
+  // A followed `#/video` link opens the composer's Video task, under the same
+  // conditions as choosing Video yourself; without video it stays plain chat.
+  // The catalog is per account, so waiting for it also keeps the request until
+  // the signed-in account's draft exists.
+  const handledVideoTaskRequest = useRef(0);
+  useEffect(() => {
+    if (videoTaskRequest === handledVideoTaskRequest.current || !video.catalog) return;
+    handledVideoTaskRequest.current = videoTaskRequest;
+    if (!ownerBlocked && !voiceSelectionLocked) updateDraft({ task: "Video" });
+  }, [videoTaskRequest, video.catalog, ownerBlocked, voiceSelectionLocked, updateDraft]);
   const reviewBlocked = ownerBlocked ? "Reopen this conversation to confirm ownership."
     : visibleToolApprovals.length
       ? "Resolve the pending tool approval before starting another task."
@@ -3645,7 +3656,7 @@ export function ChatApp({
           : view === "decisions"
             ? "Test text or JSON with named yes/no, choice and score questions."
             : view === "settings"
-              ? "Personal preferences, data housekeeping and help."
+              ? "Personal preferences and data housekeeping."
               : undefined;
 
   return (
@@ -3684,7 +3695,6 @@ export function ChatApp({
             activityAvailable={activityEnabled}
             decisionsAvailabilityError={decisionsAvailability.status === "error"}
             onRetryDecisions={decisionsAvailability.retry}
-            onOpenDeletionStatus={() => setDeletionView({ owner, sessionId: null })}
             onBeforeSignOut={prepareSignOut}
             onCollapse={toggleLeftPanel}
             onExpand={toggleLeftPanel}

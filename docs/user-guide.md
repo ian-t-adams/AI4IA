@@ -10,9 +10,10 @@ Inspector makes those choices visible; the API enforces them.
 1. Open your environment's web app and sign in with Microsoft Entra ID.
    Local development may instead use a configured development identity.
 2. Start a conversation with **New chat**, or reopen one from the sidebar. The
-   sidebar puts **Chat**, **Decisions** (when available), and **Studio** first,
-   followed by conversations grouped by recency. A search field appears once the
-   list is long. Its panel button collapses it to a slim rail.
+   sidebar puts **Chat**, **Build**, **Library** (when available) and
+   **Decisions** (when available) first, followed by conversations grouped by
+   recency. A search field appears once the list is long. Its panel button
+   collapses it to a slim rail.
 3. Open the Conversation Inspector with the settings button in the conversation
    header, or select the model name there to go straight to its controls.
    **Setup** controls the model, instructions, agent, tools, and voice;
@@ -20,18 +21,21 @@ Inspector makes those choices visible; the API enforces them.
    consumption.
 4. Describe the outcome you need and attach or select only the relevant sources.
 
-**Settings & more** at the foot of the sidebar holds **Document library**,
-**Photo avatars**, **Settings**, deletion status, documentation, deployment status,
-and account/admin actions when offered. **Workflow approvals** stays beside it,
+**Settings & more** at the foot of the sidebar holds **Settings**, **Activity**
+and **Photo avatars** when offered, **Help & docs**, deployment **Status**, and
+account/admin actions when offered. **Workflow approvals** stays beside it,
 including its pending-count badge. On the collapsed rail, **Settings & more**
 expands the sidebar with those actions open. **Usage** remains in the Conversation
 Inspector, not a second sidebar destination.
 
-**Studio** opens **Agents & workflows**. It, **Decisions**, the resource pages and
-**Settings** open in the same workspace. The browser's back button returns to the
-conversation, and a live voice session keeps running in a small player while a
-page is open. **Settings** holds appearance and accessibility options, deletion
-status, and links to help. On a phone, the menu button opens the sidebar and the
+**Build** opens **Agents & workflows**. It, **Library**, **Decisions**, the pages
+under **Settings & more** and **Settings** open in the same workspace. The
+browser's back button returns to the conversation, and a live voice session keeps
+running in a small player while a page is open. **Settings** holds appearance and
+accessibility options and, under **Data & privacy**, deletion status. Older links
+still work: `#/studio` opens **Build** and a bare `#/video` opens the composer's
+**Video** task when video is available (a link to a particular video still opens
+that video). On a phone, the menu button opens the sidebar and the
 inspector opens over the conversation. The whole sidebar scrolls on short screens
 or with enlarged text, so history and utilities stay reachable. **Escape** inside
 the expanded utilities closes just that section and returns focus to
@@ -645,10 +649,10 @@ Azure billing, especially for provider-specific media meters.
 
 Photo avatars are off by default. An operator can turn them on only after
 Microsoft approves the deployment's Limited Access registration for custom
-avatars; until then the sidebar shows no **Photo avatars** entry. See
+avatars; until then **Settings & more** shows no **Photo avatars** entry. See
 [custom photo avatars](photo-avatars.md) for the design and its boundaries.
 
-When your account has access, **Photo avatars** in the sidebar opens your
+When your account has access, **Photo avatars** under **Settings & more** opens your
 private gallery. You can view saved portraits and use a ready avatar without
 creating a new one. If **New avatar** is available, describe a
 fictional adult and give the avatar a name. Style, age, gender, and ethnicity are
@@ -918,7 +922,7 @@ over it or tab to it. The conversation leaves your list and the app cleans up it
 messages and attachments right away, then tells you when it's done. If cleanup
 doesn't finish, the notice offers **Finish cleanup**, or **View deletion status**
 when the outcome needs checking or an upload or configuration problem must be
-resolved first. **Deletion status** in the sidebar focuses on unfinished
+resolved first. **Deletion status**, under **Settings › Data & privacy**, focuses on unfinished
 deletions. Completed requests are under **Completed history**; identifiers,
 verification timestamps and progress details are under **Troubleshooting**.
 If more requests have not been checked, choose **Load more deletion requests**;
