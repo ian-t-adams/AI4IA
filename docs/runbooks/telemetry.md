@@ -180,7 +180,15 @@ Version 2 adds why a session's replies failed and what the relay itself chose:
   temperature the relay dropped because the managed model has no sampling (the
   GPT-5.x models).
 
-On an event that carries `flowVersion`, an absent count means zero. Older events
+On an event that carries `flowVersion`, an absent count normally means zero.
+Exception: older apps avatar sessions ending at `max_duration_timeout` could
+lose both directions' counts during WebSocket close. Treat empty stats on
+those records as unknown, especially with a confirmed avatar or positive
+`avatarVideoFrames`. The relay now retains the partial counts across the
+deadline. Video frames include idle animation; they do not prove a spoken
+response or audible playback. Check `upSpeechStarted`, `upResponseDone`,
+`responseCompleted` and `upAvatarSpeaking` alongside the user's observations.
+Older events
 have no `flowVersion`, and their counts are unknown, not zero; version 1 events
 carry none of the fields above. The relay parses
 only `response.done` payloads for their status and error identifiers, below a
