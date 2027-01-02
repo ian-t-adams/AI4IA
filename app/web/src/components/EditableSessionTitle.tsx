@@ -35,14 +35,16 @@ export function EditableSessionTitle({
   const inputId = useId();
 
   useEffect(() => {
-    if (editing) {
+    if (saving) return;
+    if (restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      if (!editing) triggerRef.current?.focus();
+      else if (document.activeElement === document.body) inputRef.current?.focus();
+    } else if (editing) {
       inputRef.current?.focus();
       inputRef.current?.select();
-    } else if (restoreFocusRef.current) {
-      restoreFocusRef.current = false;
-      triggerRef.current?.focus();
     }
-  }, [editing]);
+  }, [editing, saving]);
 
   const finish = (restoreFocus = true) => {
     restoreFocusRef.current = restoreFocus;
@@ -85,7 +87,8 @@ export function EditableSessionTitle({
       finish(restoreFocus);
     } catch (reason) {
       setStatus(apiErrorDetail(reason));
-      inputRef.current?.focus();
+      // Disabling the input can blur it. Restore lost focus only after React re-enables it.
+      restoreFocusRef.current = true;
     } finally {
       setSaving(false);
     }

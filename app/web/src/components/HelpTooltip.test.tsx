@@ -188,8 +188,8 @@ describe("HelpTooltip", () => {
     const tooltip = screen.getByRole("tooltip");
     await waitFor(() => {
       expect(tooltip).toHaveStyle({ top: "16px", left: "16px" });
+      expect(tooltip.style.maxHeight).toBe("calc(100dvh - 32px)");
       expect(tooltip).toHaveStyle({
-        maxHeight: "calc(100dvh - 32px)",
         overflowY: "auto",
         overflowX: "hidden",
         overflowWrap: "anywhere",

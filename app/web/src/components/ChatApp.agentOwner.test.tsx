@@ -87,7 +87,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   window.localStorage.clear();
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
 
 async function openStudio(user: ReturnType<typeof userEvent.setup>) {
   render(<MemoryPreferenceProvider owner={owner}><ChatApp /></MemoryPreferenceProvider>);
@@ -149,12 +149,18 @@ describe("agents follow the signed-in account", () => {
   });
 
   it("ignores a late save from the previous owner and does not refresh the new owner's catalog for it", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     mocks.listMyAgents.mockImplementation(async () => (key === "owner-b" ? [ownerBAgent] : []));
     const late = deferred<UserAgent>();
     mocks.createAgent.mockImplementationOnce(() => late.promise);
     const user = userEvent.setup();
     await openStudio(user);
-    await user.type(await screen.findByLabelText("What should this agent do?"), "Draft for A");
+    expect(screen.getByRole("heading", { level: 1, name: "Build" })).toHaveFocus();
+    const instructions = await screen.findByLabelText("What should this agent do?");
+    await user.click(instructions);
+    act(() => vi.advanceTimersToNextFrame());
+    expect(instructions).toHaveFocus();
+    await user.keyboard("Draft for A");
     await user.type(screen.getByLabelText("Agent name"), "Owner A helper");
     await user.click(screen.getByRole("button", { name: "Create agent" }));
     await waitFor(() => expect(mocks.createAgent).toHaveBeenCalledTimes(1));

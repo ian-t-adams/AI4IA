@@ -775,7 +775,7 @@ describe("MessageList citation provenance", () => {
       />,
     );
     const chip = screen.getByRole("button", { name: /verified source S1/ });
-    expect(chip).toHaveStyle({ color: "var(--accent)" });
+    expect(chip.style.color).toBe("var(--accent)");
   });
 
   it("does not dress an actionable UNATTESTED citation as a verified one", () => {
@@ -794,8 +794,8 @@ describe("MessageList citation provenance", () => {
     // Still clickable — a legacy row should keep seeking to its media — but it
     // must not borrow the accent that means "this answer actually retrieved it".
     const chip = screen.getByRole("button", { name: /not verified for this answer/ });
-    expect(chip).toHaveStyle({ color: "var(--fg-muted)" });
-    expect(chip).not.toHaveStyle({ color: "var(--accent)" });
+    expect(chip.style.color).toBe("var(--fg-muted)");
+    expect(chip.style.color).not.toBe("var(--accent)");
   });
 });
 

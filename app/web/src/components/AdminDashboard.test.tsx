@@ -473,7 +473,7 @@ describe("AdminDashboard new analytics panels", () => {
     // indistinguishable from legitimate no-data yet), and its safe reason is
     // only in the tooltip, never rendered as visible body text.
     const unavailableLabel = within(panel).getByText("Unavailable (BadRequest)");
-    expect(unavailableLabel).toHaveStyle({ color: "var(--danger)" });
+    expect(unavailableLabel.style.color).toBe("var(--danger)");
     expect(unavailableLabel).toHaveAttribute(
       "title",
       "BadRequest: Aggregation is unsupported.",
@@ -520,7 +520,7 @@ describe("AdminDashboard new analytics panels", () => {
     const agents = await panelByHeading("Agents in use");
     // research has 2 errors → danger-styled suffix; coder has 0 → no suffix.
     const errors = await within(agents).findByText(/2 errors/);
-    expect(errors).toHaveStyle({ color: "var(--danger)" });
+    expect(errors.style.color).toBe("var(--danger)");
     // The zero-error agent must not get a (red) error suffix.
     expect(within(agents).queryByText(/0 errors/)).toBeNull();
   });
