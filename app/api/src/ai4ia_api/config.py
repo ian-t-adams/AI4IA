@@ -1607,6 +1607,44 @@ class Settings(BaseSettings):
                 "the library with AI4IA_DOCUMENT_UNDERSTANDING_ENABLED=false."
             )
 
+    def validate_embedding_binding(self, catalog: ModelCatalog | None = None) -> None:
+        """Keep memory and library vectors in the one qualified embedding space.
+
+        Both features store vectors from ``memory_embedding_model`` at
+        ``memory_embedding_dimensions``; a different model silently starts a new,
+        incompatible space. Outside local, refuse a non-embedding catalog row or
+        an issued model that is not runtime-qualified (for example embed-v-4-0).
+        The catalog records no native dimensions, so a width mismatch is refused
+        by the vector stores before any write, index creation or query.
+        """
+        if self.env == Environment.local or (
+            self.memory_store == MemoryStoreKind.disabled
+            and not self.document_understanding_enabled
+        ):
+            return
+        from .gateway_discovery import RUNTIME_UNQUALIFIED
+
+        if catalog is None:
+            from .catalog import load_catalog
+
+            catalog = load_catalog(
+                self.model_catalog_path, self.data_residency, self.claude_runtime_enabled
+            )
+        model_id = self.memory_embedding_model
+        entry = catalog.get(model_id)
+        if entry is None or entry.category != "embedding":
+            raise RuntimeError(
+                f"AI4IA_MEMORY_EMBEDDING_MODEL={model_id!r} is not an embedding model "
+                "in the active catalog; memory and the library need one."
+            )
+        # Embedding rows are issued under their catalog ids.
+        if model_id in RUNTIME_UNQUALIFIED:
+            raise RuntimeError(
+                f"AI4IA_MEMORY_EMBEDDING_MODEL={model_id!r} is not runtime-qualified "
+                f"({RUNTIME_UNQUALIFIED[model_id]}) and would change the stored "
+                "memory/library embedding space. Keep the qualified default."
+            )
+
     def validate_realtime_ga(self) -> None:
         """Validate the staged GA route at startup and before selecting it."""
         if self.realtime_protocol == RealtimeProtocol.ga and not self.realtime_ga_enabled:
@@ -2355,6 +2393,7 @@ class Settings(BaseSettings):
                     "embedded credentials, query or fragment."
                 )
         self.validate_document_search()
+        self.validate_embedding_binding()
         if (
             self.document_understanding_enabled
             and self.cu_base_url

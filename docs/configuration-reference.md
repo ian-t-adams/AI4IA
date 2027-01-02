@@ -386,6 +386,16 @@ The embedding model selected by `AI4IA_MEMORY_EMBEDDING_MODEL` must have categor
 policy. This is enforced even when memory recall is disabled. Only `local`
 retains the in-memory chunk-store option.
 
+Memory and the library store vectors in one shared embedding space
+(`text-embedding-3-large` at `AI4IA_MEMORY_EMBEDDING_DIMENSIONS=3072`). Outside
+`local`, startup with either feature enabled also refuses a non-embedding model
+and any issued model the apps gateway lists as not runtime-qualified, such as
+`embed-v-4-0`: a different model would start an incompatible space. The catalog
+records no native dimensions, so the Cosmos and Search stores refuse a
+wrong-width vector before any write, index creation or query. The gateway client
+requests float encoding and refuses anything but one finite float vector per
+input, including base64 strings and short or duplicated result lists.
+
 The normal deployment path binds `AI4IA_DOCUMENT_UNDERSTANDING_ENABLED` and
 `AI4IA_SEARCH_ENABLED` through CI and `main.parameters.json`. Both azd
 preprovision shells reject library-on/Search-off before continuing to model

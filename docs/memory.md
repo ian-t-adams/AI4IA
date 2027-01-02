@@ -71,7 +71,10 @@ managed identity.
 
 The Cosmos account enables `EnableNoSQLVectorSearch`. The dimension must continue
 to match the catalog-selected embedding deployment and
-`AI4IA_MEMORY_EMBEDDING_DIMENSIONS`.
+`AI4IA_MEMORY_EMBEDDING_DIMENSIONS`. Outside `local`, startup refuses a
+non-embedding or runtime-unqualified `AI4IA_MEMORY_EMBEDDING_MODEL`, and the
+store refuses a wrong-width vector before writing or querying; see the
+[configuration reference](configuration-reference.md#document-library-retrieval-configuration-and-availability).
 
 ## Item types
 

@@ -685,6 +685,38 @@ def _retry_after_seconds(response: httpx.Response, *, shared: bool = False) -> i
     return max(0, math.ceil(delay))
 
 
+_INVALID_EMBEDDING = "Embedding response did not contain one float vector per input."
+
+
+def _embedding_vectors(body: Any, count: int) -> list[list[float]] | None:
+    """Input-aligned float vectors, or ``None`` unless there is exactly one per input.
+
+    The request asks for ``encoding_format=float``; a base64 string, a missing or
+    non-numeric vector, or a short/duplicated ``data`` list is refused rather than
+    returned for the caller to store or silently drop.
+    """
+    data = body.get("data") if isinstance(body, dict) else None
+    if (
+        not isinstance(data, list) or len(data) != count
+        or not all(isinstance(item, dict) for item in data)
+    ):
+        return None
+    indexes = [item.get("index") for item in data]
+    if any(index is not None for index in indexes):
+        if any(type(index) is not int for index in indexes) or sorted(indexes) != list(range(count)):
+            return None
+        data = sorted(data, key=lambda item: item["index"])
+    vectors: list[list[float]] = []
+    for item in data:
+        embedding = item.get("embedding")
+        if not isinstance(embedding, list) or not embedding or not all(
+            type(value) in (int, float) and math.isfinite(value) for value in embedding
+        ):
+            return None
+        vectors.append([float(value) for value in embedding])
+    return vectors
+
+
 @dataclass
 class GatewayRequest:
     url: str
@@ -2754,23 +2786,39 @@ class ModelGatewayClient:
         client, owned = self._client()
         telemetry = self._model_telemetry.start(deployment, "embedding", extended=True)
         try:
-            resp = await self._post(
-                client, req.url, surface="embedding", deployment=deployment, payload=req.json,
-                headers=req.headers, json=req.json,
-                gateway_url=shared_gateway_url,
-                telemetry=telemetry,
-            )
+            try:
+                resp = await self._post(
+                    client, req.url, surface="embedding", deployment=deployment, payload=req.json,
+                    headers=req.headers, json=req.json,
+                    gateway_url=shared_gateway_url,
+                    telemetry=telemetry,
+                )
+            except httpx.HTTPError as exc:
+                # Same convention as chat: a transport failure is an unknown
+                # outcome, surfaced as a gateway error and never retried here.
+                raise ModelGatewayError(
+                    502, _REQUEST_FAILED, shared_gateway=shared_gateway_url is not None,
+                ) from exc
             if resp.status_code >= 400:
                 raise ModelGatewayError(
                     resp.status_code, _REQUEST_FAILED if shared_gateway_url else resp.text,
+                    retry_after_seconds=(
+                        _retry_after_seconds(resp, shared=True) if shared_gateway_url else None
+                    ),
                     shared_gateway=shared_gateway_url is not None,
                 )
-            body = resp.json()
-            data = body.get("data") or []
-            # The API may not guarantee order; sort by the declared index.
-            ordered = sorted(data, key=lambda item: item.get("index", 0))
+            try:
+                body = resp.json()
+            except ValueError:
+                body = None
+            vectors = _embedding_vectors(body, len(inputs))
+            if vectors is None:
+                raise ModelGatewayError(
+                    502, _INVALID_EMBEDDING, shared_gateway=shared_gateway_url is not None,
+                    provider_responded=True,
+                )
             telemetry.completed_response(body)
-            return [item.get("embedding") or [] for item in ordered]
+            return vectors
         except BaseException as exc:
             telemetry.error(exc)
             raise

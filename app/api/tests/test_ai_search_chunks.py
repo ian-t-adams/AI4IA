@@ -266,9 +266,15 @@ async def test_add_many_length_mismatch_raises():
 
 
 async def test_add_many_dimension_mismatch_raises():
-    store = _store(expected_dim=3)
-    with pytest.raises(ValueError):
+    index_client, search_client = _FakeIndexClient(), _FakeSearchClient()
+    store = _store(expected_dim=3, index_client=index_client, search_client=search_client)
+    with pytest.raises(ValueError, match="embedding dimension 2 != expected 3"):
         await store.add_many([_rec()], [[1.0, 0.0]])
+    with pytest.raises(ValueError, match="embedding dimension 2 != expected 3"):
+        await store.search("u1", [1.0, 0.0], top_k=1)
+    # Refused before a per-user index is created, written or queried.
+    assert index_client.created == []
+    assert search_client.uploaded == [] and search_client.search_calls == []
 
 
 async def test_search_builds_filter_and_maps_results():

@@ -255,6 +255,19 @@ async def test_cosmos_store_vector_recall_and_partition_isolation() -> None:
         await store.get_memory("bob", "m2")
 
 
+async def test_cosmos_store_refuses_vectors_outside_the_container_dimension() -> None:
+    container = FakeCosmosContainer()
+    store = CosmosMemoryStore(container=container, expected_dim=2)
+    with pytest.raises(ValueError, match="embedding dimension 3 != expected 2"):
+        await _create(store, _record("alice", "wide", memory_id="m1"), [1.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="embedding dimension 3 != expected 2"):
+        await store.search("alice", [1.0, 0.0, 0.0], 1)
+    assert not [item for item in container.items.values() if item["type"] == "memory"]
+
+    await _create(store, _record("alice", "fits", memory_id="m1"), [1.0, 0.0])
+    assert [item.text for item in await store.search("alice", [1.0, 0.0], 1)] == ["fits"]
+
+
 async def test_cosmos_store_enforces_memory_etags_and_verifies_delete() -> None:
     store = CosmosMemoryStore(container=FakeCosmosContainer(), expected_dim=2)
     original = await _create(

@@ -157,7 +157,7 @@ async def test_embeddings_refuse_no_replay_before_token_or_dispatch():
     assert requests == []
 
 
-@pytest.mark.parametrize("failure", ["error", "redirect", "transport"])
+@pytest.mark.parametrize("failure", ["error", "throttled", "redirect", "transport"])
 async def test_shared_embeddings_never_retry_or_follow_redirects(failure):
     settings, option = embedding_settings()
     requests = []
@@ -167,17 +167,22 @@ async def test_shared_embeddings_never_retry_or_follow_redirects(failure):
         if failure == "transport":
             raise httpx.ReadError("Synthetic uncertain outcome")
         return httpx.Response(
-            503 if failure == "error" else 307,
-            headers={"Location": "https://existing-gateway.example.invalid/replay"},
+            {"error": 503, "throttled": 429}.get(failure, 307),
+            headers={"Location": "https://existing-gateway.example.invalid/replay", "Retry-After": "7"},
             text="Synthetic provider detail",
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as http:
         gateway = ModelGatewayClient(settings, http_client=http, shared_gateway_token_provider=_token)
-        with pytest.raises(httpx.ReadError if failure == "transport" else ModelGatewayError):
+        with pytest.raises(ModelGatewayError) as error:
             await gateway.embed(deployment=option.deploymentName, inputs=["Synthetic"])
     assert len(requests) == 1
     assert requests[0].url.host == "gateway.example.invalid"
+    assert error.value.shared_gateway
+    assert "Synthetic provider detail" not in error.value.detail
+    assert error.value.retry_after_seconds == (7 if failure in {"error", "throttled"} else None)
+    if failure == "transport":
+        assert isinstance(error.value.__cause__, httpx.ReadError)
 
 
 def test_embeddings_operation_is_nonstreaming_and_model_scoped():
