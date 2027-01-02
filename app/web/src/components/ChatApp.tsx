@@ -3483,8 +3483,8 @@ export function ChatApp({
     if (announcedViewRef.current === view) return;
     announcedViewRef.current = view;
     if (view === "chat") return;
-    const frame = requestAnimationFrame(() => pageHeadingRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
+    // The heading is mounted now. Deferring can steal focus from the first field typed in.
+    pageHeadingRef.current?.focus();
   }, [view]);
 
   // The avatar stage: the chosen avatar's portrait before a session (the

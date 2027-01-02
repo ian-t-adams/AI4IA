@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -63,19 +63,34 @@ describe("EditableSessionTitle", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Rename cancelled");
   });
 
-  it("keeps editing and surfaces a specific server error", async () => {
-    const onSave = vi.fn().mockRejectedValue(new Error("Title already changed"));
+  it.each([false, true])("keeps editing and surfaces a specific server error (focus moved: %s)", async (moveFocus) => {
+    let rejectSave!: (error: Error) => void;
+    const onSave = vi.fn(() => new Promise<void>((_, reject) => { rejectSave = reject; }));
     const user = userEvent.setup();
-    render(<EditableSessionTitle title="Original" onSave={onSave} />);
+    render(
+      <>
+        <EditableSessionTitle title="Original" onSave={onSave} />
+        <button type="button">Next control</button>
+      </>,
+    );
 
     await user.click(screen.getByRole("button", { name: "Rename" }));
     const input = screen.getByRole("textbox", { name: "Conversation title" });
     await user.clear(input);
     await user.type(input, "New title{Enter}");
+    expect(input).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Saving title");
+    await waitFor(() => expect(input).not.toHaveFocus());
+    const next = screen.getByRole("button", { name: "Next control" });
+    if (moveFocus) await user.click(next);
+    await act(async () => { rejectSave(new Error("Title already changed")); });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(input).toBeEnabled();
+    expect(input).toHaveValue("New title");
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Title already changed",
     );
-    expect(input).toHaveFocus();
+    expect(moveFocus ? next : input).toHaveFocus();
   });
 
   it("leaves focus on the clicked control after blur-save", async () => {

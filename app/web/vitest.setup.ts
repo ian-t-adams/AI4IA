@@ -5,12 +5,23 @@
 // unit tests are unaffected; the matchers are only exercised by the jsdom
 // component tests (marked with `// @vitest-environment jsdom`).
 import "@testing-library/jest-dom/vitest";
+import { afterEach } from "vitest";
+
+// jsdom 31 evaluates media queries against a fixed 1024px screen. Default the
+// workspace breakpoints to desktop; drawer tests supply their own matchMedia.
+if (typeof window !== "undefined") {
+  const matchMedia = window.matchMedia.bind(window);
+  window.matchMedia = (query) => {
+    const media = matchMedia(query);
+    const maxWidth = /^\(max-width: (\d+)px\)$/.exec(query);
+    if (maxWidth) Object.defineProperty(media, "matches", { value: 1440 <= Number(maxWidth[1]) });
+    return media;
+  };
+}
 
 // Workspace pages (library, avatars, studio, settings) live in the URL hash.
 // Reset it after every test so one test's page never becomes the next test's
 // starting view.
-import { afterEach } from "vitest";
-
 afterEach(() => {
   if (typeof window !== "undefined" && window.location.hash) {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
