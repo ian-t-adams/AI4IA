@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { hashForView, mediaIdFromHash, viewFromHash, type WorkspaceView } from "./workspaceView";
+import {
+  canonicalHash,
+  composerTaskFromHash,
+  hashForView,
+  mediaIdFromHash,
+  viewFromHash,
+  type WorkspaceView,
+} from "./workspaceView";
 
 describe("workspace view routing", () => {
   it("round-trips every destination through the URL hash", () => {
@@ -39,5 +46,28 @@ describe("workspace view routing", () => {
       }
     }
     expect(mediaIdFromHash(`#/chat/${id}`)).toBeNull();
+  });
+
+  it("opens the Video task for a bare video link and keeps job links on their page", () => {
+    const id = "ab".repeat(16);
+    for (const hash of ["#/video", "#video", "#/Video/", "#/video?from=guide"]) {
+      expect(viewFromHash(hash)).toBe("chat");
+      expect(composerTaskFromHash(hash)).toBe("Video");
+      expect(canonicalHash(hash)).toBe("");
+    }
+    for (const hash of [`#/video/${id}`, "#/video/not-an-id"]) {
+      expect(viewFromHash(hash)).toBe("video");
+      expect(composerTaskFromHash(hash)).toBeNull();
+      expect(canonicalHash(hash)).toBeNull();
+    }
+  });
+
+  it("rewrites only the legacy Studio address, to Build", () => {
+    expect(canonicalHash("#/studio")).toBe("#/build");
+    expect(canonicalHash("#/Studio/runs/abc")).toBe("#/build");
+    for (const hash of ["", "#/build", "#/library", "#/avatars", `#/avatars/${"ab".repeat(16)}`, "#/settings", "#/decisions", "#/activity"]) {
+      expect(canonicalHash(hash)).toBeNull();
+      expect(composerTaskFromHash(hash)).toBeNull();
+    }
   });
 });

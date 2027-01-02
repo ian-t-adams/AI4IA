@@ -1121,15 +1121,15 @@ describe("MessageList content-safety panel", () => {
     await userEvent.click(screen.getByText("Content safety · 1 flagged"));
     expect(screen.getByText("new filter")).toBeInTheDocument();
   });
-  it("labels deployment status truthfully and announces the new tab", () => {
+  it("offers one user guide link from an empty conversation and announces the new tab", () => {
     render(<MessageList messages={[]} />);
 
-    expect(screen.queryByRole("link", { name: /Live status/i })).toBeNull();
-    expect(
-      screen.getByRole("link", {
-        name: /Deployment status.*opens in a new tab/i,
-      }),
-    ).toHaveAttribute("target", "_blank");
+    const links = screen.getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAccessibleName(/User guide.*opens in a new tab/i);
+    expect(links[0]).toHaveAttribute("target", "_blank");
+    // Documentation and deployment status live once, under Settings & more.
+    expect(screen.queryByRole("link", { name: /status|Documentation/i })).toBeNull();
   });
 
   it("continues following streaming content while the reader is near the bottom", () => {

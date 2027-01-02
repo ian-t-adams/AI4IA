@@ -25,7 +25,7 @@ import { finalResponseModel, responseModelLabel } from "@/lib/responseModel";
 import { MemoryProvenance } from "./MemoryProvenance";
 import { Markdown, type CitationTarget } from "@/components/Markdown";
 import { msToTimecode } from "@/lib/citations";
-import { DOCS_INDEX_URL, STATUS_URL, USER_GUIDE_URL } from "@/lib/docs";
+import { USER_GUIDE_URL } from "@/lib/docs";
 import { DialogFrame } from "./DialogFrame";
 import { Icon, type IconName } from "./Icon";
 import { RunSteps, RunSummary, type RunClock } from "./RunSummary";
@@ -910,14 +910,6 @@ export function MessageList({
               <div className="message-empty-links">
                 <a href={USER_GUIDE_URL} target="_blank" rel="noreferrer">
                   User guide
-                  <span className="visually-hidden"> (opens in a new tab)</span>
-                </a>
-                <a href={DOCS_INDEX_URL} target="_blank" rel="noreferrer">
-                  Documentation
-                  <span className="visually-hidden"> (opens in a new tab)</span>
-                </a>
-                <a href={STATUS_URL} target="_blank" rel="noreferrer">
-                  Deployment status
                   <span className="visually-hidden"> (opens in a new tab)</span>
                 </a>
               </div>

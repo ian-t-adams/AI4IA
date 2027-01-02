@@ -618,8 +618,9 @@ logs `host_not_in_catalog` until the catalog is corrected.
 #### Phase 1 web experience
 
 The gallery is `app/web/src/components/PhotoAvatarsPanel.tsx`, with its client in
-`app/web/src/lib/photoAvatars.ts`. Like the API it is default-off. The sidebar
-shows a **Photo avatars** entry only while `GET /api/photo-avatars/config` reports
+`app/web/src/lib/photoAvatars.ts`. Like the API it is default-off. The sidebar's
+**Settings & more** section shows a **Photo avatars** entry only while
+`GET /api/photo-avatars/config` reports
 `enabled` for the signed-in owner, and a failed read hides it. No web environment
 variable or Bicep change is involved. This is visibility only: every route re-checks
 the gate, and enabling the flag outside local development still waits for the

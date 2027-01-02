@@ -51,11 +51,13 @@ describe("SettingsPage", () => {
     return onOpenDeletionStatus;
   }
 
-  it("groups appearance, data and help into labelled sections", () => {
+  it("groups appearance and data into labelled sections, leaving help to Settings & more", () => {
     renderPage();
-    for (const name of ["Appearance & accessibility", "Data & privacy", "Help & resources"]) {
+    for (const name of ["Appearance & accessibility", "Data & privacy"]) {
       expect(screen.getByRole("region", { name })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("region", { name: "Help & resources" })).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
     const appearance = screen.getByRole("region", { name: "Appearance & accessibility" });
     expect(within(appearance).getByRole("group", { name: "Theme" })).toBeInTheDocument();
     expect(within(appearance).getByRole("slider", { name: /Text size/i })).toBeInTheDocument();
@@ -82,22 +84,6 @@ describe("SettingsPage", () => {
 
     await user.click(within(data).getByRole("button", { name: "Deletion status" }));
     expect(onOpen).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens help resources in a new tab without an opener", () => {
-    renderPage();
-    const help = screen.getByRole("region", { name: "Help & resources" });
-    const links = within(help).getAllByRole("link");
-    expect(links.map((link) => link.textContent?.replace(" (opens in a new tab)", ""))).toEqual([
-      "User guide",
-      "Documentation",
-      "Deployment status",
-    ]);
-    for (const link of links) {
-      expect(link).toHaveAttribute("target", "_blank");
-      expect(link.getAttribute("rel")).toContain("noopener");
-      expect(link).toHaveAccessibleName(/opens in a new tab/);
-    }
   });
 
   it("shows review capture as unavailable, without accepting consent", async () => {

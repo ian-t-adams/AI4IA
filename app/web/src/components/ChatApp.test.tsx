@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatApp } from "./ChatApp";
 import { MemoryPreferenceProvider } from "./MemoryPreferenceProvider";
+import { ThemeProvider } from "./ThemeProvider";
+
+// The app layout renders ChatApp inside ThemeProvider; Settings needs it.
+function Providers({ children }: { children: ReactNode }) {
+  return <ThemeProvider><MemoryPreferenceProvider>{children}</MemoryPreferenceProvider></ThemeProvider>;
+}
 
 function render(ui: ReactElement) {
-  const result = rtlRender(ui, { wrapper: MemoryPreferenceProvider });
+  const result = rtlRender(ui, { wrapper: Providers });
   const utilities = screen.queryByRole("button", { name: "Settings & more" });
   if (utilities) fireEvent.click(utilities);
   return result;
@@ -19,6 +25,12 @@ async function confirmDeletion(user: ReturnType<typeof userEvent.setup>, title: 
   await user.click(await screen.findByRole("button", { name: `Delete ${title}` }));
   const question = screen.getByRole("group", { name: `Delete “${title}”?` });
   await user.click(within(question).getByRole("button", { name: "Delete" }));
+}
+
+// Deletion status lives in Settings › Data & privacy; the sidebar opens Settings.
+async function openDeletionStatus(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  await user.click(await screen.findByRole("button", { name: "Deletion status" }));
 }
 import type { CitationTarget } from "./Markdown";
 import type { LibraryDocument } from "@/lib/library";
@@ -647,7 +659,7 @@ describe("ChatApp session state reliability", () => {
     await user.click(await screen.findByRole("button", { name: "Session B" }));
     await waitFor(() => expect(screen.getByLabelText("Conversation")).toHaveAttribute("data-conversation-id", "B"));
     expect(mocks.listSessionDeletions).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
+    await openDeletionStatus(user);
     await screen.findByRole("heading", { name: "Conversation removed/session", hidden: true });
     expect(document.querySelector("main")).toHaveAttribute("inert");
     expect(mocks.reconcileSessionDeletion).not.toHaveBeenCalled();
@@ -657,7 +669,7 @@ describe("ChatApp session state reliability", () => {
     view.unmount();
     render(<ChatApp />);
     expect(mocks.listSessionDeletions).toHaveBeenCalledTimes(1);
-    await user.click(await screen.findByRole("button", { name: "Deletion status" }));
+    await openDeletionStatus(user);
     await screen.findByRole("heading", { name: "Conversation removed/session", hidden: true });
     expect(mocks.listSessionDeletions).toHaveBeenCalledTimes(2);
     expect(mocks.deleteSession).not.toHaveBeenCalled();
@@ -923,7 +935,7 @@ describe("ChatApp session state reliability", () => {
     render(<ChatApp />);
     await user.click(screen.getByRole("button", { name: "Send draft message" }));
     await waitFor(() => expect(mocks.streamChat).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
+    await openDeletionStatus(user);
     await screen.findByRole("heading", { name: "Conversation removed/session", hidden: true });
     expect(mocks.reconcileSessionDeletion).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Close deletion status" }));
@@ -951,7 +963,7 @@ describe("ChatApp session state reliability", () => {
     render(<ChatApp />);
     await user.click(await screen.findByRole("button", { name: `Session ${active}` }));
     await screen.findByText(`Retained transcript ${active}`);
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
+    await openDeletionStatus(user);
     await user.click(screen.getByText("Incomplete conversation creation"));
     await user.click(await screen.findByRole("button", { name: "Discard incomplete creation A" }));
     await screen.findByRole("heading", { name: "Conversation A", hidden: true });
@@ -982,7 +994,7 @@ describe("ChatApp session state reliability", () => {
     render(<ChatApp />);
     await user.click(await screen.findByRole("button", { name: "Send draft message" }));
     await waitFor(() => expect(mocks.createSession).toHaveBeenCalledTimes(1));
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
+    await openDeletionStatus(user);
     await user.click(screen.getByText("Incomplete conversation creation"));
     await user.click(await screen.findByRole("button", { name: "Discard incomplete creation C" }));
     if (accepted) await screen.findByRole("heading", { name: "Conversation C", hidden: true });
@@ -1015,7 +1027,7 @@ describe("ChatApp session state reliability", () => {
     render(<ChatApp />);
     await user.click(await screen.findByRole("button", { name: "Session A" }));
     await waitFor(() => expect(mocks.listMessages).toHaveBeenCalledWith("A"));
-    await user.click(screen.getByRole("button", { name: "Deletion status" }));
+    await openDeletionStatus(user);
     await user.click(screen.getByText("Incomplete conversation creation"));
     await user.click(await screen.findByRole("button", { name: "Discard incomplete creation A" }));
     if (accepted) await screen.findByRole("heading", { name: "Conversation A", hidden: true });

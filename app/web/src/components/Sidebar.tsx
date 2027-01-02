@@ -53,7 +53,6 @@ export function Sidebar({
   decisionsAvailable = false,
   decisionsAvailabilityError = false,
   onRetryDecisions,
-  onOpenDeletionStatus,
   onBeforeSignOut,
   onCollapse,
   onExpand,
@@ -85,7 +84,6 @@ export function Sidebar({
   decisionsAvailable?: boolean;
   decisionsAvailabilityError?: boolean;
   onRetryDecisions?: () => void;
-  onOpenDeletionStatus: () => void;
   onBeforeSignOut?: () => boolean | void;
   onCollapse?: () => void;
   onExpand?: () => void;
@@ -169,22 +167,25 @@ export function Sidebar({
     cancelDeletion(id);
   };
 
+  // The sidebar's top level is where work happens: conversations, building,
+  // the material library and Decisions. Pages you visit occasionally (activity,
+  // the photo avatar gallery, which Voice also opens) sit under Settings & more.
   const destinations: Destination[] = chatOnly ? [] : [
     { view: "chat", label: "Chat", icon: "chat", lockable: false },
     { view: "studio", label: "Build", icon: "studio", lockable: true },
     ...(libraryAvailable
-      ? [{ view: "library" as const, label: "Document library", icon: "library" as const, lockable: true }]
+      ? [{ view: "library" as const, label: "Library", icon: "library" as const, lockable: true }]
       : []),
     ...(decisionsAvailable
       ? [{ view: "decisions" as const, label: "Decisions", icon: "sliders" as const, lockable: true }]
       : []),
-    ...(photoAvatarsAvailable
-      ? [{ view: "avatars" as const, label: "Photo avatars", icon: "avatar" as const, lockable: false }]
-      : []),
   ];
   const resources: Destination[] = chatOnly ? [] : [
     ...(activityAvailable
-      ? [{ view: "activity" as const, label: "Activity", icon: "chat" as const, lockable: false }]
+      ? [{ view: "activity" as const, label: "Activity", icon: "activity" as const, lockable: false }]
+      : []),
+    ...(photoAvatarsAvailable
+      ? [{ view: "avatars" as const, label: "Photo avatars", icon: "avatar" as const, lockable: false }]
       : []),
   ];
 
@@ -566,28 +567,25 @@ export function Sidebar({
             className="sidebar-utilities"
             onKeyDown={onUtilitiesKeyDown}
           >
+            <button type="button" className="sidebar-link" onClick={() => onNavigate?.("settings")}
+              aria-current={view === "settings" ? "page" : undefined}>
+              <Icon name="settings" /><span>Settings</span>
+            </button>
             {resources.length > 0 ? (
               <ul className="sidebar-nav" aria-label="Resources">
                 {resources.map((destination) => <li key={destination.view}>{destinationButton(destination)}</li>)}
               </ul>
             ) : null}
-            <button type="button" className="sidebar-link" onClick={() => onNavigate?.("settings")}
-              aria-current={view === "settings" ? "page" : undefined}>
-              <Icon name="settings" /><span>Settings</span>
-            </button>
-            <button type="button" className="sidebar-link" onClick={onOpenDeletionStatus}>
-              <Icon name="trash" /><span>Deletion status</span>
-            </button>
             <a
               className="sidebar-link"
               href={DOCS_INDEX_URL}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Documentation (opens in new tab)"
-              title="Browse the AI4IA documentation hub"
+              aria-label="Help & docs (opens in new tab)"
+              title="The user guide and the AI4IA documentation hub"
             >
               <Icon name="docs" />
-              <span>Docs</span>
+              <span>Help & docs</span>
             </a>
             <a
               className="sidebar-link"

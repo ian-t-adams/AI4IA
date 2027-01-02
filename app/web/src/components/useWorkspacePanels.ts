@@ -12,7 +12,14 @@ import {
   toggleMobileDrawer,
   type MobileDrawer,
 } from "@/lib/workspaceLayout";
-import { hashForView, mediaIdFromHash, viewFromHash, type WorkspaceView } from "@/lib/workspaceView";
+import {
+  canonicalHash,
+  composerTaskFromHash,
+  hashForView,
+  mediaIdFromHash,
+  viewFromHash,
+  type WorkspaceView,
+} from "@/lib/workspaceView";
 import type { SidebarMode } from "./Sidebar";
 import { useMediaQuery } from "./useMediaQuery";
 import { allowWorkspaceNavigation } from "./useStudioDraft";
@@ -71,19 +78,25 @@ export function useWorkspacePanels({ chatOnly = false }: { chatOnly?: boolean } 
   const [drawer, setDrawer] = useState<MobileDrawer>(null);
   const [view, setView] = useState<WorkspaceView>("chat");
   const [mediaId, setMediaId] = useState<string | null>(null);
+  // Each followed `#/video` link asks the composer for its Video task once.
+  const [videoTaskRequest, setVideoTaskRequest] = useState(0);
   const currentView = useRef<WorkspaceView>("chat");
 
   // The hash names the page; read it after hydration and follow back/forward.
   useEffect(() => {
     const sync = () => {
-      const next = chatOnly ? "chat" : viewFromHash(currentHash());
+      const hash = currentHash();
+      const next = chatOnly ? "chat" : viewFromHash(hash);
+      const { pathname, search } = window.location;
       if (next !== currentView.current && !allowWorkspaceNavigation()) {
-        const { pathname, search } = window.location;
         window.history.replaceState(null, "", `${pathname}${search}${hashForView(currentView.current)}`);
         return;
       }
+      const canonical = chatOnly ? null : canonicalHash(hash);
+      if (canonical !== null) window.history.replaceState(null, "", `${pathname}${search}${canonical}`);
+      if (!chatOnly && composerTaskFromHash(hash) === "Video") setVideoTaskRequest((count) => count + 1);
       currentView.current = next;
-      setMediaId(chatOnly ? null : mediaIdFromHash(currentHash()));
+      setMediaId(chatOnly ? null : mediaIdFromHash(hash));
       setView(next);
     };
     sync();
@@ -165,6 +178,7 @@ export function useWorkspacePanels({ chatOnly = false }: { chatOnly?: boolean } 
   return {
     view,
     mediaId,
+    videoTaskRequest,
     navigate,
     phone,
     compact,
