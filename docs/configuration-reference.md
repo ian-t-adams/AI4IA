@@ -559,6 +559,16 @@ egress. Members play back only their own clips; anyone else gets 404. Clearing
 the flag holds generation and playback without deleting records. Release it
 only through the [signed member profile](runbooks/deployment.md#signed-member-video-profile).
 
+A member submission also needs a current estimate for that profile's fixed
+default, because the gateway dispatches fixed-v1 only inside its issued price
+window and the charge must be disclosed before consent. Outside the packaged
+window (`validUntil` is exclusive) or without a price, the capability shows
+each affected profile as `held`, and a submit is refused with 409
+`profile_held` before any record, admission or send. A price that lapses
+between validation and the send boundary fails the job as `not_sent`. Pilot
+and release-ledger paths keep their own rules. Replace the packaged prices
+with the gateway's next issued window before the current one ends.
+
 Members send only their own prompt for one of the five fixed-v1 profiles. The
 capability offers each profile's `default` option alone, without `durations`,
 `rate` or `controls`, so the browser shows fixed settings. A member request
