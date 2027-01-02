@@ -445,7 +445,7 @@ KNOWN_RECEIPT_NOTES = (
     "voice_model_params_not_recorded",
     "avatar_media_not_recorded",
     "voice_not_started",
-    "voice_delivery_guidance_v1",
+    "voice_delivery_guidance_v2",
     "echo_reference_client",
 )
 

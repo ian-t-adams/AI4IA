@@ -359,7 +359,7 @@ export interface LiveAvatarView {
   idleEndsAt: number | null;
   // Epoch ms when the relay's per-session cap ends the session.
   sessionEndsAt: number | null;
-  // Autoplay with sound was blocked; `resume` retries from a user gesture.
+  // Playback was blocked or speech has no audible output. Only a user gesture retries it.
   playbackBlocked: boolean;
   resume: () => void;
   // "pause" listening: the microphone is sending silence because the avatar is
@@ -982,9 +982,9 @@ interface LiveSession {
   // AudioContext go "suspended" mid-session (see AUDIO_CONTEXT_SUSPENDED_MESSAGE).
   // Tracked on the session so cleanupSession can clear it deterministically.
   suspendRecoveryTimer: ReturnType<typeof setTimeout> | null;
-  // Present only for a live photo avatar session: the audio then arrives inside
-  // the avatar video, so the PCM playback path stays unused.
+  // Present only for a live photo avatar session.
   avatarPlayer: AvatarVideoPlayer | null;
+  releaseAvatarSound?: () => void;
   // Why the relay ended an avatar session on purpose (idle or time limit).
   avatarEndReason: string | null;
   // Sends a typed line into this live session (see start()); false when the
@@ -1420,6 +1420,7 @@ export function useVoiceLive(
     if (s.cleaned) return;
     s.cleaned = true;
     if (sessionRef.current === s) sessionRef.current = null;
+    s.releaseAvatarSound?.();
     try {
       for (const node of s.scheduled) {
         try {
@@ -1546,12 +1547,12 @@ export function useVoiceLive(
     const avatarEvents: {
       onFailure?: (reason: AvatarVideoFailure) => void;
       interrupt?: () => void;
+      syncSound?: () => void;
     } = {};
     try {
       // A photo avatar (Speech Voice Live only) is attached and primed here,
       // inside the start gesture, so its video element may play sound later.
-      // Without MediaSource support for the stream the session is voice only
-      // from the start: the relay would send no PCM in avatar mode.
+      // An avatar always requires a playable video stream.
       const avatarSelection =
         providerIdRef.current === "speech_voice_live" &&
         avatarRef.current &&
@@ -1580,8 +1581,14 @@ export function useVoiceLive(
               patchAvatar({ failure: reason });
               avatarEvents.onFailure?.(reason);
             },
-            onPlaybackBlocked: () => patchAvatar({ playbackBlocked: true }),
-            onFirstFrame: () => patchAvatar({ started: true }),
+            onPlaybackBlocked: () => {
+              patchAvatar({ playbackBlocked: true });
+              avatarEvents.syncSound?.();
+            },
+            onFirstFrame: () => {
+              patchAvatar({ started: true });
+              avatarEvents.syncSound?.();
+            },
           });
           pending.avatarPlayer = player;
           setAvatarView({
@@ -1595,8 +1602,10 @@ export function useVoiceLive(
             sessionEndsAt: null,
             playbackBlocked: false,
             resume: () => {
+              if (attempt !== attemptRef.current) return;
               player.resume();
               patchAvatar({ playbackBlocked: false });
+              avatarEvents.syncSound?.();
             },
             micPaused: false,
             interrupt: () => avatarEvents.interrupt?.(),
@@ -1876,6 +1885,15 @@ export function useVoiceLive(
       let cancellationRequested = false;
       // The notice explains a reply that failed; a later completed reply clears it.
       let replyNoticeShown = false;
+      let pcmGain: GainNode | null = null;
+      const earlyPcm: string[] = [];
+      let earlyChars = 0;
+      let pcmReceived = false;
+      let discardAvatarPcm = false;
+      let pcmPauseUntil = 0;
+      let reportPlayback = false;
+      let reportCount = 0;
+      let lastReport = "";
 
       const enqueuePlayback = (b64: string) => {
         const int16 = base64ToInt16(b64);
@@ -1883,9 +1901,6 @@ export function useVoiceLive(
         const float = int16ToFloat32(int16);
         const buffer = ctx.createBuffer(1, float.length, PCM_SAMPLE_RATE);
         buffer.copyToChannel(float, 0);
-        const node = ctx.createBufferSource();
-        node.buffer = buffer;
-        node.connect(ctx.destination);
         const starved =
           responseAudioStartTime !== null &&
           session.nextPlayTime > 0 &&
@@ -1896,6 +1911,13 @@ export function useVoiceLive(
             ? session.nextPlayTime
             : ctx.currentTime +
               PLAYBACK_BUFFER_MS[settingsRef.current.playbackProfile] / 1000;
+        if (pcmGain && (session.scheduled.size >= 250 || startAt + buffer.duration - ctx.currentTime > 10)) {
+          finishSession("Avatar audio fell too far behind, so the session ended.");
+          return;
+        }
+        const node = ctx.createBufferSource();
+        node.buffer = buffer;
+        node.connect(pcmGain ?? ctx.destination);
         if (starved) {
           responsePlaybackGapMs +=
             Math.max(0, startAt - previousEnd) * 1000;
@@ -1912,6 +1934,20 @@ export function useVoiceLive(
         session.nextPlayTime = startAt + buffer.duration;
         session.scheduled.add(node);
         node.onended = () => session.scheduled.delete(node);
+      };
+
+      const stopPlayback = () => {
+        discardAvatarPcm = true;
+        earlyPcm.length = earlyChars = 0;
+        for (const node of session.scheduled) {
+          try {
+            node.stop();
+          } catch {
+            /* already stopped */
+          }
+        }
+        session.scheduled.clear();
+        session.nextPlayTime = 0;
       };
 
       // Returns whether the reply was interrupted (Speech can turn that off).
@@ -1936,15 +1972,7 @@ export function useVoiceLive(
                   ),
                 ),
               );
-        for (const node of session.scheduled) {
-          try {
-            node.stop();
-          } catch {
-            /* already stopped */
-          }
-        }
-        session.scheduled.clear();
-        session.nextPlayTime = 0;
+        stopPlayback();
         if (activeResponseId && !cancellationRequested) {
           // Both Realtime server VAD and Speech Voice Live interrupt the active
           // response before emitting speech_started. Sending response.cancel
@@ -2013,6 +2041,13 @@ export function useVoiceLive(
       // without rendering; only a change reaches the stage. A player failure
       // ends the session, which ends any pause with it.
       const micPausedNow = (): boolean => {
+        if (pauseFor && pcmGain) {
+          const paused = pcmGain.gain.value > 0 && ctx.state === "running" &&
+            session.nextPlayTime > 0 && ctx.currentTime < pcmPauseUntil &&
+            ctx.currentTime < session.nextPlayTime + AVATAR_ECHO_TAIL_SECONDS;
+          showMicPaused(paused);
+          return paused;
+        }
         if (micPause === "open" || !pauseFor) return false;
         if (micPause === "tail") {
           const end = pauseFor.speechEnd;
@@ -2044,6 +2079,7 @@ export function useVoiceLive(
             ws.send(JSON.stringify({ type: "output_audio_buffer.clear" }));
           }
         }
+        stopPlayback();
         avatarPlayer.jumpToLiveEdge();
         releaseMicPause();
         if (mountedRef.current) setSpeaking(false);
@@ -2051,6 +2087,67 @@ export function useVoiceLive(
       };
       avatarEvents.interrupt = interrupt;
       avatarEvents.onFailure = () => finishSession(config.avatarRequired ? AVATAR_REQUIRED_MESSAGE : AVATAR_VIDEO_FAILED_MESSAGE);
+
+      // Keep PCM only until MediaSource accepts the init. An AAC stream owns
+      // sound even when silent, muted or blocked. Never switch on a timeout.
+      const playAvatarPcm = (delta: string) => {
+        if (session.cleaned) return;
+        try {
+          if (!session.nextPlayTime || ctx.currentTime >= session.nextPlayTime + AVATAR_ECHO_TAIL_SECONDS) {
+            pcmPauseUntil = ctx.currentTime + AVATAR_SPEAKING_PAUSE_MAX_MS / 1000;
+          }
+          enqueuePlayback(delta);
+        } catch {
+          finishSession("The avatar audio couldn't play, so the session ended.");
+        }
+      };
+      const syncSound = () => {
+        if (!avatarPlayer || !avatarElement || session.cleaned) return;
+        const track = avatarPlayer.hasAudioTrack;
+        const blocked = avatarPlayer.blocked;
+        const { muted, volume, paused } = avatarElement;
+        if (track === false && earlyPcm.length && !pcmGain) {
+          try {
+            pcmGain = ctx.createGain();
+            pcmGain.connect(referenceBus ?? ctx.destination);
+          } catch {
+            finishSession("The avatar audio couldn't connect, so the session ended.");
+            return;
+          }
+        }
+        if (pcmGain) pcmGain.gain.value = muted || blocked || paused ? 0 : volume;
+        if (track !== null && earlyPcm.length) {
+          if (pcmGain) earlyPcm.forEach(playAvatarPcm);
+          earlyPcm.length = earlyChars = 0;
+          if (session.cleaned) return;
+        }
+        const playing = pcmGain
+          ? pcmGain.gain.value > 0 && ctx.state === "running" && session.nextPlayTime > ctx.currentTime
+          : avatarPlayer.audible;
+        patchAvatar({ playbackBlocked: blocked || (avatarSpeakingUpstream && !playing) });
+        if (!reportPlayback || reportCount >= 12 || ws.readyState !== WebSocket.OPEN) return;
+        const report = JSON.stringify({
+          type: "ai4ia.avatar.playback",
+          path: track === null ? "pending" : track ? "aac" : pcmGain ? "pcm" : "video_only",
+          muted, zeroVolume: volume === 0, blocked,
+          decoded: pcmGain ? session.nextPlayTime > 0 : avatarPlayer.audioDecoded,
+          playing: playing && avatarSpeakingUpstream, speaking: avatarSpeakingUpstream, pcmReceived,
+        });
+        if (lastReport === report || ws.bufferedAmount > 0) return;
+        lastReport = report;
+        reportCount++;
+        ws.send(report);
+      };
+      if (avatarPlayer && avatarElement) {
+        avatarEvents.syncSound = syncSound;
+        const events = ["volumechange", "playing", "pause", "waiting", "timeupdate"];
+        for (const event of events) avatarElement.addEventListener(event, syncSound);
+        session.releaseAvatarSound = () => {
+          for (const event of events) avatarElement.removeEventListener(event, syncSound);
+          earlyPcm.length = 0;
+          pcmGain?.disconnect();
+        };
+      }
 
       // --- live timeline state (per session; closed over by the event handler) ---
       // The id of the user turn awaiting its transcription, and of the assistant
@@ -2176,6 +2273,7 @@ export function useVoiceLive(
           transcript?: unknown;
           error?: unknown;
           max_session_seconds?: unknown;
+          playback_diagnostics?: unknown;
           seconds_remaining?: unknown;
           reason?: unknown;
         } | null = null;
@@ -2201,6 +2299,7 @@ export function useVoiceLive(
           case "session.avatar.switch_to_speaking": {
             if (!avatarPlayerForSession) break;
             avatarSpeakingUpstream = true;
+            syncSound();
             outputClearRequested = false;
             if (mountedRef.current) {
               setSpeaking(true);
@@ -2216,6 +2315,7 @@ export function useVoiceLive(
           case "session.avatar.switch_to_idle": {
             if (!avatarPlayerForSession) break;
             avatarSpeakingUpstream = false;
+            syncSound();
             if (mountedRef.current) {
               setSpeaking(false);
               patchAvatar({ speaking: false });
@@ -2230,6 +2330,8 @@ export function useVoiceLive(
             break;
           }
           case "ai4ia.avatar.session": {
+            reportPlayback = msg.playback_diagnostics === true;
+            syncSound();
             const max =
               typeof msg.max_session_seconds === "number" &&
               Number.isFinite(msg.max_session_seconds) &&
@@ -2250,6 +2352,10 @@ export function useVoiceLive(
           }
           case "ai4ia.avatar.session_ended": {
             session.avatarEndReason = typeof msg.reason === "string" ? msg.reason : null;
+            if (avatarPlayerForSession) {
+              stopPlayback();
+              releaseMicPause();
+            }
             break;
           }
           case "session.updated": {
@@ -2265,10 +2371,25 @@ export function useVoiceLive(
             break;
           }
           case "response.audio.delta": {
-            // In avatar mode the speech is inside the video: never play PCM too.
-            if (avatarPlayerForSession) break;
             if (cancellationRequested) break;
             const delta = typeof msg.delta === "string" ? msg.delta : "";
+            if (avatarPlayerForSession) {
+              if (!delta || discardAvatarPcm || session.avatarEndReason !== null) break;
+              const first = !pcmReceived;
+              pcmReceived = true;
+              if (pcmGain) {
+                playAvatarPcm(delta);
+              } else if (avatarPlayerForSession.hasAudioTrack !== true) {
+                if (earlyPcm.length >= 128 || earlyChars + delta.length > 128 * 1024) {
+                  finishSession("Avatar audio arrived without a usable video stream, so the session ended.");
+                  break;
+                }
+                earlyPcm.push(delta);
+                earlyChars += delta.length;
+                syncSound();
+              } else if (first) syncSound();
+              break;
+            }
             if (delta) {
               const responseId =
                 typeof msg.response_id === "string"
@@ -2382,6 +2503,7 @@ export function useVoiceLive(
           }
           case "response.created": {
             cancellationRequested = false;
+            discardAvatarPcm = false;
             serverReplyPending = false;
             releaseTyped();
             responseAudioStartTime = null;
@@ -2402,6 +2524,10 @@ export function useVoiceLive(
             break;
           }
           case "response.done": {
+            if (avatarPlayerForSession && msg.response?.status && msg.response.status !== "completed") {
+              stopPlayback();
+              releaseMicPause();
+            }
             // The model finished this response. Mark the open assistant turn idle
             // and stop the speaking indicator; the turn stays open (a tool call can
             // chain a second response into the same bubble) until the user speaks.

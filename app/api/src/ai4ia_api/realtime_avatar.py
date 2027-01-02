@@ -99,6 +99,10 @@ MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60
 SESSION_EVENT = "ai4ia.avatar.session"
 IDLE_WARNING_EVENT = "ai4ia.avatar.idle_warning"
 SESSION_ENDED_EVENT = "ai4ia.avatar.session_ended"
+PLAYBACK_EVENT = "ai4ia.avatar.playback"
+_PLAYBACK_FLAGS = frozenset({
+    "muted", "zeroVolume", "blocked", "decoded", "playing", "pcmReceived", "speaking",
+})
 
 AvatarErrorCode = Literal[
     "avatar_unavailable", "cost_unknown_under_cap", "avatar_connect_refused",
@@ -306,6 +310,27 @@ class LiveAvatarSession:
     max_video_frame_chars: int = 0
     verification_failed: bool = False
     end_reason: EndReason | None = None
+    client_playback: dict[str, str | bool] = field(default_factory=dict)
+    playback_reports: int = 0
+
+    def observe_playback(self, frame: str) -> None:
+        """Client-reported observations only, never activity, metering or a grant."""
+        if self.playback_reports >= 12 or len(frame) > 384:
+            return
+        # The pump already decoded this exact object to identify PLAYBACK_EVENT.
+        report = json.loads(frame)
+        if (
+            report.keys() != _PLAYBACK_FLAGS | {"type", "path"}
+            or report["path"] not in ("pending", "aac", "video_only", "pcm")
+            or any(type(report[key]) is not bool for key in _PLAYBACK_FLAGS)
+        ):
+            return
+        self.playback_reports += 1
+        self.client_playback["path"] = report["path"]
+        if report["path"] != "pending":
+            self.client_playback["audioTrack"] = report["path"] == "aac"
+        for key in _PLAYBACK_FLAGS:
+            self.client_playback[key] = bool(self.client_playback.get(key)) or report[key]
 
     @property
     def record_ref(self) -> str:
@@ -508,6 +533,7 @@ class LiveAvatarSession:
             "estCostMicroUsd": cost.micro_usd if cost is not None and cost.known else None,
             "priceVersion": cost.version if cost is not None else self.pricing.version,
             "videoFrames": self.video_frames,
+            **({"clientPlayback": self.client_playback} if self.client_playback else {}),
             "videoChars": self.video_chars,
             "maxVideoFrameChars": self.max_video_frame_chars,
             "verificationFailed": self.verification_failed,
@@ -519,6 +545,7 @@ class LiveAvatarSession:
     def session_event(self) -> str:
         return _dumps({
             "type": SESSION_EVENT,
+            "playback_diagnostics": True,
             "output_protocol": AVATAR_OUTPUT_PROTOCOL,
             "idle_timeout_seconds": math.ceil(self.idle_timeout_seconds),
             "idle_warning_seconds": self.idle_warning_seconds,

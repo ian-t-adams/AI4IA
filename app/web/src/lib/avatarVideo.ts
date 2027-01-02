@@ -3,13 +3,13 @@
 // Live photo avatar video. Voice Live streams the avatar as
 // `response.video.delta` events over the governed WebSocket: base64 fragmented
 // MP4 (an ftyp+moov init segment, then moof/mdat fragments) carrying H.264
-// video and the AAC speech audio. There is no separate PCM audio in avatar
-// mode, so the video element is also the speaker.
+// video and normally AAC speech. Only an accepted, video-only init allows
+// the controller to play separate PCM from the same socket.
 //
 // The player feeds MediaSource strictly in arrival order through one bounded
 // operation queue. It never drops a fragment silently: a backlog past the
 // bound, an unsupported codec or a malformed stream fails the avatar, and the
-// caller falls back to voice only. Played ranges are evicted, and playback is
+// session ends. Played ranges are evicted, and playback is
 // kept near the live edge so a barge-in doesn't wait out buffered speech.
 
 // The spike's stream: H.264 High level 3.0 (avcC 0x64 0x00 0x1E) plus AAC-LC.
@@ -82,7 +82,10 @@ function readBoxes(view: DataView, start: number, end: number): BoxScan {
 
 function child(view: DataView, parent: Box, type: string, skip = 0): Box | undefined {
   if (parent.body + skip > parent.end) return undefined;
-  return readBoxes(view, parent.body + skip, parent.end).boxes.find((box) => box.type === type);
+  const scan = readBoxes(view, parent.body + skip, parent.end);
+  if (!scan.complete || scan.malformed) return undefined;
+  const matches = scan.boxes.filter((box) => box.type === type);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function hex2(value: number): string {
@@ -149,8 +152,8 @@ export type InitSegmentParse =
 
 /**
  * Derives the MediaSource type from the stream's own init segment. The codec
- * string comes from the `avcC` box (and `esds` for audio); a well-formed init
- * segment without them falls back to the observed Voice Live stream type.
+ * string comes from `avcC` and `esds`. Never mistake an unknown or malformed
+ * track for positive evidence of a video-only stream.
  */
 export function parseInitSegment(bytes: Uint8Array): InitSegmentParse {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -170,23 +173,35 @@ export function parseInitSegment(bytes: Uint8Array): InitSegmentParse {
     }
     return bytes.byteLength > MAX_AVATAR_INIT_BYTES ? { status: "invalid" } : { status: "incomplete" };
   }
+  // Size zero extends to EOF, not to the end of this WebSocket delta.
+  if (view.getUint32(moov.start) === 0) return { status: "invalid" };
+  const movie = readBoxes(view, moov.body, moov.end);
+  if (!movie.complete || movie.malformed || moov.end > MAX_AVATAR_INIT_BYTES ||
+      scan.boxes.filter((box) => box.type === "moov").length !== 1) return { status: "invalid" };
   let video: string | null = null;
+  let videoTracks = 0;
   let audio: string | null = null;
-  for (const trak of readBoxes(view, moov.body, moov.end).boxes.filter((box) => box.type === "trak")) {
+  for (const trak of movie.boxes.filter((box) => box.type === "trak")) {
     const mdia = child(view, trak, "mdia");
     const minf = mdia && child(view, mdia, "minf");
     const stbl = minf && child(view, minf, "stbl");
     const stsd = stbl && child(view, stbl, "stsd");
-    if (!stsd || stsd.body + 8 > stsd.end) continue;
+    if (!stsd || stsd.body + 8 > stsd.end) return { status: "invalid" };
     // stsd is a full box: version/flags and an entry count precede the entries.
-    for (const entry of readBoxes(view, stsd.body + 8, stsd.end).boxes) {
-      if ((entry.type === "avc1" || entry.type === "avc3") && video === null) {
-        video = avcCodec(view, entry);
-      } else if (entry.type === "mp4a" && audio === null) {
-        audio = aacCodec(view, entry);
-      }
+    const entries = readBoxes(view, stsd.body + 8, stsd.end);
+    if (!entries.complete || entries.malformed || entries.boxes.length !== 1 ||
+        view.getUint32(stsd.body + 4) !== 1) return { status: "invalid" };
+    const [entry] = entries.boxes;
+    if (entry.type === "avc1" || entry.type === "avc3") {
+      videoTracks++;
+      video = avcCodec(view, entry);
+    } else if (entry.type === "mp4a" && audio === null) {
+      audio = aacCodec(view, entry);
+    } else {
+      return { status: "invalid" };
     }
   }
+  if (videoTracks !== 1 || (!video && !audio)) return { status: "invalid" };
   if (video === null) return { status: "ready", mime: AVATAR_FALLBACK_MIME, derived: false };
   const codecs = [video, ...(audio ? [audio] : [])].join(", ");
   return { status: "ready", mime: `video/mp4; codecs="${codecs}"`, derived: true };
@@ -219,6 +234,10 @@ export interface MediaSourceLike {
 export interface AvatarVideoElement {
   src: string;
   currentTime: number;
+  muted: boolean;
+  volume: number;
+  readonly readyState: number;
+  readonly webkitAudioDecodedByteCount?: number;
   readonly paused: boolean;
   play(): Promise<void> | void;
   removeAttribute(name: string): void;
@@ -396,9 +415,26 @@ export class AvatarVideoPlayer {
     return this.video.currentTime;
   }
 
-  /** Whether the avatar can be heard: the element is playing and the player still works. */
+  get hasAudioTrack(): boolean | null {
+    return this.started && this.mime && !this.failure && !this.destroyed
+      ? this.mime.includes("mp4a.") : null;
+  }
+
+  get blocked(): boolean {
+    return this.playbackBlocked;
+  }
+
+  get audioDecoded(): boolean {
+    // Outside Chromium the best available signal is the muxed stream advancing.
+    const bytes = this.video.webkitAudioDecodedByteCount;
+    return this.hasAudioTrack === true && this.video.readyState >= 2 &&
+      (bytes === undefined ? this.video.currentTime > 0 : bytes > 0);
+  }
+
+  /** Whether the element can produce echo; tab and device volume are outside the page. */
   get audible(): boolean {
-    return !this.destroyed && this.failure === null && !this.video.paused;
+    return this.audioDecoded && !this.playbackBlocked && !this.video.paused &&
+      !this.video.muted && this.video.volume > 0;
   }
 
   /**
@@ -468,6 +504,9 @@ export class AvatarVideoPlayer {
 
   /** Retry playback after the browser blocked autoplay with sound. */
   resume(): void {
+    if (this.destroyed || this.failure) return;
+    this.video.muted = false;
+    if (this.video.volume === 0) this.video.volume = 1;
     this.playbackBlocked = false;
     this.requestPlay();
   }

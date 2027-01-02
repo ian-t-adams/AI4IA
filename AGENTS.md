@@ -2042,7 +2042,11 @@ a new owner-approved exception.
 - **Verification failure.** `avatar_verification_failed` becomes a stable client
   error and calls `mark_live_avatar_verification_failed` once. Do not
   auto-reconnect around the re-verification cooldown.
-- **Web.** Avatar mode plays no PCM, because the speech is inside the video. The
+- **Web.** Play one audio source only: muxed AAC, or existing same-session PCM
+  only after a complete video-only init is accepted. Never infer track absence
+  from mute, autoplay denial, missing decode, incomplete or malformed media.
+  Bound and flush pending audio on interruption, cancellation and teardown.
+  Keep client playback flags local to the relay, never activity or billing. The
   MediaSource player appends strictly in order through its bounded queue, and
   fails the avatar rather than dropping a fragment. An unsupported browser
   cannot start an avatar-only session. The `AI-generated` disclosure label stays visible
@@ -2105,7 +2109,7 @@ a new owner-approved exception.
   Every other session keeps the pinned `2026-04-10`, and the reference changes
   none of its frames; temperature and `reasoning_effort` follow the managed
   model's catalog `samplingSupported`/`reasoningEffort`, never the client. The
-  browser routes the avatar video's audio through the capture
+  browser routes the selected avatar audio through the capture
   AudioContext (one bus to the speakers and the stereo worklet's channel 1;
   channel 0 is the microphone, browser echo cancellation off). It starts the
   microphone at Azure's `session.updated` (bounded wait) and never pauses it.
@@ -2119,7 +2123,7 @@ a new owner-approved exception.
   and client `response.create`, so the browser never chooses or removes it. It
   shapes only spoken form and must not weaken persona, tool, safety or policy
   instructions. Receipts record `instructionSource`, the persona digest and the
-  `voice_delivery_guidance_v1` note, and telemetry the version, never the text;
+  `voice_delivery_guidance_v2` note, and telemetry the version, never the text;
   changing the text means a new version.
 - **Stale web build.** A long-lived tab keeps old client code after a deploy. One
   content-derived id (`app/web/build-id.mjs`) is inlined into the bundle and the

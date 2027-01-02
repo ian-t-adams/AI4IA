@@ -1891,6 +1891,10 @@ async def _pump_client_to_upstream(
                 event_type, _ = inspect_realtime_text_frame(
                     text, include_protocol_error=False
                 )
+                if event_type == _avatar.PLAYBACK_EVENT:
+                    if avatar is not None:
+                        avatar.observe_playback(text)
+                    continue
                 state.client_stats.observe(text=True, event_type=event_type)
                 if avatar is not None and client_frame_is_activity(event_type):
                     avatar.touch()
@@ -2410,6 +2414,8 @@ def _emit_relay_completion(
             "avatarVideoFrames": avatar_evidence["videoFrames"],
             "avatarEndReason": avatar_evidence["endReason"],
         })
+        for key, value in avatar.client_playback.items():
+            attributes[f"avatarClient{key[0].upper()}{key[1:]}"] = value
         attributes = {
             key: avatar.scrub(value) if isinstance(value, str) else value
             for key, value in attributes.items()

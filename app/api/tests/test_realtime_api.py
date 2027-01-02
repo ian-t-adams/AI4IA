@@ -2025,6 +2025,7 @@ def test_live_avatar_injects_the_server_block_and_drops_client_avatar_fields(app
         ) as ws:
             assert json.loads(ws.receive_text()) == {
                 "type": "ai4ia.avatar.session", "output_protocol": "websocket",
+                "playback_diagnostics": True,
                 "idle_timeout_seconds": 120, "idle_warning_seconds": 30,
                 "max_session_seconds": 90 if apps else 0,
             }
@@ -2392,6 +2393,53 @@ def test_live_avatar_unpriced_meter_refuses_only_under_a_cost_cap(monkeypatch, p
         # A known price needs no cap lookup; an unknown one always asks.
         assert len(asked) == (0 if priced else 1)
     finally:
+        c.__exit__(None, None, None)
+
+
+def test_avatar_playback_is_local_bounded_and_content_free(caplog, monkeypatch):
+    from ai4ia_api.routers import realtime
+
+    events = []
+    monkeypatch.setattr(realtime, "emit_custom_event", lambda name, attrs: events.append((name, attrs)))
+    c, rig = _avatar_client()
+    caplog.set_level("INFO", logger="ai4ia_api.routers.realtime")
+    capture = _attach_completion_capture(caplog)
+    try:
+        _seed_avatar(c, rig)
+        connector = FakeRealtimeConnector()
+        c.app.state.realtime_connector = connector
+        report = {
+            "type": "ai4ia.avatar.playback", "path": "aac", "muted": True,
+            "zeroVolume": False, "blocked": False, "decoded": False,
+            "playing": False, "pcmReceived": False, "speaking": True,
+        }
+        with c.websocket_connect(
+            f"/api/voice/live{AVATAR_QUERY}", subprotocols=[DEV_SUBPROTOCOL, "alice"],
+            headers=_origin(),
+        ) as ws:
+            ws.receive_text()
+            ws.send_json({**report, "blocked": True, "extra": "private-content"})
+            ws.send_json({**report, "blocked": 1})
+            ws.send_json({**report, "path": "private-content", "blocked": True})
+            ws.send_json(report)
+            for _ in range(12):
+                ws.send_json({**report, "muted": False, "playing": True, "decoded": True})
+            ws.send_json({**report, "blocked": True})
+            ws.send_json({"type": "input_audio_buffer.clear"})
+            assert "input_audio_buffer.clear" in ws.receive_text()
+        assert len(connector.upstream.sent_text) == 1
+        payload, = _completion_payloads(caplog)
+        assert payload["avatar"]["clientPlayback"] == {
+            "path": "aac", "audioTrack": True, "muted": True, "zeroVolume": False, "blocked": False,
+            "decoded": True, "playing": True, "pcmReceived": False, "speaking": True,
+        }
+        event, = [attrs for name, attrs in events if name == "voice_live_completion"]
+        assert event["avatarClientPath"] == "aac"
+        assert event["avatarClientMuted"] is True and event["avatarClientBlocked"] is False
+        assert "private-content" not in json.dumps([payload, event])
+    finally:
+        if capture is not None:
+            capture.removeHandler(caplog.handler)
         c.__exit__(None, None, None)
 
 

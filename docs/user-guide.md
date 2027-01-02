@@ -498,8 +498,10 @@ current one. The API supplies the selected agent persona or saved conversation
 instructions; voice has no competing instructions field. Every live session also
 gets short spoken-delivery guidance from the API, after any persona: answer the
 way people talk, usually in a few sentences, offer more instead of listing, and
-never read out lists, markdown, links or emoji. The persona's own instructions
-still apply.
+never read out lists, markdown, links or emoji. It asks the assistant to stay
+in your language unless you clearly switch or ask for another, and to clarify
+when unsure. English is the fallback only before a language is established.
+The persona's own instructions still apply.
 
 If AI4IA is updated while your tab is open, a banner says **A new version of
 AI4IA is available.** Choose **Reload** when convenient; it waits while a voice
@@ -678,6 +680,12 @@ on a stage beside the transcript (above it on narrow or tall screens) with
 billing. Choose **Start talking** (or the chat microphone) to speak with it using
 the current conversation's instructions and agent. Its live video speaks the
 replies, labelled **AI-generated** for the whole session.
+
+If you see replies but hear nothing, choose **Play avatar sound** when shown.
+It resumes playback and unmutes the video without opening a new session.
+Check tab mute and the device's speaker selection and volume too. If speech is
+still missing, choose **End session** to stop billing. Saved voice turns keep
+their **Voice** label without empty text-chat run details.
 
 Speak, or type: while the session is connected, **Send to** is set to the avatar,
 so a typed line is answered out loud. Choose **Text chat** to send a line to the

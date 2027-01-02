@@ -93,6 +93,23 @@ describe("LiveAvatarStage", () => {
     expect(status.textContent).toMatch(/About ten seconds until the avatar session ends/);
   });
 
+  it.each(["muted", "zero volume"])("offers sound recovery for a playing but silent element: %s", async (mode) => {
+    const element = document.createElement("video");
+    const avatar = view({ element });
+    render(<LiveAvatarStage avatar={avatar} active onEnd={vi.fn()} />);
+    const play = { name: "Play avatar sound" };
+    expect(screen.queryByRole("button", play)).toBeNull();
+    if (mode === "muted") element.muted = true;
+    else element.volume = 0;
+    fireEvent.volumeChange(element);
+    await userEvent.click(screen.getByRole("button", play));
+    expect(avatar.resume).toHaveBeenCalledTimes(1);
+    element.muted = false;
+    element.volume = 0.4;
+    fireEvent.volumeChange(element);
+    expect(screen.queryByRole("button", play)).toBeNull();
+  });
+
   it("offers a gesture to start blocked sound and explains a voice-only fallback", async () => {
     const avatar = view({ playbackBlocked: true });
     const { rerender } = render(<LiveAvatarStage avatar={avatar} active onEnd={vi.fn()} />);

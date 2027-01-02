@@ -165,6 +165,15 @@ function ActiveLiveAvatarStage({
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const now = useSyncExternalStore(subscribeClock, readClock, () => 0);
   const element = avatar.element;
+  const subscribeVolume = useCallback((notify: () => void) => {
+    element?.addEventListener("volumechange", notify);
+    return () => element?.removeEventListener("volumechange", notify);
+  }, [element]);
+  const silent = useSyncExternalStore(
+    subscribeVolume,
+    () => element?.muted || element?.volume === 0,
+    () => false,
+  );
   const label = avatar.label.trim() || "AI-generated";
   const [ratio, setRatio] = useState<number | null>(null);
   const fullscreen = useFullscreen(stageRef);
@@ -267,7 +276,7 @@ function ActiveLiveAvatarStage({
               <span>{captions}</span>
             </p>
           ) : null}
-          {avatar.playbackBlocked ? (
+          {avatar.playbackBlocked || silent ? (
             <button type="button" className="btn btn-primary live-stage-unmute" onClick={avatar.resume}>
               <Icon name="speaker" size={18} />
               Play avatar sound

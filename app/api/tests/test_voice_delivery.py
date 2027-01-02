@@ -114,6 +114,9 @@ def test_guidance_names_every_spoken_delivery_rule_and_stays_compact():
         "Never use markdown, bullet or numbered lists, headings, tables, code blocks, URLs or emoji",
         "Ask at most one question at a time",
         "ask the user to repeat it",
+        "Reply in the language the user is speaking.",
+        "Keep the current language unless the user clearly switches or requests another.",
+        "If uncertain, ask for clarification in the current language; use English only if no language is established.",
     ):
         assert rule in text, rule
     assert AVATAR_SENTENCE not in text

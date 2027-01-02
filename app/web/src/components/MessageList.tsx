@@ -651,11 +651,11 @@ function Bubble({
           ) : null}
       </div>
       {!textOnly && !isUser && <>
-        <RunSummary message={msg} />
+        {msg.source !== "voice" && <RunSummary message={msg} />}
         {!msg.pending && <div ref={receiptRef}>
           {msg.executionReceipt
             ? <ExecutionReceiptPanel receipt={msg.executionReceipt} steps={<RunSteps message={msg} onUsage={onUsage} />} />
-            : <details className="activity activity-trace"><summary>Steps</summary>
+            : msg.source !== "voice" && <details className="activity activity-trace"><summary>Steps</summary>
                 <RunSteps message={msg} onUsage={onUsage} />
               </details>}
           {msg.workflowStepReceipts?.length ? <WorkflowStepReceiptPanels receipts={msg.workflowStepReceipts} /> : null}
