@@ -21,11 +21,9 @@ from ai4ia_api.thin_gateway_contract import (
     apps_flux_image_body,
     parse_apps_flux_image,
 )
+from tests.test_image_api import TINY_PNG_B64 as PNG_B64
 
 FLUX = {"FLUX.2-pro": "flux-2-pro", "FLUX.2-flex": "flux-2-flex"}
-PNG_B64 = (
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-)
 JPEG_B64 = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 32).decode()
 FORBIDDEN = {
     "width", "height", "num_images", "output_format", "safety_tolerance",
@@ -133,6 +131,71 @@ def test_parser_accepts_exactly_one_inline_png():
 def test_parser_fails_closed(result):
     with pytest.raises(AppsFluxImageError):
         parse_apps_flux_image(result)
+
+
+@pytest.mark.parametrize("body,reason", [
+    ({"error": {"message": "private-detail"}}, "error_envelope"),
+    ({"data": "private-data"}, "invalid_data"),
+    ({"data": []}, "empty_data"),
+    ({"data": [{}, {}]}, "multiple_images"),
+    ({"data": [None]}, "invalid_item"),
+    ({"data": [{"url": "https://example.invalid/private-url"}]}, "url_only"),
+    ({"data": [{"b64_json": ""}]}, "missing_inline"),
+    ({"data": [{"b64_json": PNG_B64[:16] + "private-tail!"}]}, "invalid_base64"),
+    ({"data": [{"b64_json": PNG_B64[:16]}]}, "invalid_png"),
+    ({"data": [{"b64_json": JPEG_B64}]}, "not_png"),
+])
+async def test_refusal_logs_only_fixed_reason_and_transport_evidence(caplog, body, reason):
+    gateway_id = "01234567-89ab-4cde-8012-3456789abcde"
+    raw = json.dumps(body).encode()
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, content=raw, headers={
+            "content-type": "application/json; private-parameter",
+            "x-gw-request-id": gateway_id, "x-gw-error": "private-error",
+        })
+
+    caplog.set_level("INFO", logger="ai4ia_api")
+    settings = _settings(image_generation_enabled=True)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_token)
+        service = ImageGenerationService(settings=settings, catalog=_projected(), gateway=gateway)
+        with pytest.raises(ImageGenerationError) as error:
+            await service.generate(
+                prompt="private-prompt", model="FLUX.2-pro", size=None, correlation_id="app-id",
+            )
+    assert error.value.status_code == 502 and error.value.provider_completion is not None
+    assert len(requests) == 1
+    assert f"reason={reason}, correlation_id=app-id" in caplog.text
+    assert f"status=200 bytes={len(raw)} type=application/json gatewayRequestId={gateway_id}" in caplog.text
+    assert all(value not in caplog.text for value in ("private-", PNG_B64[:16], JPEG_B64))
+
+
+async def test_non_json_error_never_logs_free_text_or_unvalidated_headers(caplog):
+    def handler(request):
+        return httpx.Response(502, content=b"private-error", headers={
+            "content-type": "private-type", "x-gw-request-id": "private-id",
+        })
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_settings(), http, shared_gateway_token_provider=_token)
+        with pytest.raises(ModelGatewayError) as error:
+            await gateway.generate_image(deployment="flux-2-pro", prompt="private-prompt", api="bfl")
+    assert error.value.status_code == 502
+    assert "status=502 bytes=13 type=other gatewayRequestId=None" in caplog.text
+    assert "private-" not in caplog.text
+
+
+def test_oversize_refused_before_base64_decode(monkeypatch):
+    from ai4ia_api import thin_gateway_contract as contract
+
+    monkeypatch.setattr(contract, "MAX_TOTAL_B64_CHARS", len(PNG_B64))
+    assert parse_apps_flux_image({"data": [{"b64_json": PNG_B64}]}) == PNG_B64
+    with pytest.raises(AppsFluxImageError) as error:
+        parse_apps_flux_image({"data": [{"b64_json": PNG_B64 + "!"}]})
+    assert error.value.reason == "oversize"
 
 
 class _FakeGateway:

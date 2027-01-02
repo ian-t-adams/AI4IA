@@ -1138,6 +1138,32 @@ tenant-walled rather than anonymous public links.
 
 **Not served (refused under apps-lane strict mode).** Code Interpreter library, inline and raw-file compute are removed from the template; the dedicated Code Interpreter APIM API and keys are gone.
 
+### Image generation acceptance
+
+Use the signed-in owner's `/api/images/options` and the current price disclosure
+before testing each model. Unknown estimates are not free. Use one authorized
+attempt per case and stop on an unexpected result; do not replay a timeout or
+an HTTP 200 that the app refused.
+
+- `POST /api/images/generations` returns inline base64 only. Verify one
+  decodable image; this route neither creates nor proves a stored artifact.
+- The Image composer (`POST /api/images/session-generations`) and a chat turn
+  with only `generate_image` selected must each yield one saved image attachment
+  with the requested model. Reload the conversation and check the owner's
+  `GET /api/images/artifacts/{id}` returns the image. A gateway 200 does not
+  prove a successful Blob write or read.
+
+Record UTC, serving revision, model, surface, app correlation ID and outcome.
+Join the API console's `image_gateway_response` by that local correlation.
+It records the issued model, HTTP status, decoded HTTP body byte count (not
+APIM wire size), a fixed media type or `other`, and a validated gateway
+request UUID when present. Use this UUID, not the app ID, to join gateway
+evidence, especially for a multi-call chat turn. FLUX.2 requires a single
+inline PNG: the app checks the entire bounded base64 and PNG container, not
+just its signature. `image generation response refused` gives a fixed shape
+category, not a provider diagnosis. Never capture prompts, image bytes,
+response bodies or URLs, or fetch a returned URL.
+
 ### Image editing
 
 **Not served (refused under apps-lane strict mode).** Image edits have no apps-gateway route and are forced off while the apps gateway is selected.

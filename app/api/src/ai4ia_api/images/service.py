@@ -25,6 +25,7 @@ from ..config import Settings
 from ..gateway.client import ModelGatewayClient, ModelGatewayError
 from ..thin_gateway_contract import AppsFluxImageError, parse_apps_flux_image
 from ..usage.models import ProviderCompletion, TokenUsage
+from .source import MAX_TOTAL_B64_CHARS
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +40,6 @@ DEFAULT_SIZE = "1024x1024"
 ALLOWED_QUALITIES = {"auto", "low", "medium", "high"}
 DEFAULT_QUALITY = "auto"
 MAX_PROMPT_CHARS = 4000
-# Reject an upstream response whose combined base64 exceeds this (defense against
-# a misbehaving/oversized provider response blowing up the browser + proxy).
-MAX_TOTAL_B64_CHARS = 12_000_000  # ~9 MB decoded
 
 
 def image_provider_id(provider_format: str) -> str:
@@ -252,27 +250,29 @@ class ImageGenerationService:
             billable_units=count,
             billing_unit="image",
         )
-        if not isinstance(data, list):
-            raise ImageGenerationError(
-                502, "Image generation returned invalid data.", provider_completion=completed,
-            )
-        images = [
-            d["b64_json"]
-            for d in data
-            if isinstance(d, dict) and isinstance(d.get("b64_json"), str) and d["b64_json"]
-        ]
         if entry.api == "bfl":
             try:
                 images = [parse_apps_flux_image(result)]
             except AppsFluxImageError as exc:
                 logger.warning(
-                    "image generation response refused (model=%s, correlation_id=%s)",
+                    "image generation response refused (model=%s, reason=%s, correlation_id=%s)",
                     model_id,
+                    exc.reason,
                     correlation_id,
                 )
                 raise ImageGenerationError(
                     502, str(exc), provider_completion=completed,
                 ) from None
+        else:
+            if not isinstance(data, list):
+                raise ImageGenerationError(
+                    502, "Image generation returned invalid data.", provider_completion=completed,
+                )
+            images = [
+                d["b64_json"]
+                for d in data
+                if isinstance(d, dict) and isinstance(d.get("b64_json"), str) and d["b64_json"]
+            ]
         if not images:
             raise ImageGenerationError(
                 502,

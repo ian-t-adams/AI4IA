@@ -5,12 +5,13 @@ import json
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
-from typing import TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .catalog import DeploymentOption, ModelCatalog, ModelEntry
 
 from .admin_pending import ADMIN_PENDING
+from .images.source import MAX_TOTAL_B64_CHARS, PNG_SIGNATURE, ImageSourceError, inspect_image
 from .shared_gateway_contract import (
     _AUDIENCE,
     _MAX_MANIFEST_BYTES,
@@ -72,11 +73,17 @@ def apps_speech_body(
 # ``/images/generations`` body and owns every provider field (safety, output
 # format, dimensions). The app sends only model, prompt, n=1 and an optional size.
 APPS_FLUX_SIZES = frozenset({"1024x1024", "1024x1536", "1536x1024"})
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class AppsFluxImageError(ValueError):
     """A FLUX request or response outside the apps-lane contract."""
+
+    def __init__(self, message: str, reason: Literal[
+        "invalid_request", "error_envelope", "invalid_data", "empty_data", "multiple_images",
+        "invalid_item", "url_only", "missing_inline", "oversize", "invalid_base64", "not_png", "invalid_png",
+    ] = "invalid_request") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def apps_flux_image_body(
@@ -108,17 +115,32 @@ def parse_apps_flux_image(result: object) -> str:
     import binascii
 
     data = result.get("data") if isinstance(result, dict) else None
-    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
-        raise AppsFluxImageError("FLUX generation must return exactly one image.")
+    shape_error = "FLUX generation must return exactly one image."
+    if not isinstance(data, list):
+        if isinstance(result, dict) and "error" in result:
+            raise AppsFluxImageError(shape_error, "error_envelope")
+        raise AppsFluxImageError(shape_error, "invalid_data")
+    if len(data) != 1:
+        raise AppsFluxImageError(shape_error, "multiple_images" if data else "empty_data")
+    if not isinstance(data[0], dict):
+        raise AppsFluxImageError(shape_error, "invalid_item")
     payload = data[0].get("b64_json")
     if not isinstance(payload, str) or not payload:
-        raise AppsFluxImageError("FLUX generation returned no inline image.")
+        raise AppsFluxImageError(
+            "FLUX generation returned no inline image.", "url_only" if "url" in data[0] else "missing_inline",
+        )
+    if len(payload) > MAX_TOTAL_B64_CHARS:
+        raise AppsFluxImageError("Generated image was unexpectedly large.", "oversize")
     try:
-        head = base64.b64decode(payload[:16], validate=True)
+        raw = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError):
-        raise AppsFluxImageError("FLUX generation returned an invalid image payload.") from None
-    if not head.startswith(_PNG_SIGNATURE):
-        raise AppsFluxImageError("FLUX generation returned a non-PNG image.")
+        raise AppsFluxImageError("FLUX generation returned an invalid image payload.", "invalid_base64") from None
+    if not raw.startswith(PNG_SIGNATURE):
+        raise AppsFluxImageError("FLUX generation returned a non-PNG image.", "not_png")
+    try:
+        inspect_image(raw)
+    except ImageSourceError:
+        raise AppsFluxImageError("FLUX generation returned a malformed PNG.", "invalid_png") from None
     return payload
 
 

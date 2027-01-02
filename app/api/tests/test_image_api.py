@@ -7,15 +7,18 @@ ledger (so rolling rate/budget windows account for image traffic, not just chat)
 """
 from __future__ import annotations
 
+import base64
+
 import pytest
 from fastapi.testclient import TestClient
 
 from ai4ia_api.gateway.client import ModelGatewayError
 from ai4ia_api.main import create_app
 from tests.conftest import make_settings
+from tests.image_edit_fixtures import png_bytes
 
 ADMIN = {"X-Dev-User": "alice"}
-TINY_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+TINY_PNG_B64 = base64.b64encode(png_bytes(1, 1)).decode()
 
 
 class FakeImageGateway:

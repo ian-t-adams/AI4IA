@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 import logging
 import re
 
+from .media_attribution import media_request_id
+
 _HEADERS = ("x-gw-request-id", "apim-request-id", "x-gw-partition", "x-gw-model")
 _VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _LOG = logging.getLogger(__name__)
@@ -24,6 +26,20 @@ def gateway_header_values(
         name: value for name in (*_HEADERS, *additional)
         if (value := headers.get(name)) is not None and _VALUE.fullmatch(value)
     }
+
+
+def log_image_gateway_response(
+    status: int, headers: Mapping[str, str], *, deployment: str, response_bytes: int,
+) -> None:
+    """Correlate each image call, including those inside multi-call chat turns."""
+    media_type = headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type not in {"application/json", "application/problem+json", "text/plain", "text/html"}:
+        media_type = "other"
+    _LOG.log(
+        logging.INFO if 200 <= status < 300 else logging.WARNING,
+        "image_gateway_response model=%s status=%d bytes=%d type=%s gatewayRequestId=%s",
+        deployment, status, response_bytes, media_type, media_request_id(headers),
+    )
 
 
 def log_claude_gateway_response(

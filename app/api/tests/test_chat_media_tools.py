@@ -2,19 +2,23 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
+import httpx
 import pytest
 
 from ai4ia_api.auth.dependencies import get_current_user
+from ai4ia_api.gateway.client import ModelGatewayClient
 from ai4ia_api.images.artifacts import ImageArtifactStore
 from ai4ia_api.library.blob_store import InMemoryBlobStore
 from ai4ia_api.video_jobs.issuance import load_video_prices
 from tests.conftest import stream_like_gateway
 from tests.test_apps_video_jobs import ALL_IDS, CONSENT, PLACED, PRICES, PROMPT, _env
-from tests.test_image_api import FakeImageGateway
+from tests.test_image_api import TINY_PNG_B64, FakeImageGateway
 from tests.test_publication_execution_api import publish, published_api as published_api
 from tests.test_video_member_access import member_env
 
@@ -92,6 +96,58 @@ def _turn(env, sid):
 def _tools(env, owner="owner-a"):
     response = env.client.get("/api/tools", headers={"x-test-user": owner})
     return {t["name"] for t in response.json()["tools"] if t["available"] and t["selectable"]}
+
+
+async def test_each_advertised_image_reaches_the_issued_route_once_per_surface(media, monkeypatch, caplog):
+    """Exercise the real image adapter even inside a multi-call chat turn."""
+    calls = []
+
+    async def token(scope):
+        return "synthetic-bearer"
+
+    def handler(request):
+        request_id = str(uuid4())
+        calls.append((request, request_id))
+        return httpx.Response(
+            200, json={"data": [{"b64_json": TINY_PNG_B64}]}, headers={"x-gw-request-id": request_id},
+        )
+
+    caplog.set_level("INFO", logger="ai4ia_api.gateway.response_metadata")
+    settings = media.app.state.settings
+    manifest = settings.validate_shared_gateway()
+    models = media.client.get("/api/images/options").json()["models"]
+    assert models
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=token)
+        monkeypatch.setattr(media.chat, "generate_image", gateway.generate_image)
+        for option in models:
+            model = option["id"]
+            body = {"model": model, "prompt": PROMPT, "size": "1024x1024", "quality": "auto"}
+            standalone = media.client.post("/api/images/generations", json=body)
+            assert standalone.status_code == 200 and standalone.json()["images"] == [{"b64": TINY_PNG_B64}]
+            sid = _select(media, "generate_image")
+            direct = media.client.post("/api/images/session-generations", json={
+                **body, "sessionId": sid, "intentId": str(uuid4()),
+            })
+            assert direct.status_code == 200, direct.text
+            media.chat.args = body
+            [tool_image] = _turn(media, sid)
+            [session_image] = direct.json()["messages"][-1]["attachments"]
+            assert session_image["id"] != tool_image["id"]
+            for image in (session_image, tool_image):
+                assert image["kind"] == "image" and image["model"] == model
+                path = f"/api/images/artifacts/{image['id']}"
+                assert media.client.get(path).content == base64.b64decode(TINY_PNG_B64)
+                assert media.client.get(path, headers={"x-test-user": "owner-b"}).status_code == 404
+            assert len(calls) == 3
+            for request, request_id in calls:
+                assert json.loads(request.content)["model"] == manifest.models[model]
+                assert str(request.url) in {
+                    manifest.base_url + path for path in manifest.model_operations[model]
+                    if path.endswith("/images/generations")
+                }
+                assert f"gatewayRequestId={request_id}" in caplog.text
+            calls.clear()
 
 
 @pytest.mark.parametrize("agent", [False, True])

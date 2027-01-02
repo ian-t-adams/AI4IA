@@ -33,12 +33,11 @@ from .service import (
     ALLOWED_QUALITIES,
     ALLOWED_SIZES,
     MAX_PROMPT_CHARS,
-    MAX_TOTAL_B64_CHARS,
     ImageGenerationError,
     image_provider_id,
     image_token_usage,
 )
-from .source import ImageSourceError, validate_mask
+from .source import MAX_TOTAL_B64_CHARS, ImageSourceError, validate_mask
 from .sources import EditSource
 
 logger = logging.getLogger(__name__)
