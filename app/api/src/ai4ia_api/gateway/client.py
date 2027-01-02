@@ -25,7 +25,7 @@ import httpx
 
 from .response_metadata import (
     gateway_dispatch_started, gateway_response_received, log_claude_gateway_response,
-    log_mistral_ocr_gateway_response,
+    log_image_gateway_response, log_mistral_ocr_gateway_response,
 )
 from ..config import (
     SHARED_GATEWAY_SCOPES,
@@ -1569,6 +1569,11 @@ class ModelGatewayClient:
                             raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
                         if claude is None or response.is_success:
                             await response.aread()
+                        if self._apps_gateway and surface == "image":
+                            log_image_gateway_response(
+                                response.status_code, response.headers, deployment=deployment,
+                                response_bytes=len(response.content),
+                            )
                     else:
                         if self._chat_pilot_isolation and surface == "chat" and api == "chat":
                             self._require_chat_pilot_dispatch_output_tokens(

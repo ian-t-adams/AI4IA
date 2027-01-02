@@ -27,6 +27,8 @@ from typing import Literal
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 JPEG_SOI = b"\xff\xd8\xff"
+# Bound inline image responses before decoding (~9 MB of image bytes).
+MAX_TOTAL_B64_CHARS = 12_000_000
 
 # The strictest documented provider bound: Learn states 50 MB, the committed
 # 2025-04-01-preview OpenAPI states 25 MB and an earlier Learn revision 20 MB.
