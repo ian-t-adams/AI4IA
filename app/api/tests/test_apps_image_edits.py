@@ -37,7 +37,9 @@ USAGE = {
     "input_tokens_details": {"image_tokens": 6, "text_tokens": 4},
 }
 MODEL = "gpt-image-1-5"
+PARENT = "00-dcba77b8e66443a18b1f24a67c9f4708-1484a0cb0da84dfc-01"
 EVIDENCE = {
+    "cache-control": "no-store", "traceparent": PARENT, "x-gw-trace-id": PARENT.split("-")[1],
     "x-gw-request-id": "dcba77b8-e664-43a1-8b1f-24a67c9f4708",
     "apim-request-id": "1484a0cb-0da8-4dfc-a6c4-a85a1817a914",
     "x-gw-partition": "ai4ia", "x-gw-model": MODEL, "x-gw-operation": "images/edits",
@@ -125,10 +127,10 @@ async def test_compressed_byte_limits_independent_of_pixel_dimensions():
         encoded = base64.b64encode(_sized_png(size)).decode("ascii")
         body = json.dumps({**ENVELOPE, "data": [{"b64_json": encoded}]}).encode()
         if size == limit:
-            assert await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+            assert await _read(_response(Reply(body)))
         else:
             with pytest.raises(ImageEditResponseError):
-                await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+                await _read(_response(Reply(body)))
 
 
 def test_chunk_and_inflate_bounds_with_valid_crcs():
@@ -175,6 +177,10 @@ def _response(stream: Reply, **headers: str) -> httpx.Response:
     }, stream=stream)
 
 
+async def _read(response: httpx.Response, *, parent: str = PARENT):
+    return await read_image_edit(response, expected_model=MODEL, traceparent=parent)
+
+
 async def test_reply_requires_singleton_evidence_before_body_or_pixel_inspection():
     for name, value in EVIDENCE.items():
         for change in ("omit", "duplicate", "mismatch"):
@@ -187,11 +193,30 @@ async def test_reply_requires_singleton_evidence_before_body_or_pixel_inspection
             else:
                 response.headers[name] = "unexpected"
             with pytest.raises(ImageEditResponseError):
-                await read_image_edit(response, expected_model=MODEL)
+                await _read(response)
             assert stream.reads == 0
     with pytest.raises(ImageEditResponseError):
-        await read_image_edit(_response(Reply(BODY)), expected_model="another-model")
-    assert await read_image_edit(_response(Reply(BODY)), expected_model=MODEL) == ENVELOPE
+        await read_image_edit(_response(Reply(BODY)), expected_model="another-model", traceparent=PARENT)
+    assert await _read(_response(Reply(BODY))) == ENVELOPE
+
+
+async def test_reply_ids_are_canonical_and_trace_echo_is_bound_to_the_original_request():
+    for name in ("x-gw-request-id", "apim-request-id"):
+        for value in (EVIDENCE[name].upper(), "00000000-0000-0000-0000-000000000000"):
+            with pytest.raises(ImageEditResponseError):
+                await _read(_response(Reply(BODY), **{name: value}))
+    other = image_edit_headers(encode_image_edit(prompt="Blue", image=SOURCE))["traceparent"]
+    echo = {"traceparent": other, "x-gw-trace-id": other.split("-")[1]}
+    assert await _read(_response(Reply(BODY), **echo), parent=other) == ENVELOPE
+    with pytest.raises(ImageEditResponseError):
+        await _read(_response(Reply(BODY), **echo))
+    for parent in (
+        "01" + PARENT[2:], PARENT.upper(), "00-" + "0" * 32 + PARENT[35:],
+        PARENT[:36] + "0" * 16 + "-01",
+    ):
+        echo = {"traceparent": parent, "x-gw-trace-id": parent.split("-")[1]}
+        with pytest.raises(ImageEditResponseError):
+            await _read(_response(Reply(BODY), **echo), parent=parent)
 
 
 async def test_rgba_allowed_only_in_reply_and_noncanonical_base64_refused():
@@ -203,17 +228,17 @@ async def test_rgba_allowed_only_in_reply_and_noncanonical_base64_refused():
     for data in (rgba, padded):
         payload = base64.b64encode(data).decode("ascii")
         body = json.dumps({**ENVELOPE, "data": [{"b64_json": payload}]}).encode()
-        assert await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+        assert await _read(_response(Reply(body)))
     noncanonical = payload[:-2] + "J="
     assert noncanonical != payload and base64.b64decode(noncanonical, validate=True) == padded
     body = json.dumps({**ENVELOPE, "data": [{"b64_json": noncanonical}]}).encode()
     with pytest.raises(ImageEditResponseError):
-        await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+        await _read(_response(Reply(body)))
 
 
 async def test_response_accepts_only_one_decodable_square_inline_png():
     stream = Reply(BODY[:10], BODY[10:])
-    result = await read_image_edit(_response(stream), expected_model=MODEL)
+    result = await _read(_response(stream))
     assert result == ENVELOPE
     assert stream.reads == 2
     for items in (
@@ -224,13 +249,13 @@ async def test_response_accepts_only_one_decodable_square_inline_png():
     ):
         body = json.dumps({**ENVELOPE, "data": items}).encode()
         with pytest.raises(ImageEditResponseError):
-            await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+            await _read(_response(Reply(body)))
 
 
 async def test_optional_usage_is_exact_and_consistent():
     for usage in (USAGE, {k: v for k, v in USAGE.items() if k != "input_tokens_details"}):
         body = json.dumps({**ENVELOPE, "usage": usage}).encode()
-        assert (await read_image_edit(_response(Reply(body)), expected_model=MODEL))["usage"] == usage
+        assert (await _read(_response(Reply(body))))["usage"] == usage
     for changes in (
         {"created": True}, {"created": -1}, {"unknown": True}, {"usage": None},
         {"usage": {**USAGE, "total_tokens": 31}}, {"usage": {**USAGE, "other": 0}},
@@ -239,18 +264,37 @@ async def test_optional_usage_is_exact_and_consistent():
     ):
         body = json.dumps({**ENVELOPE, **changes}).encode()
         with pytest.raises(ImageEditResponseError):
-            await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+            await _read(_response(Reply(body)))
+
+
+async def test_timestamp_and_usage_limits_apply_even_when_totals_match():
+    for value in (0, 2**53 - 1, 2**53):
+        usage = {
+            "input_tokens": value, "output_tokens": 0, "total_tokens": value,
+            "input_tokens_details": {"image_tokens": value, "text_tokens": 0},
+        }
+        for changes in ({"usage": usage}, {"created": value}):
+            body = json.dumps({**ENVELOPE, **changes}).encode()
+            if value < 2**53:
+                assert await _read(_response(Reply(body))) == {**ENVELOPE, **changes}
+            else:
+                with pytest.raises(ImageEditResponseError):
+                    await _read(_response(Reply(body)))
 
 
 async def test_response_refuses_ambiguous_json_and_framing():
     missing_created = json.dumps({"data": ENVELOPE["data"]}).encode()
     for body in (b"{", b'{"data":[],' + BODY[1:], b'{"error":{},' + BODY[1:], missing_created):
         with pytest.raises(ImageEditResponseError):
-            await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+            await _read(_response(Reply(body)))
+    response = _response(Reply(BODY))
+    response.headers["CONTENT-type"] = "application/json; charset=utf-8"
+    assert await _read(response) == ENVELOPE
     for key, value in (
         ("Content-Length", str(len(BODY) - 1)), ("Content-Length", None),
         ("Content-Length", f"0{len(BODY)}"), ("Content-Encoding", "identity"),
         ("Transfer-Encoding", "chunked"), ("Set-Cookie", "a=b"), ("Content-Type", "text/html"),
+        ("Content-Type", "Application/json"), ("Content-Type", "application/json;charset=utf-8"),
         ("Content-Type", "application/json; charset=latin1"), ("Location", "https://example.org/"),
     ):
         response = _response(Reply(BODY))
@@ -259,17 +303,17 @@ async def test_response_refuses_ambiguous_json_and_framing():
         else:
             response.headers[key] = value
         with pytest.raises(ImageEditResponseError):
-            await read_image_edit(response, expected_model=MODEL)
+            await _read(response)
 
 
 async def test_stream_limit_stops_reading_on_first_excess_byte():
     body = BODY.ljust(8 * 1024 * 1024)
-    assert await read_image_edit(_response(Reply(body)), expected_model=MODEL)
+    assert await _read(_response(Reply(body)))
     oversized = Reply(body + b" ")
     with pytest.raises(ImageEditResponseError):
-        await read_image_edit(_response(oversized), expected_model=MODEL)
+        await _read(_response(oversized))
     assert oversized.reads == 0
     stream = Reply(body, b" ", b"not read")
     with pytest.raises(ImageEditResponseError):
-        await read_image_edit(_response(stream, **{"Content-Length": str(len(body))}), expected_model=MODEL)
+        await _read(_response(stream, **{"Content-Length": str(len(body))}))
     assert stream.reads == 2

@@ -1148,8 +1148,10 @@ has an **offline** interoperability check. From `app/api`, run
 and fixed prompt must produce the reviewed 3,638-byte multipart body. The
 candidate accepts one 1024x1024 RGB8 PNG up to 1,000,000 bytes, whole-image
 edits only, with fixed low quality. It checks a bounded, single-image inline
-reply, including separate gateway and provider IDs. `unpriced` means unknown
-cost, not free.
+reply with `Cache-Control: no-store`, the original trace parent and trace ID,
+and separate gateway and provider request IDs. These headers are evidence,
+not authority or proof of placement. Missing usage and `unpriced` mean
+unknown usage and cost respectively, not zero.
 
 This check has no sender and grants no access. Do not send a test edit to the
 generation path, use legacy credentials or replay an unverified result. Live

@@ -10,10 +10,9 @@ from typing import Any
 
 import httpx
 
-from .._vendor.gwtrace import new_traceparent
+from .._vendor.gwtrace import _TRACEPARENT, new_traceparent
 from ..images.source import PNG_SIGNATURE
-from ..shared_gateway_contract import _unique_keys
-from .media_attribution import media_request_id
+from ..shared_gateway_contract import _guid, _unique_keys
 
 _BOUNDARY = "ai4ia-image-edit-v1"
 _MAX_SOURCE = 1_000_000
@@ -22,6 +21,7 @@ _MAX_PNG = 5 * 1024 * 1024
 _MAX_B64 = 4 * ((_MAX_PNG + 2) // 3)
 _MAX_IDAT = 128
 _REPLY_EVIDENCE = {
+    "Cache-Control": "no-store",
     "x-gw-partition": "ai4ia", "x-gw-operation": "images/edits", "x-gw-attempts": "1",
     "x-gw-qualification": "candidate-not-qualified", "x-gw-feature": "image-edit",
     "x-gw-cost-status": "unpriced", "x-gw-cost-reason": "no-binding",
@@ -119,11 +119,15 @@ def image_edit_headers(body: bytes) -> dict[str, str]:
     }
 
 
+def _safe_integer(value: object) -> bool:
+    return type(value) is int and 0 <= value < 2**53
+
+
 def _valid_usage(usage: object) -> bool:
     counts = {"input_tokens", "output_tokens", "total_tokens"}
     if (
         not isinstance(usage, dict) or usage.keys() - {"input_tokens_details"} != counts
-        or any(type(usage[k]) is not int or usage[k] < 0 for k in counts)
+        or not all(_safe_integer(usage[k]) for k in counts)
         or usage["input_tokens"] + usage["output_tokens"] != usage["total_tokens"]
     ):
         return False
@@ -132,29 +136,41 @@ def _valid_usage(usage: object) -> bool:
     details = usage["input_tokens_details"]
     return (
         isinstance(details, dict) and details.keys() == {"image_tokens", "text_tokens"}
-        and all(type(v) is int and v >= 0 for v in details.values())
+        and all(_safe_integer(v) for v in details.values())
         and details["image_tokens"] + details["text_tokens"] == usage["input_tokens"]
     )
 
 
-async def read_image_edit(response: httpx.Response, *, expected_model: str) -> dict[str, Any]:
-    """Validate a single streaming response against the already-selected name, never select from headers."""
+def _check_evidence(headers: httpx.Headers, expected_model: str, traceparent: str) -> None:
+    parent = _TRACEPARENT.fullmatch(traceparent)
+    if (
+        not parent or parent[1] == "0" * 32 or parent[2] == "0" * 16
+        or headers.get_list("traceparent") != [traceparent]
+        or headers.get_list("x-gw-trace-id") != [parent[1]]
+        or not expected_model or headers.get_list("x-gw-model") != [expected_model]
+        or any(headers.get_list(k) != [v] for k, v in _REPLY_EVIDENCE.items())
+    ):
+        raise ImageEditResponseError("Invalid image edit response evidence.")
+    for name in ("x-gw-request-id", "apim-request-id"):
+        value = headers.get(name)
+        if not _guid(value) or value == "00000000-0000-0000-0000-000000000000":
+            raise ImageEditResponseError("Invalid image edit request ID.")
+
+
+async def read_image_edit(
+    response: httpx.Response, *, expected_model: str, traceparent: str,
+) -> dict[str, Any]:
+    """Bind the streaming response to the original request, never select from headers."""
     headers = response.headers
     length = headers.get("Content-Length", "")
     if (
         response.status_code != 200
-        or headers.get("Content-Type", "").lower() not in {"application/json", "application/json; charset=utf-8"}
+        or headers.get("Content-Type") not in {"application/json", "application/json; charset=utf-8"}
         or any(name in headers for name in _UNSAFE_FRAMING)
         or not re.fullmatch(r"[1-9][0-9]{0,6}", length) or int(length) > _MAX_JSON
     ):
         raise ImageEditResponseError("Invalid image edit response framing.")
-    if (
-        not expected_model or headers.get_list("x-gw-model") != [expected_model]
-        or any(headers.get_list(k) != [v] for k, v in _REPLY_EVIDENCE.items())
-        or not media_request_id(headers)
-        or not media_request_id({"x-gw-request-id": headers.get("apim-request-id", "")})
-    ):
-        raise ImageEditResponseError("Invalid image edit response evidence.")
+    _check_evidence(headers, expected_model, traceparent)
     expected = int(length)
     body = bytearray()
     async for chunk in response.aiter_raw():
@@ -170,7 +186,7 @@ async def read_image_edit(response: httpx.Response, *, expected_model: str) -> d
     data = result.get("data") if isinstance(result, dict) else None
     if (
         not isinstance(result, dict) or result.keys() - {"usage"} != {"created", "data"}
-        or type(result["created"]) is not int or result["created"] < 0
+        or not _safe_integer(result["created"])
         or "usage" in result and not _valid_usage(result["usage"])
         or not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict)
         or data[0].keys() != {"b64_json"}
