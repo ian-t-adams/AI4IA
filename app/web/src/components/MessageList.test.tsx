@@ -81,6 +81,18 @@ describe("MessageList retired video history", () => {
 });
 
 describe("MessageList", () => {
+  it("keeps the transcript label without empty chat run details on Voice Live turns", () => {
+    const turn = msg({ id: "voice", role: "assistant", content: "A spoken reply", source: "voice" });
+    const { rerender } = render(<MessageList messages={[turn]} />);
+    expect(screen.getByText("Voice")).toBeVisible();
+    expect(screen.getByText("A spoken reply")).toBeVisible();
+    expect(screen.queryByText(/Requested: Unknown/)).toBeNull();
+    expect(screen.queryByText(/Steps not recorded/)).toBeNull();
+    rerender(<MessageList messages={[{ ...turn, source: undefined }]} />);
+    expect(screen.getByText(/Requested: Unknown/)).toBeVisible();
+    expect(screen.getByText(/Steps not recorded/)).toBeInTheDocument();
+  });
+
   it("records visible text before completing a live run with an image", async () => {
     vi.mocked(fetchImageArtifact).mockResolvedValueOnce(new Blob(["png"], { type: "image/png" }));
     URL.createObjectURL = vi.fn(() => "blob:preview");

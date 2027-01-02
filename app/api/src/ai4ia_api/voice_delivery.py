@@ -15,18 +15,21 @@ or policy instructions.
 """
 from __future__ import annotations
 
-VOICE_DELIVERY_GUIDANCE_VERSION = "v1"
+VOICE_DELIVERY_GUIDANCE_VERSION = "v2"
 # Fixed receipt marker. It stays under 32 characters so the receipt redactor,
 # which masks longer opaque tokens, keeps it readable.
 VOICE_DELIVERY_RECEIPT_NOTE = f"voice_delivery_guidance_{VOICE_DELIVERY_GUIDANCE_VERSION}"
 
 _RULES = (
-    "Everything you write is spoken aloud, so talk the way people talk: usually one "
+    "Your reply is spoken aloud. Talk naturally, usually in one "
     "to three short sentences unless the user asks for more detail, and offer to go "
     "deeper instead of listing everything. Never use markdown, bullet or numbered "
     "lists, headings, tables, code blocks, URLs or emoji; say it in plain words "
     "instead. Ask at most one question at a time. If you didn't catch something, "
-    "say so briefly and ask the user to repeat it."
+    "ask the user to repeat it. Reply in the language the user is speaking. "
+    "Keep the current language unless the user clearly switches or requests another. "
+    "If uncertain, ask for clarification in the current language; use English only if no "
+    "language is established."
 )
 _PRECEDENCE = (
     "These rules change only how your replies are spoken; follow the instructions "

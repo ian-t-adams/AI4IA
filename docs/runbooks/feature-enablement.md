@@ -1217,6 +1217,13 @@ both features and the existing owner grant. Existing records and previews are
 retained, not deleted. Disable the feature switches to turn off apps Speech; do
 not switch to a legacy gateway as a rollback.
 
+**Playback check.** Release the API before the web for client diagnostics.
+In a separately approved attended session, use an existing ready owned avatar,
+confirm audible speech (not just captions), try **Interrupt**, then **End
+session** within the existing limit. If silent, note whether **Play avatar
+sound** restores audio and compare the [completion flags](telemetry.md#voice-live-conversation-flow).
+Do not open another connection or record media to diagnose missing sound.
+
 **Eligibility only.** After separate approval, run
 `python -m ai4ia_api.photo_avatars.verify_gateway --confirm` once inside the
 signed API workload with the packaged apps configuration, not on a workstation.

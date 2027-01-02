@@ -1542,6 +1542,12 @@ connect directly to Speech, or retry a failed apps request. The
 `AI4IA_VOICE_DEFAULT_PROVIDER` to `speech_voice_live`; keep Azure OpenAI realtime
 disabled and supply `AI4IA_REALTIME_ALLOWED_ORIGINS` outside local.
 The browser offers tools only when both the API and web switches permit them.
+
+Avatar playback needs no extra setting. Muxed audio takes precedence. Only a
+confirmed video-only stream can use separate audio already received on that
+same socket. This does not authorize a voice-only session, change the time
+limit or request additional generation. The relay advertises support for
+optional [client playback observations](runbooks/telemetry.md#voice-live-conversation-flow).
 With group restrictions, the panel's managed Speech model needs the `realtime`
 category if `models` is present, and `unscoped_service` if `tools` is present.
 This is separate from `video` and `videoModels`. A `zones` restriction remains

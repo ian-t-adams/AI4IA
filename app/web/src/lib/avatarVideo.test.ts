@@ -115,6 +115,10 @@ class FakeVideo {
   src = "";
   currentTime = 0;
   paused = true;
+  volume = 1;
+  muted = false;
+  readyState = 4;
+  webkitAudioDecodedByteCount = 123;
   play = vi.fn(() => Promise.resolve());
   removeAttribute = vi.fn((name: string) => {
     if (name === "src") this.src = "";
@@ -166,9 +170,6 @@ describe("parseInitSegment", () => {
     expect(parseInitSegment(initSegment({ audioObjectType: 5 }))).toMatchObject({
       mime: 'video/mp4; codecs="avc1.64001E, mp4a.40.5"',
     });
-    expect(parseInitSegment(initSegment({ audioObjectType: null }))).toMatchObject({
-      mime: 'video/mp4; codecs="avc1.64001E"',
-    });
   });
 
   it("falls back to the observed stream type when avcC is missing", () => {
@@ -203,6 +204,51 @@ describe("supportsAvatarVideo", () => {
 });
 
 describe("AvatarVideoPlayer", () => {
+  it("never treats an open-ended movie box as proof of a missing audio track", () => {
+    const init = initSegment({ audioObjectType: null });
+    const view = new DataView(init.buffer);
+    view.setUint32(view.getUint32(0), 0);
+    expect(parseInitSegment(init)).toEqual({ status: "invalid" });
+  });
+
+  it("confirms video-only only after a valid single video track is accepted", () => {
+    const { player, source, video } = openPlayer();
+    const init = initSegment({ audioObjectType: null });
+    player.push(toBase64(init.slice(0, -1)));
+    expect(player.hasAudioTrack).toBeNull();
+    player.push(toBase64(init.slice(-1)));
+    expect(source.types).toEqual(['video/mp4; codecs="avc1.64001E"']);
+    expect(player.hasAudioTrack).toBeNull();
+    source.buffers[0].finish();
+    expect(player.hasAudioTrack).toBe(false);
+    video.paused = false;
+    expect(player.audible).toBe(false);
+
+    const unknown = initSegment();
+    const entry = new TextDecoder().decode(unknown).indexOf("mp4a");
+    unknown.set(new TextEncoder().encode("opus"), entry);
+    for (const invalid of [unknown, initSegment({ audioObjectType: null, withAvcC: false })]) {
+      const bad = openPlayer();
+      bad.player.push(toBase64(invalid));
+      expect(bad.player.failed).toBe("stream_invalid");
+      expect(bad.player.hasAudioTrack).toBeNull();
+    }
+  });
+
+  it.each([[true, 0.4], [false, 0]] as const)("requires a gesture to restore sound (muted=%s, volume=%s)", (muted, volume) => {
+    const { player, video, source } = openPlayer();
+    player.push(toBase64(initSegment()));
+    source.buffers[0].finish();
+    video.paused = false;
+    video.muted = muted;
+    video.volume = volume;
+    expect(player.audible).toBe(false);
+    player.resume();
+    expect(video.muted).toBe(false);
+    expect(video.volume).toBe(volume || 1);
+    expect(player.audible).toBe(true);
+  });
+
   it("appends strictly in arrival order, one operation at a time", () => {
     const { player, source } = openPlayer();
     const init = initSegment();
@@ -363,18 +409,29 @@ describe("AvatarVideoPlayer", () => {
   });
 
   it("reports the playhead, and is audible only while playing and working", () => {
-    const { player, video } = openPlayer();
+    const { player, video, source } = openPlayer();
     video.currentTime = 3.2;
     expect(player.currentTime).toBe(3.2);
     video.paused = true;
     expect(player.audible).toBe(false);
     video.paused = false;
+    expect(player.audible).toBe(false);
+    player.push(toBase64(initSegment()));
+    source.buffers[0].finish();
+    video.webkitAudioDecodedByteCount = 0;
+    expect(player.audible).toBe(false);
+    video.webkitAudioDecodedByteCount = 1;
+    video.readyState = 1;
+    expect(player.audible).toBe(false);
+    video.readyState = 4;
     expect(player.audible).toBe(true);
-    player.push(toBase64(mediaFragment(1))); // media before an init segment fails the player
+    player.push("!");
     expect(player.failed).toBe("stream_invalid");
     expect(player.audible).toBe(false);
 
     const working = openPlayer();
+    working.player.push(toBase64(initSegment()));
+    working.source.buffers[0].finish();
     working.video.paused = false;
     expect(working.player.audible).toBe(true);
     working.player.destroy();

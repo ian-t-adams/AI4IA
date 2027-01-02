@@ -87,7 +87,7 @@ class FakeAudioContext {
     return node;
   });
   createGain = vi.fn(() => {
-    const node = { connect: vi.fn(), disconnect: vi.fn() };
+    const node = { connect: vi.fn(), disconnect: vi.fn(), gain: { value: 1 } };
     this.gains.push(node);
     return node;
   });
@@ -2281,6 +2281,160 @@ describe("useVoiceLive live photo avatar", () => {
   }
 
   const silent = (pcm: Int16Array) => pcm.every((sample) => sample === 0);
+
+  const pcmDelta = { type: "response.audio.delta", delta: "AQACAA==" };
+  function acceptInit(emit: (event: object) => void, audio: boolean) {
+    const source = FakeAvatarMediaSource.instances[0];
+    source.open();
+    emit({ type: "response.video.delta", delta: toBase64(initSegment({ audioObjectType: audio ? 2 : null })) });
+    const buffer = source.buffers[0];
+    buffer.updating = false;
+    buffer.addEventListener.mock.calls.find(([name]) => name === "updateend")![1]();
+  }
+
+  it.each([true, false])("selects exactly one avatar audio path after init (AAC=%s)", async (audio) => {
+    const { result, emit, socket, context } = await startSpeech(AVATAR);
+    const video = result.current.avatar!.element!;
+    Object.defineProperty(video, "paused", { value: false });
+    act(() => {
+      emit({ type: "response.created", response: { id: "r1" } });
+      emit(pcmDelta);
+      expect(context.createBuffer).not.toHaveBeenCalled();
+      acceptInit(emit, audio);
+      emit(pcmDelta);
+      emit({ type: "session.avatar.switch_to_speaking" });
+    });
+    expect(context.bufferSources).toHaveLength(audio ? 0 : 2);
+    expect(result.current.status).toBe("live");
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(JSON.stringify(socket.send.mock.calls)).not.toContain("ai4ia.avatar.playback");
+    if (audio) {
+      expect(result.current.avatar?.playbackBlocked).toBe(true); // not decoding yet
+      return;
+    }
+    micFrame();
+    expect(silent(lastAudio(socket))).toBe(true);
+    const gain = context.createGain.mock.results[0].value.gain;
+    act(() => { video.muted = true; video.dispatchEvent(new Event("volumechange")); });
+    expect(gain.value).toBe(0);
+    micFrame();
+    expect(silent(lastAudio(socket))).toBe(false);
+    act(() => { result.current.avatar!.resume(); video.dispatchEvent(new Event("volumechange")); });
+    expect(gain.value).toBe(1);
+    act(() => result.current.avatar!.interrupt());
+    for (const node of context.bufferSources) expect(node.stop).toHaveBeenCalledOnce();
+    micFrame();
+    expect(silent(lastAudio(socket))).toBe(false);
+  });
+
+  it("drops early PCM on cancellation and routes later video-only audio through the reference bus", async () => {
+    const { emit, context, result } = await startSpeech(AVATAR, vi.fn(), REFERENCE_SETTINGS);
+    act(() => {
+      emit({ type: "response.created", response: { id: "r1" } });
+      emit(pcmDelta);
+      emit({ type: "response.done", response: { status: "cancelled" } });
+      acceptInit(emit, false);
+      expect(context.bufferSources).toHaveLength(0);
+      emit({ type: "response.created", response: { id: "r2" } });
+      emit(pcmDelta);
+    });
+    expect(context.gains[1].connect).toHaveBeenCalledWith(context.gains[0]);
+    expect(context.bufferSources[0].connect).toHaveBeenCalledWith(context.gains[1]);
+    act(() => result.current.stop());
+    expect(context.bufferSources[0].stop).toHaveBeenCalledOnce();
+    expect(context.gains[1].disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("bounds unclassified PCM and never schedules it after shutdown", async () => {
+    const { emit, context, result, onError } = await startSpeech(AVATAR);
+    act(() => {
+      for (let index = 0; index < 128; index++) emit(pcmDelta);
+    });
+    expect(result.current.status).toBe("live");
+    act(() => emit(pcmDelta));
+    expect(result.current.status).toBe("idle");
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/without a usable video stream/));
+    expect(context.bufferSources).toHaveLength(0);
+  });
+
+  it("stops scheduled PCM on the relay deadline before the close frame", async () => {
+    const { emit, context } = await startSpeech(AVATAR);
+    act(() => {
+      acceptInit(emit, false);
+      emit(pcmDelta);
+      emit({ type: "ai4ia.avatar.session_ended", reason: "session_limit" });
+      emit(pcmDelta);
+    });
+    expect(context.bufferSources).toHaveLength(1);
+    expect(context.bufferSources[0].stop).toHaveBeenCalledOnce();
+  });
+
+  it("counts the incoming buffer against the ten-second PCM bound before scheduling", async () => {
+    const { emit, context, onError } = await startSpeech(AVATAR);
+    act(() => {
+      acceptInit(emit, false);
+      emit(pcmDelta);
+      context.createBuffer.mockReturnValueOnce({ duration: 9.9, copyToChannel: vi.fn() });
+      emit(pcmDelta);
+    });
+    expect(context.bufferSources).toHaveLength(1);
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/fell too far behind/));
+  });
+
+  it("keeps the PCM echo tail but discards late audio from interrupted turns", async () => {
+    const { result, context, socket, emit } = await startSpeech(AVATAR);
+    Object.defineProperty(result.current.avatar!.element!, "paused", { value: false });
+    act(() => {
+      acceptInit(emit, false);
+      emit({ type: "response.created", response: { id: "r1" } });
+      emit({ type: "session.avatar.switch_to_speaking" });
+      emit(pcmDelta);
+      emit({ type: "response.done", response: { status: "completed" } });
+      emit({ type: "session.avatar.switch_to_idle" });
+    });
+    const tail = PLAYBACK_BUFFER_MS.balanced / 1000 + 0.1 + AVATAR_ECHO_TAIL_SECONDS;
+    context.currentTime = tail - 0.01;
+    micFrame();
+    expect(silent(lastAudio(socket))).toBe(true);
+    context.currentTime = tail + 0.01;
+    micFrame();
+    expect(silent(lastAudio(socket))).toBe(false);
+    act(() => {
+      emit({ type: "response.created", response: { id: "r2" } });
+      emit(pcmDelta);
+      result.current.avatar!.interrupt();
+      emit({ type: "response.done", response: { status: "cancelled" } });
+      emit(pcmDelta);
+    });
+    expect(context.bufferSources).toHaveLength(2);
+    act(() => {
+      emit({ type: "response.created", response: { id: "r3" } });
+      emit(pcmDelta);
+    });
+    expect(context.bufferSources).toHaveLength(3);
+  });
+
+  it("reports only bounded local playback facts after the relay opts in", async () => {
+    const { result, emit, socket } = await startSpeech(AVATAR);
+    const video = result.current.avatar!.element!;
+    act(() => {
+      emit({ type: "ai4ia.avatar.session", playback_diagnostics: true });
+      acceptInit(emit, true);
+      video.muted = true;
+      emit({ type: "session.avatar.switch_to_speaking" });
+      for (let n = 0; n < 40; n++) {
+        video.muted = !video.muted;
+        video.dispatchEvent(new Event("volumechange"));
+      }
+    });
+    const reports = socket.send.mock.calls.map(([frame]) => JSON.parse(frame as string))
+      .filter((event) => event.type === "ai4ia.avatar.playback");
+    expect(reports.length).toBeLessThanOrEqual(12);
+    expect(reports).toContainEqual({
+      type: "ai4ia.avatar.playback", path: "aac", muted: true, zeroVolume: false,
+      blocked: false, decoded: false, playing: false, speaking: true, pcmReceived: false,
+    });
+  });
 
   function stopFrames(socket: FakeWebSocket) {
     return socket.send.mock.calls

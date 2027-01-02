@@ -336,7 +336,7 @@ automatically a supported Speech Voice Live managed model.
   component.
 - **The web client.** `app/web/src/lib/voiceLive.ts` was WebSocket and audio only.
   In an avatar session it now feeds `response.video.delta` to the MediaSource player
-  in `app/web/src/lib/avatarVideo.ts` and plays no PCM. The Content Security Policy
+  in `app/web/src/lib/avatarVideo.ts` and selects one audio source. The Content Security Policy
   in `app/web/src/proxy.ts` sets no `media-src` or `default-src`, so the player's
   `blob:` MediaSource URL needs no policy change. There is no `RTCPeerConnection`.
 - **APIM's permissions.** APIM's identity holds Azure OpenAI User and Cognitive
@@ -727,8 +727,7 @@ avatar byte stays on the existing governed path: browser → FastAPI
 - **Confirmation and errors.**
   - The avatar is confirmed by `session.updated` listing the `avatar` modality, or
     by the first video frame. A `session.updated` that drops a requested avatar
-    ends the session, because a client with PCM disabled would otherwise hear
-    nothing.
+    ends the session; it is not permission to switch to voice only.
   - `avatar_verification_failed` becomes `avatar_unavailable` /
     `verification_failed`, and `mark_live_avatar_verification_failed` marks the
     record once.
@@ -832,8 +831,18 @@ avatar byte stays on the existing governed path: browser → FastAPI
     stream's `avcC` box, falling back to `avc1.64001E, mp4a.40.2`. It appends
     strictly in order through one bounded queue, evicts played media and chases
     the live edge.
-  - **Audio.** Avatar mode plays no PCM. The video is primed in the start gesture
-    and is also the speaker.
+  - **Audio.** The start gesture primes the video. If its init segment includes
+    AAC, that track is the only speaker. Only after MediaSource accepts a
+    complete video-only init can the browser play `response.audio.delta` PCM
+    from the same connection. It never requests another stream. Before selection
+    it holds at most 128 chunks and 128 KiB of base64 audio. Scheduled PCM is
+    bounded to 250 buffers and ten seconds ahead. Overflow ends the session.
+    - Mute, zero volume, blocked autoplay and missing decode never change
+      sources. **Play avatar sound** explicitly resumes playback, unmutes and
+      restores zero volume. It cannot recover missing speech or control the OS.
+    - Interrupt, cancellation and shutdown flush queued PCM. In microphone
+      pause mode the PCM schedule uses the same 0.4 second tail and five-minute
+      hold limit. In reference mode PCM feeds the same speaker/reference bus.
     - The microphone's outgoing queue is bounded to 128 KiB, roughly two seconds
       of base64 PCM16. Overflow stops the session with an explicit error rather
       than dropping input, accumulating stale audio or replaying it on reconnect.
@@ -946,8 +955,8 @@ avatar byte stays on the existing governed path: browser → FastAPI
     - Voice barge-in relies on server VAD `interrupt_response` and jumps the
       player to the live edge, ending any microphone pause, only when the reply
       is actually interrupted. With **Stop the reply when I start talking** off,
-      the avatar keeps talking. There is no manual truncate, because avatar mode
-      has no PCM timeline.
+      the avatar keeps talking. Local PCM playback does not authorize a manual
+      avatar truncate.
 - **Tests.** Paired and mutation-proven, in `app/api/tests/test_realtime_logic.py`,
   `app/api/tests/test_realtime_api.py` (with layer 1's real service) and
   `app/api/tests/test_realtime_staged_api.py`, plus vitest tests on synthetic

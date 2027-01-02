@@ -276,7 +276,7 @@ def test_published_voice_rechecks_frames_and_keeps_server_source_receipt(publish
     # The reviewed persona was bound first; the receipt names its source and the
     # delivery guidance version the relay appended, never the guidance text.
     assert event["executionReceipt"]["runtime"]["instructionSource"] == "agent"
-    assert "voice_delivery_guidance_v1" in event["executionReceipt"]["notes"]
+    assert "voice_delivery_guidance_v2" in event["executionReceipt"]["notes"]
     assert "Voice delivery:" not in json.dumps(event["executionReceipt"])
     # Every note reads as written: none is long enough for the redactor to mask.
     assert "voice_model_params_not_recorded" in event["executionReceipt"]["notes"]
@@ -298,7 +298,7 @@ def test_published_voice_rechecks_frames_and_keeps_server_source_receipt(publish
     ]
     assert len(receipts) == 2
     assert "voice_not_started" in receipts[-1]["notes"]
-    assert "voice_delivery_guidance_v1" not in receipts[-1]["notes"]
+    assert "voice_delivery_guidance_v2" not in receipts[-1]["notes"]
     assert "***REDACTED***" not in receipts[-1]["notes"]
 
 

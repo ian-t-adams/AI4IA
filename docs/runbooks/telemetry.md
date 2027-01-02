@@ -12,7 +12,7 @@ transcripts.
 | Requests, errors, dependencies | FastAPI/OpenTelemetry and instrumented `httpx` | Depends on Application Insights export; unavailable is not zero |
 | GenAI text-model calls | Content-free gateway model spans | Actual adapted Chat Completions, Responses and Claude calls; missing usage/response identity stays unknown |
 | Tokens and known cost | Per-user Cosmos usage ledger | Missing provider usage or price is counted as unknown |
-| Voice Live | `voice_live_completion` metadata event and usage ledger | Provider/model/outcome/close/frame metadata, allowlisted flow counts and response outcomes only |
+| Voice Live | `voice_live_completion` metadata event and usage ledger | Provider/model/outcome/close/frame metadata, allowlisted flow counts, response outcomes and optional avatar playback flags |
 | MCP tools | Redacted structured MCP events | Process/log export availability controls freshness |
 | Document ingest | `document_ingest` receipt plus `document_ingest_terminal` enrichment events | Terminal ready/failed/cancelled, modality, bounded stage, persistence outcome, and duration only |
 | Memory | `memory_operation` events for list/delete/recall/save | Operation/status/backend/count/latency only; no memory text or id |
@@ -149,6 +149,21 @@ not audio, video, transcripts, browser tokens or raw provider payloads. See
 [typed input in the user guide](../user-guide.md#voice).
 
 ### Voice Live conversation flow
+
+For a silent avatar, check `avatar.clientPlayback` in the completion JSON or
+the `avatarClient*` custom event fields. `Path` is the last observed `pending`,
+`aac`, `video_only` (no separate audio selected) or `pcm`. `AudioTrack` is
+absent until the init is accepted. The remaining flags record whether the
+browser ever reported `Muted`, `ZeroVolume`, `Blocked` (autoplay), `PcmReceived`,
+`Speaking`, `Decoded` or `Playing` (playback while speaking). Decode uses the
+browser audio byte counter where available, otherwise advancing muxed media;
+PCM uses scheduled audio. These are client hints, not proof of speaker output,
+provider delivery, consent or charges. Missing observations are unknown.
+
+The relay advertises `playback_diagnostics` on `ai4ia.avatar.session`. It
+consumes `ai4ia.avatar.playback` locally, accepting at most 12 fixed-shape
+reports of up to 384 characters. No media, transcript or device details are
+included. Reports neither count as activity nor reach Speech.
 
 Each `voice_live_completion` custom event carries `flowVersion` (currently `2`),
 `deliveryGuidance` (the voice delivery guidance version bound to the session) and
