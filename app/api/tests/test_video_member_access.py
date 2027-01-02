@@ -4,6 +4,7 @@ import contextlib
 import json
 import re
 import time
+from datetime import timedelta
 from unittest.mock import patch
 
 import httpx
@@ -14,11 +15,14 @@ from ai4ia_api.auth.policy_claims import verified_policy_claims
 from ai4ia_api.auth.userid import internal_user_id
 from ai4ia_api.usage.service import telemetry_identifier
 from ai4ia_api.video_jobs.contract import PAID_MAX_TOTAL
+from ai4ia_api.video_jobs.issuance import parse_video_prices
 from ai4ia_api.video_jobs.profiles import profile
 from ai4ia_api.video_jobs.service import VideoJobError, validate_member_prompt, validate_prompt
 from ai4ia_api.video_jobs.transport import HttpVideoJobsTransport
 from tests.conftest import make_settings
-from tests.test_apps_video_jobs import ALL_IDS, BASE, CONSENT, OIDS, TENANT, _accept, _apps_settings, _job, _token
+from tests.test_apps_video_jobs import (
+    ALL_IDS, BASE, CONSENT, NOW, OIDS, TENANT, UNTIL, WINDOW, _accept, _apps_settings, _job, _token,
+)
 from tests.test_video_media import FRAME, REQUESTS, media_response
 from tests.test_video_policy import governed, policy_for
 
@@ -33,6 +37,11 @@ GATEWAY_FIXED_V1 = {
     "fal-ltx-2-5-pro": {"duration": 6, "resolution": "720p", "aspect_ratio": "16:9", "generate_audio": False},
     "fal-kling-v3-pro-dz": {"duration": "3", "aspect_ratio": "16:9", "generate_audio": False},
 }
+# Obviously synthetic member estimates for all five fixed defaults, current at NOW.
+MEMBER_PRICES_JSON = json.dumps({"schemaVersion": 1, "models": [
+    {"id": model_id, "price": {"usd": 0.5 + n, **WINDOW, "priceId": f"synthetic-member-{n}"}}
+    for n, model_id in enumerate(ALL_IDS)
+]}).encode()
 
 
 def member(name="owner-a", tenant=TENANT) -> AuthenticatedUser:
@@ -60,6 +69,7 @@ def member_env(*, policy=None, user=None):
         apps_media_attribution_features=FEATURES,
     )
     env.service.member_access = True
+    env.service.prices = parse_video_prices(MEMBER_PRICES_JSON)
 
     def respond(request):
         if request.url.path.endswith("/content"):
@@ -161,6 +171,61 @@ def test_members_are_not_bound_by_the_release_ledger_and_a_gateway_throttle_fail
         env.gateway.submit = env.gateway.accept
         _accept(env)
         assert env.gateway.calls("POST") == PAID_MAX_TOTAL + 4
+    finally:
+        env.close()
+
+
+def _handles(env) -> list[str]:
+    return asyncio.run(env.service.store.handles(env.user.internal_user_id))
+
+
+@pytest.mark.parametrize("lapse", ["expired", "missing"])
+def test_member_video_is_held_without_a_current_estimate_and_sends_nothing(lapse):
+    env = member_env()
+    try:
+        # Control: the identical member submit is offered and sent while its estimate is current.
+        row = next(r for r in env.get("/capability").json()["profiles"] if r["id"] == ALL_IDS[0])
+        assert row["submissionAllowed"] and row["estimate"]["known"]
+        _accept(env, model=ALL_IDS[0])
+        assert env.gateway.calls("POST") == 1 and len(_handles(env)) == 1
+
+        if lapse == "expired":
+            env.clock.now = UNTIL  # the window end is exclusive, as at the gateway
+        else:
+            env.service.prices = {}
+        body = env.get("/capability").json()
+        assert body["reason"] == "held" and not body["submitAvailable"]
+        assert all(r["status"] == "held" and not r["submissionAllowed"] and not r["estimate"]["known"]
+                   for r in body["profiles"])
+        for model in ALL_IDS:
+            refused = env.submit(model=model)
+            assert refused.status_code == 409 and refused.json()["detail"]["code"] == "profile_held"
+        assert env.gateway.calls("POST") == 1 and len(_handles(env)) == 1
+    finally:
+        env.close()
+
+
+def test_a_member_estimate_that_lapses_at_the_send_boundary_is_not_sent():
+    env = member_env()
+    transport = env.service.transport
+
+    async def token_then_lapse():
+        token = await _token()
+        env.clock.now = UNTIL
+        return token
+
+    try:
+        env.clock.now = UNTIL - timedelta(seconds=1)
+        transport._token_provider = token_then_lapse
+        public = env.submit(model=ALL_IDS[0]).json()
+        assert public["status"] == "failed" and public["failure"] == "not_sent"
+        assert not env.gateway.requests
+
+        # Control: the same send proceeds when the estimate is still current after the token await.
+        env.clock.now = UNTIL - timedelta(seconds=1)
+        transport._token_provider = _token
+        _accept(env, model=ALL_IDS[0])
+        assert env.gateway.calls("POST") == 1 and UNTIL > NOW
     finally:
         env.close()
 

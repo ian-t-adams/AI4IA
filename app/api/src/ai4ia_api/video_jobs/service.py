@@ -613,6 +613,11 @@ class VideoJobsService:
             return UNKNOWN_ESTIMATE, UNKNOWN_ESTIMATE
         return price, UNKNOWN_ESTIMATE
 
+    def _member_quote(self, model: VideoProfile, now: datetime) -> Estimate:
+        """fixed-v1 dispatches only inside the gateway's price window, so a member needs a current estimate."""
+        option = model.option("default")
+        return self._quote(model, option, option.settings().durationSeconds, now)[0]
+
     def _option_view(
         self, model: VideoProfile, option: VideoOption, now: datetime, *, fixed: bool = False,
     ) -> dict[str, Any]:
@@ -648,8 +653,12 @@ class VideoJobsService:
                 except VideoJobError:
                     policy_held = True
                 else:
-                    # Members use no release ledger; the gateway enforces its own rate.
-                    if self._member_mode or await self.allowance.available(item.id):
+                    # Members use no release ledger; the gateway enforces its own rate. Without a
+                    # current estimate the charge can't be disclosed and fixed-v1 refuses the send.
+                    if self._member_mode:
+                        if self._member_quote(item, now).known:
+                            status = "available"
+                    elif await self.allowance.available(item.id):
                         status = "available"
             open_ = status == "available"
             any_available = any_available or open_
@@ -768,6 +777,10 @@ class VideoJobsService:
         body = option.body(item.id, prompt)
         if len(encode_submit_body(body)) > contract.MAX_REQUEST_BYTES:
             raise VideoJobError(422, "invalid_prompt", "The request is too large to send.")
+        if member and not self._member_quote(item, self.clock()).known:
+            raise VideoJobError(
+                409, "profile_held", "That video model is on hold until a current price estimate is available.",
+            )
         owner = user.internal_user_id
         handle = secrets.token_hex(16)
         from ..hard_quota.dispatch import admitted_dispatch
@@ -825,6 +838,8 @@ class VideoJobsService:
                 if self.mode != "paid" or not self._current(record):
                     raise VideoGatewayError("not_sent")
                 if qualification and release is None and not await self._gate_confirmed(user, record):
+                    raise VideoGatewayError("not_sent")
+                if member and not self._member_quote(item, self.clock()).known:
                     raise VideoGatewayError("not_sent")
                 return {} if qualification else self._delivery_headers("video-create", item.id, owner, record.handle)
 

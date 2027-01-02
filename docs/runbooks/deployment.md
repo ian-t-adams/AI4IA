@@ -2953,7 +2953,9 @@ confirms its member path is ready; a preview alone changes nothing.
    `zones` domain. A serving avatar profile must still re-project exactly under
    `AI4IA_WEB_CUSTOM_DOMAIN`. The packaged grant must be the 275-byte
    `VIDEO_CANDIDATE_SHA256` file and the packaged prices current; after
-   `validUntil` the projection refuses until reviewed prices replace them.
+   `validUntil` the projection refuses until reviewed prices replace them. A
+   serving member revision whose prices lapse holds every profile (409
+   `profile_held`) and sends nothing until a release carries the new window.
 2. On the exact main SHA, produce `private-image` with `image_source_sha` and
    `provision=false` and keep its original receipt. No web release is needed:
    the serving web already reads the capability.
