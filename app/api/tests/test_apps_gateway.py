@@ -1383,6 +1383,84 @@ async def test_configurable_cohere_embedding_uses_float_gateway_response():
     }
 
 
+async def test_product_embedding_space_dispatches_only_the_3072_float_binding():
+    """Memory and the library share one stored embedding space: both factories
+    bind text-embedding-3-large at 3072 with float encoding, never the callable
+    but unqualified embed-v-4-0 candidate."""
+    from ai4ia_api.library.ingest_factory import build_document_ingestor
+    from ai4ia_api.library.memory_repo import InMemoryDocumentLibraryRepository
+    from ai4ia_api.memory.factory import build_memory_service
+    from tests.conftest import FakeUsage
+
+    settings = _packaged_settings(
+        memory_store="in_memory", document_understanding_enabled=True,
+        search_endpoint="https://example.search.windows.net",
+    )
+    projected, discovery = _discovery(settings)
+    assert discovery["embed-v-4-0"].callable and discovery["embed-v-4-0"].runtimeQualified is False
+    # validate_embedding_binding checks qualification by catalog id, so every
+    # embedding row must be issued under that same name.
+    assert {
+        entry.id: projected.resolve_deployment(entry.id).deploymentName
+        for entry in projected.models if entry.category == "embedding"
+    } == {"text-embedding-3-large": "text-embedding-3-large", "embed-v-4-0": "embed-v-4-0"}
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        count = len(json.loads(request.content)["input"])
+        return httpx.Response(200, json={"data": [
+            {"index": index, "embedding": [0.5] * 3072} for index in range(count)
+        ]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(settings, http, shared_gateway_token_provider=_packaged_ocr_token)
+        memory = build_memory_service(settings, gateway=gateway, catalog=projected)
+        ingestor = build_document_ingestor(
+            settings, library=InMemoryDocumentLibraryRepository(), gateway=gateway,
+            catalog=projected, usage=FakeUsage(),
+        )
+        assert ingestor is not None and ingestor.embedder is not None
+        assert memory._store._expected_dim == ingestor.chunks._expected_dim == 3072
+        vectors = [
+            *await memory._embedder.embed(["memory"]),
+            *await ingestor.embedder.embed(["chunk", "chunk"]),
+        ]
+    assert [len(vector) for vector in vectors] == [3072] * 3
+    assert [json.loads(request.content) for request in requests] == [
+        {"model": "text-embedding-3-large", "input": ["memory"], "encoding_format": "float"},
+        {"model": "text-embedding-3-large", "input": ["chunk", "chunk"], "encoding_format": "float"},
+    ]
+    assert all(
+        request.url.path.endswith("/v1/embeddings") and not request.url.query for request in requests
+    )
+
+
+@pytest.mark.parametrize("failure", ["throttled", "unavailable", "timeout"])
+async def test_product_embedding_failures_are_single_attempt_gateway_errors(failure):
+    projected, _ = _discovery()
+    option = projected.resolve_deployment("text-embedding-3-large")
+    assert option is not None
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("synthetic timeout", request=request)
+        return httpx.Response(429 if failure == "throttled" else 503, headers={"Retry-After": "9"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = ModelGatewayClient(_packaged_settings(), http, shared_gateway_token_provider=_packaged_ocr_token)
+        with pytest.raises(ModelGatewayError) as error:
+            await gateway.embed(deployment=option.deploymentName, inputs=["synthetic"])
+    assert len(requests) == 1
+    assert error.value.shared_gateway
+    assert error.value.status_code == {"throttled": 429, "unavailable": 503}.get(failure, 502)
+    assert error.value.retry_after_seconds == (None if failure == "timeout" else 9)
+    if failure == "timeout":
+        assert isinstance(error.value.__cause__, httpx.ReadTimeout)
+
+
 # ---- Apps-lane speech (gateway workstream C remap) ----
 
 

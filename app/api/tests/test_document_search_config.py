@@ -84,6 +84,24 @@ def test_enabled_nonlocal_library_requires_an_embedding_model(env, model):
         _ingestor(settings)
 
 
+@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("memory,library", [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("model", ["embed-v-4-0", "gpt-5.2"])
+def test_product_embedding_space_refuses_unqualified_or_non_embedding_models(
+    env, memory, library, model,
+):
+    """Memory and library vectors share one stored space: startup refuses a
+    runtime-unqualified or non-embedding model for either feature."""
+    features = dict(
+        env=env,
+        memory_store="cosmos" if memory else "disabled",
+        document_understanding_enabled=library,
+    )
+    _settings(**features).validate_runtime()
+    with pytest.raises(RuntimeError, match="AI4IA_MEMORY_EMBEDDING_MODEL"):
+        _settings(memory_embedding_model=model, **features).validate_runtime()
+
+
 def test_embedding_must_resolve_under_the_catalog_policy(monkeypatch):
     settings = _settings()
     catalog = load_catalog(None).model_copy(deep=True)

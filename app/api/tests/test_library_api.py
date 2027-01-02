@@ -494,6 +494,38 @@ def test_reindex_maps_embedding_and_index_failures_to_standard_errors(
         assert "quota" in body["detail"].lower()
 
 
+@pytest.mark.parametrize("failure", ["timeout", "base64"])
+def test_reindex_maps_what_the_real_gateway_embedder_raises(client, monkeypatch, failure):
+    """The mapping must hold for the real embedder, not only hand-built errors: a
+    transport timeout or a non-float payload is a 502, never a 500 or a stored
+    string posing as a vector."""
+    import httpx
+
+    from ai4ia_api.gateway.client import ModelGatewayClient
+    from ai4ia_api.memory.embedder import GatewayEmbedder
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if failure == "timeout":
+            raise httpx.ReadTimeout("synthetic timeout", request=request)
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": "AACAPw=="}]})
+
+    class _GatewayIngestor:
+        async def reindex(self, user_id: str, document_id: str) -> int:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                gateway = ModelGatewayClient(
+                    make_settings(model_gateway_url="http://gw.test/openai"), http_client=http,
+                )
+                return len(await GatewayEmbedder(gateway, "dep-1").embed(["chunk"]))
+
+    monkeypatch.setattr(client.app.state, "document_ingestor", _GatewayIngestor())
+    doc = _seed(client, _uid(client))
+
+    resp = client.post(f"/api/library/documents/{doc.id}/reindex")
+
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["code"] == "bad_gateway"
+
+
 def test_purge_chunks_is_owner_only_and_keeps_the_document(client):
     owner = _uid(client)
     doc = _seed(client, owner, chunkCount=7)

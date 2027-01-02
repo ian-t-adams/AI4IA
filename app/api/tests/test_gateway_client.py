@@ -231,6 +231,73 @@ async def test_embed_parses_and_orders_vectors():
     assert vectors == [[0.1, 0.2], [0.3, 0.4]]
 
 
+async def test_embed_accepts_complete_positional_vectors_in_input_order():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"embedding": [1, 2]}, {"embedding": [0.5, 0.25]}]})
+
+    client = _client(transport=httpx.MockTransport(handler))
+    vectors = await client.embed(deployment="dep-1", inputs=["first", "second"])
+    assert vectors == [[1.0, 2.0], [0.5, 0.25]]
+    assert all(type(value) is float for vector in vectors for value in vector)
+
+
+@pytest.mark.parametrize("body", [
+    # Base64 (encoding_format drift) is a string, not a vector.
+    {"data": [{"index": 0, "embedding": "AACAPwAAAEA="}, {"index": 1, "embedding": [0.3]}]},
+    {"data": [{"index": 0, "embedding": [0.1]}]},
+    {"data": [{"index": 0, "embedding": [0.1]}, {"index": 0, "embedding": [0.2]}]},
+    {"data": [{"index": 0, "embedding": [0.1]}, {"embedding": [0.2]}]},
+    {"data": [{"index": 0, "embedding": ["0.1"]}, {"index": 1, "embedding": [0.2]}]},
+    {"data": [{"index": 0, "embedding": [True]}, {"index": 1, "embedding": [0.2]}]},
+    {"data": [{"index": 0, "embedding": []}, {"index": 1, "embedding": [0.2]}]},
+    {"data": [{"index": 0}, {"index": 1, "embedding": [0.2]}]},
+    # Positional (index-free) results must still cover every input exactly once.
+    {"data": [{"embedding": [0.1]}]},
+    {"data": [{"embedding": [0.1]}, {"embedding": [0.2]}, {"embedding": [0.3]}]},
+    {"data": "not-a-list"},
+    ["not-an-object"],
+], ids=[
+    "base64", "missing-vector", "duplicate-index", "partial-index", "string-number",
+    "boolean", "empty-vector", "absent-vector", "short-positional", "extra-positional",
+    "data-not-list", "body-not-object",
+])
+async def test_embed_refuses_anything_but_one_float_vector_per_input(body):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    client = _client(transport=httpx.MockTransport(handler))
+    with pytest.raises(ModelGatewayError) as error:
+        await client.embed(deployment="dep-1", inputs=["first", "second"])
+    assert error.value.status_code == 502
+    assert error.value.provider_responded
+
+
+@pytest.mark.parametrize("raw", ["not json", '{"data": [{"index": 0, "embedding": [NaN]}]}'])
+async def test_embed_refuses_unparseable_or_nonfinite_payloads(raw):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=raw, headers={"Content-Type": "application/json"})
+
+    client = _client(transport=httpx.MockTransport(handler))
+    with pytest.raises(ModelGatewayError) as error:
+        await client.embed(deployment="dep-1", inputs=["only"])
+    assert error.value.status_code == 502
+
+
+async def test_embed_transport_failure_is_a_gateway_error_not_a_raw_exception():
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        raise httpx.ReadTimeout("synthetic timeout", request=request)
+
+    client = _client(transport=httpx.MockTransport(handler))
+    with pytest.raises(ModelGatewayError) as error:
+        await client.embed(deployment="dep-1", inputs=["only"])
+    assert error.value.status_code == 502
+    assert isinstance(error.value.__cause__, httpx.ReadTimeout)
+    assert len(requests) == 1
+
+
 async def test_embed_empty_inputs_short_circuits():
     def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
         raise AssertionError("embed must not call the gateway for empty inputs")

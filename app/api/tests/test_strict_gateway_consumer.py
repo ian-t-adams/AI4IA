@@ -251,6 +251,8 @@ async def test_issued_operations_remain_shared_only_without_proxy_credentials(st
         assert str(request.url) == BASE + path
         assert request.headers["authorization"] == "Bearer synthetic-bearer"
         assert "S7P-KEY" not in request.headers
+        if path == "/embeddings":
+            return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1]}]})
         return httpx.Response(200, json={"data": [], "output": [], "choices": []})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
