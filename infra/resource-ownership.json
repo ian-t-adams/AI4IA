@@ -1255,7 +1255,7 @@
     },
     {
       "file": ".github/workflows/quality.yml",
-      "sha256": "29d5555ad207a3b3751a7dd06e7d24b525025562d853c95f006bd4864435e61c"
+      "sha256": "82796f378680f483ea158af3b6ab826e097645d4c8e4b116274c996ffb99c479"
     },
     {
       "file": ".github/workflows/security-scan.yml",
