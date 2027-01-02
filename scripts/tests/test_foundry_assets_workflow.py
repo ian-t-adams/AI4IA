@@ -216,7 +216,7 @@ class FoundryAssetsWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(
             login["uses"],
-            "azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906",
+            "azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e",
         )
         self.assertEqual(
             login["with"],
