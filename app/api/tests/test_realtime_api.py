@@ -1859,6 +1859,52 @@ def test_apps_avatar_only_bounds_admin_wall_clock_including_token_and_relay(tmp_
         c.__exit__(None, None, None)
 
 
+def test_apps_avatar_deadline_keeps_flow_counts_through_socket_cleanup(tmp_path, caplog):
+    import anyio
+
+    class ClosingSocket(ScriptedUpstream):
+        async def close(self):
+            await super().close()
+            # The real WebSocket close checkpoints under the same expired cancel scope.
+            await anyio.sleep(0)
+
+    c, rig = _avatar_client()
+    caplog.set_level("INFO", logger="ai4ia_api.routers.realtime")
+    capture = _attach_completion_capture(caplog)
+    try:
+        state = c.app.state
+        _apps_avatar(c, rig, tmp_path, apps_avatar_live_max_seconds=1)
+        state.usage = FakeUsageService()
+        state.speech_apps_connector = connector = ScriptedRealtimeConnector([])
+        connector.upstream = ClosingSocket([
+            UpstreamMessage("text", text=json.dumps(frame)) for frame in (
+                {"type": "session.updated", "session": {"modalities": ["audio", "text", "avatar"]}},
+                {"type": "response.video.delta", "delta": "private-video"},
+                {"type": "session.avatar.switch_to_speaking"},
+                {"type": "response.done", "response": {"status": "completed"}},
+            )
+        ])
+        with c.websocket_connect(
+            f"/api/voice/live{AVATAR_QUERY}", subprotocols=["ai4ia-bearer", "synthetic"], headers=_origin(),
+        ) as ws:
+            ws.send_json({"type": "input_audio_buffer.append", "audio": "private-audio"})
+            with pytest.raises(WebSocketDisconnect):
+                while True:
+                    ws.receive_text()
+        assert connector.upstream.close_calls == 1
+        [payload] = _completion_payloads(caplog)
+        assert payload["metadata"]["sourceEvent"] == "max_duration_timeout"
+        assert payload["avatar"]["videoFrames"] == 1
+        assert payload["stats"]["clientToUpstream"]["eventCounts"] == {"input_audio_buffer.append": 1}
+        assert payload["stats"]["upstreamToClient"]["eventCounts"]["session.avatar.switch_to_speaking"] == 1
+        assert payload["stats"]["responseOutcomes"] == {"completed": 1}
+        assert "private-video" not in str(payload) and "private-audio" not in str(payload)
+    finally:
+        if capture is not None:
+            capture.removeHandler(caplog.handler)
+        c.__exit__(None, None, None)
+
+
 def test_avatar_only_open_needs_one_owned_selection_and_the_current_claim(tmp_path):
     from tests.test_speech_apps_transport import avatar_policy
 

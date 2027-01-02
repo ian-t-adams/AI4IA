@@ -2117,6 +2117,7 @@ async def relay(
     rewrite_client_frame: Callable[[str], str | None] | None = None,
     rewrite_upstream_frame: Callable[[str], str] | None = None,
     avatar: LiveAvatarSession | None = None,
+    state: _RelayState | None = None,
 ) -> RelayOutcome:
     """Pump frames both ways and return a content-free, typed terminal outcome."""
 
@@ -2131,7 +2132,8 @@ async def relay(
             if max_seconds and max_seconds > 0 else avatar.max_seconds
         )
     rewrite = rewrite_client_frame or bridge.rewrite_client_frame
-    state = _RelayState(stopped=anyio.Event())
+    if state is None:
+        state = _RelayState(stopped=anyio.Event())
 
     async def run() -> None:
         async with anyio.create_task_group() as tg:
@@ -2912,6 +2914,9 @@ async def voice_live(websocket: WebSocket) -> None:
     if setup is not None:
         open_payload.update({"protocol": "ga", "provider": AZURE_OPENAI_PROVIDER_ID})
     connected = False
+    # Socket cleanup can raise a fresh cancellation under the expired apps
+    # deadline. Keep the counters outside that context, not on the exception.
+    relay_state = _RelayState(stopped=anyio.Event())
 
     async def dispatch_relay() -> RelayOutcome:
         nonlocal connected
@@ -2971,7 +2976,7 @@ async def voice_live(websocket: WebSocket) -> None:
                         websocket, upstream, max_seconds=settings.realtime_max_session_seconds,
                         bridge=bridge, rewrite_client_frame=rewrite_client_frame,
                         rewrite_upstream_frame=provider_resolution.rewrite_upstream_frame,
-                        avatar=avatar,
+                        avatar=avatar, state=relay_state,
                     )
                     if outcome.status == "complete":
                         quota.report()
@@ -2990,15 +2995,10 @@ async def voice_live(websocket: WebSocket) -> None:
         if avatar is not None and provider_resolution.apps_speech_url is not None:
             # Token, admission, handshake and all relay frames share one budget.
             # Retain partial frame evidence and leave final accounting shielded.
-            partial = None
             with anyio.move_on_after(avatar.max_seconds):
-                try:
-                    return await dispatch_relay()
-                except anyio.get_cancelled_exc_class() as exc:
-                    partial = getattr(exc, "_ai4ia_relay_outcome", None)
-                    raise
+                return await dispatch_relay()
             avatar.end_reason = "session_limit"
-            outcome = _cancelled_relay_outcome(partial if isinstance(partial, RelayOutcome) else None)
+            outcome = _cancelled_relay_outcome(relay_state.outcome())
             return replace(outcome, metadata=replace(outcome.metadata, source_event="max_duration_timeout"))
         if setup is None:
             return await dispatch_relay()
