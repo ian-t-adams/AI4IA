@@ -819,7 +819,7 @@ class RetiredClaudeWorkflowTests(unittest.TestCase):
 
 FIRST_CLI_LOGIN = "Log in to Azure CLI (OIDC)"
 CLI_LOGIN_REFRESH = "Refresh the Azure CLI login after provisioning"
-REVIEWED_AZURE_LOGIN = "azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906"
+REVIEWED_AZURE_LOGIN = "azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e"
 SOURCE_IDENTITY_INPUTS = {
     "client-id": "${{ env.AZURE_CLIENT_ID }}",
     "tenant-id": "${{ env.AZURE_TENANT_ID }}",
