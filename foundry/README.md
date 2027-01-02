@@ -27,7 +27,9 @@ APIM injects the managed-identity bearer, the static
 | `toolbox.manifest.schema.json` | JSON Schema for the manifest; validated in CI (`infra-validate`). |
 | `skills/<name>/SKILL.md` | Repository-owned source for an unpinned active skill. `--create` reconciles immutable skill versions before the toolbox. |
 
-The audited provisioning SDK is `azure-ai-projects==2.9.0`. The `shell` and
+The audited provisioning SDK is `azure-ai-projects==2.12.0`. Skill reconciliation
+uses GA `project.skills`, separate from the unchanged MCP bridge headers.
+MCP client header forwarding is not supported. The `shell` and
 `web_iq_preview` toolbox types introduced in 2.6.0 remain unsupported pending capability
 and governance review. SDK 2.8.0's new `browser_automation` GA discriminator also
 remains excluded pending its own schema, adapter, egress and approval review;

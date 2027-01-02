@@ -234,7 +234,7 @@
     {
       "name": "AI4IA skill reconciliation",
       "file": "scripts/provision-foundry-toolbox.py",
-      "marker": "project.beta.skills.update(",
+      "marker": "project.skills.update(",
       "operation": "Create AI4IA skill versions and activate their defaults on the existing Foundry project.",
       "status": "app-owned",
       "line": 677
@@ -245,7 +245,7 @@
       "marker": "result = project.toolboxes.create_version(",
       "operation": "Create and activate AI4IA toolbox and tool connection versions on the existing Foundry project.",
       "status": "app-owned",
-      "line": 840
+      "line": 824
     },
     {
       "name": "AI4IA Foundry asset workflow",
@@ -1507,7 +1507,7 @@
     },
     {
       "file": "scripts/provision-foundry-toolbox.py",
-      "sha256": "1c6004e0c1c5227bb8bd3d1361db937c5acc4a76dee20bc209c7d182488a5db1"
+      "sha256": "1c8cc97739e0fef5fd75479c5730e120eb11f775643077b1a5db29bfc77363b1"
     },
     {
       "file": "scripts/public_status.py",

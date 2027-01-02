@@ -243,7 +243,7 @@ the API's `snake_case` by `scripts/provision-foundry-toolbox.py`.
 
 ## Per-tool configuration
 
-These are the tool types AI4IA supports **in a toolbox** via `azure-ai-projects` (2.9.0),
+These are the tool types AI4IA supports **in a toolbox** via `azure-ai-projects` (2.12.0),
 mapped one-to-one to the SDK's discriminated `*ToolboxTool` models by
 `scripts/provision-foundry-toolbox.py`:
 
@@ -280,12 +280,15 @@ existing default (`true`). The schema rejects non-Booleans and use on any other
 tool type; the adapter preserves explicit `false` on the wire. The canonical
 manifest leaves it omitted, so this upgrade changes no active search behavior.
 
-> **Deliberate gaps (not modeled, by design):** two different reasons, not one. **Genuine
+> **Deliberate gaps (not modeled, by design):** **Genuine
 > secrets:** `code_interpreter`'s `container.networkPolicy.domainSecrets` (a literal secret
 > **value** per allowed domain) and `mcp.authorization`/`mcp.headers` (credential material for the
 > upstream MCP server) are real, SDK-constructible fields that AI4IA deliberately never models in
 > this committed manifest schema (AGENTS.md "no secret sprawl") -- put credentials in a project
-> connection instead. **Read-only/server-computed:** `openapi.functions`
+> connection instead. **Client header forwarding:** `MCPToolboxTool.request_header_bindings`
+> would forward caller-supplied headers to another server without a reviewed trust
+> or egress policy. Both `requestHeaderBindings` and `request_header_bindings`
+> are refused, not silently dropped. **Read-only/server-computed:** `openapi.functions`
 > (`OpenApiFunctionDefinition.functions`) is declared `rest_field(visibility=["read"])` in the
 > locked SDK and is stripped from every request body by `ToolboxesOperations.create_version()`'s
 > `exclude_readonly=True` encoding regardless of what a caller sets -- modeling it as a settable
@@ -302,7 +305,7 @@ manifest leaves it omitted, so this upgrade changes no active search behavior.
 > fails if a future SDK field or type is left uncovered.
 
 > **Available vs. deployed:** this table is every tool type the schema/provisioning script
-> support (14 as of azure-ai-projects 2.9.0). The live canonical `ai4ia-toolbox`
+> support (14 as of azure-ai-projects 2.12.0). The live canonical `ai4ia-toolbox`
 > (`foundry/toolbox.manifest.json`) currently uses only three: `web_search`, `code_interpreter`,
 > and `toolbox_search_preview`. See `foundry/toolbox.manifest.example.json` for a populated
 > reference covering all 14 types (18 tools total, including both the
@@ -330,7 +333,7 @@ the active manifest nor the populated reference advertises them.
 The parity gate requires exact equality between all reflected SDK classes and
 the disjoint supported/excluded sets. For supported classes it compares every
 field against the actual per-type schema and camelCase adapter mappings, with
-only the named secret exclusions above. Unknown future types, stale exclusions,
+only the named secret and header-forwarding exclusions above. Unknown future types, stale exclusions,
 and new fields (including single-word fields needing no case conversion) fail.
 
 Sources: the [tagged SDK 2.6.0 release notes](https://github.com/Azure/azure-sdk-for-python/blob/azure-ai-projects_2.6.0/sdk/ai/azure-ai-projects/CHANGELOG.md),
@@ -435,6 +438,22 @@ parity controls pass without weakening their assertions. Manifest/schema
 metadata, both install hints and documentation use the exact `2.9.0` pin;
 non-executable SDK metadata does not change the active MCP catalog identity.
 
+**SDK 2.10.0 through 2.12.0 review:** the
+[tagged release notes](https://github.com/Azure/azure-sdk-for-python/blob/azure-ai-projects_2.12.0/sdk/ai/azure-ai-projects/CHANGELOG.md)
+and public wheels retain the same 17 toolbox classes. 2.10.0 changes no used
+toolbox or Skills API. 2.11.0 adds the excluded MCP header bindings above
+and explicitly types recursive `CompoundFilter` entries; the existing nested
+file-search schema and wire format still apply. No new agent, voice, evaluation
+or optimization APIs are used.
+
+2.12.0 removes `project.beta.skills`. Only direct skill reconciliation moves
+to GA `project.skills` without the Skills preview header. The six operations
+retain the v1 paths, multipart `SKILL.md` upload and explicit default-version
+activation. AI4IA does not use inline skill content or its former `allowed_tools`
+field. Toolbox calls and the separate MCP bridge retain their existing combined
+preview header. No executable manifest content or consent identity changes;
+offline SDK compatibility does not establish live project access.
+
 > **Not toolbox tools:** `computer_use` and `bing_custom_search` exist only as *agent-level* tools
 > in the SDK (`ComputerUsePreviewTool` / `BingCustomSearchPreviewTool`) with no `*ToolboxTool`
 > counterpart, so they cannot be added to a toolbox. Attach them directly to an agent instead.
@@ -508,13 +527,13 @@ policy, scopes, egress checks, or approvals.
 
 This first implementation supports instruction-only `SKILL.md` resources.
 Supplementary skill scripts/assets and user-authored skill CRUD remain out of
-scope. Foundry Skills and toolbox skill delivery are public preview and the Skills
-API currently does not support private-network-only projects. See Microsoft's
+scope. The GA Skills SDK surface does not establish support for private-network-only
+projects or promote the toolbox MCP bridge out of preview. See Microsoft's
 [Foundry skills guidance](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/skills).
 
 ## Operator runbook (end to end)
 
-1. **Install the provisioning extra.** It pins `azure-ai-projects==2.9.0` exactly, not a
+1. **Install the provisioning extra.** It pins `azure-ai-projects==2.12.0` exactly, not a
    floating floor, because the toolbox model classes this script constructs have already
    changed shape once between 2.x releases; every install path should land on the one version
    the manifest schema, provisioner, and tests were reviewed against:
