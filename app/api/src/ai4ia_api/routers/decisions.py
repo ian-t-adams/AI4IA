@@ -21,6 +21,9 @@ from ..usage.models import UsageStatus, UsageTarget
 
 router = APIRouter(prefix="/api/decisions", tags=["decisions"])
 logger = logging.getLogger(__name__)
+# One Run per user per replica: a repeated action is refused, never queued or resent.
+_in_flight: set[str] = set()
+GATEWAY_REQUEST_ID_HEADER = "X-Gw-Request-Id"
 
 
 @router.get("/options")
@@ -70,6 +73,9 @@ async def run_decision(
             headers={"Retry-After": str(entitlement.retry_after_seconds)}
             if entitlement.retry_after_seconds is not None else None,
         )
+    if user.internal_user_id in _in_flight:
+        raise HTTPException(409, "A Decision Run is already in progress. Wait for it to finish.")
+    _in_flight.add(user.internal_user_id)
     execution = DecisionExecution()
     correlation_id = get_correlation_id()
     started = perf_counter()
@@ -91,6 +97,8 @@ async def run_decision(
             raise asyncio.CancelledError()
         result = operation.result()
         status = "complete"
+        if execution.gateway_request_id:
+            response.headers[GATEWAY_REQUEST_ID_HEADER] = execution.gateway_request_id
         return {
             **result, "model": entry.id, "region": deployment.region,
             "residency": deployment.residency, "latencyMs": round((perf_counter() - started) * 1000),
@@ -102,6 +110,16 @@ async def run_decision(
         raise
     except ModelGatewayError as exc:
         logger.warning("Decision request failed (status=%s).", exc.status_code)
+        evidence = (
+            {GATEWAY_REQUEST_ID_HEADER: execution.gateway_request_id} if execution.gateway_request_id else {}
+        )
+        if execution.gateway_refusal is not None:
+            raise HTTPException(
+                502,
+                f"The model gateway refused this Decision request before the model ran "
+                f"({execution.gateway_refusal}). Nothing was billed; no automatic retry.",
+                headers=evidence or None,
+            ) from exc
         delay = execution.retry_after_seconds if exc.status_code == 429 else None
         rate_detail = (
             f"Decision provider is rate limited. Wait {delay} seconds before another Run. No automatic retry."
@@ -111,13 +129,15 @@ async def run_decision(
             429 if exc.status_code == 429 else 502,
             rate_detail if exc.status_code == 429 else
             "Decision request failed or returned invalid data. Work may have been billed; no automatic retry.",
-            headers={"Retry-After": str(delay)} if delay is not None else None,
+            headers={**evidence, **({"Retry-After": str(delay)} if delay is not None else {})} or None,
         ) from exc
     finally:
         operation.cancel()
         disconnected.cancel()
         await asyncio.gather(operation, disconnected, return_exceptions=True)
-        if execution.dispatched:
+        _in_flight.discard(user.internal_user_id)
+        # A documented gateway refusal proves no provider attempt; record nothing.
+        if execution.dispatched and execution.gateway_refusal is None:
             await asyncio.shield(request.app.state.usage.record_completion(
                 user_id=user.internal_user_id, session_id="decision-playground",
                 model_id=entry.id, target=UsageTarget.from_deployment(

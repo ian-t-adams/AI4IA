@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from ai4ia_api import gateway_discovery
 from ai4ia_api.admin_pending import admin_pending_scope
 from ai4ia_api.catalog import load_catalog
-from ai4ia_api.decisions import DecisionExecution, DecisionRequest
+from ai4ia_api.decisions import MAX_REQUEST_BYTES, DecisionExecution, DecisionRequest, decision_body
 from ai4ia_api.gateway.client import ModelGatewayClient, ModelGatewayError
 from ai4ia_api.main import create_app
 from ai4ia_api.policy.context import bind_authenticated, clear_policy_context
@@ -734,3 +734,96 @@ def test_apps_lane_decision_cannot_skip_snapshot_via_generic_thin_settings(tmp_p
     settings.apps_gateway_enabled = False
     with pytest.raises(RuntimeError, match="strict apps gateway"):
         settings.gateway_consumer_catalog(load_catalog(settings.model_catalog_path))
+
+
+# ---- Apps lane prequeue guard: exact bytes, trusted refusals, one action ----
+
+GW_ID = "0f1e2d3c-4b5a-4968-8776-655443322110"
+
+
+def test_decision_size_bound_is_the_exact_utf8_wire_bytes():
+    base = {"model": APPS_NAME, "state": "", "questions": {}}
+    room = MAX_REQUEST_BYTES - len(decision_body(base))
+    assert len(decision_body({**base, "state": "x" * room})) == MAX_REQUEST_BYTES
+    with pytest.raises(ValueError, match="64 KiB"):
+        decision_body({**base, "state": "x" * (room + 1)})
+    # Three UTF-8 bytes each, not six-byte \u escapes: fits only when measured exactly.
+    wide = "\u20ac" * (room // 3)
+    assert len(decision_body({**base, "state": wide})) <= MAX_REQUEST_BYTES
+    assert len(json.dumps({**base, "state": wide}).encode()) > MAX_REQUEST_BYTES
+
+
+@pytest.mark.asyncio
+async def test_apps_lane_decision_sends_exact_json_bytes_and_returns_gateway_id(tmp_path, monkeypatch):
+    async with _apps_lane(tmp_path, monkeypatch, "enabled", True) as (browser, native, app):
+        native.headers = {"x-gw-request-id": GW_ID}
+        browser.headers["x-synthetic-user"] = "admin"
+        body = {**BODY, "model": APPS_MODEL, "inputFormat": "text", "input": "caf\u00e9 \u20ac"}
+        run = await browser.post("/api/decisions/run", json=body)
+    assert run.status_code == 200, run.text
+    assert run.headers["x-gw-request-id"] == GW_ID
+    sent, = native.calls
+    assert not sent.url.query and "content-encoding" not in sent.headers
+    assert sent.headers["content-type"] == "application/json"
+    assert int(sent.headers["content-length"]) == len(sent.content)
+    assert "caf\u00e9 \u20ac".encode() in sent.content and b" " not in sent.content.split(b'"state"')[0]
+    assert sent.content == decision_body(json.loads(sent.content))
+
+
+@pytest.mark.parametrize("status, headers, refused", [
+    (404, {"x-gw-error": "model_operation_not_enabled", "x-gw-request-id": GW_ID}, True),
+    (403, {"x-gw-error": "caller_not_authorized", "x-gw-request-id": GW_ID}, True),
+    (413, {"x-gw-error": "request_body_too_large", "x-gw-request-id": GW_ID}, True),
+    (400, {"x-gw-error": "invalid_json_body", "x-gw-request-id": GW_ID}, True),
+    # Not proof of zero attempts: wrong status, unpublished code, or no gateway id.
+    (502, {"x-gw-error": "model_operation_not_enabled", "x-gw-request-id": GW_ID}, False),
+    (404, {"x-gw-error": "gateway_error", "x-gw-request-id": GW_ID}, False),
+    (404, {"x-gw-error": "model_operation_not_enabled"}, False),
+    (404, {"x-gw-error": "model_operation_not_enabled", "x-gw-request-id": "not-a-uuid"}, False),
+    (404, {"x-gw-request-id": GW_ID}, False),
+])
+@pytest.mark.asyncio
+async def test_apps_lane_decision_only_trusts_documented_gateway_refusals(
+    tmp_path, monkeypatch, status, headers, refused,
+):
+    async with _apps_lane(tmp_path, monkeypatch, "enabled", True) as (browser, native, app):
+        native.status, native.headers = status, headers
+        browser.headers["x-synthetic-user"] = "admin"
+        run = await browser.post("/api/decisions/run", json={**BODY, "model": APPS_MODEL})
+        meter = app.state.usage
+    assert len(native.calls) == 1
+    assert run.status_code == 502
+    detail = run.json()["detail"]
+    if refused:
+        assert "refused" in detail and "Nothing was billed" in detail
+        assert run.headers["x-gw-request-id"] == GW_ID
+        assert not meter.calls
+    else:
+        assert "may have been billed" in detail
+        row, = meter.calls
+        assert row["provider_completed"] is False and row["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_apps_lane_decision_refuses_a_second_run_while_one_is_in_flight(tmp_path, monkeypatch):
+    async with _apps_lane(tmp_path, monkeypatch, "enabled", True) as (browser, native, app):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def held(request):
+            entered.set()
+            await release.wait()
+            return native.handle(request)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(held)) as http:
+            app.state.gateway._http = http
+            browser.headers["x-synthetic-user"] = "admin"
+            run = {**BODY, "model": APPS_MODEL}
+            first = asyncio.create_task(browser.post("/api/decisions/run", json=run))
+            await asyncio.wait_for(entered.wait(), 5)
+            second = await browser.post("/api/decisions/run", json=run)
+            assert second.status_code == 409 and len(native.calls) == 0
+            release.set()
+            assert (await first).status_code == 200
+            # Control: once the first Run finishes, the same action is admitted again.
+            third = await browser.post("/api/decisions/run", json=run)
+    assert third.status_code == 200 and len(native.calls) == 2

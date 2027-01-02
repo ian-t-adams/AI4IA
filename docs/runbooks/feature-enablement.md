@@ -120,7 +120,9 @@ The external deployment declaration retains Microsoft-Decision-1.1 version `1`
 at `decision-1-1-slurmfactory-eastus2-dz` in the eastus2 app account.
 That fleet-owned inventory exception is not an AI4IA catalog binding or permission
 to create capacity. A separately reviewed binding is required before Decision
-can become available again. No deployment, quota, identity or credential change
+can become available again. That binding is the gateway-issued, admin-pending
+`decision-1-1` apps operation. Its prequeue guard is described in the
+configuration reference's apps gateway section. No deployment, quota, identity or credential change
 is part of this source cleanup.
 
 The retained adapter's catalog-owned `deploymentNameBase` changes only the deployment

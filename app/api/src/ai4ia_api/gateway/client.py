@@ -34,7 +34,8 @@ from ..config import (
     Settings,
 )
 from ..decisions import (
-    MAX_RESPONSE_BYTES, DecisionExecution, DecisionRequest, decision_usage, read_json, validate_answers,
+    MAX_RESPONSE_BYTES, DecisionExecution, DecisionRequest, decision_body, decision_usage,
+    gateway_refusal, gateway_request_id, read_json, validate_answers,
 )
 from ..chat_timing import current_chat_timing
 from ..genai_telemetry import ModelSpan, ModelTelemetry
@@ -1392,17 +1393,32 @@ class ModelGatewayClient:
                     required=self._hard_quota_enabled, policy_required=self._group_policy_enabled,
                 ) as admission:
                     telemetry.request(admission.payload)
+                    # Serialize once: the checked bytes are exactly the bytes sent.
+                    body = decision_body(admission.payload)
+                    send_headers = {**headers, "Content-Type": "application/json"}
                     execution.dispatched = True
                     with telemetry.http_scope():
                         async with client.stream(
-                            "POST", url, headers=telemetry.headers(headers, url),
-                            json=admission.payload, follow_redirects=False,
+                            "POST", url, headers=telemetry.headers(send_headers, url),
+                            content=body, follow_redirects=False,
                         ) as response:
                             telemetry.http_response(response)
                             execution.provider_completed = response.status_code == 200
+                            if shared_gateway_url is not None:
+                                execution.gateway_request_id = gateway_request_id(response.headers)
                             if shared_gateway_url is not None and 300 <= response.status_code < 400:
                                 raise ModelGatewayError(502, _REQUEST_FAILED, shared_gateway=True)
                             if response.status_code != 200:
+                                refusal = (
+                                    gateway_refusal(response.status_code, response.headers)
+                                    if shared_gateway_url is not None else None
+                                )
+                                if refusal is not None:
+                                    execution.gateway_refusal = refusal
+                                    raise ModelGatewayError(
+                                        response.status_code, "Decision gateway refused the request.",
+                                        shared_gateway=True,
+                                    )
                                 if response.status_code == 429:
                                     retry = response.headers.get("retry-after", "").strip()
                                     if len(retry) <= 128 and (retry.isascii() and retry.isdigit() or "," in retry):

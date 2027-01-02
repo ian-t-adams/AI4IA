@@ -1592,16 +1592,20 @@ Decision is currently unavailable: the December 6 source cleanup removes
 Microsoft-Decision-1 and `o3-deep-research` after their gateway-owned deletions.
 The fleet-owned Microsoft-Decision-1.1 external declaration is not an AI4IA-owned
 catalog binding; do not turn it into desired capacity or an automatic runtime
-replacement. Offline Decision fixtures retain the adapter contract.
+replacement. The only return path is the gateway-issued, admin-pending apps
+operation (`/deployments/decision-1-1/systemone`, see Non-negotiable rule 1).
+Its prequeue guard sends one exact compact UTF-8 body with a fixed
+Content-Length. It allows one in-flight Run per user per replica. It treats
+only a published inbound `x-gw-error`, with its exact status and a UUID
+`x-gw-request-id`, as proof of no provider attempt. Offline Decision fixtures
+retain the adapter contract.
 
 The Decision playground uses the non-conversational `decision` category
-and provider protocol. Its bounded native `state` / named `questions` request
-travels through the existing proxy deployment path to APIM's catalog-owned
-`/providers/microsoft/v1/systemone` on the services endpoint. Keep the exact POST
-allowlist, selected deployment body, Cognitive Services MI audience, no automatic
-API/APIM retry or proxy requeue hint, and byte-clean native success response.
-The proxy allows at most one backend attempt, refuses persistence/recovery and
-returns promptly when all matching circuits are open. Terminal errors are fixed
+and provider protocol. The legacy-lane branch of `decide()` (the removed
+API -> proxy -> APIM `/providers/microsoft/v1/systemone` route) survives only
+for offline fixtures; production has no legacy model gateway or Decision row.
+Keep the exact POST, selected deployment body, no automatic retry and
+byte-clean native success response. Terminal errors are fixed
 safe bodies; only bounded 429 Retry-After guidance survives. This is not an
 attempts-v1 capability or a guarantee that cancellation undoes accepted work.
 It is not
