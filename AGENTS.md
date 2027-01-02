@@ -1389,8 +1389,10 @@ Before updating an exact action-pin assertion, resolve the official version tag
 to its release commit and review the action metadata and shipped code. Keep
 `test_foundry_assets_workflow.py`'s exact Azure login pin and complete OIDC input
 map; a prefix or SHA-shape check does not approve a release. The reviewed
-`azure/login` v3.1.0 defaults retain `api://AzureADTokenExchange`, `azurecloud`,
-`SERVICE_PRINCIPAL` and client-ID masking. Its unmasking and PowerShell context
+`azure/login` v3.1.1 defaults retain `api://AzureADTokenExchange`, `azurecloud`,
+`SERVICE_PRINCIPAL` and client-ID masking. The CLI now receives the federated
+assertion through stdin (`--federated-token=@-`), not argv. Any CLI wrapper
+must forward stdin. The action's unmasking and PowerShell context
 inputs remain unused. Reuse `test_gating_workflows.py`'s consumer-derived
 permission checks rather than copying a workflow/job grant map. A dependency
 update does not authorize new inputs, credentials, federated subjects or grants.

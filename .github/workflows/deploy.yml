@@ -211,7 +211,7 @@ jobs:
           tar -xzf "$tools/gh.tar.gz" -C "$tools" "gh_${GH_VERSION}_linux_amd64/bin/gh"
           echo "$tools/gh_${GH_VERSION}_linux_amd64/bin" >> "$GITHUB_PATH"
       - name: Log in to Azure CLI (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
@@ -293,7 +293,7 @@ jobs:
           python-version: "3.12"
       - *release-cli
       - name: Log in to Azure CLI (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
@@ -726,7 +726,7 @@ jobs:
           echo "${RUNNER_TEMP}/blob-verify-tools" >> "$GITHUB_PATH"
 
       - name: Log in to Azure CLI (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
@@ -1032,7 +1032,7 @@ jobs:
           print(f"Infrastructure reconciliation required: {provision}")
 
       - name: Install azd
-        uses: Azure/setup-azd@0b7e3a35ab00f2eee7080c845eb39c3f0ebfa553 # v2.4.0
+        uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
         with:
           version: 1.29.0
 
@@ -1094,7 +1094,7 @@ jobs:
       # login on `inputs.provision` would leave those runs with no verification at
       # all and no way to roll back.
       - name: Log in to Azure CLI (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
@@ -1387,7 +1387,7 @@ jobs:
       # which still builds images before the canary, but never after a failed step.
       - name: Refresh the Azure CLI login after provisioning
         if: ${{ steps.execution.outputs.allowed == 'true' }}
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
@@ -2144,7 +2144,7 @@ jobs:
           chmod +x "$tools/bicep"
           echo "$tools" >> "$GITHUB_PATH"
       - name: Log in to Azure CLI (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
